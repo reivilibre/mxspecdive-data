@@ -1,0 +1,64 @@
+repository = "element-hq/element-web"
+number = 1719
+title = "E2E encryption does not handle unicode properly"
+url = "https://github.com/element-hq/element-web/issues/1719"
+state = "closed"
+labels = []
+author = "dluciv"
+created_at = "2016-07-05T15:46:36Z"
+updated_at = "2016-07-11T14:06:08Z"
+body = """
+**!!! VERY PROBABLY SECURITY ISSUE, SEE EXPLANATION BELOW !!!**
+# Problem itself
+
+Vector fails to receive unicode messages. For example, we can send cyrillic `Достоевский` and then receiving side will show nothing. Receiving side browser console output for this message will be:
+
+```
+Caught /sync error SyntaxError: Unexpected token \u0001 in JSON at position 164
+    at Object.parse (native)
+    at _decryptMessage (https://vector.im/develop/bundle.js:45792:26)
+    at mapper (https://vector.im/develop/bundle.js:48012:26)
+    at https://vector.im/develop/bundle.js:86429:17
+    at Array.map (native)
+    at SyncApi._mapSyncEventsFormat (https://vector.im/develop/bundle.js:86425:24)
+    at https://vector.im/develop/bundle.js:86166:36
+    at Array.forEach (native)
+    at SyncApi._processSyncResponse (https://vector.im/develop/bundle.js:86163:16)
+    at https://vector.im/develop/bundle.js:86055:19
+```
+# Technical Analysis
+
+This problem very likely comes from Olm library itself. So I nearly know **it is Olm, not Vector bug**. But I see no better place to log it.
+
+When trying to test recent `olm.js` from `https://matrix.org/packages/npm/olm/olm-0.1.0.tgz` against `https://matrix.org/git/olm/tree/javascript/demo/one_to_one_demo.html`, unicode is decrypted incorrectly.
+
+When I encrtypt `Byron`, Olm decrypts it correctly then.
+When I encrypt `Достоевский`, Olm decrypts it as:
+
+```
+Достоевский
+
+
+
+
+
+
+
+
+
+\u0003
+```
+
+So having 10 `'\\n'` (exactly `'\\n'`) and then `'\\x03'`.
+
+Literally, when we debug line `var plaintext = to_session.decrypt(message.type, message.body);` in HTML file, we can get `"Достоевский\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\u0003"` -- just as above.
+
+Not sure this issue alone leads to vector errors in unicode E2E, but is definitely should not be so.
+# SECURITY
+
+This issue very likely comes from incorrectly considering string length-in-bytes as length-in-codepoints. For ASCII those lengths are similar (if we use UTF-8 as internal Emscripten encoding, for example), so ASCII texts are (en|de)crypted correctly. But when it comes no non-ASCII symbols, e.g. Cyrillic, those lengths are different, and this likely causes such a problem.
+
+Other examples also show different garbage after result string -- not only `'\\n'` and `'\\x03'`, but other bytes too. Very probably it sends an _amount of Emscripten memory located after the end of the string_. **This garbage can contain important data (e.g. keys) and it can leak this way.** So fix should be applied as close to Emscripten part as possible or maybe even in C++ code itself.
+"""
+
+[mentions]
