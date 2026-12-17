@@ -1,0 +1,57 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 267
+title = 'Offer highlevel guarantees for "client.join_room_by_id_or_alias" and companions'
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/267"
+state = "closed"
+labels = []
+author = "MTRNord"
+created_at = "2021-06-10T14:32:22Z"
+updated_at = "2022-08-10T15:32:40Z"
+body = """
+**Is your feature request related to a problem? Please describe.**
+Currently the sdk doesnt give you any guarantees that a room joined via [`client.join_room_by_id_or_alias`](https://github.com/matrix-org/matrix-rust-sdk/blob/1a5cd544e7e6e5cf3231e8ce44a34d2dab18e02d/matrix_sdk/src/client.rs#L1479) will show up in [`client.get_joined_room`](https://github.com/matrix-org/matrix-rust-sdk/blob/1a5cd544e7e6e5cf3231e8ce44a34d2dab18e02d/matrix_sdk/src/client.rs#L933) after completion of the future as the join function only give guarantees for the HTTP call.
+
+For example at this time to ensure that `get_joined_room` returns a room of type `Joined` the user has to either wait for sync completion via a sleep (bad as it is based on assumptions and easily breaks) or by having it handled using the event emitter. which however causes weird functions to be needed. (For example channels to be able to return the Room in the function which is used for joining), An alternative way is doing something like this which requires however that the user modifies the sdk currently:
+
+```rust
+ warn!("Room {} was not in the get_joined_room() response. Going to create a fake room for now...",room_alias);
+// We need to fake a room for now
+let mut base_room = client
+    .store()
+    .get_or_create_room(&resp.room_id, RoomType::Joined)
+    .await;
+
+if let RoomType::Invited = base_room.room_type() {
+     info!(
+         "Fallback room created with type {:?} instead of Joined. Correcting...",
+         base_room.room_type()
+    );
+    base_room.mark_as_joined();
+} else if let RoomType::Left = base_room.room_type() {
+    info!(
+        "Fallback room created with type {:?} instead of Joined. Correcting...",
+        base_room.room_type()
+    );
+    base_room.mark_as_joined();
+}
+return Joined::new(client.clone(), base_room);
+```
+
+This can be considered save as according to spec a response of type 200 on the join endpoint means a successful join.
+
+**Describe the solution you'd like**
+There are 2 possible solutions @johannescpk and I saw:
+
+1. Block until we get the membership event and eventually timeout to prevent deadlocks. This is equivalent to the first workaround above and would ensure having a full joined room. However this will break for services like t2bot which doesnt echo joins of the own user for appservices ( https://github.com/t2bot/synapse/commit/dd3e1401a3154ca17f12c041a1a932907dadc3c6#diff-ec5620287b555c273e59f2c5675f85f82059083b1d9b76d7f413c807790e81fbR259-R261 ). Those would never succeed with this method.
+
+2. An better alternative would be introduce a "StrippedJoinedRoom" which only guarantees the existence of a room_id. In certain situation it is a usecase to only need to know room_id + "am i joined". This is the case for server_stats where I need to pass rooms of type "Joined" due to that being the type EventEmitter returns for messages. I only need the room id from it at that point in time. As soon as we get a sync or the data as an appservice (like members and other state that the current "Joined" guarantees) the room would in the state store get upgraded to a regular full featured room of type "Joined". This solution would work with patches like the one t2bot relies upon.
+
+**Why a StrippedJoinedRoom?**
+
+This is mainly as "Joined" gives us some other guarantees already which we cant give with just having a room_id. For example https://github.com/matrix-org/matrix-rust-sdk/blob/ef6e481860d9b6028efb51cfff2a6850b0ced502/matrix_sdk/src/room/joined.rs#L287-L297 cant be guaranteed anymore and instead something like https://github.com/matrix-org/matrix-rust-sdk/blob/ef6e481860d9b6028efb51cfff2a6850b0ced502/matrix_sdk/src/room/joined.rs#L402-L405 would have to get executed to ensure that members are present. Due to missing state it might also cause invalid Room Names which might be a guarantee thats going to be missing and I think the types should reflect that these kind of guarantees are missing when only having a room with a RoomID which is why I think "Joined" would not be the correct type to return at that time.
+
+**Additional Context**
+For understanding where I come from: This sdk seems to aim for being highlevel and these kind of details for me personally are those making the difference between being a highlevel sdk vs being a lowlevel sdk :) So thats why I consider this as a missing thing in the current sdk.
+"""
+
+[mentions]

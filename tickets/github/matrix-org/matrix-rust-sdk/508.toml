@@ -1,0 +1,82 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 508
+title = "Deadlock in the timeline handling of the memory store."
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/508"
+state = "closed"
+labels = []
+author = "poljar"
+created_at = "2022-02-28T13:18:06Z"
+updated_at = "2022-03-03T09:58:34Z"
+body = """
+#486 introduces timeline handling/storing for our state stores. Sadly the `MemoryStore` implementation has a deadlock. You might have noticed CI running for ages and timing out.
+
+The exact line that deadlocks seems to be here: https://github.com/matrix-org/matrix-rust-sdk/blob/8414718371fe8eae3108c1d65c59e83ae9577438/crates/matrix-sdk-base/src/store/memory_store.rs#L377
+
+Commenting it out seems to get things going, though the `client::test::room_timeline` now fails.
+
+There seems to be some trickery going on which confuses the borrow checker. Namely `data` from the previous line will be either coming from `self.room_timeline` from  here: https://github.com/matrix-org/matrix-rust-sdk/blob/8414718371fe8eae3108c1d65c59e83ae9577438/crates/matrix-sdk-base/src/store/memory_store.rs#L291
+
+Or from, again from `self.room_timeline`, over here: https://github.com/matrix-org/matrix-rust-sdk/blob/8414718371fe8eae3108c1d65c59e83ae9577438/crates/matrix-sdk-base/src/store/memory_store.rs#L335
+
+The unwrap and the whole if/let block can be replaced with a `self.timeline.entry()` call without any change to the semantics:
+
+```diff
+diff --git a/crates/matrix-sdk-base/src/store/memory_store.rs b/crates/matrix-sdk-base/src/store/memory_store.rs
+index ef173df72..e9775f768 100644
+--- a/crates/matrix-sdk-base/src/store/memory_store.rs
++++ b/crates/matrix-sdk-base/src/store/memory_store.rs
+@@ -284,10 +284,9 @@ impl MemoryStore {
+                 info!("Save new timeline batch from messages response for {}", room);
+             }
+ 
+-            let data = if timeline.limited {
++            if timeline.limited {
+                 info!("Delete stored timeline for {} because the sync response was limited", room);
+                 self.room_timeline.remove(room);
+-                None
+             } else if let Some(mut data) = self.room_timeline.get_mut(room) {
+                 if !timeline.sync && Some(&timeline.start) != data.end.as_ref() {
+                     // This should only happen when a developer adds a wrong timeline
+@@ -311,29 +310,19 @@ impl MemoryStore {
+                 if delete_timeline {
+                     info!("Delete stored timeline for {} because of duplicated events", room);
+                     self.room_timeline.remove(room);
+-                    None
+                 } else if timeline.sync {
+                     data.start = timeline.start.clone();
+-                    Some(data)
+                 } else {
+                     data.end = timeline.end.clone();
+-                    Some(data)
+                 }
+-            } else {
+-                None
+-            };
++            }
+ 
+-            let mut data = &mut *if let Some(data) = data {
+-                data
+-            } else {
+-                let data = TimelineData {
++            let mut data =
++                self.room_timeline.entry(room.to_owned()).or_insert_with(|| TimelineData {
+                     start: timeline.start.clone(),
+                     end: timeline.end.clone(),
+                     ..Default::default()
+-                };
+-                self.room_timeline.insert(room.to_owned(), data);
+-                self.room_timeline.get_mut(room).unwrap()
+-            };
++                });
+ 
+             // Create a copy of the events if the stream created via `room_timeline()` isn't
+             // fully consumed
+```
+
+Now the borrow checker seems to kick in and we get multiple warnings of multiple mutable borrows of `data`. This is because, right after we get the `data` object out of the `room_timeline` map we mutably borrow it over here:
+
+https://github.com/matrix-org/matrix-rust-sdk/blob/8414718371fe8eae3108c1d65c59e83ae9577438/crates/matrix-sdk-base/src/store/memory_store.rs#L340
+
+I'm not sure why we need to create a copy, or if this `Arc::make_mut` was meant to replace proper locking, but this code doesn't seem to work the way it was intended."""
+
+[mentions]
