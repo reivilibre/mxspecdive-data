@@ -1,0 +1,229 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..51ef6bb 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -233,6 +233,13 @@ server expected an integer and instead received a string.
+ `M_MISSING_PARAM`
+ : A required parameter was missing from the request.
+ 
++`M_REVISION_ID_MISMATCH`
++: The `expect_revision_id` query parameter of an account data update did not
++match the `m.revision_id` of the currently persisted account data content.
++The response MAY include the currently persisted content under the
++`current_content` field. See [Revision IDs and compare-and-swap
++updates](#revision-ids-and-compare-and-swap-updates).
++
+ `M_ROOM_IN_USE`
+ : Sent when the room alias given to the `createRoom` API is already in
+ use.
+diff --git a/content/client-server-api/modules/account_data.md b/content/client-server-api/modules/account_data.md
+index 1f1e5b8..62366d7 100644
+--- a/content/client-server-api/modules/account_data.md
++++ b/content/client-server-api/modules/account_data.md
+@@ -24,6 +24,34 @@ These events can also be received in a [`/events`](#get_matrixclientv3events) re
+ 
+ {{% http-api spec="client-server" api="account-data" %}}
+ 
++##### Revision IDs and compare-and-swap updates
++
++Clients may include an `m.revision_id` field at the top level of the
++account data content. Its value is an opaque ASCII string identifying a
++revision of the content. Clients should choose it so that collisions are
++unlikely, for example a random UUID, a timestamp formatted as a string,
++or a hash of the content; the choice is an implementation detail. Where
++the account data is encrypted, the revision ID MUST be stored outside of
++the encrypted payload.
++
++Clients that want to update account data atomically can pass the
++`expect_revision_id` query parameter to
++[`PUT /user/{userId}/account_data/{type}`](#put_matrixclientv3useruseridaccount_datatype)
++or
++[`PUT /user/{userId}/rooms/{roomId}/account_data/{type}`](#put_matrixclientv3useruseridroomsroomidaccount_datatype).
++If omitted, the endpoint behaves as usual and accepts arbitrary content.
++If provided, the server compares the value with the `m.revision_id` of
++the currently persisted content for the same type (and room, for room
++account data) before writing, and responds with a 409 error if they do
++not match.
++
++On a mismatch, the server responds with the errcode
++`M_REVISION_ID_MISMATCH`. The response MAY include the currently
++persisted content of the account data under the `current_content` field.
++When a client receives such a 409 response, it is encouraged to persist
++`current_content` locally, or to re-fetch the latest account data content
++if the server omitted it, before retrying the write.
++
+ #### Server Behaviour
+ 
+ Servers MUST reject setting account data for event types
+@@ -38,3 +66,28 @@ list.
+ {{% /boxes/note %}}
+ 
+ Servers must allow clients to read the above event types as normal.
++
++When an `expect_revision_id` query parameter is provided to
++[`PUT /user/{userId}/account_data/{type}`](#put_matrixclientv3useruseridaccount_datatype)
++or
++[`PUT /user/{userId}/rooms/{roomId}/account_data/{type}`](#put_matrixclientv3useruseridroomsroomidaccount_datatype),
++the server MUST look up the currently persisted account data content for
++the same type (and room, for room account data) before writing, and
++compare its `m.revision_id` field with the value. The server MUST perform
++the comparison and the write atomically. The following cases apply:
++
++- If no account data exists yet, or the currently persisted content lacks
++  an `m.revision_id` field, any provided value of `expect_revision_id` is
++  treated as a match.
++- If `m.revision_id` is present in the currently persisted content but is
++  not a string, it is treated as if the field were not set.
++- If `expect_revision_id` is set but empty, the write succeeds only if
++  there is no pre-existing account data, the currently persisted content
++  lacks an `m.revision_id` field, or the persisted revision ID is empty.
++- Otherwise, the write succeeds only if the revision IDs match exactly.
++
++Even when `expect_revision_id` is provided, the server does not require
++the new content to contain an `m.revision_id` field. On a mismatch, the
++server MUST respond with HTTP status 409 and the errcode
++`M_REVISION_ID_MISMATCH`, and SHOULD include the currently persisted
++account data content under the `current_content` field.
+diff --git a/data/api/client-server/account-data.yaml b/data/api/client-server/account-data.yaml
+index c8802c2..beafff8 100644
+--- a/data/api/client-server/account-data.yaml
++++ b/data/api/client-server/account-data.yaml
+@@ -46,6 +46,30 @@ paths:
+           example: org.example.custom.config
+           schema:
+             type: string
++        - in: query
++          name: expect_revision_id
++          required: false
++          description: |-
++            If provided, the server only persists the new account data content
++            if the value matches the `m.revision_id` field of the currently
++            persisted account data content for this `type`. If it does not
++            match, the server responds with a 409 error response and the error
++            code `M_REVISION_ID_MISMATCH`.
++
++            If no account data exists yet for this `type`, or the currently
++            persisted account data content lacks a string `m.revision_id`
++            field, then any provided value is treated as a match. If this
++            parameter is provided but empty, the write succeeds only if there
++            is no pre-existing account data, the currently persisted account
++            data lacks a string `m.revision_id` field, or the persisted
++            revision ID is empty.
++
++            The server must perform the comparison and the write atomically.
++            The new account data content does not need to include an
++            `m.revision_id` field itself.
++          example: 00000000-0000-0000-0000-000000000000
++          schema:
++            type: string
+       requestBody:
+         content:
+           application/json:
+@@ -94,6 +118,37 @@ paths:
+                     "errcode": "M_FORBIDDEN",
+                     "error": "Cannot add account data for other users."
+                   }
++        "409":
++          description: |-
++            The `expect_revision_id` query parameter was provided and does not
++            match the `m.revision_id` field of the currently persisted account
++            data content for this `type`. Errcode: `M_REVISION_ID_MISMATCH`.
++
++            The response MAY include the currently persisted account data
++            content under the `current_content` field.
++          content:
++            application/json:
++              schema:
++                allOf:
++                  - $ref: ../client-server/definitions/errors/error.yaml
++                  - type: object
++                    properties:
++                      current_content:
++                        type: object
++                        description: |-
++                          The currently persisted account data content for this
++                          `type`. May be included by the server to help clients
++                          resolve the conflict.
++              examples:
++                response:
++                  value: {
++                    "current_content": {
++                      "m.revision_id": "some_revision",
++                      "some_value": "Hi"
++                    },
++                    "errcode": "M_REVISION_ID_MISMATCH",
++                    "error": "Account data revision ID mismatch"
++                  }
+         "405":
+           description: |-
+             This `type` of account data is controlled by the server; it cannot be
+@@ -213,6 +268,30 @@ paths:
+           example: org.example.custom.room.config
+           schema:
+             type: string
++        - in: query
++          name: expect_revision_id
++          required: false
++          description: |-
++            If provided, the server only persists the new account data content
++            if the value matches the `m.revision_id` field of the currently
++            persisted account data content for this `type` and room. If it
++            does not match, the server responds with a 409 error response and
++            the error code `M_REVISION_ID_MISMATCH`.
++
++            If no account data exists yet for this `type` and room, or the
++            currently persisted account data content lacks a string
++            `m.revision_id` field, then any provided value is treated as a
++            match. If this parameter is provided but empty, the write succeeds
++            only if there is no pre-existing account data, the currently
++            persisted account data lacks a string `m.revision_id` field, or
++            the persisted revision ID is empty.
++
++            The server must perform the comparison and the write atomically.
++            The new account data content does not need to include an
++            `m.revision_id` field itself.
++          example: 00000000-0000-0000-0000-000000000000
++          schema:
++            type: string
+       requestBody:
+         content:
+           application/json:
+@@ -262,6 +341,38 @@ paths:
+                     "errcode": "M_FORBIDDEN",
+                     "error": "Cannot add account data for other users."
+                   }
++        "409":
++          description: |-
++            The `expect_revision_id` query parameter was provided and does not
++            match the `m.revision_id` field of the currently persisted account
++            data content for this `type` and room. Errcode:
++            `M_REVISION_ID_MISMATCH`.
++
++            The response MAY include the currently persisted account data
++            content under the `current_content` field.
++          content:
++            application/json:
++              schema:
++                allOf:
++                  - $ref: ../client-server/definitions/errors/error.yaml
++                  - type: object
++                    properties:
++                      current_content:
++                        type: object
++                        description: |-
++                          The currently persisted account data content for this
++                          `type` and room. May be included by the server to
++                          help clients resolve the conflict.
++              examples:
++                response:
++                  value: {
++                    "current_content": {
++                      "m.revision_id": "some_revision",
++                      "some_value": "Hi"
++                    },
++                    "errcode": "M_REVISION_ID_MISMATCH",
++                    "error": "Account data revision ID mismatch"
++                  }
+         "405":
+           description: |-
+             This `type` of account data is controlled by the server; it cannot be
