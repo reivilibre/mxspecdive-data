@@ -1,0 +1,149 @@
+diff --git a/data/api/client-server/authed-content-repo.yaml b/data/api/client-server/authed-content-repo.yaml
+index 4e3ede8..58f42ee 100644
+--- a/data/api/client-server/authed-content-repo.yaml
++++ b/data/api/client-server/authed-content-repo.yaml
+@@ -475,6 +475,88 @@ paths:
+           $ref: '#/components/responses/rateLimited'
+       tags:
+         - Media
++  "/media/redact/{serverName}/{mediaId}":
++    post:
++      summary: Redact media from the content repository.
++      description: |-
++        Redacts the media identified by the `mxc://` URI. The actual data is
++        removed and made generally inaccessible, however the unique identifier
++        and possibly metadata still remains.
++
++        The user calling this endpoint MUST be the user that created the media,
++        or a user with an appropriate permission override, such as a server
++        administrator. Suspended users are permitted to redact their media, but
++        locked users and guests are not permitted to do so.
++
++        Implementations MAY federate the redaction to other servers that have
++        downloaded the media, when the media URI belongs to the same server.
++
++        Implementations MAY rate-limit calls to this endpoint in order to
++        prevent a user from causing strain on disk operations, optionally
++        omitting the rate-limit for administrators.
++
++        Like the [redact event](/client-server-api/#put_matrixclientv3roomsroomidredacteventidtxnid)
++        endpoint, implementations may choose to retain the redacted media for
++        a period of time, however choosing not to serve it. This MUST NOT be
++        treated as a quarantine: redactions MUST be permanent, even if delayed.
++        Once a redaction has been made, if the server chooses to retain the
++        media, it MUST NOT be served to any client or federation request.
++
++        Subsequent requests to redact media that has already been redacted are
++        treated as a no-op, and the server MUST return a `200 OK` response with
++        an empty body.
++
++        Implementations MUST NOT re-use `mxc://` URIs which have been redacted.
++      operationId: redactContent
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - $ref: '#/components/parameters/serverName'
++        - $ref: '#/components/parameters/mediaId'
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                reason:
++                  type: string
++                  description: |-
++                    An optional reason for the media being redacted, for internal
++                    annotation. If present, this MUST be a string and not `null`.
++        required: false
++      responses:
++        "200":
++          description: The media was successfully redacted, or had already been redacted.
++          content:
++            application/json:
++              schema:
++                type: object
++              examples:
++                response:
++                  value: {}
++        "403":
++          description: |-
++            The user does not have permission to redact the media. Some reasons
++            for this error include:
++
++            - The request comes from a different user than the one that created
++              the media.
++            - The user is not permitted to redact media.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "Cannot redact this content"
++                  }
++        "429":
++          $ref: '#/components/responses/rateLimited'
++      tags:
++        - Media
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+diff --git a/data/api/server-server/definitions/event-schemas/m.media_redaction.yaml b/data/api/server-server/definitions/event-schemas/m.media_redaction.yaml
+new file mode 100644
+index 0000000..fc7a757
+--- /dev/null
++++ b/data/api/server-server/definitions/event-schemas/m.media_redaction.yaml
+@@ -0,0 +1,50 @@
++# Copyright 2025 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++type: object
++title: m.media_redaction
++description: |-
++  An EDU notifying a server that media originating from the sending server
++  has been redacted and should no longer be served.
++
++  Upon receiving this EDU, servers MUST remove the media from the data store,
++  refusing to serve it to clients in succeeding requests. Servers SHOULD make
++  a note of which media IDs are redacted in order to prevent lookups for
++  known redacted media, however this is not required.
++
++  Media IDs are only unique per origin, so the lookup is scoped to the server
++  that sent the transaction: a `media_id` of `foobar` received from
++  `server.example` refers to `mxc://server.example/foobar`.
++allOf:
++  - $ref: ../edu.yaml
++  - type: object
++    properties:
++      edu_type:
++        type: string
++        enum: ['m.media_redaction']
++        description: The string `m.media_redaction`
++        example: "m.media_redaction"
++      content:
++        type: object
++        description: The redacted media.
++        title: Media Redaction
++        properties:
++          media_id:
++            type: string
++            description: |-
++              The media ID of the `mxc://` URI that has been redacted. The
++              server that owns the media is the origin of the transaction
++              carrying this EDU.
++            example: "opaque_identifier"
++        required: ['media_id']
