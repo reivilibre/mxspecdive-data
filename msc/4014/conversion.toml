@@ -1,0 +1,206 @@
+base_commit = "42b1e7091ffdfdbb3ef26f1a9aed5c4ffca58f54"
+patch_hash = "sha256:62febe8d9e7107121fcb40ed372c65c8d21c28a1d6d98bb1d3d5593a153760ba"
+alias = []
+notes = [
+    "The MSC names no room version number and gives no unstable room version name; it is expressed as stable room version 13 (a new pdu_v13.yaml and its components and examples), and the room-version prose is attached as blocks to content/rooms/v12.md, the latest room version, stating as room version 13 what the new version changes.",
+    "The MSC gives no unstable prefix and adds no new event types, endpoints or unstable field names; new fields sender_key and mxid_mapping are expressed directly in the existing schemas.",
+    "The content of the mxid_mapping signature and whether the room ID is mixed into it are marked TODO in the MSC; the schema only says it is signed following Signing JSON over the mapping object excluding `signatures`.",
+    "The MSC gives no grammar for the unverified user ID beyond the pattern `@_unverified_<localpart>_<domain>:<homeserver>`; clients' handling of unverified senders (which the MSC calls an open question) is stated only as the MSC states it.",
+    "The sender_key signature is 'made by the sender_key'; the MSC does not state a signing key identifier. The schema follows Signing JSON with algorithm ed25519 and the sender_key as key identifier (`ed25519:<sender_key>` in examples), and the names of the entries in `signatures` are implementation-chosen.",
+    "Only client_event_without_room_id.yaml, m.room.member.yaml and core-event-schema/stripped_state.yaml were changed among CSAPI/event schemas; the MSC does not specify how client-side handling of other events is represented in the sync schema, so no Sliding Sync schema changes were made. No event example was added for mxid_mapping because scripts/check-event-schema-examples.py matches examples to schemas by file name and cannot validate a room-version-specific variant naming without changing that script.",
+    "The room-version-specific changes were applied to pdu_base.yaml (sender no longer required), invite_event.yaml, joins-v1.yaml, joins-v2.yaml and core-event-schema/stripped_state.yaml (sender_key added, sender no longer required).",
+    "Possible other spelling: the MSC writes the unverified user ID as `@_unverified_localhost_domain:example.com`; the block normalises the placeholders to `@_unverified_<localpart>_<domain>:<homeserver>` as the MSC's prose does not fix the exact transformation.",
+]
+
+[provenance]
+profile = "spec-conversion"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-18T22:31:11Z"
+
+[provenance.inputs]
+base = "42b1e7091ffdfdbb3ef26f1a9aed5c4ffca58f54"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:f65e4d6893c235479e58bf66e2ab70c3830a05f4160a3632dc1f37a1d8b0d2b0"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[block]]
+text = """
+In rooms of the room versions where events do not have a `sender` field (see
+the room version specifications), stripped state events carry a `sender_key`
+instead of a `sender`."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "stripped-state"
+prefix = """
+e the amount of data required.
+
+"""
+exact = "Stripped state events can only have the `sender`, `type`, `state_key` and"
+suffix = """
+
+`content` properties present.
+
+"""
+start = 131933
+
+[[block]]
+text = """
+### Pseudonymous senders
+
+In rooms of the room versions where events do not have a `sender` field, each
+user is identified on the wire by a `sender_key` scoped to that user in that
+room, rather than by their user ID. Homeservers MUST convert events to the
+client format so that clients still see a `sender`, and MUST also include the
+event's `sender_key` so that clients can become key-aware.
+
+The homeserver determines the user ID behind a `sender_key` from the
+`mxid_mapping` of the sender's `m.room.member` event, and MUST verify that
+mapping's signature using the server keys of the domain of the user ID. If the
+mapping cannot be verified, for example because the data needed to verify it
+is no longer available, the homeserver MUST transform the user ID
+`@localpart:domain` into the unverified user ID
+`@_unverified_<localpart>_<domain>:<homeserver>`, where `<homeserver>` is the
+server name of the receiving homeserver (for example
+`@_unverified_alice_example.org:example.com`). Clients MUST accept events with
+such senders.
+
+If the homeserver can verify the mapping at a later date, it MUST resend the
+`m.room.member` event for that user in that room with the verified user ID
+instead of the unverified one. Clients MUST treat this as invalidating the
+room's state and replace the previously received state with the state sent
+with the corrected membership. Events sent before this will continue to show
+the unverified sender.
+
+Clients can use `sender_key` as a fixed identifier for a sender, pairing up
+the senders of events with a verified and an unverified user ID."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "types-of-room-events"
+prefix = """
+age or setting up
+a VoIP call.
+
+"""
+exact = "This specification outlines several events, all with the event type"
+suffix = """
+
+prefix `m.`. (See [Room Events]"""
+start = 129684
+
+[[block]]
+text = """
+In rooms of room version 13 and later, events do not have a `sender` field:
+they have a `sender_key` field instead, a Base64-encoded Ed25519 public key
+scoped to the user in that room. The private part of the key resides on the
+sender's homeserver. Events are signed by the key corresponding to
+`sender_key`, so verifying an event's signature does not require server keys
+obtained from external requests.
+
+A sender's `sender_key` SHOULD NOT change for that user in that room, so that a
+user cannot evade a ban; this is not required where the key is compromised.
+
+The `m.room.member` event for a user carries a `mxid_mapping` object in
+`content`, containing the `sender_key`, the `user_id` and a signature from the
+homeserver of the domain of `user_id` over that mapping. The signature can only
+be verified with the server keys of that homeserver; where they are no longer
+available the user ID is unverified, and the homeserver presents the fake user
+ID `@_unverified_<localpart>_<domain>:<homeserver>` (with `localpart` and
+`domain` taken from the claimed user ID and `<homeserver>` being the server
+name of the homeserver showing the event), which clients MUST accept.
+
+In the auth rules, references to the `sender` of an event are to the user
+identified by its `sender_key`, and `join_authorised_via_users_server`
+contains a `sender_key` rather than a user ID: the event must be signed by the
+same key as the value of that field.
+
+Redacting an `m.room.member` event MUST NOT remove the `mxid_mapping` field
+under `content`, even when the `displayname` or `avatar_url` is redacted. The
+mapping is only removed by deactivating the account or purging the room."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/rooms/v12.md"
+heading = "authorisation-rules"
+prefix = """
+" %}}
+
+### Authorisation rules
+
+"""
+exact = "Events must be signed by the server denoted by the `sender` property."
+suffix = """
+
+
+The types of state events that"""
+start = 1631
+
+[[block]]
+text = """
+In rooms of room versions where events do not have a `sender` field, the
+sender is identified by the `sender_key` field instead, and events are signed
+by that key rather than by a server. A `sender` field MUST NOT be present on
+such events."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "pdus"
+prefix = """
+ E3      E6
+    ^
+    |
+    E4
+
+"""
+exact = "For a full schema of what a PDU looks like, see the [room version"
+suffix = """
+
+specification](/rooms).
+
+### Ch"""
+start = 20379
+
+[[block]]
+text = """
+In rooms of room versions where events do not have a `sender` field, the join
+event has a `sender_key` instead of a `sender`, and the joining server MUST
+populate it with its user's `sender_key` for that room."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "joining-rooms"
+prefix = """
+g server to fill in the event.
+
+"""
+exact = "The joining server is expected to add or replace the `origin`,"
+suffix = """
+
+`origin_server_ts`, and `event_"""
+start = 39324
+
+[[block]]
+text = """
+In rooms of room versions where events do not have a `sender` field, the
+signature is checked against the event's `sender_key` rather than a server
+signing key, and no server keys are needed to verify the event's signature."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "validating-hashes-and-signatures-on-received-events"
+prefix = """
+or expired key, it is
+skipped.
+
+"""
+exact = "If the event is a 3rd party invite, the sender must already match the 3rd party"
+suffix = """
+
+invite, and the server which ac"""
+start = 70934

@@ -1,0 +1,367 @@
+diff --git a/data/api/client-server/definitions/client_event_without_room_id.yaml b/data/api/client-server/definitions/client_event_without_room_id.yaml
+index 37c7a06..328ef3e 100644
+--- a/data/api/client-server/definitions/client_event_without_room_id.yaml
++++ b/data/api/client-server/definitions/client_event_without_room_id.yaml
+@@ -52,6 +52,23 @@ properties:
+     format: mx-user-id
+     pattern: "^@"
+     example: "@example:example.org"
++  sender_key:
++    description: |-
++      The Ed25519 public key which identifies the sender of this event in rooms
++      of room versions where events do not have a `sender` field.
++
++      The key is encoded using [Unpadded Base64](/appendices/#unpadded-base64),
++      using the standard or URL-safe alphabets. It is the `sender_key` of the
++      sender's `m.room.member` event in the room in which the event was sent,
++      and is also the key which signed the event over federation.
++
++      Because the homeserver converts the `sender_key` into a `sender` for the
++      client, `sender` in rooms of these room versions may be an unverified
++      user ID.
++    type: string
++    format: mx-pseudonymous-key
++    pattern: "^[A-Za-z0-9+/_-]+={0,2}$"
++    example: "K8280/U9SSy9IVtjBuVeLr+HpOB4BQFWbg+UZaADMtTdGYI7Geitb76LTrr5QV/7Xg4ahLwYGYZzuHGZKM5ZAQ"
+   origin_server_ts:
+     description: |-
+       Timestamp (in milliseconds since the unix epoch) on originating homeserver
+diff --git a/data/api/server-server/definitions/components/pdu_base.yaml b/data/api/server-server/definitions/components/pdu_base.yaml
+index e4b4aac..bad9971 100644
+--- a/data/api/server-server/definitions/components/pdu_base.yaml
++++ b/data/api/server-server/definitions/components/pdu_base.yaml
+@@ -16,7 +16,11 @@ description: Common fields for all PDU versions
+ properties:
+   sender:
+     type: string
+-    description: The ID of the user sending the event.
++    description: |-
++      The ID of the user sending the event.
++
++      Not present on events in rooms of room versions where events do not have
++      a `sender` field, which use `sender_key` instead.
+     example: "@someone:matrix.org"
+   origin_server_ts:
+     type: integer
+@@ -86,7 +90,6 @@ properties:
+         description: The number of milliseconds that have passed since this message was sent.
+         example: 4612
+ required:
+-  - sender
+   - origin_server_ts
+   - type
+   - content
+diff --git a/data/api/server-server/definitions/components/sender_key_v13.yaml b/data/api/server-server/definitions/components/sender_key_v13.yaml
+new file mode 100644
+index 0000000..11e39ea
+--- /dev/null
++++ b/data/api/server-server/definitions/components/sender_key_v13.yaml
+@@ -0,0 +1,33 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++type: object
++description: |-
++  The sender_key field of PDUs for room version 13 and beyond, which replaces
++  the `sender` field.
++properties:
++  sender_key:
++    type: string
++    format: mx-pseudonymous-key
++    pattern: "^[A-Za-z0-9+/_-]+={0,2}$"
++    description: |-
++      The Ed25519 public key which identifies the user sending the event. It is
++      encoded using [Unpadded Base64](/appendices/#unpadded-base64), using the
++      standard or URL-safe alphabets.
++
++      The key is the `sender_key` of the sender's `m.room.member` event in the
++      room, and is scoped to that user in that room. The private part of the key
++      resides on the homeserver of the sender.
++    example: "K8280/U9SSy9IVtjBuVeLr+HpOB4BQFWbg+UZaADMtTdGYI7Geitb76LTrr5QV/7Xg4ahLwYGYZzuHGZKM5ZAQ"
++required:
++  - sender_key
+diff --git a/data/api/server-server/definitions/components/signatures_by_sender_key.yaml b/data/api/server-server/definitions/components/signatures_by_sender_key.yaml
+new file mode 100644
+index 0000000..84dccaf
+--- /dev/null
++++ b/data/api/server-server/definitions/components/signatures_by_sender_key.yaml
+@@ -0,0 +1,38 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++type: object
++description: |-
++  The signatures field of PDUs for room version 13 and beyond. Events are
++  signed by their `sender_key`.
++properties:
++  signatures:
++    type: object
++    description: |-
++      Signatures for the PDU, following the algorithm specified in [Signing Events](/server-server-api/#signing-events).
++
++      In this room version the event is signed by the Ed25519 private key
++      corresponding to the event's `sender_key`, rather than by the homeserver
++      which sent it. The signature is made following the process described at
++      [Signing JSON](/appendices/#signing-json), with the signing algorithm
++      `ed25519` and the event's `sender_key` as the key identifier.
++    example: {
++      "sender_key": {
++        "ed25519:sender_key": "86BytesOfSignatureOfTheRedactedEvent"
++      }
++    }
++    additionalProperties:
++      type: object
++      title: Sender Key Signatures
++      additionalProperties:
++        type: string
+diff --git a/data/api/server-server/definitions/invite_event.yaml b/data/api/server-server/definitions/invite_event.yaml
+index 439a683..70c9078 100644
+--- a/data/api/server-server/definitions/invite_event.yaml
++++ b/data/api/server-server/definitions/invite_event.yaml
+@@ -23,7 +23,14 @@ allOf:
+         type: string
+         description: |-
+           The matrix ID of the user who sent the original `m.room.third_party_invite`.
++          Not present in room versions where events use `sender_key` instead.
+         example: "@someone:example.org"
++      sender_key:
++        type: string
++        description: |-
++          The `sender_key` of the user who sent the original `m.room.third_party_invite`,
++          in room versions where events use `sender_key` instead of `sender`.
++        example: "K8280/U9SSy9IVtjBuVeLr+HpOB4BQFWbg+UZaADMtTdGYI7Geitb76LTrr5QV/7Xg4ahLwYGYZzuHGZKM5ZAQ"
+       origin:
+         type: string
+         description: The name of the inviting homeserver.
+@@ -56,7 +63,6 @@ allOf:
+         required: ['membership']
+     required:
+       - state_key
+-      - sender
+       - origin
+       - origin_server_ts
+       - type
+diff --git a/data/api/server-server/definitions/pdu_v13.yaml b/data/api/server-server/definitions/pdu_v13.yaml
+new file mode 100644
+index 0000000..382ea1a
+--- /dev/null
++++ b/data/api/server-server/definitions/pdu_v13.yaml
+@@ -0,0 +1,26 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++type: object
++title: Persistent Data Unit
++description: A persistent data unit (event) for room version 13 and beyond.
++example:
++  $ref: "../examples/pdu_v13.json"
++allOf:
++  # v13 is the v12 event, but with sender_key replacing sender and signing by that key.
++  - $ref: "components/pdu_base.yaml"
++  - $ref: "components/auth_events_prev_events_v4.yaml"
++  - $ref: "components/depth_v6.yaml"
++  - $ref: "components/room_id_v12.yaml"
++  - $ref: "components/sender_key_v13.yaml"
++  - $ref: "components/signatures_by_sender_key.yaml"
+diff --git a/data/api/server-server/examples/components/sender_key_v13.json b/data/api/server-server/examples/components/sender_key_v13.json
+new file mode 100644
+index 0000000..480f43c
+--- /dev/null
++++ b/data/api/server-server/examples/components/sender_key_v13.json
+@@ -0,0 +1,9 @@
++{
++    "$ref": "pdu_base.json",
++    "sender_key": "K8280/U9SSy9IVtjBuVeLr+HpOB4BQFWbg+UZaADMtTdGYI7Geitb76LTrr5QV/7Xg4ahLwYGYZzuHGZKM5ZAQ",
++    "signatures": {
++        "sender_key": {
++            "ed25519:sender_key": "these86bytesofbase64signaturecoveressentialfieldsincludinghashessocancheckredactedpdus"
++        }
++    }
++}
+diff --git a/data/api/server-server/examples/pdu_v13.json b/data/api/server-server/examples/pdu_v13.json
+new file mode 100644
+index 0000000..785611a
+--- /dev/null
++++ b/data/api/server-server/examples/pdu_v13.json
+@@ -0,0 +1,10 @@
++{
++    "allOf": [
++        { "$ref": "components/pdu_base.json" },
++        { "$ref": "components/auth_events_prev_events_v4.json" },
++        { "$ref": "components/sender_key_v13.json" },
++        {
++            "room_id": "!Nhcu5BS-UMnFX7hBVfVSoXiD7OgH6iRT-xyIuqDnpYQ"
++        }
++    ]
++}
+diff --git a/data/api/server-server/joins-v1.yaml b/data/api/server-server/joins-v1.yaml
+index 243135e..34b8f09 100644
+--- a/data/api/server-server/joins-v1.yaml
++++ b/data/api/server-server/joins-v1.yaml
+@@ -104,6 +104,12 @@ paths:
+                         format: int64
+                         description: A timestamp added by the resident homeserver.
+                         example: 1234567890
++                      sender_key:
++                        type: string
++                        description: |-
++                          The `sender_key` of the joining member, in room versions where events
++                          do not have a `sender` field.
++                        example: "K8280/U9SSy9IVtjBuVeLr+HpOB4BQFWbg+UZaADMtTdGYI7Geitb76LTrr5QV/7Xg4ahLwYGYZzuHGZKM5ZAQ"
+                       type:
+                         type: string
+                         description: The value `m.room.member`.
+@@ -143,7 +149,6 @@ paths:
+                       - origin_server_ts
+                       - type
+                       - content
+-                      - sender
+               examples:
+                 response:
+                   value: {
+diff --git a/data/api/server-server/joins-v2.yaml b/data/api/server-server/joins-v2.yaml
+index 264cbed..e23b069 100644
+--- a/data/api/server-server/joins-v2.yaml
++++ b/data/api/server-server/joins-v2.yaml
+@@ -94,6 +94,12 @@ paths:
+                   format: int64
+                   description: A timestamp added by the joining homeserver.
+                   example: 1234567890
++                sender_key:
++                  type: string
++                  description: |-
++                    The `sender_key` of the joining member, in room versions where events
++                    do not have a `sender` field.
++                  example: "K8280/U9SSy9IVtjBuVeLr+HpOB4BQFWbg+UZaADMtTdGYI7Geitb76LTrr5QV/7Xg4ahLwYGYZzuHGZKM5ZAQ"
+                 type:
+                   type: string
+                   description: The value `m.room.member`.
+@@ -134,7 +140,6 @@ paths:
+                     - membership
+               required:
+                 - state_key
+-                - sender
+                 - origin
+                 - origin_server_ts
+                 - type
+diff --git a/data/event-schemas/schema/core-event-schema/stripped_state.yaml b/data/event-schemas/schema/core-event-schema/stripped_state.yaml
+index e27ba9f..7a40827 100644
+--- a/data/event-schemas/schema/core-event-schema/stripped_state.yaml
++++ b/data/event-schemas/schema/core-event-schema/stripped_state.yaml
+@@ -41,8 +41,14 @@ properties:
+     type: string
+     format: mx-user-id
+     pattern: "^@"
++  sender_key:
++    description: |-
++      The `sender_key` for the event, in room versions where events do not
++      have a `sender` field.
++    type: string
++    format: mx-pseudonymous-key
++    pattern: "^[A-Za-z0-9+/_-]+={0,2}$"
+ required:
+   - type
+   - state_key
+   - content
+-  - sender
+diff --git a/data/event-schemas/schema/m.room.member.yaml b/data/event-schemas/schema/m.room.member.yaml
+index 7be9c1c..22d1b78 100644
+--- a/data/event-schemas/schema/m.room.member.yaml
++++ b/data/event-schemas/schema/m.room.member.yaml
+@@ -89,6 +89,66 @@ properties:
+           server which owns the user ID in the field. When copying the membership event's `content`
+           (for profile updates and similar) it is therefore encouraged to exclude this field in the
+           copy, as otherwise the event might fail event authorisation.
++
++          In rooms of room versions where events do not have a `sender` field, this field contains
++          the `sender_key` of the authorising user's `m.room.member` event instead of a user ID, and
++          the event must be signed by that key.
++      mxid_mapping:
++        type: object
++        title: MXID Mapping
++        description: |-
++          Present on `m.room.member` events in rooms of room versions where events do not
++          have a `sender` field. It links the `sender_key` of the event to the user ID
++          behind it, and is signed by the homeserver of that user ID.
++
++          The signature can only be verified with the server keys of the homeserver of
++          `user_id`. Where they are no longer available, the user ID is unverified and
++          clients are given an unverified sender instead, as described in
++          [Pseudonymous senders](/client-server-api/#pseudonymous-senders).
++        properties:
++          sender_key:
++            type: string
++            format: mx-pseudonymous-key
++            pattern: "^[A-Za-z0-9+/_-]+={0,2}$"
++            description: |-
++              The `sender_key` of the event carrying this mapping. This is the
++              identifier of the member in the room, which is used in the `sender_key`
++              field of other events they send in the room.
++            example: "K8280/U9SSy9IVtjBuVeLr+HpOB4BQFWbg+UZaADMtTdGYI7Geitb76LTrr5QV/7Xg4ahLwYGYZzuHGZKM5ZAQ"
++          user_id:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++            description: |-
++              The user ID of the user to whom `sender_key` belongs.
++            example: "@alice:example.org"
++          signatures:
++            title: MXIDMappingSignatures
++            description: |-
++              The homeserver signatures for this mapping. This is a map of server name
++              to signing key identifier to base64-encoded signature. Only the homeserver
++              of the domain part of `user_id` signs the mapping.
++
++              The signatures are calculated using the process described at
++              [Signing JSON](/appendices/#signing-json), over the fields of this
++              mapping object excluding `signatures`.
++            type: object
++            patternProperties:
++              "":
++                x-pattern-format: mx-server-name
++                type: object
++                additionalProperties:
++                  type: string
++                  format: mx-unpadded-base64
++            example: {
++              "example.org": {
++                "ed25519:1": "KqmLSbO39/Bzb0QIYE82zqLwsA+PDzYIpIRA2sRQ4sL53+sN6/fpNSoqE7BP7vBZhG6kYdD13EIMJpvhJI+6Bw"
++              }
++            }
++        required:
++          - sender_key
++          - user_id
++          - signatures
+       reason:
+         x-addedInMatrixVersion: "1.1"
+         type: string
