@@ -1,0 +1,188 @@
+diff --git a/data/api/client-server/definitions/public_rooms_chunk.yaml b/data/api/client-server/definitions/public_rooms_chunk.yaml
+index 2153fc3..1d596ff 100644
+--- a/data/api/client-server/definitions/public_rooms_chunk.yaml
++++ b/data/api/client-server/definitions/public_rooms_chunk.yaml
+@@ -68,6 +68,16 @@ properties:
+     type: string
+     description: |-
+       The `type` of room (from [`m.room.create`](/client-server-api/#mroomcreate)), if any.
++  encrypted_state:
++    type: array
++    description: |-
++      The `m.room.encrypted` state events of the room, represented as
++      [Stripped State Events](/client-server-api/#stripped-state). This is
++      included so that clients can display information about rooms whose
++      state is encrypted, where fields such as `name` and `topic` are
++      unavailable.
++    items:
++      $ref: "../../../event-schemas/schema/core-event-schema/stripped_state.yaml"
+ required:
+   - room_id
+   - num_joined_members
+diff --git a/data/api/client-server/definitions/public_rooms_response.yaml b/data/api/client-server/definitions/public_rooms_response.yaml
+index 4df62b0..acf1c82 100644
+--- a/data/api/client-server/definitions/public_rooms_response.yaml
++++ b/data/api/client-server/definitions/public_rooms_response.yaml
+@@ -50,7 +50,21 @@ example: {
+       "topic": "Tasty tasty cheese",
+       "world_readable": true,
+       "join_rule": "public",
+-      "room_type": "m.space"
++      "room_type": "m.space",
++      "encrypted_state": [
++        {
++          "type": "m.room.encrypted",
++          "state_key": "roomname",
++          "sender": "@bob:example.org",
++          "content": {
++            "algorithm": "m.megolm.v1.aes-sha2",
++            "ciphertext": "AwgAEnACgAkLmt6qF84IK++J7UDH2Za1YVchHyprqTqsg...",
++            "device_id": "RJYKSTBOIE",
++            "sender_key": "IlRMeOPX2e0MurIyfWEucYBRVOEEUMrOHqn/8mLqMjA",
++            "session_id": "X3lUlvLELLYxeTx4yOVu6UDpasGEVO0Jbu+QFnm0cKQ"
++          }
++        }
++      ]
+     }
+   ],
+   "next_batch": "p190q",
+diff --git a/data/api/client-server/sync.yaml b/data/api/client-server/sync.yaml
+index 9a38958..df7350c 100644
+--- a/data/api/client-server/sync.yaml
++++ b/data/api/client-server/sync.yaml
+@@ -384,7 +384,8 @@ paths:
+                                   events:
+                                     description: |-
+                                       The [stripped state events](/client-server-api/#stripped-state) that form the
+-                                      invite state.
++                                      invite state. In encrypted rooms, servers are expected to include all
++                                      `m.room.encrypted` state events of the room.
+                                     items:
+                                       $ref: ../../event-schemas/schema/core-event-schema/stripped_state.yaml
+                                     type: array
+@@ -409,7 +410,8 @@ paths:
+                                   events:
+                                     description: |-
+                                       The [stripped state events](/client-server-api/#stripped-state) that form the
+-                                      knock state.
++                                      knock state. In encrypted rooms, servers are expected to include all
++                                      `m.room.encrypted` state events of the room.
+                                     items:
+                                       $ref: ../../event-schemas/schema/core-event-schema/stripped_state.yaml
+                                     type: array
+diff --git a/data/api/server-server/invites-v1.yaml b/data/api/server-server/invites-v1.yaml
+index 2b97923..ba888ad 100644
+--- a/data/api/server-server/invites-v1.yaml
++++ b/data/api/server-server/invites-v1.yaml
+@@ -103,6 +103,8 @@ paths:
+ 
+                             MUST contain the `m.room.create` event for the room. All events listed
+                             MUST additionally be formatted according to the room version specification.
++                            In encrypted rooms, servers are expected to include all
++                            `m.room.encrypted` state events in the `invite_room_state`.
+ 
+                             Servers might need to apply validation to the `invite_room_state` depending
+                             on room version. See endpoint description for more information.
+diff --git a/data/api/server-server/invites-v2.yaml b/data/api/server-server/invites-v2.yaml
+index b145f33..3f6788c 100644
+--- a/data/api/server-server/invites-v2.yaml
++++ b/data/api/server-server/invites-v2.yaml
+@@ -104,6 +104,8 @@ paths:
+ 
+                     MUST contain the `m.room.create` event for the room. All events listed
+                     MUST additionally be formatted according to the room version specification.
++                    In encrypted rooms, servers are expected to include all
++                    `m.room.encrypted` state events in the `invite_room_state`.
+ 
+                     Servers might need to apply validation to the `invite_room_state` depending
+                     on room version. See the endpoint description for more information.
+diff --git a/data/api/server-server/knocks.yaml b/data/api/server-server/knocks.yaml
+index 1cc530f..ea101b1 100644
+--- a/data/api/server-server/knocks.yaml
++++ b/data/api/server-server/knocks.yaml
+@@ -330,7 +330,9 @@ paths:
+ 
+                       MUST contain the `m.room.create` event for the room. All events
+                       listed MUST additionally be formatted according to the room
+-                      version specification.
++                      version specification. In encrypted rooms, servers are expected
++                      to include all `m.room.encrypted` state events in the
++                      `knock_room_state`.
+ 
+                       Entries which are [improperly signed](/server-server-api/#validating-hashes-and-signatures-on-received-events)
+                       or formatted SHOULD be removed by the server prior to supplying
+diff --git a/data/event-schemas/examples/m.room.encrypted$state.yaml b/data/event-schemas/examples/m.room.encrypted$state.yaml
+new file mode 100644
+index 0000000..f1efe54
+--- /dev/null
++++ b/data/event-schemas/examples/m.room.encrypted$state.yaml
+@@ -0,0 +1,12 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.room.encrypted",
++  "state_key": "roomname",
++  "content": {
++    "algorithm": "m.megolm.v1.aes-sha2",
++    "ciphertext": "AwgAEnACgAkLmt6qF84IK++J7UDH2Za1YVchHyprqTqsg...",
++    "device_id": "RJYKSTBOIE",
++    "sender_key": "IlRMeOPX2e0MurIyfWEucYBRVOEEUMrOHqn/8mLqMjA",
++    "session_id": "X3lUlvLELLYxeTx4yOVu6UDpasGEVO0Jbu+QFnm0cKQ"
++  }
++}
+diff --git a/data/event-schemas/schema/m.room.encrypted.yaml b/data/event-schemas/schema/m.room.encrypted.yaml
+index e48bf63..c832d56 100644
+--- a/data/event-schemas/schema/m.room.encrypted.yaml
++++ b/data/event-schemas/schema/m.room.encrypted.yaml
+@@ -10,6 +10,11 @@ description: |-
+   [Room events](/client-server-api/#room-event-format)), or
+   as a [to-device](/client-server-api/#send-to-device-messaging) event.
+ 
++  This event type can also be used as a state event in encrypted rooms, in
++  which case the `state_key` is an arbitrary string used to differentiate
++  different kinds of state while protecting the underlying event type. See
++  [Encrypted state events](/client-server-api/#encrypted-state-events).
++
+ properties:
+   content:
+     properties:
+@@ -84,6 +89,16 @@ properties:
+       - algorithm
+       - ciphertext
+     type: object
++  state_key:
++    description: |-
++      Only present if the event is a state event. An arbitrary string used to
++      differentiate different kinds of encrypted state while protecting the
++      underlying event type. Clients SHOULD reuse the `state_key` of an
++      existing encrypted state event when updating the state event it
++      represents, but conflicts are possible and are resolved as described in
++      [Encrypted state events](/client-server-api/#encrypted-state-events).
++    type: string
++    maxLength: 255
+   type:
+     enum:
+       - m.room.encrypted
+diff --git a/data/event-schemas/schema/m.room.member.yaml b/data/event-schemas/schema/m.room.member.yaml
+index 7be9c1c..f667813 100644
+--- a/data/event-schemas/schema/m.room.member.yaml
++++ b/data/event-schemas/schema/m.room.member.yaml
+@@ -155,6 +155,9 @@ properties:
+               state for `m.room.avatar`, `m.room.canonical_alias`, `m.room.join_rules`, and `m.room.name`
+               SHOULD be included. The `m.room.create` event MUST be included, though MAY be missing if
+               the server hasn't updated to support the Matrix 1.16 specification.
++
++              In encrypted rooms, servers are expected to include all `m.room.encrypted`
++              state events in this list.
+             items:
+               $ref: "core-event-schema/stripped_state.yaml"
+             type: array
+@@ -168,6 +171,9 @@ properties:
+               the state for `m.room.avatar`, `m.room.canonical_alias`, `m.room.join_rules`, `m.room.name`,
+               and `m.room.encryption` SHOULD be included. The `m.room.create` event MUST be included,
+               though MAY be missing if the server hasn't updated to support the Matrix 1.16 specification.
++
++              In encrypted rooms, servers are expected to include all `m.room.encrypted`
++              state events in this list.
+             items:
+               $ref: "core-event-schema/stripped_state.yaml"
+             type: array
