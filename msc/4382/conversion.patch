@@ -1,0 +1,227 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..d781ef1 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -3176,6 +3176,30 @@ An example of the capability API's response for this capability is:
+ }
+ ```
+ 
++### `m.peppered_hash_verification` capability
++
++This capability has a single flag, `enabled`, which indicates whether the
++server supports verifying reported encrypted content using the
++`verification_hash` property of [`m.room.encrypted`](#mroomencrypted) events.
++
++When `enabled` is `true`, clients may include the `plaintext` property in the
++body of [`POST /_matrix/client/v3/rooms/{roomId}/report/{eventId}`](#post_matrixclientv3roomsroomidreporteventid)
++requests, allowing the server to verify the reported plaintext. When
++`enabled` is `false`, or when the capability is not present, clients SHOULD
++omit this property.
++
++An example of the capability API's response for this capability is:
++
++```json
++{
++  "capabilities": {
++    "m.peppered_hash_verification": {
++      "enabled": true
++    }
++  }
++}
++```
++
+ ## Filtering
+ 
+ Filters can be created on the server and can be passed as a parameter to
+diff --git a/content/client-server-api/modules/end_to_end_encryption.md b/content/client-server-api/modules/end_to_end_encryption.md
+index 2d3cc4e..64914a9 100644
+--- a/content/client-server-api/modules/end_to_end_encryption.md
++++ b/content/client-server-api/modules/end_to_end_encryption.md
+@@ -1933,6 +1933,28 @@ whose plaintext body is of the form:
+ We include the room ID in the encrypted message, because otherwise the homeserver
+ would be able to change the room a message was sent in.
+ 
++The `content` of an `m.room.encrypted` event using Megolm MAY additionally
++include a `verification_hash` property, which allows servers to verify the
++plaintext of reported events without decrypting them. It is constructed as the
++base64 encoding of the SHA-256 hash of the
++[canonical JSON](/appendices/#canonical-json) of the plaintext event
++concatenated with the `ciphertext`:
++
++```
++verification_hash = base64(SHA-256(canonical_json(plaintext) || ciphertext))
++```
++
++Here, `plaintext` is the plaintext event body of the form shown above, encoded
++as canonical JSON, and `ciphertext` is the value of `content.ciphertext`. The
++hash is included in the signed `content` object of the event, so the
++`verification_hash` cannot be forged without the sender's signing key.
++
++The `verification_hash` is optional, to allow clients which do not support it
++to continue to send encrypted events. Clients which support it SHOULD include
++it on encrypted events they send. See
++[verifying reported encrypted content](#verifying-reported-encrypted-content)
++for how servers use this property.
++
+ Clients must guard against replay attacks by keeping track of the
+ ratchet indices of Megolm sessions. They should reject messages with a
+ ratchet index that they have already decrypted. Care should be taken in
+diff --git a/content/client-server-api/modules/report_content.md b/content/client-server-api/modules/report_content.md
+index ab0e011..ce39de1 100644
+--- a/content/client-server-api/modules/report_content.md
++++ b/content/client-server-api/modules/report_content.md
+@@ -35,3 +35,35 @@ based on whether or not the reporting user is joined to any rooms that the
+ reported user is joined to. This is because users can be exposed to harmful
+ content without being joined to a room. For instance, through user
+ directories or invites.
++
++##### Verifying reported encrypted content
++
++When reporting an encrypted event, clients may include the `plaintext`
++property in the body of the
++[`POST /_matrix/client/v3/rooms/{roomId}/report/{eventId}`](#post_matrixclientv3roomsroomidreporteventid)
++request. The `plaintext` property contains the full plaintext event structure
++that was fed into the encryption algorithm, as specified in the
++[`m.megolm.v1.aes-sha2`](#mmegolmv1aes-sha2) documentation. This is the same
++structure that clients decrypt when receiving encrypted events.
++
++Servers supporting this feature, advertised via the
++[`m.peppered_hash_verification`](#mpeppered_hash_verification-capability)
++capability, can then verify that the reported plaintext matches the event as
++it was originally sent, without needing the decryption keys. The
++`verification_hash` property in the `content` of the reported
++[`m.room.encrypted`](#mroomencrypted) event is compared against a hash computed
++from the reported `plaintext` and the stored `ciphertext`:
++
++```
++computed = base64(SHA-256(canonical_json(plaintext) || ciphertext))
++```
++
++If `computed` equals the event's `verification_hash`, the reported plaintext
++is authentic. Otherwise, the report is false. Servers MAY use this
++verification as part of how they handle reported content; as described above,
++servers are otherwise free to handle the reported content however they
++desire.
++
++If the reported event does not contain a `verification_hash`, for example
++because the sender's client did not support this feature, servers fall back to
++existing mechanisms for handling reports.
+diff --git a/data/api/client-server/capabilities.yaml b/data/api/client-server/capabilities.yaml
+index 234c433..2080f9f 100644
+--- a/data/api/client-server/capabilities.yaml
++++ b/data/api/client-server/capabilities.yaml
+@@ -179,6 +179,17 @@ paths:
+                             example: true
+                         required:
+                           - enabled
++                      m.peppered_hash_verification:
++                        $ref: '#/components/schemas/booleanCapability'
++                        description: |-
++                          Capability to indicate if the server supports
++                          verification of reported encrypted content using the
++                          `verification_hash` property of
++                          [`m.room.encrypted`](/client-server-api/#mroomencrypted)
++                          events. If present and `enabled` is `true`, clients can
++                          include the plaintext of reported encrypted events in
++                          the `plaintext` property of
++                          [`POST /_matrix/client/v3/rooms/{roomId}/report/{eventId}`](/client-server-api/#post_matrixclientv3roomsroomidreporteventid).
+                       m.account_moderation:
+                         x-addedInMatrixVersion: "1.18"
+                         type: object
+diff --git a/data/api/client-server/report_content.yaml b/data/api/client-server/report_content.yaml
+index c4c7e42..7c4db76 100644
+--- a/data/api/client-server/report_content.yaml
++++ b/data/api/client-server/report_content.yaml
+@@ -134,12 +134,55 @@ paths:
+             schema:
+               type: object
+               example: {
+-                "reason": "this makes me sad"
++                "reason": "this makes me sad",
++                "plaintext": {
++                  "type": "m.room.message",
++                  "content": {
++                    "msgtype": "m.text",
++                    "body": "..."
++                  },
++                  "room_id": "!room:server"
++                }
+               }
+               properties:
+                 reason:
+                   type: string
+                   description: The reason the content is being reported.
++                plaintext:
++                  type: object
++                  description: |-
++                    The full plaintext event structure that was fed into the
++                    encryption algorithm, as specified in the Megolm
++                    documentation. This is the same structure that clients
++                    decrypt when receiving encrypted events.
++
++                    When the reported event is an
++                    [`m.room.encrypted`](/client-server-api/#mroomencrypted)
++                    event carrying a `verification_hash`, this allows the
++                    server to verify the reported plaintext against the
++                    event's `verification_hash`, without needing to decrypt
++                    the event.
++
++                    The plaintext has the following properties:
++
++                    * `type`: the type of the plaintext event, e.g. `m.room.message`.
++                    * `content`: the content of the plaintext event.
++                    * `room_id`: the ID of the room the event was sent in.
++                  properties:
++                    type:
++                      type: string
++                      description: The type of the plaintext event.
++                    content:
++                      type: object
++                      description: The content of the plaintext event.
++                    room_id:
++                      type: string
++                      description: The ID of the room the plaintext event was sent in.
++                      example: "!637q39766251:example.com"
++                  required:
++                    - type
++                    - content
++                    - room_id
+         required: true
+       security:
+         - accessTokenBearer: []
+diff --git a/data/event-schemas/schema/m.room.encrypted.yaml b/data/event-schemas/schema/m.room.encrypted.yaml
+index e48bf63..15aa3aa 100644
+--- a/data/event-schemas/schema/m.room.encrypted.yaml
++++ b/data/event-schemas/schema/m.room.encrypted.yaml
+@@ -80,6 +80,31 @@ properties:
+         description: |-
+           The ID of the session used to encrypt the message. Required with
+           Megolm.
++      verification_hash:
++        type: string
++        description: |-
++          A hash of the plaintext of the event, peppered with the `ciphertext`,
++          which allows a server to verify reported content without decrypting
++          the event.
++
++          Constructed as the base64 encoding of the SHA-256 hash of the
++          [canonical JSON](/appendices/#canonical-json) of the plaintext event
++          concatenated with the value of `ciphertext`:
++
++          ```
++          verification_hash = base64(SHA-256(canonical_json(plaintext) || ciphertext))
++          ```
++
++          For a Megolm-encrypted event, `plaintext` is the plaintext body
++          described in [`m.megolm.v1.aes-sha2`](/client-server-api/#mmegolmv1aes-sha2),
++          namely an event with `type`, `content`, and `room_id` properties.
++
++          This property is optional, to allow clients which do not support it
++          to continue to send encrypted events. Clients which support it SHOULD
++          include it on encrypted events they send. See
++          [verifying reported encrypted content](/client-server-api/#verifying-reported-encrypted-content)
++          for how servers use this property.
++        example: "+djHtqXk08IwN5cQ..."
+     required:
+       - algorithm
+       - ciphertext
