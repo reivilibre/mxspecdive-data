@@ -1,0 +1,364 @@
+diff --git a/data/api/client-server/paginated_sync.yaml b/data/api/client-server/paginated_sync.yaml
+new file mode 100644
+index 0000000..8f3f717
+--- /dev/null
++++ b/data/api/client-server/paginated_sync.yaml
+@@ -0,0 +1,358 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Client-Server Paginated Sync API
++  version: 1.0.0
++paths:
++  /sync:
++    post:
++      summary: Paginate the client through the rooms with updates.
++      description: |-
++        Synchronise the client's state with the server, returning the rooms
++        which have updates the connection has not yet received.
++
++        The client `POST`s to this endpoint in a loop. On the first request of
++        a connection no `pos` is supplied, and the server returns up to
++        `page_size` rooms from the account's room list, most recently active
++        first. Subsequent requests supply the `pos` returned by the previous
++        response.
++
++        Each request is self-describing: the only state the server retains per
++        connection is which rooms it has sent, and up to where. `page_size`,
++        `limit` and `history` are not sticky and the client may vary them
++        freely between requests. `required_state` MUST be identical on every
++        request of a connection: the server always uses the value from the
++        current request and never has to remember, diff, or re-send state
++        because the config changed. A client that wants different state starts
++        a new connection.
++
++        For each room returned:
++
++        - If the room has been sent on this connection before, the response
++          contains up to `limit` events newer than what the client has, with
++          `limited: true` and a `prev_batch` if events were dropped.
++        - If the room has never been sent on this connection, the response
++          contains the most recent `history` events with `initial: true`, a
++          `prev_batch`, and `limited: true` if the room has more history.
++
++        Anything older than the returned timeline is fetched via
++        [`GET /_matrix/client/v3/rooms/{roomId}/messages`](/client-server-api/#get_matrixclientv3roomsroomidmessages).
++
++        The server orders rooms most recently active first. That ordering is
++        advisory only: clients order their room lists locally from
++        `bump_stamp` or their own latest events. Most-recent-first ordering has
++        a starvation hazard, so servers MUST ensure that no room's undelivered
++        updates are deferred indefinitely (for example, by reserving a slice
++        of each page for the rooms whose undelivered updates are oldest and
++        filling the rest most-recent-first).
++
++        Incremental responses are bounded, so servers SHOULD keep connections
++        alive indefinitely, subject only to genuine resource limits. If a
++        server discards a connection's state, the rooms it has forgotten
++        simply come down as never-sent (`initial: true` with `history`
++        events); extensions re-send their data as on any initial sync. Any
++        `pos` the server does not recognise (expired, forged, issued to a
++        different device, or otherwise) is treated as absent after
++        authentication: the connection starts afresh and rooms are re-sent as
++        never-sent. There is no connection-expiry error.
++
++        If `pending` is non-zero the client should immediately sync again;
++        while it is non-zero the server ignores `timeout` and responds
++        immediately. Once `pending` is 0 (or absent), the request is parked
++        for up to `timeout` milliseconds until something changes.
++      operationId: paginatedSync
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        required: true
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                conn_id:
++                  type: string
++                  description: |-
++                    The ID of this sync connection, as in Simplified Sliding
++                    Sync (MSC4186). `conn_id`, `pos`, `timeout` and
++                    `set_presence` behave identically, as do extensions.
++                pos:
++                  type: string
++                  description: |-
++                    The `pos` returned by the previous response of this
++                    connection. If the server does not recognise it, it is
++                    treated as absent and the connection starts afresh.
++                timeout:
++                  type: integer
++                  description: |-
++                    The maximum time to wait, in milliseconds, before
++                    returning this request. Ignored (treated as `0`) whenever
++                    the server has rooms already pending for the client.
++                set_presence:
++                  type: string
++                  enum:
++                    - offline
++                    - online
++                    - unavailable
++                  description: |-
++                    Controls whether the client is automatically marked as
++                    online by polling this API, as in Simplified Sliding Sync
++                    (MSC4186).
++                page_size:
++                  type: integer
++                  description: |-
++                    The maximum number of rooms to return in this response.
++                    Clients might use a small value (e.g. 20) on the first
++                    request of a connection so the app renders quickly, then
++                    a larger one (e.g. 100) to drain the rest.
++                limit:
++                  type: integer
++                  description: |-
++                    The maximum number of new timeline events to return per
++                    room, per response. If a room has more new events than
++                    this, the server returns the most recent `limit` of them
++                    with `limited: true` and a `prev_batch`, and the client
++                    uses `/messages` to fill the gap if it cares.
++                history:
++                  type: integer
++                  description: |-
++                    The number of most-recent timeline events to return for a
++                    room which has not previously been sent on this
++                    connection (e.g. 1). Defaults to `limit`.
++                required_state:
++                  type: array
++                  description: |-
++                    The state events to include for every room returned, as in
++                    Simplified Sliding Sync (MSC4186), but specified once,
++                    top-level, and applied to every room returned. MUST be
++                    identical on every request of a connection.
++                  items:
++                    type: object
++                    title: EventFilter
++                    description: |-
++                      A filter for event types and senders, as used by
++                      `required_state` in Simplified Sliding Sync.
++                    properties:
++                      types:
++                        type: array
++                        description: The event types to include.
++                        items:
++                          type: string
++                      not_types:
++                        type: array
++                        description: The event types to exclude.
++                        items:
++                          type: string
++                      senders:
++                        type: array
++                        description: The senders to include.
++                        items:
++                          type: string
++                          format: mx-user-id
++                          pattern: "^@"
++                      not_senders:
++                        type: array
++                        description: The senders to exclude.
++                        items:
++                          type: string
++                          format: mx-user-id
++                          pattern: "^@"
++                extensions:
++                  type: object
++                  description: |-
++                    The enabled extensions, mapped from extension name to
++                    extension configuration, as in Simplified Sliding Sync
++                    (MSC4186) but without the per-extension `lists`/`rooms`
++                    scoping fields. An enabled extension applies to the rooms
++                    in the response, plus its global parts (e.g. global
++                    account data).
++                  additionalProperties:
++                    type: object
++              required:
++                - page_size
++                - limit
++      responses:
++        "200":
++          description: The paginated sync response.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  pos:
++                    type: string
++                    description: |-
++                      The token to supply as `pos` in the next request of this
++                      connection.
++                  rooms:
++                    type: object
++                    description: |-
++                      The rooms returned in this paginated response, mapped
++                      from room ID to room information, as in Simplified
++                      Sliding Sync (MSC4186) minus the `lists`,
++                      `expanded_timeline` and `num_live` fields. A room which
++                      has been sent on this connection before only comes down
++                      with events newer than what the client has; a room which
++                      has never been sent has `initial: true`.
++                    patternProperties:
++                      "^!":
++                        x-pattern-format: mx-room-id
++                        title: RoomResult
++                        type: object
++                        properties:
++                          initial:
++                            type: boolean
++                            description: |-
++                              True if this room has not previously been sent
++                              on this connection.
++                          limited:
++                            type: boolean
++                            description: |-
++                              True if events were dropped from the timeline
++                              returned for this room: because there were more
++                              new events than `limit`, or, for a room with
++                              `initial: true`, because the room has more
++                              history than `history`.
++                          prev_batch:
++                            type: string
++                            description: |-
++                              A token that can be supplied to the `from`
++                              parameter of
++                              [`/rooms/{roomId}/messages`](/client-server-api/#get_matrixclientv3roomsroomidmessages)
++                              to back-fill events older than the returned
++                              timeline.
++                          bump_stamp:
++                            type: integer
++                            description: |-
++                              A timestamp produced by the server to order the
++                              room relative to other rooms: a higher value
++                              means more recent activity.
++                          timeline:
++                            type: object
++                            title: Timeline
++                            description: |-
++                              The timeline of messages and state changes in the
++                              room.
++                            allOf:
++                              - $ref: definitions/timeline_batch.yaml
++                          required_state:
++                            type: array
++                            description: |-
++                              The state events of the room matching the
++                              request's `required_state`.
++                            items:
++                              $ref: definitions/client_event_without_room_id.yaml
++                          summary:
++                            type: object
++                            title: RoomSummary
++                            description: |-
++                              Information about the room which clients may need
++                              to correctly render it to users.
++                            properties:
++                              m.heroes:
++                                type: array
++                                description: |-
++                                  The users which can be used to generate a
++                                  room name if the room does not have one. As
++                                  in `/sync`.
++                                items:
++                                  type: string
++                                  format: mx-user-id
++                                  pattern: "^@"
++                              m.joined_member_count:
++                                type: integer
++                                description: |-
++                                  The number of users with `membership` of
++                                  `join`, including the client's own user ID.
++                              m.invited_member_count:
++                                type: integer
++                                description: |-
++                                  The number of users with `membership` of
++                                  `invite`.
++                  pending:
++                    type: integer
++                    description: |-
++                      The number of further rooms with undelivered updates
++                      which did not fit into `page_size`. Absent means 0. May
++                      be approximate. While this is non-zero the client should
++                      immediately sync again to drain the backlog; the server
++                      ignores `timeout` in this state and responds immediately.
++                  total_rooms:
++                    type: integer
++                    description: |-
++                      The total number of rooms in the user's account (joined,
++                      invited, knocked, plus kicked/banned). Lets the client
++                      show sync progress on a cold start.
++                  extensions:
++                    type: object
++                    description: |-
++                      The results of the enabled extensions, as in Simplified
++                      Sliding Sync (MSC4186).
++                    additionalProperties:
++                      type: object
++                required:
++                  - pos
++              examples:
++                response:
++                  value: {
++                    "pos": "4",
++                    "pending": 0,
++                    "total_rooms": 2,
++                    "rooms": {
++                      "!room:example.org": {
++                        "initial": true,
++                        "limited": false,
++                        "prev_batch": "s72594_4483_1934",
++                        "bump_stamp": 1650000000000,
++                        "timeline": {
++                          "limited": false,
++                          "prev_batch": "s72594_4483_1934",
++                          "events": [
++                            {
++                              "type": "m.room.message",
++                              "event_id": "$event1:example.org",
++                              "sender": "@alice:example.org",
++                              "origin_server_ts": 1650000000000,
++                              "content": {
++                                "msgtype": "m.text",
++                                "body": "Hello"
++                              }
++                            }
++                          ]
++                        },
++                        "required_state": [],
++                        "summary": {}
++                      }
++                    },
++                    "extensions": {}
++                  }
++      tags:
++        - Room participation
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8008
++      basePath:
++        default: /_matrix/client/v1
++components:
++  securitySchemes:
++    accessTokenBearer:
++      $ref: definitions/security.yaml#/accessTokenBearer
