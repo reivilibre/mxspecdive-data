@@ -1,0 +1,46 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 6114
+title = "WAL files for SQLite DBs are not shrinking automatically"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/6114"
+state = "closed"
+labels = []
+author = "jmartinesp"
+created_at = "2026-02-04T08:38:34Z"
+updated_at = "2026-07-25T15:15:32Z"
+body = """
+## What we've observed:
+
+`.wal` files for SQLite DBs (or at least the state store DB) can grow to several hundred MBs to match the actual DB size when vacuuming, several times both the provided or default `journal_size_limit` value, and they don't shrink automatically after that as it's supposed to happen. This means the user will have their disk size reduced and can end up with performance issues if the WAL files are that large:
+
+> On the other hand, read performance deteriorates as the WAL file grows in size since each reader must check the WAL file for the content and the time needed to check the WAL file is proportional to the size of the WAL file. The wal-index helps find content in the WAL file much faster, but performance still falls off with increasing WAL file size. Hence, to maintain good read performance it is important to keep the WAL file size down by running checkpoints at regular intervals.
+
+## Why this could happen:
+
+According to the SQLite docs: 
+
+> A checkpoint is only able to run to completion, and reset the WAL file, if there are no other database connections using the WAL file. If another connection has a read transaction open, then the checkpoint cannot reset the WAL file because doing so might delete content out from under the reader. The checkpoint will do as much work as it can without upsetting the reader, but it cannot run to completion. The checkpoint will start up again where it left off after the next write transaction. This repeats until some checkpoint is able to complete.
+
+The way I understand this is: if there is a connection open with an ongoing transaction, the WAL file can't reset. But maybe just an open connection could cause this issue.
+
+Note this paragraph too:
+
+> In normal cases, new content is appended to the WAL file until the WAL file accumulates about 1000 pages (and is thus about 4MB in size) at which point a checkpoint is automatically run and the WAL file is recycled. The checkpoint does not normally truncate the WAL file (unless the [journal_size_limit pragma](https://sqlite.org/pragma.html#pragma_journal_size_limit) is set). Instead, it merely causes SQLite to start overwriting the WAL file from the beginning. This is done because it is normally faster to overwrite an existing file than to append. When the last connection to a database closes, that connection does one last checkpoint and then deletes the WAL and its associated shared-memory file, to clean up the disk.
+
+We **do** set the `pragma_journal_size_limit` value, so the WAL file should truncate to it. We received some reports about the state store growing a lot, so we took a look at the SQLite related code and saw every transaction opened should automatically be either committed manually or dropped and then rolled back automatically, so no transactions should be permanently open, blocking the WAL reset process.
+
+Looking for other users having this issue on the internet returned several cases where the process to reset the WAL file needs a long delay (1 second, maybe half?) without any transactions in the DB to happen, i.e. [this one](https://sqlite.org/forum/info/54e791a519a225de):
+- If this is true, one possible cause may be the cross-process lock, where we have a mechanism in place to detect lock poisoning (I think, since I'm not too familiar with the code or the concept 😅 ) which in practice reads and writes to some DBs every ~50ms, which could prevent this reset from happening.
+- There may be some other parts of the SDK that read/write to the DBs too frequently preventing this reset from happening automatically.
+
+## What we've done so far:
+
+Since we can't make the automatic WAL reset work, we've added manual check points when we open the SQLite DBs and when we VACUUM them, and this seems to keep the problem under control.
+
+## What we could do:
+
+- Investigate if the mentioned cross-process lock poisoning check and its periodic read-writes can be causing the issue by disabling it as well as the manual WAL checkpoints that force a reset, and ensuring the WAL files are kept to the specified size.
+- Investigate if there's anything else we need to set up in the SQLite config to get this behaviour working, or if we have any configs that may disable it - we already quickly checked, but maybe we missed something.
+- Investigate [WAL2](https://www.sqlite.org/src/doc/wal2/doc/wal2.md), in case we can use it in the clients using the bindings, since it seems like it behaves better.
+- Any other ideas?"""
+
+[mentions]

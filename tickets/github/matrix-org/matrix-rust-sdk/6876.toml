@@ -1,0 +1,37 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 6876
+title = "Timeline focus for caller-supplied event IDs (generalize the pinned-events mechanism)"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/6876"
+state = "open"
+labels = []
+author = "alexookah"
+created_at = "2026-08-14T00:14:18Z"
+updated_at = "2026-09-01T10:44:07Z"
+body = """
+## Use case
+
+Our app has a posts feed that ranks thread roots by their latest reply. When a thread has recent replies but its root is outside the timeline window the client has loaded, I still want to show that root, with its aggregations applied (reactions, edits, redaction state) and kept up to date while it's on screen.
+
+The SDK already has all the machinery for this, it's just only reachable for pinned events: the pinned-events cache loads each pinned id with `load_or_fetch_event_with_relations`, runs everything through timeline aggregation, and stays live. There's currently no way to point that pipeline at events of our own choosing.
+
+## What can be done today
+
+One `TimelineFocus::Event { thread_mode: ForceThread }` timeline per missing root, kept subscribed, plus some bounded forward pagination to pull in the relation tree. It works, and every piece is SDK machinery, but it's N timelines and a fair amount of orchestration for something the pinned-events cache already does generically.
+
+I also just proposed exposing `load_or_fetch_event_with_relations` over FFI (#6875), which helps for one-shot cases, but it leaves aggregation to each client and has no live-update story.
+
+## Proposal
+
+A timeline focus that takes a caller-supplied list of event ids — something like `TimelineFocus::SpecificEvents { event_ids: Vec<OwnedEventId> }` — reusing the pinned-events pipeline with the id list coming from the caller instead of `m.room.pinned_events`.
+
+While scoping this I ran into a few design questions I'd rather not guess on:
+
+- **Storage**: the pinned cache persists into a per-room pinned linked chunk and reloads from it on startup. Arbitrary id-sets probably shouldn't share that (two sets would fight over it) — our instinct is no persistence at all, in-memory like the event-focused cache.
+- **Construction**: pinned is a per-room singleton in the cache registry; caller-supplied sets seem to fit the per-call construction style of `event_focused(...)` better.
+- **Updates**: pinned reloads off the pin-state stream; caller ids have no stream. Recreating the timeline when the set changes would be fine for our use, but maybe a setter is preferable.
+
+Happy to implement via a draft PR this if the direction sounds reasonable, just wanted to check the shape first.
+"""
+
+[mentions]
+events = ["m.room.pinned_events"]

@@ -1,0 +1,54 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7120
+title = "matrix-sdk-crypto-wasm: process-fatal panic via Display (fmt.rs:655 spurious fmt::Error), reachable from RustCrypto.maybeAcceptKeyBundle on invite acceptance"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7120"
+state = "closed"
+labels = []
+author = "svlibertaire-code"
+created_at = "2026-09-24T07:10:54Z"
+updated_at = "2026-09-24T13:40:02Z"
+body = """
+## Summary
+
+A `Display` impl in matrix-sdk-crypto(-wasm) returns a spurious `fmt::Error`, producing:
+
+```
+panicked at library/alloc/src/fmt.rs:655:14:
+a formatting trait implementation returned an error when the underlying stream did not: Error
+```
+
+Because the panic escapes across the wasm-bindgen boundary (`__wbg_new_*` frame at the top of the stack), it takes down the **entire Node process**, not just the crypto operation.
+
+## Reachability
+
+Via matrix-js-sdk 42.2.0's rust-crypto backend: `Client.joinRoom()` when accepting a room invite calls `RustCrypto.maybeAcceptKeyBundle(roomId, inviter)`, which starts with `olmMachine.queryKeysForUsers([inviter])` ("Checking inviter cross-signing keys") *before* `getReceivedRoomKeyBundleData` checks whether a key bundle exists at all. Processing the inviter's cross-signing keys is enough to hit the panic.
+
+Observed with an inviter whose cross-signing identity was assembled through manual bootstrap/verification flows on a self-hosted homeserver, where the signatures map on the master key carries `ed25519:<base64>` entries signed by a user-signing key. The exact datum that trips the `Display` impl is not yet isolated — the panic payload is just `Error`.
+
+## Impact
+
+Any invite acceptance from such an inviter crashes the application process (in our case a resident chat gateway with a live E2EE session — crash + full restart).
+
+## Workaround applied locally
+
+Room-key bundles (MSC4048) are unused in our deployment, so `RustCrypto.maybeAcceptKeyBundle` / `markRoomAsPendingKeyBundle` are stubbed to no-ops via a module-load hook. Red/green verified with identical invite-accept flows before/after.
+
+## Suggested fixes
+
+1. The `Display` impl should never return `Err(fmt::Error)`; and ideally a formatting error should not be process-fatal at this boundary.
+2. matrix-js-sdk side (matches the existing TODO in `rust-crypto.js`): run the `getReceivedRoomKeyBundleData` existence check *before* `queryKeysForUsers`, so bundle-less rooms never touch cross-signing keys.
+
+## Versions / stack (abridged)
+
+- `@matrix-org/matrix-sdk-crypto-wasm` 18.4.0, matrix-js-sdk 42.2.0, Node 26
+
+```
+panicked at library/alloc/src/fmt.rs:655:14: ... Error
+  at matrix_sdk_crypto_wasm.wasm ...panicking::panic_with_hook
+  at matrix_sdk_crypto_wasm.wasm ...panicking::panic_fmt
+  ...
+  at __wbg_new_227d7c05414eb861 (wasm-bindgen boundary)
+```"""
+
+[mentions]
+mscs = [4048]

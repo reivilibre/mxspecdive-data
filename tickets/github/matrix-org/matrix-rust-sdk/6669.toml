@@ -1,0 +1,88 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 6669
+title = "`SessionVerificationController` invokes delegate callbacks while holding the delegate `RwLock` read guard (potential deadlock)"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/6669"
+state = "closed"
+labels = []
+author = "thanasistrisp"
+created_at = "2026-06-16T22:03:25Z"
+updated_at = "2026-06-25T07:28:00Z"
+body = """
+## Summary
+
+In `bindings/matrix-sdk-ffi/src/session_verification.rs`, every callback is dispatched while the read guard is still held:
+
+```rust
+if let Some(delegate) = &*self.delegate.read().unwrap() {
+    delegate.did_*
+}
+```
+
+The only way to detach a delegate is to call `set_delegate(None)`, which also requires the write guard:
+
+```rust
+pub fn set_delegate(&self, delegate: Option<Box<dyn SessionVerificationControllerDelegate>>) {
+    *self.delegate.write().unwrap() = delegate;
+}
+```
+
+## Minimal repro
+
+```rust
+#[cfg(test)]
+mod delegate_deadlock_repro {
+    use super::*;
+    use std::sync::{Arc, RwLock};
+
+    struct Del { slot: Delegate }
+    impl SessionVerificationControllerDelegate for Del {
+        fn did_cancel(&self) { *self.slot.write().unwrap() = None; }
+        fn did_receive_verification_request(&self, _: SessionVerificationRequestDetails) {}
+        fn did_accept_verification_request(&self) {}
+        fn did_start_sas_verification(&self) {}
+        fn did_receive_verification_data(&self, _: SessionVerificationData) {}
+        fn did_fail(&self) {}
+        fn did_finish(&self) {}
+    }
+
+    #[test]
+    fn callback_under_delegate_read_lock_deadlocks() {
+        let slot: Delegate = Arc::new(RwLock::new(None));
+        *slot.write().unwrap() = Some(Box::new(Del { slot: slot.clone() }));
+        if let Some(delegate) = &*slot.read().unwrap() { delegate.did_cancel(); }
+    }
+}
+```
+
+The above test timeouts.
+
+### Public API sketch (Threat model)
+
+```mermaid
+sequenceDiagram
+    participant B as Device B
+    participant C as Device A Controller
+    participant D as Device A Delegate
+
+    B->>C: incoming verification request
+    Note over C: takes delegate READ lock
+    C->>D: did_receive_verification_request()
+    D->>C: set_delegate(None)
+    Note over C: set_delegate needs WRITE lock
+    Note over C,D: deadlock
+```
+
+## Impact
+
+**This is an API-robustness/soundness problem** rather than an exploitable vulnerability. The only documented way for an FFI consumer to detach its delegate is `set_delegate`.
+
+This can happen iff a consumer (client) of `matrix-sdk-ffi`:
+1) holds its `SessionVerificationControllerDelegate` and 
+2) calls `set_delegate` **synchronously**
+
+There are no known clients that currently do this (mostly checked on element X mobile apps).
+
+Reported privately to security@matrix.org first. The security team assessed it as a non-exploitable potential weakness and suggested opening this issue to prevent a future "theoretical" DoS vulnerability in client-side implementations.
+"""
+
+[mentions]

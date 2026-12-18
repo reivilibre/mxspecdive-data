@@ -1,0 +1,33 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 6384
+title = "RoomInfo modifications aren't protected by a lock in a systemic manner"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/6384"
+state = "closed"
+labels = []
+author = "poljar"
+created_at = "2026-03-31T14:55:25Z"
+updated_at = "2026-05-06T14:26:17Z"
+body = """
+The SDK has a concept called a state store lock. This is a `Mutex` protecting... Well nothing:
+
+https://github.com/matrix-org/matrix-rust-sdk/blob/84a5d4539ea9ff08aaa5276e51cfd48611a1ef55/crates/matrix-sdk-base/src/client.rs#L543-L549
+
+Though the rule is for this lock to be acquired whenever we'd like to write to the state store. It mainly protects the `RoomInfo` from being mutated by two places at the same time.
+
+This used to be fine, as we had very few places where we would modify the `RoomInfo`, i.e. the sync used to be the only such place.
+
+Now the `RoomInfo` operates in a copy-on-write manner. This allows us to process the sync in peace without having to block users from accessing the `RoomInfo`. We do this with the `clone_info()` method:
+
+https://github.com/matrix-org/matrix-rust-sdk/blob/84a5d4539ea9ff08aaa5276e51cfd48611a1ef55/crates/matrix-sdk-base/src/room/room_info.rs#L88-L91
+
+This setup makes it quite easy to mess things up, people need to remember that the lock needs to be taken, furthermore it needs to be taken before any `clone_info()` calls.
+
+## Proposed solution
+
+Since we don't want to get rid of the copy-on-write properties, I propose that the state store lock, gives out a token of some sort.
+
+This token *must* be used in the `clone_info()` method. This prevents users to clone the info without taking the state store lock.
+
+The token can be a simple unit struct which the state store lock now protects."""
+
+[mentions]

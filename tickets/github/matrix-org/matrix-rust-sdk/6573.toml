@@ -1,0 +1,105 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 6573
+title = "`Arc<ClientInner>` reference cycle via `ThreadSubscriptionCatchup` prevents `Client` drop in `matrix-sdk` 0.17.0"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/6573"
+state = "closed"
+labels = []
+author = "singlerider"
+created_at = "2026-05-14T04:57:40Z"
+updated_at = "2026-05-26T08:39:13Z"
+body = """
+# `Arc<ClientInner>` reference cycle via `ThreadSubscriptionCatchup` prevents `Client` drop in `matrix-sdk` 0.17.0
+
+## Symptom
+
+A long-running daemon that recreates a `matrix_sdk::Client` periodically (config reload pattern) leaks ~1 MB of resident memory per recreation. File descriptors return to baseline (SQLite stores close cleanly), thread count returns to baseline, and the application drops its last `Arc<Client>` reference, but `ClientInner` never drops and `[heap]` + one glibc arena keep growing across cycles. Empirically `MALLOC_ARENA_MAX=2` and `malloc_trim(0)` after each cycle do not reclaim, indicating the allocations are live, not allocator retention.
+
+## Root cause
+
+`ClientInner` holds an `Arc<ThreadSubscriptionCatchup>` (`crates/matrix-sdk/src/client/mod.rs:383`). `ThreadSubscriptionCatchup::new` (`crates/matrix-sdk/src/client/thread_subscriptions.rs:140` onwards) builds a `WeakClient` for the struct field at line 147 but then captures a **strong** `client.clone()` into the spawned task at line 159:
+
+```rust
+let weak_client = WeakClient::from_client(&client);
+// ...
+let this = Arc::new(Self {
+    _task: OnceLock::new(),
+    client: weak_client,
+    // ...
+});
+
+let _ = this._task.get_or_init(|| {
+    let that = this.clone();
+    let client_clone = client.clone();  // strong Arc<ClientInner>++
+
+    client.task_monitor().spawn_infinite_task("client::thread_subscriptions_catchup", async move {
+        match client_clone.enabled_thread_subscriptions().await { /* ... */ }
+        Self::thread_subscriptions_catchup_task(that, ping_receiver).await
+    }).abort_on_drop()
+});
+```
+
+The resulting reference graph:
+
+```
+Client (Arc<ClientInner>)
+  └── ClientInner.thread_subscription_catchup: OnceCell<Arc<ThreadSubscriptionCatchup>>
+        └── ThreadSubscriptionCatchup._task: BackgroundTaskHandle (abort_on_drop)
+              └── spawned task captures client_clone: Client
+                    └── Arc<ClientInner>  // cycle
+```
+
+`abort_on_drop` only fires when `BackgroundTaskHandle` is dropped, which requires `ThreadSubscriptionCatchup` to drop, which requires `ClientInner` to drop, which cannot happen while the task holds `client_clone`. The cycle is closed unconditionally on every `ClientBuilder::build`.
+
+There is no `impl Drop for Client` or `impl Drop for ClientInner` in the crate to break the cycle externally.
+
+## Wider pattern
+
+Of the 11 `task_monitor.spawn_*_task` call sites in 0.17.0, 6 do not chain `.abort_on_drop()`:
+
+| File:line | API | abort_on_drop |
+|---|---|---|
+| `client/thread_subscriptions.rs:159` | spawn_infinite | yes (but pinned by the cycle above) |
+| `client/homeserver_capabilities.rs:166` | spawn_finite | no |
+| `client/mod.rs:2372` | spawn_finite | no |
+| `client/mod.rs:2470` | spawn_finite | no |
+| `send_queue/mod.rs:478` | spawn_infinite | no (relies on `is_dropping`) |
+| `authentication/oauth/mod.rs:459` | spawn_finite | no |
+| `event_cache/automatic_pagination.rs:48` | spawn_infinite | no |
+| `event_cache/caches/pinned_events/mod.rs:234` | spawn_infinite | yes |
+| `event_cache/mod.rs:267, 282, 302, 315` | spawn_infinite | yes |
+| `event_cache/redecryptor.rs:836` | spawn_infinite | yes |
+
+PR #6422 ("refactor(timeline): make sure all the timeline background tasks are aborted on drop") notes in its body: "Otherwise, we might run into leaks!" The migration that #6422 documents is incomplete in 0.17.0 beyond the timeline.
+
+## Repro context
+
+* `matrix-sdk = "0.17"` with `default-features = false, features = ["e2e-encryption", "markdown", "sqlite"]`
+* Linux, glibc, `MALLOC_ARENA_MAX=2`
+* Pattern: build `Client` with `sqlite_store`, login via access token, call `client.sync(SyncSettings::default()).await` inside a `tokio::select!` against a cancellation token, drop the future on cancel, drop the last `Arc<Client>`, wait, observe RSS.
+* Measured growth: ~1 MB Pss_Anon per cycle, localized to `[heap]` and one anon arena, with file descriptors and thread count flat across cycles.
+
+I can post a minimal repro crate if useful.
+
+## Expected
+
+`Client` should be droppable. Either:
+
+1. `ThreadSubscriptionCatchup` captures `WeakClient` (it already builds one at line 147) and `upgrade()`s inside the task per iteration, or
+2. The catchup task uses `that.client.upgrade()` (the field is already weak) instead of binding `client_clone` at all.
+
+Option 2 is a one-line change.
+
+## Related
+
+* Issue #4723 (open): "Ongoing outgoing requests to CS API after logout". Same observable failure mode: application drops its last `Client` reference, SDK keeps issuing HTTP requests to the old homeserver. The maintainer response on that issue concluded "the application doesn't properly get rid of a `Client` object" but our measurements here show the application *cannot* get rid of it, because internal SDK state holds a strong clone in a cycle. This issue is the underlying cause for that symptom.
+
+* PR #2815 (merged 2023-11-03): "fix(ffi): don't leak `Client` instances". Earliest precedent that `Client` lifecycle bugs ship and require explicit fixes. Cited to establish that drop correctness of `Client` is a recurring failure surface, not a one-off.
+
+* PR #4840 (merged 2025-03-26): "fix leak on drop" for linked chunks, located using Massif. Establishes the diagnostic methodology and confirms the SDK has had Valgrind-confirmed leak-on-drop bugs before. The current issue is the same class of bug in a different subsystem.
+
+* PR #6075 (merged 2026-02-02): introduced `TaskMonitor` / `BackgroundTaskHandle::abort_on_drop`. Until this infrastructure landed there was no idiomatic way for background tasks to clean up on `Client` drop. The cycle described here exists because the migration to use that new infrastructure has not yet reached `ThreadSubscriptionCatchup`.
+
+* PR #6422 (merged 2026-04-08): "refactor(timeline): make sure all the timeline background tasks are aborted on drop", body verbatim "Otherwise, we might run into leaks!". Exact same class of bug as this issue, fixed for timeline subsystem only. Cited as direct precedent for both the diagnosis and the fix shape: convert strong `Client` captures to `WeakClient` upgrades and chain `.abort_on_drop()` on the handle.
+"""
+
+[mentions]

@@ -1,0 +1,55 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 6944
+title = "Sas::emoji() hands out emoji even when the emoji method was not negotiated, so clients display incomparable SAS representations"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/6944"
+state = "closed"
+labels = []
+author = "NTinfinitumnihil"
+created_at = "2026-08-31T03:43:19Z"
+updated_at = "2026-08-31T16:41:28Z"
+body = """
+
+## Summary
+
+`Sas::emoji()` / `Sas::emoji_index()` (and the `InnerSas` getters behind them) return the emoji representation for any SAS in the `KeysExchanged`/`MacReceived` states, **regardless of which short authentication string methods were actually negotiated**. The crate has the correct gate — `supports_emoji()`, which checks `accepted_protocols.short_auth_string` — and the `SasState::KeysExchanged` stream API applies it (`emojis` is `None` when emoji wasn't negotiated), but the direct getters bypass it.
+
+Downstream, matrix-js-sdk's rust-crypto glue (`src/rust-crypto/verification.ts`, `GeneratedSas`) populates `sas.emoji` whenever the getter returns non-null, and Element Web's `VerificationShowSas` prefers emoji over decimal whenever `sas.emoji` is present. The net effect: **against a client that offers only the mandatory `decimal` method, Element correctly negotiates `["decimal"]` on the wire and then shows its user emoji anyway** — the two users are asked to compare a decimal triplet against seven emoji, which is impossible, and the ceremony dies (in our case on the 60-second `MAX_EVENT_TIMEOUT` inactivity cancel, since neither user can confirm).
+
+## Observed behavior (live, 2026-08-30)
+
+- Our client sends `m.key.verification.start` with `short_authentication_string: ["decimal"]` (decimal is the spec-mandatory baseline: "Must include at least `decimal`").
+- Element Web 1.12.26 (matrix-sdk-crypto 0.18.0 via matrix-sdk-crypto-wasm, matrix-js-sdk 42.2.0) replies `m.key.verification.accept` with `short_authentication_string: ["decimal"]` — correct per spec ("The SAS methods both devices involved in the verification process understand. Must be a subset of the options in the m.key.verification.start message").
+- Element's UI then displays 7 emoji; the decimal display path exists in `VerificationShowSas` but is only reachable when `sas.emoji` is absent — which, with rust-crypto, it never is.
+- We verified the underlying SAS bytes were identical on both sides: expanding our on-screen decimal triplet to its 39 bits reproduces the first six of Element's seven emoji exactly (decimal and emoji are projections of the same byte stream; the 7th emoji needs 3 bits the decimal doesn't carry). So this is purely a presentation-layer divergence — the ceremony itself was correct on both sides.
+
+## Where the gate is missing
+
+- `crates/matrix-sdk-crypto/src/verification/sas/inner_sas.rs` — `pub fn emoji()` / `pub fn emoji_index()` match only on state, never consult `supports_emoji()` (which is defined ~300 lines above in the same file and encodes exactly the needed check).
+- The gated path exists and is correct: `SasState::KeysExchanged { emojis }` is `None` unless `supports_emoji()` — so the crate already takes a position on the semantics; the direct getters just don't share it.
+- `matrix-sdk-crypto-wasm` `src/verification.rs` `Sas.emoji()` delegates to the ungated getter (it exposes `supportsEmoji()`, but matrix-js-sdk's `rust-crypto/verification.ts` doesn't consult it before setting `GeneratedSas.emoji`).
+
+## This is a regression from legacy crypto
+
+The legacy matrix-js-sdk crypto did this correctly: `src/crypto/verification/SAS.ts` (e.g. v31.0.0, L147–156) generated only the SAS representations present in the negotiated method set. The gate was lost in the rust-crypto migration. The wire half of this bug class was already found and fixed in #2060 ("`m.key.verification.accept` includes `short_authentication_string` values which are not supported by the other side") — this is its surviving display-side sibling.
+
+## Why it went unnoticed
+
+Element↔Element always negotiates emoji, so the dominant pairing never exercises the decimal-only path. It takes a decimal-only client (spec-conformant — decimal is the one mandatory method) to expose it.
+
+## Proposed fix
+
+Gate `InnerSas::emoji()` and `InnerSas::emoji_index()` on `supports_emoji()`, returning `None` when the emoji method was not negotiated. This fixes every downstream consumer (wasm bindings, js-sdk, Element Web) without any change on their side: with `sas.emoji` absent, Element Web's existing `else if (sas.decimal)` branch renders its (already-implemented) decimal UI, and the two clients finally show the same thing.
+
+A PR with the two-line gate + a regression test (decimal-only negotiation driven through key exchange; asserts `emoji()`/`emoji_index()` are `None` while `decimals()` agree on both sides) follows.
+
+## Environment
+
+- matrix-rust-sdk `main` (73f355c) and `matrix-sdk-crypto-0.18.0` — both affected
+- Observed via Element Web 1.12.26 against a custom decimal-only client on our own homeserver; rageshake available on request
+"""
+
+[mentions]
+events = [
+    "m.key.verification.accept",
+    "m.key.verification.start",
+]

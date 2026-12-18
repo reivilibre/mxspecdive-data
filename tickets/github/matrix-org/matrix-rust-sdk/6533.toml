@@ -1,0 +1,63 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 6533
+title = "`join_room_by_id_or_alias` behaves differently depending on which input you give it"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/6533"
+state = "closed"
+labels = []
+author = "mredig"
+created_at = "2026-05-04T19:56:55Z"
+updated_at = "2026-06-02T18:09:51Z"
+body = """
+### Summary
+
+`join_room_by_id_or_alias` takes either a room ID or an alias and picks a branch internally. The two branches don't behave the same way — the ID branch runs pre-join invite handling, the alias branch skips it. The asymmetry is acknowledged in source but isn't surfaced in the API. From the call site there's no way to tell which branch ran, and if it picked the wrong one the consequences are silent.
+
+### What's there now
+
+[`crates/matrix-sdk/src/client/mod.rs`](https://github.com/matrix-org/matrix-rust-sdk/blob/main/crates/matrix-sdk/src/client/mod.rs):
+
+```rust
+pub async fn join_room_by_id_or_alias(
+    &self,
+    alias: &RoomOrAliasId,
+    server_names: &[OwnedServerName],
+) -> Result<Room> {
+    let pre_join_info = {
+        match alias.try_into() {
+            Ok(room_id) => self.prepare_join_room_by_id(room_id).await,
+            Err(_) => {
+                // The id is a room alias. We assume (possibly incorrectly?) that we are not
+                // responding to an invitation to the room, and therefore don't need to handle
+                // things that happen as a result of invites.
+                None
+            }
+        }
+    };
+    // ...
+}
+```
+
+The "(possibly incorrectly?)" comment is the design observation behind this issue. The asymmetry was seen at the time of writing; it just isn't reflected in the API.
+
+### Why it matters
+
+Based on reading the code, `pre_join_info` carries the inviter's identity through to `finish_join_room`, which uses it for two things:
+
+- **DM tagging.** A room invited as a DM gets added to the joiner's `m.direct` event after joining. Without inviter info, that step is skipped.
+- **Shared-history key bundle import.** When `enable_share_history_on_invite` is on, the SDK imports any pre-shared room-key bundle (MSC4268) the inviter sent. Without inviter info, that step is skipped.
+
+If either of these matters and the input was an alias, you end up with a successfully-joined room that's silently missing setup. No error, no log, and no real recovery — by the time you could call `invite_details()` again, sync has probably moved past the invite state.
+
+From the call site you can't tell which branch ran. You pass a `RoomOrAliasId`, the method succeeds, and depending on what was inside, the room is either fully set up or not. The combined signature hides the part that actually determines correctness.
+
+### What's worth reconsidering
+
+Whether `join_room_by_id_or_alias` should exist as one method at all, given the two branches behave differently. A few directions:
+
+- **Split it.** *(preferred)* `join_room_by_id` and `join_room_by_alias` as separate public methods, each with consistent documented behavior. The combined version becomes a convenience or goes away.
+- **Make the alias branch run the same flow.** Resolve the alias to a room ID first, then run `prepare_join_room_by_id` like the ID branch already does. The capability is already there. Keeps the combined signature, removes the asymmetry.
+- **Document it as part of the contract.** Keep the current behavior but say explicitly that when given an alias the method skips invite-related setup, so callers who need that setup have to resolve the alias themselves and call `join_room_by_id`."""
+
+[mentions]
+mscs = [4268]
+events = ["m.direct"]

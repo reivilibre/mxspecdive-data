@@ -1,0 +1,217 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 6152
+title = "[meta] Event Cache layers refactoring"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/6152"
+state = "closed"
+labels = []
+author = "Hywan"
+created_at = "2026-02-10T10:18:37Z"
+updated_at = "2026-06-29T13:17:47Z"
+body = """
+<figure role="presentation">
+<p align="center">
+<img src="https://github.com/user-attachments/assets/f0bc8c69-a32f-4e14-b78c-9067029dcf05" width="50%" />
+</p>
+<figcaption><p align="center"><a href="https://en.wikipedia.org/wiki/Blinking_Sam">Blinking Sam (Samuel Johnson)</a></p></figcaption>
+</figure>
+
+<hr />
+
+
+
+I would like to revisit the Event Cache design now it has grown a bit more and has more responsibilities. See the Problems Section to understand the motivation.
+
+## Current architecture
+
+### Architecture
+
+The current architecture of the Event Cache is the following:
+
+- `EventCache`
+  - contains one `RoomEventCache` per room
+    - contains all events for the _main timeline_ in an `EventLinkedChunk `
+    - contains one `ThreadEventCache` per thread
+      - contains all events for the _thread timeline_ in an `EventLinkedChunk`
+    - contains one `PinnedEventCache` for the pinned events in an `EventLinkedChunk`
+
+### Sync
+
+The _sync flow_ is the following (super simplified):
+
+- For each updated room, fetch the appropriate `RoomEventCache`
+- Push all events in it
+- Post-process the events
+  - Copy and dispatch the threaded events
+  - Copy and dispatch the pinned events
+
+### Pagination
+
+The _pagination flow_ is the following (super simplified):
+
+- Use a dedicated method on a `RoomEventCache` to paginate:
+  - One method for the _main timeline_
+  - One method for threads
+  - None for pinned events
+  - Push the events in their own buckets
+
+## Problems
+
+The major problems with this architecture are the following:
+
+1. Threaded events and pinned events are first and foremost pushed in the `RoomEventCache`, before being copied over `ThreadEventCache` and `PinnedEventCache`.
+    - It forces us to filter the threaded events from `RoomEventCache`, and possibly other events in the future
+    - This is a waste of memory and disk usage
+2. There is a non-negligible amount of duplicated code between `RoomEventCache`, `ThreadEventCache` and `PinnedEventCache`. Some are using a very similar read-write lock around their state (`RoomEventCache` and `PinnedEventCache`), some are sharing some parts of the pagination mechanism (`RoomEventCache` and `ThreadEventCache`).
+    - The code is really confusing
+    - Bugs can be duplicated
+    - Fixing a bug can create a new bug somewhere else
+
+## Proposal
+
+### Pipelines
+
+I propose to improve the _sync flow_ by introducing _pipelines_. It basically reverses the _post process_ to a _pre process_:
+
+- Each event is dispatched in its own pipeline
+- An event can be present in multiple pipelines, e.g. a pinned event must be part of `PinnedEventCache`, but also either `RoomEventCache` or `ThreadEventCache`
+
+It brings nice benefits:
+
+- Clear separation of events
+- Clear knowledge of what we are manipulating where
+- No more undesired duplicated events
+- All events at the correct place: until now, edits of threaded events live in the `RoomEventCache` as far as I understand the code
+- And… we can remove the dependency between `RoomEventCache`, and `ThreadEventCache` and `PinnedEventCache`. Let me explain.
+
+I woud like to go from:
+
+```mermaid
+graph TD;
+    EventCache-->RoomEventCache;
+    RoomEventCache-->RoomEventCacheState;
+    RoomEventCacheState-->ThreadEventCache;
+    RoomEventCacheState-->PinnedEventCache;
+    RoomEventCacheState-->EventFocusedCache;
+    ThreadEventCache-->ThredEventCacheState;
+    PinnedEventCache-->PinnedEventCacheState;
+    EventFocusedCache-->EventFocusedCacheState;
+```
+
+to:
+
+```mermaid
+graph TD;
+    EventCache-->RoomEventCaches;
+    RoomEventCaches-->RoomEventCache;
+    RoomEventCaches-->ThreadEventCache;
+    RoomEventCaches-->PinnedEventCache;
+    RoomEventCaches-->EventFocusedCache;
+    RoomEventCache-->RoomEventCacheState;
+    ThreadEventCache-->ThredEventCacheState;
+    PinnedEventCache-->PinnedEventCacheState;
+    EventFocusedCache-->EventFocusedCacheState;
+```
+
+where `RoomEventCaches` (plural… well, we might want a better name, maybe `RoomEventCacheDispatcher` or something? it's a bit long, anyway) would play the role of the _dispatcher_/_pipeliner_: it will distribute/dispatch the events in their associated buckets/caches.
+
+This new design would:
+
+- Prevent to abuse `RoomEventCacheState` to contain code related to the _main timeline_, but also _threads_, and _pinned events_. In order terms, it forces to have a clear separation of concerns, making the code robuster and easier to understand.
+- This isn't mandatory but it helps to introduce new refactorings regarding the read-write lock and pagination. See next sections.
+
+### Common read-write lock implementation
+
+`RoomEventCacheState` is embedded in an `RoomEventCacheStateLock`, which is nice (introduced in https://github.com/matrix-org/matrix-rust-sdk/pull/5856). But now, `PinnedEventCacheState` also has its own `PinnedEventCacheStateLock` (introduced in https://github.com/matrix-org/matrix-rust-sdk/pull/6085). It's duplicated code for a sensible, delicate logic.
+
+I propose to have a common generic type for the lock.
+
+```rust
+struct StateLock<S>
+{
+    locked_state: RwLock<S>,
+    state_lock_upgrade_mutex: Mutex<()>,
+}
+
+trait Store {
+    fn store(&self) -> &EventCacheStoreLock;
+}
+
+impl<S> StateLock<S>
+where
+    S: Store
+{
+    pub async fn read(&self) -> Result<StateLockReadGuard<'_>, EventCacheError> {
+        // the usual `read` implementation
+    }
+
+    pub async fn write(&self) -> Result<StateLockWriteGuard<'_>, EventCacheError> {
+        // the usual `write` implementation
+    }
+}
+
+pub struct StateLockReadGuard<'a, S> {
+    state: RwLockReadGuard<'a, S>,
+    store: EventCacheStoreLockGuard,
+}
+
+pub struct StateLockWriteGuard<'a, S> {
+    state: RwLockWriteGuard<'a, S>,
+    store: EventCacheStoreLockGuard,
+}
+
+impl<'a, S> StateLockWriteGuard<'a, S> {
+    fn downgrade(self) -> StateLockReadGuard<'a, S> {
+        // the usual `downgrade` implementation
+    }
+}
+```
+
+If we need more methods on these read and write guards (as it's the case today), we can implement them like so:
+
+```rust
+impl<'a> StateLockReadGuard<'a, RoomEventCacheState> {
+    pub async fn find_event(&self, …) { … }
+    // etc.
+}
+```
+
+### Common pagination implementation
+
+For the moment, here is what we have:
+
+- `room_event_cache.pagination().run_backwards_once()` to paginate the _main timeline_/`RoomEventCache` over the database **and** the network,
+- `room_event_cache.paginate_thread_backwards()` to paginate over the network only (because there is no storage yet),
+- nothing for pinned-events (which makes sense for the moment)
+
+The pagination is cut in multiple steps: most of them makes sense but they are combined manually to produce the desired behaviour. For `RoomEvenCache`, almost everything happens in `Pagination`, whilst for `ThreadEventCache`, it all lives in the `RoomEventCache::paginate_thread_backwards` method (not in `Pagination`, not in `ThreadEventCache`, but in `RoomEventCache`).
+
+The major difference between a pagination for `RoomEventCache` and `ThreadEventCache` is the HTTP endpoint: `/messages` vs. `/relations`. It's too bad we don't use `Pagination` for threads because this API is really well-designed.
+
+With the _pipelines_ and the _new design_, each cache can have its own `Pagination` type. It will also help to provide a `PaginationStatus` to all kind of caches (which is missing for `ThreadEventCache` as we speak). The `Pagination` type could be improved to take a generic parameter:
+
+```rust
+pub struct Pagination<C>
+where
+    C: Paginable,
+{
+    subject: C,
+}
+
+trait Paginable {
+    async fn load_more_events_backwards_from_network(&self) -> Result<Vec<Event>>;
+    async fn load_more_events_backwards_from_disk(&self) -> Result<LoadMoreEventsBackwardsOutcome>;
+
+    fn status(&self) -> &SharedObservable<PaginationStatus>;
+    fn back_token_notifier(&self) -> &Notify;
+    fn waited_for_initial_prev_token(&mut self) -> &mut bool;
+
+    fn send_updates(&self, …);
+    fn room(&self) -> Option<Room>;
+}
+```
+
+This way, we can implement the following methods:
+
+- `RoomEventCache::pagina…"""
+
+[mentions]

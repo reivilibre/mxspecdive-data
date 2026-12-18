@@ -1,0 +1,48 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 6404
+title = "Crypto must refresh its state when the cross-process lock is dirty"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/6404"
+state = "closed"
+labels = []
+author = "Hywan"
+created_at = "2026-04-02T07:42:58Z"
+updated_at = "2026-06-23T10:19:08Z"
+body = """
+This is a follow up discussion of https://github.com/matrix-org/matrix-rust-sdk/issues/3313#issuecomment-4168979713.
+
+With the new ability for the cross-process lock to be clean or dirty when acquired
+
+- https://github.com/matrix-org/matrix-rust-sdk/pull/5672
+
+we are able to decide when we have to reload/reset/refresh what the lock is protecting. Taking the example of the Event Cache, when the lock is acquired and is dirty, its state is reloaded.
+
+We must apply the same pattern for the crypto layer. The crypto layer now uses the entire cross-process features
+
+- https://github.com/matrix-org/matrix-rust-sdk/pull/6326
+
+which means the `OlmMachine` is refreshed when the lock is dirty.
+
+https://github.com/matrix-org/matrix-rust-sdk/blob/32e9626e0f58ab3288094159532c794cdfb0ec7b/crates/matrix-sdk/src/encryption/mod.rs#L1757-L1782
+
+Once the lock is acquired, we can do multiple operations without checking if the guard keeps being clean. Right now, the cross-process lock is taken for short periods of time so the problem is pretty rare, but it can be dramatic.
+
+Imagine the following scenario:
+
+- process A acquires the lock
+- process A is suspended
+- lock's lease expires
+- process B acquires the lock
+- process B modifies the `OlmMachine`
+- process B stops
+- process A is resumed
+- process A keeps modifying the `OlmMachine` without having refreshed it!
+
+Every access to the `OlmMachine` should re-acquire the cross-process lock and check if it is clean or dirty.
+
+See this pattern we use in the Event Cache:
+
+https://github.com/matrix-org/matrix-rust-sdk/blob/32e9626e0f58ab3288094159532c794cdfb0ec7b/crates/matrix-sdk/src/event_cache/caches/lock.rs#L53-L231
+
+Before trying to generalise this pattern in `cross_process_lock` directly, let's first apply it to the crypto layer and see later how we could abstract that."""
+
+[mentions]

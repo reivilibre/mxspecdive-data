@@ -1,0 +1,68 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 6529
+title = "`wait_for_steady_state` — naming and a race"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/6529"
+state = "open"
+labels = []
+author = "mredig"
+created_at = "2026-05-04T16:51:41Z"
+updated_at = "2026-05-04T16:51:41Z"
+body = """
+Two issues with `Backups::wait_for_steady_state`.
+
+### 1. The name doesn't match the behavior
+
+`wait_for_*` patterns conventionally mean passive observation — wait until some external thing reaches a state, don't drive it there. `wait_for_steady_state` doesn't do that. At the start of the wait it calls `backups.maybe_trigger_backup()`, actively kicking off an upload as a side effect.
+
+Nothing in the name or current docs indicates this. A consumer reading the signature would reasonably expect to call it after their own trigger, or to use it as a no-op probe of current state. Both expectations are wrong — calling it can change state.
+
+The cleaner shape would be two methods: a `trigger_backup_if_needed()` (or similar) that does the kicking, and a `wait_for_idle()` (or similar) that does only what the name suggests. Consumers compose them based on what they actually want.
+
+### 2. The wait can return before the triggered upload finishes
+
+[`crates/matrix-sdk/src/encryption/backups/futures.rs`](https://github.com/matrix-org/matrix-rust-sdk/blob/main/crates/matrix-sdk/src/encryption/backups/futures.rs):
+
+```rust
+if backups.are_enabled().await {
+    backups.maybe_trigger_backup();
+
+    // ...
+    while let Some(state) = progress_stream.next().await {
+        match state {
+            Ok(UploadState::Done) => {
+                ret = Ok(());
+                break;
+            }
+            // ...
+        }
+    }
+}
+```
+
+The wait loop breaks on the first `Done` it observes. That's fine in three of the four scenarios:
+
+- Nothing in flight, nothing pending → no-op trigger, immediate return. Fine.
+- In-flight upload, nothing new pending → triggers nothing new, observes the in-flight upload's `Done`, returns. Fine.
+- Nothing in flight, something pending → triggers the upload, observes its `Done`, returns. Fine.
+
+The fourth scenario is the problem:
+
+- **In-flight upload, AND new data pending (or arriving during the wait)** → `maybe_trigger_backup` queues a new batch (or relies on the in-flight upload to pick it up). The in-flight upload completes first and emits `Done`. The wait breaks on that `Done` and returns `Ok(())`. The newly-queued data may not have made it into the completed upload — it's still pending when the method returns.
+
+The first three scenarios happen to work because there's only ever one upload to observe; "first `Done`" and "the relevant `Done`" coincide. The fourth is where they diverge, and the caller can't tell from the return value which scenario they were in.
+
+Consequence: a consumer who calls this method to confirm "my newly-added data is backed up" can receive `Ok(())` while their data is still queued. If they then proceed to delete local copies, navigate away from a warning UI, or otherwise treat the return as a guarantee, they're acting on a false signal.
+
+A nearby `TODO` in the source acknowledges that steady-state detection is approximate, though for a different invariant (room-key counts arriving mid-wait):
+
+```rust
+// TODO: Do we want to be smart here and remember the count when we started
+// waiting and prevent the total from increasing, in case new room
+// keys arrive after we started waiting.
+```
+
+### Proposed direction
+
+The cleanest fix to both is the split mentioned in part 1 — separate the trigger from the wait, and have the wait only return when the system is genuinely idle (or when the specific upload the caller cares about has completed)."""
+
+[mentions]

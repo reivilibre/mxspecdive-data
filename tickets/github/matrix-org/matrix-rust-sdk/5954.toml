@@ -1,0 +1,58 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 5954
+title = "Focused timelines bypass the event cache: no reads, no writes, limited to some updates only"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/5954"
+state = "closed"
+labels = []
+author = "poljar"
+created_at = "2025-12-11T14:15:59Z"
+updated_at = "2026-03-16T09:12:18Z"
+body = """
+The issue consists of multiple problems:
+
+1. Focused timelines fetch from the homeserver instead of the event cache
+2. Focused timelines never populate the event cache with events
+3. The event cache sends out updates using indices
+
+As of 2025.12.11. we have the following variants in the `TimelineFocus` enum:
+
+* `TimelineFocus::Live` - The normal timeline, showing all events.
+* `TimelineFocus::Event` - A timeline focusing on a specific event and a number of contextual events around it.
+* `TimelineFocus::Thread` - A timeline focusing on a specific thread.
+* `TimelineFocus::PinnedEvents` - A timeline showing only the pinned events of a room. 
+
+The latter three are what are considered to be focused timelines and work differently from the normal `Live` timeline. The event cache works on all events in a specific order, while focused timelines work on a relatively small subset of events.
+
+The event cache gets populated by the sync and by backpagination requests of the live timeline. This makes it possible to know where to insert a new chunk of events and each event gets assigned a certain order and index.
+
+These indices are used by the event cache to notify listeners, i.e. the live timeline, to update its view. 
+
+So if a new event comes around or an event replaces another in the event cache, you might get something like "Set this event at index 0" or "Replace event at index 7 with this event".
+
+Now a focused timeline only shows a subset of all events and is initially populated by getting events from the homeserver. The events are never put into the event cache and thus the event cache never assigned an index to those events.
+
+Meaning, the focused timelines can't really react to the event cache providing live updates.
+
+This issue is briefly mentioned in https://github.com/matrix-org/matrix-rust-sdk/issues/5053#issuecomment-2891250594
+
+I'll copy the relevant snippet over:
+
+> For the other timelines, though, it's a lie: we're still accumulating metadata from the events loaded in the context of those timelines, and putting them into all_remote_events, but they're not modeled after the live updates from the event cache. As a result, we can't apply the live updates in real-time (because the indices from the event cache updates won't match any of the events backing the non-live timeline), and have to complicate the implementation of handling live events related to a non-live timeline (see last commit in https://github.com/matrix-org/matrix-rust-sdk/pull/5060).
+
+This has been the reason of at least the following workarounds and issues:
+
+* https://github.com/matrix-org/matrix-rust-sdk/pull/5060
+* https://github.com/matrix-org/matrix-rust-sdk/pull/4645
+* https://github.com/matrix-org/matrix-rust-sdk/issues/5703
+* https://github.com/matrix-org/matrix-rust-sdk/issues/5798
+* https://github.com/matrix-org/matrix-rust-sdk/issues/6133
+
+Another set of issues stems from the fact that the redecryptor (R2D2) operates on events in the event cache. Since focused timelines don't populate the event cache, R2D2 won't necessarily be able to redecrypt events that are cached in focused timelines.
+
+The following integration tests showcase this failure for two of the focused timelines:
+
+https://github.com/matrix-org/matrix-rust-sdk/blob/b3f6df939b72017e3c495f8131d21cac7ff8e0ba/testing/matrix-sdk-integration-testing/src/tests/timeline.rs#L1258-L1269
+
+https://github.com/matrix-org/matrix-rust-sdk/blob/b3f6df939b72017e3c495f8131d21cac7ff8e0ba/testing/matrix-sdk-integration-testing/src/tests/timeline.rs#L1271-L1388"""
+
+[mentions]
