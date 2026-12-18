@@ -1,0 +1,82 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 1973
+title = '"ID exceeds 255 bytes" error causes busy sync loop'
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/1973"
+state = "closed"
+labels = ["X-Release-Blocker"]
+author = "csmith"
+created_at = "2023-05-25T13:54:43Z"
+updated_at = "2023-06-26T07:55:59Z"
+body = '''
+Trying to join Matrix HQ on Element X Android seems to completely break the sliding sync client.
+
+From what I can see, the first sliding sync response contains an invalid ID. It fails to deserialise the response and then immediately attempts to sync again (with no `pos` token still) and gets the same result and fails in the same way.
+
+The relevant snippet of logs seems to be:
+
+> matrix_sdk_ffi::client: Ignoring sync error: Http(Api(Deserialization(Json(Error("ID exceeds 255 bytes", line: 1, column: 987782)))))
+
+The sync response does actually contain an mxid that is longer than 255 bytes at that offset.
+
+<details>
+<summary>Details of the invalid user</summary>
+
+The column changes each time (I guess the lists are not ordered deterministically) but in each instance it seems to point at the closing `"` for this mxid in the `e2ee` `device_lists` `changed` array:
+
+```
+@user𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙𝅙:wx5abdvnct7dsabskjglb4sueevkdprkibv7dsyf74rpjlafnzyq.remote.moe
+```
+
+the hexdump of that mxid is more illuminating:
+
+```hexdump
+00000000: 40 75 73 65 72 f0 9d 85 99 f0 9d 85 99 f0 9d 85  @user...........
+00000010: 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85  ................
+00000020: 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85  ................
+00000030: 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85  ................
+00000040: 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85  ................
+00000050: 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85  ................
+00000060: 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85  ................
+00000070: 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85  ................
+00000080: 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85  ................
+00000090: 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85  ................
+000000a0: 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85  ................
+000000b0: 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85  ................
+000000c0: 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85  ................
+000000d0: 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85  ................
+000000e0: 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85  ................
+000000f0: 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85 99 f0 9d 85  ................
+00000100: 99 3a 77 78 35 61 62 64 76 6e 63 74 37 64 73 61  .:wx5abdvnct7dsa
+00000110: 62 73 6b 6a 67 6c 62 34 73 75 65 65 76 6b 64 70  bskjglb4sueevkdp
+00000120: 72 6b 69 62 76 37 64 73 79 66 37 34 72 70 6a 6c  rkibv7dsyf74rpjl
+00000130: 61 66 6e 7a 79 71 2e 72 65 6d 6f 74 65 2e 6d 6f  afnzyq.remote.mo
+00000140: 65                                               e
+```
+
+That seems to be a whole load of `MUSICAL SYMBOL NULL NOTEHEAD` unicode glyphs, which apparently have zero width.
+</details>
+
+The problem here is the failure mode - at present it seems like the parsing of the whole response is abandoned, and then the exact same request is retried over and over again. 
+
+I guess ideally we'd just drop that entry from the list. At a minimum the SDK probably shouldn't get itself wedged into a loop of trying the same thing over and over again, though!
+
+<details>
+<summary>Larger android log snippet</summary>
+
+<pre>
+2023-05-25 14:06:16.720  2989-3042  org.matrix.rust.sdk     io.element.android.x.debug           D  matrix_sdk::sliding_sync: s0_name: sync_streams0_target=matrix_sdk::sliding_syncs0_file=crates/matrix-sdk/src/sliding_sync/mod.rss0_line=579Sync stream loop is runningself.inner.extensions=Mutex { data: Some(ExtensionsConfig { to_device: ToDeviceConfig { enabled: Some(true), limit: None, since: Some("3804037") }, e2ee: E2EEConfig { enabled: Some(true) }, account_data: AccountDataConfig { enabled: Some(true) }, receipts: ReceiptsConfig { enabled: None }, typing: TypingConfig { enabled: None }, other: {} }), poisoned: false, .. }
+2023-05-25 14:06:16.720  2989-3042  org.matrix.rust.sdk     io.element.android.x.debug           D  matrix_sdk::sliding_sync: s0_name: sync_streams0_target=matrix_sdk::sliding_syncs0_file=crates/matrix-sdk/src/sliding_sync/mod.rss0_line=579s1_name: sync_onces1_target=matrix_sdk::sliding_syncs1_file=crates/matrix-sdk/src/sliding_sync/mod.rss1_line=435Sending the sliding sync request
+2023-05-25 14:06:16.720  2989-3042  org.matrix.rust.sdk     io.element.android.x.debug           D  matrix_sdk::sliding_sync: s0_name: sync_streams0_target=matrix_sdk::sliding_syncs0_file=crates/matrix-sdk/src/sliding_sync/mod.rss0_line=579s1_name: sync_onces1_target=matrix_sdk::sliding_syncs1_file=crates/matrix-sdk/src/sliding_sync/mod.rss1_line=435Sliding Sync is sending the request along with  outgoing E2EE requests
+2023-05-25 14:06:16.720  2989-3042  org.matrix.rust.sdk     io.element.android.x.debug           D  matrix_sdk::http_client: s0_name: sync_streams0_target=matrix_sdk::sliding_syncs0_file=crates/matrix-sdk/src/sliding_sync/mod.rss0_line=579s1_name: sync_onces1_target=matrix_sdk::sliding_syncs1_file=crates/matrix-sdk/src/sliding_sync/mod.rss1_line=435s2_name: sends2_target=matrix_sdk::http_clients2_file=crates/matrix-sdk/src/http_client.rss2_line=265s2_homeserver="http://10.0.2.2:8000/"s2_server_versions=[V1_0, V1_1, V1_2, V1_3, V1_4, V1_5, V1_6]s2_config=RequestConfig { timeout: 60s }s2_request_id="REQ-7"s2_request_size="658 B"s2_request_body=b"{\"lists\":{\"CurrentInvites\":{\"ranges\":[[0,20]],\"sort\":[\"by_recency\",\"by_name\"],\"required_state\":[[\"m.room.avatar\",\"\"],[\"m.room.encryption\",\"\"],[\"m.room.canonical_alias\",\"\"]],\"timeline_limit\":1,\"filters\":{\"is_invite\":true,\"is_tombstoned\":false,\"not_room_types\":[\"m.space\"]}},\"CurrentlyVisibleRooms\":{\"ranges\":[[0,20]],\"sort\":[\"by_recency\",\"by_name\"],\"required_state\":[[\"m.room.avatar\",\"\"],[\"m.room.encryption\",\"\"],[\"m.room.join_rules\",\"\"]],\"timeline_limit\":1,\"filters\":{\"is_invite\":false,\"is_tombstoned\":false,\"not_room_types\":[\"m.space\"]}}},\"extensions\":{\"to_device\":{\"enabled\":true,\"since\":\"3804037\"},\"e2ee\":{\"enabled\":true},\"account_data\":{\"enabled\":true}}}"s2_path="/_matrix/client/unstable/org.matrix.msc3575/sync?timeout=30000"Sending request
+2023-05-25 14:06:17.067  2989-3042  org.matrix.rust.sdk     io.element.android.x.debug           D  matrix_sdk::http_client: s0_name: sync_streams0_target=matrix_sdk::sliding_syncs0_file=crates/matrix-sdk/src/sliding_sync/mod.rss0_line=579s1_name: sync_onces1_target=matrix_sdk::sliding_syncs1_file=crates/matrix-sdk/src/sliding_sync/mod.rss1_line=435s2_name: sends2_target=matrix_sdk::http_clients2_file=crates/matrix-sdk/src/http_client.rss2_line=265s2_homeserver="http://10.0.2.2:8000/"s2_server_versions=[V1_0, V1_1, V1_2, V1_3, V1_4, V1_5, V1_6]s2_config=RequestConfig { timeout: 60s }s2_request_id="REQ-7"s2_request_size="658 B"s2_request_body=b"{\"lists\":{\"CurrentInvites\":{\"ranges\":[[0,20]],\"sort\":[\"by_recency\",\"by_name\"],\"required_state\":[[\"m.room.avatar\",\"\"],[\"m.room.encryption\",\"\"],[\"m.room.canonical_alias\",\"\"]],\"timeline_limit\":1,\"filters\":{\"is_invite\":true,\"is_tombstoned\":false,\"not_room_types\":[\"m.space\"]}},\"CurrentlyVisibleRooms\":{\"ranges\":[[0,20]],\"sort\":[\"by_recency\",\"by_name\"],\"required_state\":[[\"m.room.avatar\",\"\"],[\"m.room.encryption\",\"\"],[\"m.room.join_rules\",\"\"]],\"timeline_limit\":1,\"filters\":{\"is_invite\":false,\"is_tombstoned\":false,\"not_room_types\":[\"m.space\"]}}},\"extensions\":{\"to_device\":{\"enabled\":true,\"since\":\"3804037\"},\"e2ee\":{\"enabled\":true},\"account_data\":{\"enabled\":true}}}"s2_path="/_matrix/client/unstable/org.matrix.msc3575/sync?timeout=30000"Error while sending request: Api(Deserialization(Json(Error("ID exceeds 255 bytes", line: 1, column: 987782))))
+2023-05-25 14:06:17.067  2989-3042  org.matrix.rust.sdk     io.element.android.x.debug           W  matrix_sdk_ffi::client: Ignoring sync error: Http(Api(Deserialization(Json(Error("ID exceeds 255 bytes", line: 1, column: 987782)))))
+2023-05-25 14:06:17.067  2989-3042  or…'''
+
+[mentions]
+mscs = [3575]
+events = [
+    "m.room.avatar",
+    "m.room.canonical_alias",
+    "m.room.encryption",
+    "m.room.join_rules",
+]
