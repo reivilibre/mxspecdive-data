@@ -1,0 +1,88 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 4066
+title = "Correct way to get all poll responses"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/4066"
+state = "closed"
+labels = []
+author = "mrbutcher93"
+created_at = "2024-02-15T09:58:39Z"
+updated_at = "2024-06-09T13:13:05Z"
+body = """
+**Description:**
+I am looking for the optimal way to get the latest results of a poll. 
+My current approach is to initialize a "timelineWindow" at the poll index and paginate forward to get all relevant events. After that, I try to use the poll object to get all the responses, but it does not work reliably. If the poll is too far in the past, the response object doesn't contain all the responses or any responses at all. More recent polls work fine.
+The "timelineWindow" contains all emitted events, so I think the problem is the "getResponses()" function. Is it some kind of race condition?
+
+What am I doing wrong? What is the correct way to get **all** of a poll's responses?
+
+Thank you for your help!
+
+
+**Steps to Reproduce:**
+See code below. "room" is the relevant room object. "pollID" is the ID of the relevant poll.
+
+
+**Expected Behavior:**
+The "getResponses()" function should consistently retrieve all responses of the poll.
+
+
+**Actual Behavior:**
+The "getResponses()" function sometimes retrieves all responses and sometimes does not. It's very unreliable.
+
+
+**Environment:**
+matrix-js-sdk version: [30.2.0]
+Node.js version: [18.15.0]
+
+**Code:**
+
+```
+  async getPollResults(room, pollID) {
+    let timelineWindow = new TimelineWindow(this.MatrixClient, room?.getUnfilteredTimelineSet());
+    //fetch poll event
+    await timelineWindow.load(pollID);
+    //get responses till today. (https://github.com/matrix-org/matrix-js-sdk/issues/3001#issuecomment-1868109829)
+    let moreEventsAvailable = await timelineWindow.paginate(EventTimeline.FORWARDS, 8); //default is 8
+    while (moreEventsAvailable) {
+      moreEventsAvailable = await timelineWindow.paginate(EventTimeline.FORWARDS, 8); //default is 8
+    }
+    //"register" poll to room
+    await room?.processPollEvents(timelineWindow.getEvents());
+    let poll = room?.polls.get(pollID);
+    // console.log("Poll:", poll);
+    if (!poll) {
+      console.log("No poll:", poll);
+      return; // wrong Poll
+    }
+    let pollResult = poll.getResponses().then((responses) => {
+      console.log("responses", responses);
+      // console.log("responses.getRelations()", responses.getRelations());
+      if (!responses) {
+        // no responses??
+        return;
+      }
+      let unfilteredVotes = responses.getRelations().map((element) => {
+        let roomMember = room.getMember(element?.getSender()); //necessary to get correct name of sender
+        let Vote = {
+          ts: element?.getTs(),
+          sender: roomMember.userId,
+          senderName: roomMember.name,
+          answers: element?.event?.content["org.matrix.msc3381.poll.response"].answers,
+        };
+        return Vote;
+      });
+      // do more stuff with unfilteredVotes 
+
+      return {
+        topic: poll.pollEvent.question.text,
+        userVotesMap: userVotes,
+        allVoteCount: allVoteCount,
+        voteCountMap: voteCountMap,
+      };
+    });
+    return pollResult;
+  }
+```"""
+
+[mentions]
+mscs = [3381]
