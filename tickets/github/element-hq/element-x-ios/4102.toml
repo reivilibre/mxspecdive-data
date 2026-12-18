@@ -1,0 +1,62 @@
+repository = "element-hq/element-x-ios"
+number = 4102
+title = "Launch time is ~20x slower than it should be."
+url = "https://github.com/element-hq/element-x-ios/issues/4102"
+state = "open"
+labels = [
+    "A-Performance",
+    "O-Frequent",
+    "S-Major",
+    "T-Defect",
+]
+author = "ara4n"
+created_at = "2025-05-08T11:56:55Z"
+updated_at = "2026-01-23T16:14:55Z"
+body = """
+### Steps to reproduce
+
+@arthursinclair came to me last week with his customer/customer-advocate hat on, asking why EX is so slow to launch and sync in comparison with (say) Signal, and why it shows a sync spinner for multiple seconds every time you open the app.
+
+This is obviously frustrating, given one of the main promises and goals of EX is to launch and sync instantly.  However, performance has regressed as we've iterated on the code.  While it's great that we've ended up with simpler, stabler and more maintainable code - it's unfortunate that it's come at the expense of performance.  The good news is that the APIs do support the faster perf... if driven the right way.
+
+To see what's going on, I rageshook after a (relatively fast) cold launch on my account.  Typically mine takes about 5-6s (as did Arthur's) - as it happens this one took ~3s.  But it's still far from the ~100ms we had back at FOSDEM 2023 when first implementing SS.  Looking through the logs (see backlinked rageshake), three weird things stand out:
+
+1. We set the two SSS loops (encryption & roomlist) going simultaneously, however the roomlist loop takes much longer to respond (1.5s) and transfers 264KB of data, which feels way too much:
+
+```
+2025-05-07T10:37:49.079819Z  INFO elementx: Element X 25.05.1 (913) | AppCoordinator.swift:80 | spans: root
+...
+2025-05-07T10:37:50.458703Z DEBUG matrix_sdk::http_client::native: Sending request num_attempt=1 | crates/matrix-sdk/src/http_client/native.rs:78 | spans: root > sync_once{conn_id="room-list" } > send{request_id="REQ-3" method=POST uri="https://matrix-client.matrix.org/_matrix/client/unstable/org.matrix.simplified_msc3575/sync" request_size="629B"}
+...
+2025-05-07T10:37:50.703905Z DEBUG matrix_sdk::http_client::native: Sending request num_attempt=1 | crates/matrix-sdk/src/http_client/native.rs:78 | spans: root > next_sync_with_lock{store_generation=4917} > sync_once{conn_id="encryption" } > send{request_id="REQ-4" method=POST uri="https://matrix-client.matrix.org/_matrix/client/unstable/org.matrix.simplified_msc3575/sync" request_size="157B"}
+...
+2025-05-07T10:37:51.060381Z DEBUG matrix_sdk::http_client: Got response | crates/matrix-sdk/src/http_client/mod.rs:214 | spans: root > next_sync_with_lock{store_generation=4917} > sync_once{conn_id="encryption" } > send{request_id="REQ-4" method=POST uri="https://matrix-client.matrix.org/_matrix/client/unstable/org.matrix.simplified_msc3575/sync" request_size="157B" status=200 response_size="27.4k"}
+...
+2025-05-07T10:37:51.915068Z DEBUG matrix_sdk::http_client: Got response | crates/matrix-sdk/src/http_client/mod.rs:214 | spans: root > sync_once{conn_id="room-list" } > send{request_id="REQ-3" method=POST uri="https://matrix-client.matrix.org/_matrix/client/unstable/org.matrix.simplified_msc3575/sync" request_size="629B" status=200 response_size="264.0k"}
+...
+2025-05-07T10:37:51.915181Z DEBUG matrix_sdk::sliding_sync: Received response | crates/matrix-sdk/src/sliding_sync/mod.rs:613 | spans: root > sync_once{conn_id="room-list" }
+2025-05-07T10:37:51.915246Z DEBUG matrix_sdk::sliding_sync: Start handling response | crates/matrix-sdk/src/sliding_sync/mod.rs:629 | spans: root > sync_once{conn_id="room-list" }
+2025-05-07T10:37:51.915296Z TRACE matrix_sdk::sliding_sync: Must process rooms response? yes=true | crates/matrix-sdk/src/sliding_sync/mod.rs:275 | spans: root > sync_once{conn_id="room-list" } > handle_response
+2025-05-07T10:37:51.915345Z TRACE matrix_sdk_base::sliding_sync: Processing sliding sync room events rooms=20 lists=1 has_extensions=true | crates/matrix-sdk-base/src/sliding_sync.rs:116 | spans: root > sync_once{conn_id="room-list" } > handle_response > process_sliding_sync
+```
+
+ * [ ] I'm guessing that 264KB includes my full account_data. If we block on re-loading all account_data every time you launch the app, that's obviously going to burn CPU & bandwidth; can we add it to the filter once the initial roomlist response has been received? (Or put it on the encryption loop instead, given it's mainly needed for 4S state required for encryption)?
+ * [ ] Is it possible that this initial request is also including all invites? (I'd expect us to order invites by recency alongside other rooms, to match the EX roomlist semantics)
+ * [ ] It's not clear what the timeline `limit` is on the SSS loops. It should start off at 1, and then expand to 20 when preloading the history for the rooms currently shown in the roomlist (so that we preload history in advance of the user tapping into the room).
+ * [ ] Can we delay starting the encryption loop request until the critical-path roomlist loop has begun, in order to get a relatively accurate roomlist as rapidly as possible to the user, rather than burning both server & client time by asking it to simultaneously do a critical-path and non-critical-path req?
+ * [ ]  Please can we log the `limit` or filter params on the SS reqs so it's easier to see what filters are actually being used?
+
+2. Concurrently with the SSS requests, my client makes 10+ parallel /keys/query requests for hundreds of users which it presumably has marked as out-of-date... even if the app was just running.  These return almost 10MB of data, which will massively bog down the network, client CPU as well as server CPU+DB - especially as they happen in parallel with the SSS reqs, so delaying the all-important initial SS roomlist req:
+
+```
+matthew@shadowfax Desktop % cat console.2025-05-07-10.log.gz.txt| grep 'https://matrix-client.matrix.org/_matrix/client/v3/keys/query'                      
+2025-05-07T10:37:50.707293Z DEBUG matrix_sdk::http_client::native: Sending request num_attempt=1 | crates/matrix-sdk/src/http_client/native.rs:78 | spans: root > next_sync_with_lock{store_generation=4917} > sync_once{conn_id="encryption" } > send_outgoing_requests > keys_query{request_id="0f8618fe48d9469ba50b266c8be4ab72"} > send{request_id="REQ-5" method=POST uri="https://matrix-client.matrix.org/_matrix/client/v3/keys/query" request_size="7.3k"}
+2025-05-07T10:37:50.707586Z DEBUG matrix_sdk::http_client::native: Sending request num_attempt=1 | crates/matrix-sdk/src/http_client/native.rs:78 | spans: root > next_sync_with_lock{store_generation=4917} > sync_once{conn_id="encryption" } > send_outgoing_requests > keys_query{request_id="2d4df49582664249a578151fa2539e29"} > send{request_id="REQ-6" method=POST uri="https://matrix-client.matrix.org/_matrix/client/v3/keys/query" request_size="7.4k"}
+2025-05-07T10:37:50.707923Z DEBUG matrix_sdk::http_client::native: Sending request num_attempt=1 | crates/matrix-sdk/src/http_client/native.rs:78 | spans: root > next_sync_with_lock{store_generation=4917} > sync_once{conn_id="encryption" } > send_outgoing_requests > keys_query{request_id="5882575a6115475f8ba16c3755fc191d"} > send{request_id="REQ-7" method=POST uri="https://matrix-client.matrix.org/_matrix/client/v3/keys/query" request_size="7.5k"}
+2025-05-07T10:37:50.708044Z DEBUG matrix_sdk::http_client::native: Sending request num_attempt=1 | crates/matrix-sdk/src/http_client/native.rs:78 | spans: root > next_sync_with_lock{store_generation=4917} > sync_once{conn_id="encryption" } > send_outgoing_requests > keys_query{request_id="5f38fd007e4f48f48e5d92d6813bfccb"} > send{request_id="REQ-8" method=POST uri="https://matrix-client.matrix.org/_matrix/client/v3/keys/query" request_size="7.5k"}
+2025-05-07T10:37:50.708363Z DEBUG matrix_sdk::http_client::native: Sending request num_attempt=1 | crates/matrix-sdk/src/http_client/native.rs:78 | spans: root > next_sync_with_lock{store_generation=4917} > sync_once{conn_id="encryption" } > send_outgoing_requests > keys_query{request_id="83d34e839c8943d2a47431f6cc0a0eaa"} > send{request_id="REQ-9" method=POST uri="https://matrix-client.matrix.org/_matrix/client/v3/keys/query" request_size="7.4k"}
+2025-05-07T10:37:50.708495Z DEBUG matrix_sdk::http_client::native: Sending request num_attempt=1 | crates/matrix-sdk/src/http_client/native.rs:78 | spans: root > next_sync_with_lo…"""
+
+[mentions]
+mscs = [3575]
+endpoints = ["client-server/queryKeys"]
