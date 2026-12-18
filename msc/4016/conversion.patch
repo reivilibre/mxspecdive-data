@@ -1,0 +1,435 @@
+diff --git a/data/api/client-server/authed-content-repo.yaml b/data/api/client-server/authed-content-repo.yaml
+index 4e3ede8..3800707 100644
+--- a/data/api/client-server/authed-content-repo.yaml
++++ b/data/api/client-server/authed-content-repo.yaml
+@@ -38,6 +38,7 @@ paths:
+         - $ref: '#/components/parameters/serverName'
+         - $ref: '#/components/parameters/mediaId'
+         - $ref: '#/components/parameters/timeout_ms'
++        - $ref: '#/components/parameters/range'
+       responses:
+         "200":
+           description: The content that was previously uploaded.
+@@ -73,6 +74,28 @@ paths:
+               schema:
+                 # This is a workaround for us not being able to say the response is required.
+                 description: "**Required.** The bytes for the uploaded file."
++        "206":
++          description: The requested range of the content.
++          headers:
++            Content-Type:
++              $ref: '#/components/headers/downloadContentType'
++            Content-Range:
++              description: The range of bytes returned in this response.
++              schema:
++                type: string
++                example: "bytes 0-1023/2048"
++            Content-Disposition:
++              description: |
++                The [disposition](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Disposition)
++                of the returned content, as for the 200 response.
++              required: true
++              schema:
++                type: string
++                example: "inline; filename=\"filename.jpg\""
++          content:
++            application/octet-stream:
++              schema:
++                description: "**Required.** The requested bytes for the uploaded file."
+         "307":
+           $ref: '#/components/responses/downloadRedirect'
+         "308":
+@@ -117,6 +140,7 @@ paths:
+           schema:
+             type: string
+         - $ref: '#/components/parameters/timeout_ms'
++        - $ref: '#/components/parameters/range'
+       responses:
+         "200":
+           description: The content that was previously uploaded.
+@@ -144,6 +168,28 @@ paths:
+               schema:
+                 # This is a workaround for us not being able to say the response is required.
+                 description: "**Required.** The bytes for the uploaded file."
++        "206":
++          description: The requested range of the content.
++          headers:
++            Content-Type:
++              $ref: '#/components/headers/downloadContentType'
++            Content-Range:
++              description: The range of bytes returned in this response.
++              schema:
++                type: string
++                example: "bytes 0-1023/2048"
++            Content-Disposition:
++              description: |
++                The [disposition](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Disposition)
++                of the returned content, as for the 200 response.
++              required: true
++              schema:
++                type: string
++                example: "inline; filename=\"filename.jpg\""
++          content:
++            application/octet-stream:
++              schema:
++                description: "**Required.** The requested bytes for the uploaded file."
+         "307":
+           $ref: '#/components/responses/downloadRedirect'
+         "308":
+@@ -526,6 +572,16 @@ components:
+         type: integer
+         format: int64
+         default: 20000
++    range:
++      in: header
++      name: Range
++      description: |-
++        A [range request](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Range)
++        specifying the range of bytes of the content to return. This allows a
++        client to randomly access or resume a partial download of the content.
++      example: "bytes=0-1023"
++      schema:
++        type: string
+   responses:
+     rateLimited:
+       description: This request was rate-limited.
+diff --git a/data/api/client-server/content-repo.yaml b/data/api/client-server/content-repo.yaml
+index 82bd3c2..24c75c8 100644
+--- a/data/api/client-server/content-repo.yaml
++++ b/data/api/client-server/content-repo.yaml
+@@ -78,6 +78,10 @@ paths:
+       description: |-
+         This endpoint permits uploading content to an `mxc://` URI that was created
+         earlier via [POST /_matrix/media/v1/create](/client-server-api/#post_matrixmediav1create).
++
++        The request body MAY be sent as a streaming upload. The upload can also be
++        interrupted and resumed later using the
++        [tus resumable upload protocol](https://tus.io/protocols/resumable-upload).
+       operationId: uploadContentToMXC
+       x-addedInMatrixVersion: "1.7"
+       security:
+@@ -91,11 +95,18 @@ paths:
+             The media ID from the `mxc://` URI returned by `POST /_matrix/media/v1/create` (the path component).
+         - $ref: '#/components/parameters/contentType'
+         - $ref: '#/components/parameters/filename'
++        - $ref: '#/components/parameters/tusResumable'
++        - $ref: '#/components/parameters/uploadOffset'
+       requestBody:
+         $ref: '#/components/requestBodies/bytes'
+       responses:
+         "200":
+           description: The upload was successful.
++          headers:
++            Tus-Resumable:
++              $ref: '#/components/headers/tusResumable'
++            Upload-Offset:
++              $ref: '#/components/headers/uploadOffset'
+           content:
+             application/json:
+               schema:
+@@ -164,6 +175,110 @@ paths:
+           $ref: '#/components/responses/rateLimited'
+       tags:
+         - Media
++    head:
++      summary: Check the progress of a resumable upload.
++      description: |-
++        Returns the current upload offset for an interrupted upload made using the
++        [tus resumable upload protocol](https://tus.io/protocols/resumable-upload),
++        so that the client can resume uploading from where it left off.
++      operationId: getUploadOffset
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - $ref: '#/components/parameters/serverName'
++          description: |
++            The server name from the `mxc://` URI returned by `POST /_matrix/media/v1/create` (the authority component).
++        - $ref: '#/components/parameters/mediaId'
++          description: |
++            The media ID from the `mxc://` URI returned by `POST /_matrix/media/v1/create` (the path component).
++        - $ref: '#/components/parameters/tusResumable'
++      responses:
++        "200":
++          description: The current upload offset.
++          headers:
++            Tus-Resumable:
++              $ref: '#/components/headers/tusResumable'
++            Upload-Offset:
++              $ref: '#/components/headers/uploadOffset'
++          content:
++            application/json:
++              schema:
++                type: object
++        "404":
++          description: |-
++            The user has provided an invalid MXC ID. Some reasons for this error include:
++
++            - The MXC ID was not created with [POST /_matrix/media/v1/create](/client-server-api/#post_matrixmediav1create).
++            - The MXC ID has expired.
++
++            A [standard error response](/client-server-api/#standard-error-response)
++            will be returned with the `errcode` `M_NOT_FOUND`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++        "429":
++          $ref: '#/components/responses/rateLimited'
++      tags:
++        - Media
++    patch:
++      summary: Upload content in chunks to an `mxc://` URI that was created earlier.
++      description: |-
++        Uploads a chunk of content to an `mxc://` URI using the
++        [tus resumable upload protocol](https://tus.io/protocols/resumable-upload).
++        The client uploads a chunk starting at the current `Upload-Offset`, which
++        can be discovered with a `HEAD` request to the same URI.
++      operationId: uploadContentChunk
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - $ref: '#/components/parameters/serverName'
++        - $ref: '#/components/parameters/mediaId'
++        - $ref: '#/components/parameters/tusResumable'
++        - $ref: '#/components/parameters/uploadOffset'
++        - $ref: '#/components/parameters/contentType'
++      requestBody:
++        $ref: '#/components/requestBodies/bytes'
++      responses:
++        "204":
++          description: The chunk was accepted.
++          headers:
++            Tus-Resumable:
++              $ref: '#/components/headers/tusResumable'
++            Upload-Offset:
++              $ref: '#/components/headers/uploadOffset'
++        "403":
++          description: |-
++            The user does not have permission to upload the content.
++            A [standard error response](/client-server-api/#standard-error-response)
++            will be returned with the `errcode` `M_FORBIDDEN`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++        "404":
++          description: |-
++            The user has provided an invalid MXC ID.
++            A [standard error response](/client-server-api/#standard-error-response)
++            will be returned with the `errcode` `M_NOT_FOUND`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++        "409":
++          description: |-
++            The provided `Upload-Offset` does not match the server's current upload
++            offset.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++        "413":
++          $ref: '#/components/responses/uploadTooLarge'
++        "429":
++          $ref: '#/components/responses/rateLimited'
++      tags:
++        - Media
+   /media/v1/create:
+     post:
+       summary: Create a new `mxc://` URI without uploading the content.
+@@ -257,6 +372,7 @@ paths:
+         - $ref: '#/components/parameters/allow_remote'
+         - $ref: '#/components/parameters/timeout_ms'
+         - $ref: '#/components/parameters/allow_redirect'
++        - $ref: '#/components/parameters/range'
+       responses:
+         "200":
+           description: The content that was previously uploaded.
+@@ -292,6 +408,28 @@ paths:
+               schema:
+                 # This is a workaround for us not being able to say the response is required.
+                 description: "**Required.** The bytes for the uploaded file."
++        "206":
++          description: The requested range of the content.
++          headers:
++            Content-Type:
++              $ref: '#/components/headers/downloadContentType'
++            Content-Range:
++              description: The range of bytes returned in this response.
++              schema:
++                type: string
++                example: "bytes 0-1023/2048"
++            Content-Disposition:
++              description: |
++                The [disposition](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Disposition)
++                of the returned content, as for the 200 response.
++              required: true
++              schema:
++                type: string
++                example: "inline; filename=\"filename.jpg\""
++          content:
++            application/octet-stream:
++              schema:
++                description: "**Required.** The requested bytes for the uploaded file."
+         "307":
+           $ref: '#/components/responses/downloadRedirect'
+         "308":
+@@ -338,6 +476,7 @@ paths:
+         - $ref: '#/components/parameters/allow_remote'
+         - $ref: '#/components/parameters/timeout_ms'
+         - $ref: '#/components/parameters/allow_redirect'
++        - $ref: '#/components/parameters/range'
+       responses:
+         "200":
+           description: The content that was previously uploaded.
+@@ -365,6 +504,28 @@ paths:
+               schema:
+                 # This is a workaround for us not being able to say the response is required.
+                 description: "**Required.** The bytes for the uploaded file."
++        "206":
++          description: The requested range of the content.
++          headers:
++            Content-Type:
++              $ref: '#/components/headers/downloadContentType'
++            Content-Range:
++              description: The range of bytes returned in this response.
++              schema:
++                type: string
++                example: "bytes 0-1023/2048"
++            Content-Disposition:
++              description: |
++                The [disposition](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Disposition)
++                of the returned content, as for the 200 response.
++              required: true
++              schema:
++                type: string
++                example: "inline; filename=\"filename.jpg\""
++          content:
++            application/octet-stream:
++              schema:
++                description: "**Required.** The requested bytes for the uploaded file."
+         "307":
+           $ref: '#/components/responses/downloadRedirect'
+         "308":
+@@ -698,6 +859,29 @@ components:
+     accessTokenBearer:
+       $ref: definitions/security.yaml#/accessTokenBearer
+   parameters:
++    tusResumable:
++      in: header
++      name: Tus-Resumable
++      description: |-
++        The version of the
++        [tus resumable upload protocol](https://tus.io/protocols/resumable-upload)
++        used for this resumable upload. MUST be `1.0.0`.
++      example: 1.0.0
++      schema:
++        type: string
++        enum:
++          - 1.0.0
++    uploadOffset:
++      in: header
++      name: Upload-Offset
++      description: |-
++        The number of bytes of the file that the server has received so far.
++        Used when resuming an interrupted upload using the
++        [tus resumable upload protocol](https://tus.io/protocols/resumable-upload).
++      example: 1024
++      schema:
++        type: integer
++        format: int64
+     contentType:
+       in: header
+       name: Content-Type
+@@ -781,6 +965,16 @@ components:
+       schema:
+         type: boolean
+         default: false
++    range:
++      in: header
++      name: Range
++      description: |-
++        A [range request](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Range)
++        specifying the range of bytes of the content to return. This allows a
++        client to randomly access or resume a partial download of the content.
++      example: "bytes=0-1023"
++      schema:
++        type: string
+   requestBodies:
+     bytes:
+       content:
+@@ -851,6 +1045,23 @@ components:
+             type: string
+             format: uri
+   headers:
++    tusResumable:
++      description: |-
++        The version of the
++        [tus resumable upload protocol](https://tus.io/protocols/resumable-upload)
++        that the server supports.
++      example: 1.0.0
++      schema:
++        type: string
++        enum:
++          - 1.0.0
++    uploadOffset:
++      description: |-
++        The number of bytes of the file that the server has received so far.
++      example: 1024
++      schema:
++        type: integer
++        format: int64
+     downloadContentType:
+       description: |
+         The content type of the file that was previously uploaded.
+diff --git a/data/api/client-server/definitions/encrypted_file.yaml b/data/api/client-server/definitions/encrypted_file.yaml
+index 329599c..34cde7c 100644
+--- a/data/api/client-server/definitions/encrypted_file.yaml
++++ b/data/api/client-server/definitions/encrypted_file.yaml
+@@ -41,7 +41,7 @@ properties:
+         example: ["encrypt", "decrypt"]
+       alg:
+         type: string
+-        description: Algorithm. Must be `A256CTR`.
++        description: Algorithm. Must be `A256CTR` for protocol version `v2`, or `A256GCM` for protocol version `v3`.
+         example: A256CTR
+       k:
+         type: string
+@@ -61,13 +61,20 @@ properties:
+   iv:
+     type: string
+     format: mx-unpadded-base64
+-    description: The 128-bit unique counter block used by AES-CTR, encoded as [unpadded Base64](/appendices/#unpadded-base64).
++    description: |-
++      The initialisation vector, encoded as [unpadded Base64](/appendices/#unpadded-base64).
++
++      For protocol version `v2`, this is the 128-bit unique counter block used by
++      AES-CTR. For protocol version `v3`, this is the 96-bit initialisation vector
++      used by AES-GCM.
+     example: "w+sE15fzSc0AAAAAAAAAAA"
+   hashes:
+     type: object
+     title: EncryptedFileHashes
+-    description:
+-      A map from an algorithm name to a hash of the ciphertext. Clients MUST support the SHA-256 hash, which uses the key `sha256`.
++    description: |-
++      A map from an algorithm name to a hash of the ciphertext. Clients MUST
++      support the SHA-256 hash, which uses the key `sha256`. Required for
++      protocol version `v2` and MUST NOT be present for protocol version `v3`.
+     properties:
+       sha256:
+         type: string
+@@ -77,11 +84,10 @@ properties:
+     required: ['sha256']
+   v:
+     type: string
+-    description: Version of the encrypted attachment’s protocol. Must be `v2`.
++    description: Version of the encrypted attachment’s protocol. Must be `v2` or `v3`.
+     example: v2
+ required:
+   - url
+   - key
+   - iv
+-  - hashes
+   - v

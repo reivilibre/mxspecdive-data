@@ -1,0 +1,799 @@
+msc = 4016
+base_commit = "b82e21a5e4984b8bbda23fba0abc6bfa4884315a"
+patch_hash = "sha256:9260e2c7e3ffb5dfda135b47ed2f2dc339847b6d0bb4ba68e07e9a1217da51c2"
+
+[[change]]
+change = "endpoint-added"
+api = "client-server"
+operation_id = "getUploadOffset"
+method = "HEAD"
+path = "/_matrix/media/v3/upload/{serverName}/{mediaId}"
+route = "/api/media/v3/upload/_serverName_/_mediaId_"
+file = "data/api/client-server/content-repo.yaml"
+operation_json = '''
+{
+  "description": "Returns the current upload offset for an interrupted upload made using the\n[tus resumable upload protocol](https://tus.io/protocols/resumable-upload),\nso that the client can resume uploading from where it left off.",
+  "operationId": "getUploadOffset",
+  "parameters": [
+    {
+      "description": "The server name from the `mxc://` URI returned by `POST /_matrix/media/v1/create` (the authority component).\n",
+      "example": "matrix.org",
+      "in": "path",
+      "name": "serverName",
+      "required": true,
+      "schema": {
+        "format": "mx-server-name",
+        "type": "string"
+      }
+    },
+    {
+      "description": "The media ID from the `mxc://` URI returned by `POST /_matrix/media/v1/create` (the path component).\n",
+      "example": "ascERGshawAWawugaAcauga",
+      "in": "path",
+      "name": "mediaId",
+      "required": true,
+      "schema": {
+        "type": "string"
+      }
+    },
+    {
+      "description": "The version of the\n[tus resumable upload protocol](https://tus.io/protocols/resumable-upload)\nused for this resumable upload. MUST be `1.0.0`.",
+      "example": "1.0.0",
+      "in": "header",
+      "name": "Tus-Resumable",
+      "schema": {
+        "enum": [
+          "1.0.0"
+        ],
+        "type": "string"
+      }
+    }
+  ],
+  "responses": {
+    "200": {
+      "content": {
+        "application/json": {
+          "schema": {
+            "type": "object"
+          }
+        }
+      },
+      "description": "The current upload offset.",
+      "headers": {
+        "Tus-Resumable": {
+          "description": "The version of the\n[tus resumable upload protocol](https://tus.io/protocols/resumable-upload)\nthat the server supports.",
+          "example": "1.0.0",
+          "schema": {
+            "enum": [
+              "1.0.0"
+            ],
+            "type": "string"
+          }
+        },
+        "Upload-Offset": {
+          "description": "The number of bytes of the file that the server has received so far.",
+          "example": 1024,
+          "schema": {
+            "format": "int64",
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "404": {
+      "content": {
+        "application/json": {
+          "schema": {
+            "description": "A Matrix-level Error",
+            "properties": {
+              "errcode": {
+                "description": "An error code.",
+                "example": "M_UNKNOWN",
+                "type": "string"
+              },
+              "error": {
+                "description": "A human-readable error message.",
+                "example": "An unknown error occurred",
+                "type": "string"
+              }
+            },
+            "required": [
+              "errcode"
+            ],
+            "title": "Error",
+            "type": "object"
+          }
+        }
+      },
+      "description": "The user has provided an invalid MXC ID. Some reasons for this error include:\n\n- The MXC ID was not created with [POST /_matrix/media/v1/create](/client-server-api/#post_matrixmediav1create).\n- The MXC ID has expired.\n\nA [standard error response](/client-server-api/#standard-error-response)\nwill be returned with the `errcode` `M_NOT_FOUND`."
+    },
+    "429": {
+      "content": {
+        "application/json": {
+          "schema": {
+            "allOf": [
+              {
+                "description": "A Matrix-level Error",
+                "properties": {
+                  "errcode": {
+                    "description": "An error code.",
+                    "example": "M_UNKNOWN",
+                    "type": "string"
+                  },
+                  "error": {
+                    "description": "A human-readable error message.",
+                    "example": "An unknown error occurred",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "errcode"
+                ],
+                "title": "Error",
+                "type": "object"
+              },
+              {
+                "description": "The rate limit was reached for this request",
+                "properties": {
+                  "errcode": {
+                    "description": "The M_LIMIT_EXCEEDED error code",
+                    "example": "M_LIMIT_EXCEEDED",
+                    "type": "string"
+                  },
+                  "error": {
+                    "description": "A human-readable error message.",
+                    "example": "Too many requests",
+                    "type": "string"
+                  },
+                  "retry_after_ms": {
+                    "description": "The amount of time in milliseconds the client should wait\nbefore trying the request again.",
+                    "example": 2000,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "errcode"
+                ],
+                "title": "RateLimitError",
+                "type": "object"
+              }
+            ]
+          }
+        }
+      },
+      "description": "This request was rate-limited."
+    }
+  },
+  "security": [
+    {
+      "accessTokenBearer": []
+    }
+  ],
+  "summary": "Check the progress of a resumable upload.",
+  "tags": [
+    "Media"
+  ]
+}'''
+
+[[change]]
+change = "endpoint-added"
+api = "client-server"
+operation_id = "uploadContentChunk"
+method = "PATCH"
+path = "/_matrix/media/v3/upload/{serverName}/{mediaId}"
+route = "/api/media/v3/upload/_serverName_/_mediaId_"
+file = "data/api/client-server/content-repo.yaml"
+operation_json = '''
+{
+  "description": "Uploads a chunk of content to an `mxc://` URI using the\n[tus resumable upload protocol](https://tus.io/protocols/resumable-upload).\nThe client uploads a chunk starting at the current `Upload-Offset`, which\ncan be discovered with a `HEAD` request to the same URI.",
+  "operationId": "uploadContentChunk",
+  "parameters": [
+    {
+      "description": "The server name from the `mxc://` URI (the authority component).\n",
+      "example": "matrix.org",
+      "in": "path",
+      "name": "serverName",
+      "required": true,
+      "schema": {
+        "format": "mx-server-name",
+        "type": "string"
+      }
+    },
+    {
+      "description": "The media ID from the `mxc://` URI (the path component).\n",
+      "example": "ascERGshawAWawugaAcauga",
+      "in": "path",
+      "name": "mediaId",
+      "required": true,
+      "schema": {
+        "type": "string"
+      }
+    },
+    {
+      "description": "The version of the\n[tus resumable upload protocol](https://tus.io/protocols/resumable-upload)\nused for this resumable upload. MUST be `1.0.0`.",
+      "example": "1.0.0",
+      "in": "header",
+      "name": "Tus-Resumable",
+      "schema": {
+        "enum": [
+          "1.0.0"
+        ],
+        "type": "string"
+      }
+    },
+    {
+      "description": "The number of bytes of the file that the server has received so far.\nUsed when resuming an interrupted upload using the\n[tus resumable upload protocol](https://tus.io/protocols/resumable-upload).",
+      "example": 1024,
+      "in": "header",
+      "name": "Upload-Offset",
+      "schema": {
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    {
+      "description": "**Optional.** The content type of the file being uploaded.\n\nClients SHOULD always supply this header.\n\nDefaults to `application/octet-stream` if it is not set.\n",
+      "example": "application/pdf",
+      "in": "header",
+      "name": "Content-Type",
+      "schema": {
+        "type": "string"
+      },
+      "x-changedInMatrixVersion": {
+        "1.12": "This header became explicitly optional with a default value.\n"
+      }
+    }
+  ],
+  "requestBody": {
+    "content": {
+      "application/octet-stream": {
+        "schema": {
+          "description": "The content to be uploaded.",
+          "example": "<bytes>"
+        }
+      }
+    },
+    "required": true
+  },
+  "responses": {
+    "204": {
+      "description": "The chunk was accepted.",
+      "headers": {
+        "Tus-Resumable": {
+          "description": "The version of the\n[tus resumable upload protocol](https://tus.io/protocols/resumable-upload)\nthat the server supports.",
+          "example": "1.0.0",
+          "schema": {
+            "enum": [
+              "1.0.0"
+            ],
+            "type": "string"
+          }
+        },
+        "Upload-Offset": {
+          "description": "The number of bytes of the file that the server has received so far.",
+          "example": 1024,
+          "schema": {
+            "format": "int64",
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "403": {
+      "content": {
+        "application/json": {
+          "schema": {
+            "description": "A Matrix-level Error",
+            "properties": {
+              "errcode": {
+                "description": "An error code.",
+                "example": "M_UNKNOWN",
+                "type": "string"
+              },
+              "error": {
+                "description": "A human-readable error message.",
+                "example": "An unknown error occurred",
+                "type": "string"
+              }
+            },
+            "required": [
+              "errcode"
+            ],
+            "title": "Error",
+            "type": "object"
+          }
+        }
+      },
+      "description": "The user does not have permission to upload the content.\nA [standard error response](/client-server-api/#standard-error-response)\nwill be returned with the `errcode` `M_FORBIDDEN`."
+    },
+    "404": {
+      "content": {
+        "application/json": {
+          "schema": {
+            "description": "A Matrix-level Error",
+            "properties": {
+              "errcode": {
+                "description": "An error code.",
+                "example": "M_UNKNOWN",
+                "type": "string"
+              },
+              "error": {
+                "description": "A human-readable error message.",
+                "example": "An unknown error occurred",
+                "type": "string"
+              }
+            },
+            "required": [
+              "errcode"
+            ],
+            "title": "Error",
+            "type": "object"
+          }
+        }
+      },
+      "description": "The user has provided an invalid MXC ID.\nA [standard error response](/client-server-api/#standard-error-response)\nwill be returned with the `errcode` `M_NOT_FOUND`."
+    },
+    "409": {
+      "content": {
+        "application/json": {
+          "schema": {
+            "description": "A Matrix-level Error",
+            "properties": {
+              "errcode": {
+                "description": "An error code.",
+                "example": "M_UNKNOWN",
+                "type": "string"
+              },
+              "error": {
+                "description": "A human-readable error message.",
+                "example": "An unknown error occurred",
+                "type": "string"
+              }
+            },
+            "required": [
+              "errcode"
+            ],
+            "title": "Error",
+            "type": "object"
+          }
+        }
+      },
+      "description": "The provided `Upload-Offset` does not match the server's current upload\noffset."
+    },
+    "413": {
+      "content": {
+        "application/json": {
+          "examples": {
+            "response": {
+              "value": {
+                "errcode": "M_TOO_LARGE",
+                "error": "Cannot upload files larger than 100mb"
+              }
+            }
+          },
+          "schema": {
+            "description": "A Matrix-level Error",
+            "properties": {
+              "errcode": {
+                "description": "An error code.",
+                "example": "M_UNKNOWN",
+                "type": "string"
+              },
+              "error": {
+                "description": "A human-readable error message.",
+                "example": "An unknown error occurred",
+                "type": "string"
+              }
+            },
+            "required": [
+              "errcode"
+            ],
+            "title": "Error",
+            "type": "object"
+          }
+        }
+      },
+      "description": "The uploaded content is too large for the server."
+    },
+    "429": {
+      "content": {
+        "application/json": {
+          "schema": {
+            "allOf": [
+              {
+                "description": "A Matrix-level Error",
+                "properties": {
+                  "errcode": {
+                    "description": "An error code.",
+                    "example": "M_UNKNOWN",
+                    "type": "string"
+                  },
+                  "error": {
+                    "description": "A human-readable error message.",
+                    "example": "An unknown error occurred",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "errcode"
+                ],
+                "title": "Error",
+                "type": "object"
+              },
+              {
+                "description": "The rate limit was reached for this request",
+                "properties": {
+                  "errcode": {
+                    "description": "The M_LIMIT_EXCEEDED error code",
+                    "example": "M_LIMIT_EXCEEDED",
+                    "type": "string"
+                  },
+                  "error": {
+                    "description": "A human-readable error message.",
+                    "example": "Too many requests",
+                    "type": "string"
+                  },
+                  "retry_after_ms": {
+                    "description": "The amount of time in milliseconds the client should wait\nbefore trying the request again.",
+                    "example": 2000,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "errcode"
+                ],
+                "title": "RateLimitError",
+                "type": "object"
+              }
+            ]
+          }
+        }
+      },
+      "description": "This request was rate-limited."
+    }
+  },
+  "security": [
+    {
+      "accessTokenBearer": []
+    }
+  ],
+  "summary": "Upload content in chunks to an `mxc://` URI that was created earlier.",
+  "tags": [
+    "Media"
+  ]
+}'''
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "description": "A [range request](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Range)\nspecifying the range of bytes of the content to return. This allows a\nclient to randomly access or resume a partial download of the content.",
+  "example": "bytes=0-1023",
+  "in": "header",
+  "name": "Range",
+  "schema": {
+    "type": "string"
+  }
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "getContent"
+pointer = "/parameters/5"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "content": {
+    "application/octet-stream": {
+      "schema": {
+        "description": "**Required.** The requested bytes for the uploaded file."
+      }
+    }
+  },
+  "description": "The requested range of the content.",
+  "headers": {
+    "Content-Disposition": {
+      "description": "The [disposition](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Disposition)\nof the returned content, as for the 200 response.\n",
+      "required": true,
+      "schema": {
+        "example": "inline; filename=\"filename.jpg\"",
+        "type": "string"
+      }
+    },
+    "Content-Range": {
+      "description": "The range of bytes returned in this response.",
+      "schema": {
+        "example": "bytes 0-1023/2048",
+        "type": "string"
+      }
+    },
+    "Content-Type": {
+      "description": "The content type of the file that was previously uploaded.\n\nThe server MUST return a `Content-Type` which is either exactly the same\nas the original upload, or reasonably close. The bounds of \"reasonable\"\nare:\n\n* Adding a charset to `text/*` content types.\n* Detecting HTML and using `text/html` instead of `text/plain`.\n* Using `application/octet-stream` when the server determines the\n  content type is obviously wrong. For example, an encrypted file being\n  claimed as `image/png`.\n* Returning `application/octet-stream` when the media has an\n  unknown/unprovided `Content-Type`. For example, being uploaded before\n  the server tracked content types or when the remote server is\n  non-compliantly omitting the header entirely.\n\nActions not in the spirit of the above are not considered \"reasonable\".\n",
+      "required": true,
+      "schema": {
+        "type": "string"
+      },
+      "x-changedInMatrixVersion": {
+        "1.12": "This header became required in order to support `Content-Disposition`,\nand the behaviour to compute its value was clarified.\n"
+      }
+    }
+  }
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "getContent"
+pointer = "/responses/206"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "description": "A [range request](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Range)\nspecifying the range of bytes of the content to return. This allows a\nclient to randomly access or resume a partial download of the content.",
+  "example": "bytes=0-1023",
+  "in": "header",
+  "name": "Range",
+  "schema": {
+    "type": "string"
+  }
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "getContentAuthed"
+pointer = "/parameters/3"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "content": {
+    "application/octet-stream": {
+      "schema": {
+        "description": "**Required.** The requested bytes for the uploaded file."
+      }
+    }
+  },
+  "description": "The requested range of the content.",
+  "headers": {
+    "Content-Disposition": {
+      "description": "The [disposition](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Disposition)\nof the returned content, as for the 200 response.\n",
+      "required": true,
+      "schema": {
+        "example": "inline; filename=\"filename.jpg\"",
+        "type": "string"
+      }
+    },
+    "Content-Range": {
+      "description": "The range of bytes returned in this response.",
+      "schema": {
+        "example": "bytes 0-1023/2048",
+        "type": "string"
+      }
+    },
+    "Content-Type": {
+      "description": "The content type of the file that was previously uploaded.\n\nThe server MUST return a `Content-Type` which is either exactly the same\nas the original upload, or reasonably close. The bounds of \"reasonable\"\nare:\n\n* Adding a charset to `text/*` content types.\n* Detecting HTML and using `text/html` instead of `text/plain`.\n* Using `application/octet-stream` when the server determines the\n  content type is obviously wrong. For example, an encrypted file being\n  claimed as `image/png`.\n* Returning `application/octet-stream` when the media has an\n  unknown/unprovided `Content-Type`. For example, being uploaded before\n  the server tracked content types or when the remote server is\n  non-compliantly omitting the header entirely.\n\nActions not in the spirit of the above are not considered \"reasonable\".\n",
+      "required": true,
+      "schema": {
+        "type": "string"
+      },
+      "x-changedInMatrixVersion": {
+        "1.12": "This header became required in order to support `Content-Disposition`,\nand the behaviour to compute its value was clarified.\n"
+      }
+    }
+  }
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "getContentAuthed"
+pointer = "/responses/206"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "description": "A [range request](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Range)\nspecifying the range of bytes of the content to return. This allows a\nclient to randomly access or resume a partial download of the content.",
+  "example": "bytes=0-1023",
+  "in": "header",
+  "name": "Range",
+  "schema": {
+    "type": "string"
+  }
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "getContentOverrideName"
+pointer = "/parameters/6"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "content": {
+    "application/octet-stream": {
+      "schema": {
+        "description": "**Required.** The requested bytes for the uploaded file."
+      }
+    }
+  },
+  "description": "The requested range of the content.",
+  "headers": {
+    "Content-Disposition": {
+      "description": "The [disposition](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Disposition)\nof the returned content, as for the 200 response.\n",
+      "required": true,
+      "schema": {
+        "example": "inline; filename=\"filename.jpg\"",
+        "type": "string"
+      }
+    },
+    "Content-Range": {
+      "description": "The range of bytes returned in this response.",
+      "schema": {
+        "example": "bytes 0-1023/2048",
+        "type": "string"
+      }
+    },
+    "Content-Type": {
+      "description": "The content type of the file that was previously uploaded.\n\nThe server MUST return a `Content-Type` which is either exactly the same\nas the original upload, or reasonably close. The bounds of \"reasonable\"\nare:\n\n* Adding a charset to `text/*` content types.\n* Detecting HTML and using `text/html` instead of `text/plain`.\n* Using `application/octet-stream` when the server determines the\n  content type is obviously wrong. For example, an encrypted file being\n  claimed as `image/png`.\n* Returning `application/octet-stream` when the media has an\n  unknown/unprovided `Content-Type`. For example, being uploaded before\n  the server tracked content types or when the remote server is\n  non-compliantly omitting the header entirely.\n\nActions not in the spirit of the above are not considered \"reasonable\".\n",
+      "required": true,
+      "schema": {
+        "type": "string"
+      },
+      "x-changedInMatrixVersion": {
+        "1.12": "This header became required in order to support `Content-Disposition`,\nand the behaviour to compute its value was clarified.\n"
+      }
+    }
+  }
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "getContentOverrideName"
+pointer = "/responses/206"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "description": "A [range request](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Range)\nspecifying the range of bytes of the content to return. This allows a\nclient to randomly access or resume a partial download of the content.",
+  "example": "bytes=0-1023",
+  "in": "header",
+  "name": "Range",
+  "schema": {
+    "type": "string"
+  }
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "getContentOverrideNameAuthed"
+pointer = "/parameters/4"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "content": {
+    "application/octet-stream": {
+      "schema": {
+        "description": "**Required.** The requested bytes for the uploaded file."
+      }
+    }
+  },
+  "description": "The requested range of the content.",
+  "headers": {
+    "Content-Disposition": {
+      "description": "The [disposition](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Disposition)\nof the returned content, as for the 200 response.\n",
+      "required": true,
+      "schema": {
+        "example": "inline; filename=\"filename.jpg\"",
+        "type": "string"
+      }
+    },
+    "Content-Range": {
+      "description": "The range of bytes returned in this response.",
+      "schema": {
+        "example": "bytes 0-1023/2048",
+        "type": "string"
+      }
+    },
+    "Content-Type": {
+      "description": "The content type of the file that was previously uploaded.\n\nThe server MUST return a `Content-Type` which is either exactly the same\nas the original upload, or reasonably close. The bounds of \"reasonable\"\nare:\n\n* Adding a charset to `text/*` content types.\n* Detecting HTML and using `text/html` instead of `text/plain`.\n* Using `application/octet-stream` when the server determines the\n  content type is obviously wrong. For example, an encrypted file being\n  claimed as `image/png`.\n* Returning `application/octet-stream` when the media has an\n  unknown/unprovided `Content-Type`. For example, being uploaded before\n  the server tracked content types or when the remote server is\n  non-compliantly omitting the header entirely.\n\nActions not in the spirit of the above are not considered \"reasonable\".\n",
+      "required": true,
+      "schema": {
+        "type": "string"
+      },
+      "x-changedInMatrixVersion": {
+        "1.12": "This header became required in order to support `Content-Disposition`,\nand the behaviour to compute its value was clarified.\n"
+      }
+    }
+  }
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "getContentOverrideNameAuthed"
+pointer = "/responses/206"
+
+[[change]]
+change = "schema-changed"
+old_json = '"This endpoint permits uploading content to an `mxc://` URI that was created\nearlier via [POST /_matrix/media/v1/create](/client-server-api/#post_matrixmediav1create)."'
+new_json = '"This endpoint permits uploading content to an `mxc://` URI that was created\nearlier via [POST /_matrix/media/v1/create](/client-server-api/#post_matrixmediav1create).\n\nThe request body MAY be sent as a streaming upload. The upload can also be\ninterrupted and resumed later using the\n[tus resumable upload protocol](https://tus.io/protocols/resumable-upload)."'
+
+[change.anchor]
+api = "client-server"
+operation_id = "uploadContentToMXC"
+pointer = "/description"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "description": "The version of the\n[tus resumable upload protocol](https://tus.io/protocols/resumable-upload)\nused for this resumable upload. MUST be `1.0.0`.",
+  "example": "1.0.0",
+  "in": "header",
+  "name": "Tus-Resumable",
+  "schema": {
+    "enum": [
+      "1.0.0"
+    ],
+    "type": "string"
+  }
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "uploadContentToMXC"
+pointer = "/parameters/4"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "description": "The number of bytes of the file that the server has received so far.\nUsed when resuming an interrupted upload using the\n[tus resumable upload protocol](https://tus.io/protocols/resumable-upload).",
+  "example": 1024,
+  "in": "header",
+  "name": "Upload-Offset",
+  "schema": {
+    "format": "int64",
+    "type": "integer"
+  }
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "uploadContentToMXC"
+pointer = "/parameters/5"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "Tus-Resumable": {
+    "description": "The version of the\n[tus resumable upload protocol](https://tus.io/protocols/resumable-upload)\nthat the server supports.",
+    "example": "1.0.0",
+    "schema": {
+      "enum": [
+        "1.0.0"
+      ],
+      "type": "string"
+    }
+  },
+  "Upload-Offset": {
+    "description": "The number of bytes of the file that the server has received so far.",
+    "example": 1024,
+    "schema": {
+      "format": "int64",
+      "type": "integer"
+    }
+  }
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "uploadContentToMXC"
+pointer = "/responses/200/headers"
