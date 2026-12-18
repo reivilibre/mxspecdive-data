@@ -1,0 +1,369 @@
+diff --git a/data/api/client-server/definitions/m.external_handle.yaml b/data/api/client-server/definitions/m.external_handle.yaml
+new file mode 100644
+index 0000000..8e6028c
+--- /dev/null
++++ b/data/api/client-server/definitions/m.external_handle.yaml
+@@ -0,0 +1,101 @@
++# Copyright 2025 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++type: object
++title: m.external_handle
++description: |-
++  An identifier an account has on an external (third-party) network, for
++  example `@alice@mastodon.social` on ActivityPub.
++
++  The same object shape is used as the value of the `m.external_handle`
++  profile field and as the `m.external_handle` content key on room events,
++  where it is a point-in-time snapshot of the sender's handle at the time the
++  event was sent.
++
++  The handle is a self-asserted claim, the same as `displayname` and
++  `avatar_url`. Nothing verifies that the account controls the named account on
++  the external network.
++example: {
++  "handle": "@alice@mastodon.social",
++  "protocol": {
++    "id": "activitypub",
++    "displayname": "Fediverse",
++    "avatar_url": "mxc://example.org/fediverse-logo"
++  },
++  "url": "https://mastodon.social/@alice"
++}
++properties:
++  handle:
++    type: string
++    description: |-
++      A human-readable identifier for this account on the external network,
++      formatted according to that network's own conventions (for example
++      `@alice@mastodon.social` for ActivityPub or `alice` for a network with
++      flat usernames).
++
++      No specific syntax is mandated, as different networks have different
++      native handle formats.
++  protocol:
++    type: object
++    title: ExternalProtocol
++    description: |-
++      An object identifying the external network the handle belongs to. It has
++      the same shape as the `protocol` object used by bridged rooms, so that a
++      client can show a protocol-appropriate label and icon rather than a bare
++      string.
++
++      RECOMMENDED when the external network is known.
++    properties:
++      id:
++        type: string
++        description: |-
++          A short identifier for the protocol, for example `activitypub`,
++          `irc`, `xmpp` or `discord`.
++
++          This is an open identifier space; there is no registry of known
++          identifiers. Clients that do not recognise a given `id` SHOULD still
++          render `handle` (and `url`, if present) as a generic external
++          identifier, falling back to `id` itself as a label when `displayname`
++          is absent.
++        example: activitypub
++      displayname:
++        type: string
++        description: |-
++          A human-readable name for the protocol, for example `Fediverse` for
++          `activitypub`.
++        example: Fediverse
++      avatar_url:
++        type: string
++        format: mx-mxc-uri
++        pattern: "^mxc:\\/\\/"
++        description: |-
++          An `mxc://` URI for an icon representing the protocol, for example a
++          Fediverse logo.
++        example: "mxc://example.org/fediverse-logo"
++    required:
++      - id
++  url:
++    type: string
++    format: uri
++    description: |-
++      A canonical profile URL for this account on the external network, for
++      example `https://mastodon.social/@alice`.
++
++      RECOMMENDED where one exists, so that a client can make the handle
++      clickable. Nothing validates that the URL corresponds to `handle` or that
++      it is safe to visit; clients SHOULD treat it with the same caution as any
++      other user-supplied link.
++    example: "https://mastodon.social/@alice"
++required:
++  - handle
+diff --git a/data/api/client-server/profile.yaml b/data/api/client-server/profile.yaml
+index 61b2720..d6d4139 100644
+--- a/data/api/client-server/profile.yaml
++++ b/data/api/client-server/profile.yaml
+@@ -50,7 +50,7 @@ paths:
+         - in: path
+           name: keyName
+           description: The name of the profile field to set. This MUST be either
+-            `avatar_url`, `displayname`, `m.tz`, or a custom field following the
++            `avatar_url`, `displayname`, `m.tz`, `m.external_handle`, or a custom field following the
+             [Common Namespaced Identifier Grammar](/appendices/#common-namespaced-identifier-grammar).
+           required: true
+           example: "displayname"
+@@ -79,6 +79,10 @@ paths:
+                 Servers MAY choose to validate the value. Clients MUST expect unknown or invalid
+                 values.
+ 
++                For `m.external_handle`, the value MUST be an object of the shape
++                defined by the [`m.external_handle`](/client-server-api/#mexternal_handle)
++                schema, identifying the user's handle on an external network.
++
+                 For custom keys, any JSON type is allowed. Servers MAY not validate
+                 these values, but clients SHOULD follow the format defined for that key.
+               additionalProperties: true
+@@ -179,6 +183,10 @@ paths:
+                 description: |
+                   An object with one property, whose key matches the `keyName` specified
+                   in the URL, and whose value is the current setting of that profile field.
++
++                  For the `m.external_handle` key, the value is an object of the shape
++                  defined by the [`m.external_handle`](/client-server-api/#mexternal_handle)
++                  schema.
+                 additionalProperties: true
+               examples:
+                 response:
+@@ -312,6 +320,12 @@ paths:
+                     x-addedInMatrixVersion: "1.16"
+                     type: string
+                     description: The user's time zone.
++                  m.external_handle:
++                    type: object
++                    allOf:
++                      - $ref: definitions/m.external_handle.yaml
++                    description: The user's handle on an external network, if they have
++                      set one.
+                 additionalProperties:
+                   x-addedInMatrixVersion: "1.16"
+                   description: Additional profile fields.
+@@ -322,6 +336,15 @@ paths:
+                       "avatar_url": "mxc://matrix.org/SDGdghriugerRg",
+                       "displayname": "Alice Margatroid",
+                       "m.tz": "Europe/London",
++                      "m.external_handle": {
++                        "handle": "@alice@mastodon.social",
++                        "protocol": {
++                          "id": "activitypub",
++                          "displayname": "Fediverse",
++                          "avatar_url": "mxc://example.org/fediverse-logo"
++                        },
++                        "url": "https://mastodon.social/@alice"
++                      },
+                       "m.example_field": "custom_value",
+                     }
+         "403":
+diff --git a/data/event-schemas/schema/m.room.message$m.audio.yaml b/data/event-schemas/schema/m.room.message$m.audio.yaml
+index 462933c..d469f45 100644
+--- a/data/event-schemas/schema/m.room.message$m.audio.yaml
++++ b/data/event-schemas/schema/m.room.message$m.audio.yaml
+@@ -45,6 +45,13 @@ properties:
+             type: integer
+         title: AudioInfo
+         type: object
++      m.external_handle:
++        description: |-
++          An optional snapshot of the sender's handle on an external network at
++          the time the event was sent. The handle is a self-asserted claim, as
++          with `displayname` and `avatar_url`.
++        allOf:
++          - $ref: ../../api/client-server/definitions/m.external_handle.yaml
+       msgtype:
+         enum:
+           - m.audio
+diff --git a/data/event-schemas/schema/m.room.message$m.emote.yaml b/data/event-schemas/schema/m.room.message$m.emote.yaml
+index a6f1876..9111e9f 100644
+--- a/data/event-schemas/schema/m.room.message$m.emote.yaml
++++ b/data/event-schemas/schema/m.room.message$m.emote.yaml
+@@ -10,6 +10,13 @@ properties:
+       body:
+         description: The emote action to perform.
+         type: string
++      m.external_handle:
++        description: |-
++          An optional snapshot of the sender's handle on an external network at
++          the time the event was sent. The handle is a self-asserted claim, as
++          with `displayname` and `avatar_url`.
++        allOf:
++          - $ref: ../../api/client-server/definitions/m.external_handle.yaml
+       msgtype:
+         enum:
+           - m.emote
+diff --git a/data/event-schemas/schema/m.room.message$m.file.yaml b/data/event-schemas/schema/m.room.message$m.file.yaml
+index ca9a6ce..458353a 100644
+--- a/data/event-schemas/schema/m.room.message$m.file.yaml
++++ b/data/event-schemas/schema/m.room.message$m.file.yaml
+@@ -58,6 +58,13 @@ properties:
+             description: Metadata about the image referred to in `thumbnail_url`.
+         title: FileInfo
+         type: object
++      m.external_handle:
++        description: |-
++          An optional snapshot of the sender's handle on an external network at
++          the time the event was sent. The handle is a self-asserted claim, as
++          with `displayname` and `avatar_url`.
++        allOf:
++          - $ref: ../../api/client-server/definitions/m.external_handle.yaml
+       msgtype:
+         enum:
+           - m.file
+diff --git a/data/event-schemas/schema/m.room.message$m.image.yaml b/data/event-schemas/schema/m.room.message$m.image.yaml
+index f36d5f7..62979ab 100644
+--- a/data/event-schemas/schema/m.room.message$m.image.yaml
++++ b/data/event-schemas/schema/m.room.message$m.image.yaml
+@@ -35,6 +35,13 @@ properties:
+         allOf:
+           - $ref: core-event-schema/msgtype_infos/image_info.yaml
+         description: Metadata about the image referred to in `url`.
++      m.external_handle:
++        description: |-
++          An optional snapshot of the sender's handle on an external network at
++          the time the event was sent. The handle is a self-asserted claim, as
++          with `displayname` and `avatar_url`.
++        allOf:
++          - $ref: ../../api/client-server/definitions/m.external_handle.yaml
+       msgtype:
+         enum:
+           - m.image
+diff --git a/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml b/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
+index 9fc7e27..a191f01 100644
+--- a/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
++++ b/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
+@@ -52,6 +52,13 @@ properties:
+           ignore all other events that have an `m.reference` relationship with
+           this event.
+         type: string
++      m.external_handle:
++        description: |-
++          An optional snapshot of the sender's handle on an external network at
++          the time the event was sent. The handle is a self-asserted claim, as
++          with `displayname` and `avatar_url`.
++        allOf:
++          - $ref: ../../api/client-server/definitions/m.external_handle.yaml
+       msgtype:
+         enum:
+           - m.key.verification.request
+diff --git a/data/event-schemas/schema/m.room.message$m.location.yaml b/data/event-schemas/schema/m.room.message$m.location.yaml
+index 507f6a7..ffa0fcf 100644
+--- a/data/event-schemas/schema/m.room.message$m.location.yaml
++++ b/data/event-schemas/schema/m.room.message$m.location.yaml
+@@ -15,6 +15,13 @@ properties:
+         type: string
+         format: uri
+         pattern: "^geo:"
++      m.external_handle:
++        description: |-
++          An optional snapshot of the sender's handle on an external network at
++          the time the event was sent. The handle is a self-asserted claim, as
++          with `displayname` and `avatar_url`.
++        allOf:
++          - $ref: ../../api/client-server/definitions/m.external_handle.yaml
+       msgtype:
+         enum:
+           - m.location
+diff --git a/data/event-schemas/schema/m.room.message$m.notice.yaml b/data/event-schemas/schema/m.room.message$m.notice.yaml
+index 5ca72d9..5b9c35d 100644
+--- a/data/event-schemas/schema/m.room.message$m.notice.yaml
++++ b/data/event-schemas/schema/m.room.message$m.notice.yaml
+@@ -10,6 +10,13 @@ properties:
+       body:
+         description: The notice text to send.
+         type: string
++      m.external_handle:
++        description: |-
++          An optional snapshot of the sender's handle on an external network at
++          the time the event was sent. The handle is a self-asserted claim, as
++          with `displayname` and `avatar_url`.
++        allOf:
++          - $ref: ../../api/client-server/definitions/m.external_handle.yaml
+       msgtype:
+         enum:
+           - m.notice
+diff --git a/data/event-schemas/schema/m.room.message$m.server_notice.yaml b/data/event-schemas/schema/m.room.message$m.server_notice.yaml
+index 9dcf435..d8d12b0 100644
+--- a/data/event-schemas/schema/m.room.message$m.server_notice.yaml
++++ b/data/event-schemas/schema/m.room.message$m.server_notice.yaml
+@@ -10,6 +10,13 @@ properties:
+       body:
+         description: A human-readable description of the notice.
+         type: string
++      m.external_handle:
++        description: |-
++          An optional snapshot of the sender's handle on an external network at
++          the time the event was sent. The handle is a self-asserted claim, as
++          with `displayname` and `avatar_url`.
++        allOf:
++          - $ref: ../../api/client-server/definitions/m.external_handle.yaml
+       msgtype:
+         enum:
+           - m.server_notice
+diff --git a/data/event-schemas/schema/m.room.message$m.text.yaml b/data/event-schemas/schema/m.room.message$m.text.yaml
+index e0279e9..66642e8 100644
+--- a/data/event-schemas/schema/m.room.message$m.text.yaml
++++ b/data/event-schemas/schema/m.room.message$m.text.yaml
+@@ -10,6 +10,13 @@ properties:
+       body:
+         description: The body of the message.
+         type: string
++      m.external_handle:
++        description: |-
++          An optional snapshot of the sender's handle on an external network at
++          the time the event was sent. The handle is a self-asserted claim, as
++          with `displayname` and `avatar_url`.
++        allOf:
++          - $ref: ../../api/client-server/definitions/m.external_handle.yaml
+       msgtype:
+         enum:
+           - m.text
+diff --git a/data/event-schemas/schema/m.room.message$m.video.yaml b/data/event-schemas/schema/m.room.message$m.video.yaml
+index 0f3c515..18bbeee 100644
+--- a/data/event-schemas/schema/m.room.message$m.video.yaml
++++ b/data/event-schemas/schema/m.room.message$m.video.yaml
+@@ -68,6 +68,13 @@ properties:
+             description: Metadata about the image referred to in `thumbnail_url`.
+         title: VideoInfo
+         type: object
++      m.external_handle:
++        description: |-
++          An optional snapshot of the sender's handle on an external network at
++          the time the event was sent. The handle is a self-asserted claim, as
++          with `displayname` and `avatar_url`.
++        allOf:
++          - $ref: ../../api/client-server/definitions/m.external_handle.yaml
+       msgtype:
+         enum:
+           - m.video
+diff --git a/data/event-schemas/schema/m.room.message.yaml b/data/event-schemas/schema/m.room.message.yaml
+index 561286a..8bdad9f 100644
+--- a/data/event-schemas/schema/m.room.message.yaml
++++ b/data/event-schemas/schema/m.room.message.yaml
+@@ -10,6 +10,13 @@ properties:
+       body:
+         description: The textual representation of this message.
+         type: string
++      m.external_handle:
++        description: |-
++          An optional snapshot of the sender's handle on an external network at
++          the time the event was sent. The handle is a self-asserted claim, as
++          with `displayname` and `avatar_url`.
++        allOf:
++          - $ref: ../../api/client-server/definitions/m.external_handle.yaml
+       msgtype:
+         description: 'The type of message, e.g. `m.image`, `m.text`'
+         type: string
