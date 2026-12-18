@@ -1,0 +1,183 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..d2327ae 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -4475,6 +4475,7 @@ systems.
+ {{% cs-module name="SSO client login/authentication" filename="sso_login" %}}
+ {{% cs-module name="Direct Messaging" filename="dm" %}}
+ {{% cs-module name="Ignoring Users" filename="ignore_users" %}}
++{{% cs-module name="Soft-ignoring" filename="soft_ignore" %}}
+ {{% cs-module name="Invite permission" filename="invite_permission" %}}
+ {{% cs-module name="Media preview config" filename="media_preview_config" %}}
+ {{% cs-module name="Sticker Messages" filename="stickers" %}}
+diff --git a/content/client-server-api/modules/soft_ignore.md b/content/client-server-api/modules/soft_ignore.md
+new file mode 100644
+index 0000000..e964b2f
+--- /dev/null
++++ b/content/client-server-api/modules/soft_ignore.md
+@@ -0,0 +1,66 @@
++### Soft-ignoring
++
++Soft-ignoring lets a user choose, on their own client, to hide users, rooms or
++servers without involving the server. Unlike [Ignoring Users](#ignoring-users),
++soft-ignoring is not enforced by the homeserver: the client still receives all
++events and chooses how to present them. Soft-ignoring is configured in the
++user's [account data](#client-config).
++
++#### Events
++
++{{% event event="m.soft_ignore_config" %}}
++
++#### Client behaviour
++
++The `m.soft_ignore_config` event in the user's account data holds the
++configuration. `enabled` is a boolean which defaults to `true` if omitted, and
++provides a global on/off toggle that allows the user to deactivate the
++configuration without discarding it.
++
++`users` maps [user IDs](/appendices/#user-identifiers) to an action, `rooms`
++maps [room IDs](/appendices/#room-ids) to an action, and `servers` maps
++[server names](/appendices/#server-name) to an action. Each of these properties
++is optional and defaults to an empty object if not defined.
++
++The possible actions are:
++
++- `ignore`: soft-ignore this entity.
++- `allow`: do not soft-ignore this entity.
++
++Server names MUST only map to `ignore`.
++
++The set of soft-ignored users is resolved as follows:
++
++1. Exclude any users whose server name corresponds to a server listed as
++   `ignore`.
++2. Include all users listed as `allow`.
++3. Exclude any users listed as `ignore`.
++
++The set of soft-ignored rooms is resolved as follows:
++
++1. Include all rooms listed as `allow`.
++2. Exclude any rooms listed as `ignore`.
++
++How a soft-ignored entity is hidden is left to the client, and may look like
++one of the following:
++
++1. Choosing not to display a message, user or room.
++2. Replacing a message or room with a disclosure that the entity has been
++   soft-ignored, with an optional button to view the entity anyway.
++3. Moving hidden rooms or users to a separate section, similar to how 'low
++   priority' rooms, or 'rooms without spaces' are presented in clients today.
++
++A client SHOULD find soft-ignored users and SHOULD hide messages authored by
++soft-ignored users.
++
++A client SHOULD hide rooms listed in [m.direct](#mdirect) which correspond to a
++soft-ignored user.
++
++A client SHOULD hide rooms that have been soft-ignored.
++
++#### Naming
++
++Soft-ignoring is a name that clarifies the specific behaviour of this feature.
++Clients MAY choose to use different language, but SHOULD avoid using "block",
++and MUST avoid using "ignore" if the client also uses that word to describe
++[Ignoring Users](#ignoring-users).
+diff --git a/data/event-schemas/examples/m.soft_ignore_config.yaml b/data/event-schemas/examples/m.soft_ignore_config.yaml
+new file mode 100644
+index 0000000..fea2b24
+--- /dev/null
++++ b/data/event-schemas/examples/m.soft_ignore_config.yaml
+@@ -0,0 +1,17 @@
++{
++  "$ref": "core/event.json",
++  "type": "m.soft_ignore_config",
++  "content": {
++    "enabled": true,
++    "users": {
++      "@alice:example.com": "allow",
++      "@mallory:example.com": "ignore"
++    },
++    "rooms": {
++      "!family-group-chat:example.com": "allow"
++    },
++    "servers": {
++      "matrix.org": "ignore"
++    }
++  }
++}
+diff --git a/data/event-schemas/schema/m.soft_ignore_config.yaml b/data/event-schemas/schema/m.soft_ignore_config.yaml
+new file mode 100644
+index 0000000..bed0751
+--- /dev/null
++++ b/data/event-schemas/schema/m.soft_ignore_config.yaml
+@@ -0,0 +1,70 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++description: |-
++  The configuration for soft-ignoring users, rooms and servers is kept in
++  `account_data` in an event of type `m.soft_ignore_config`. Soft-ignoring
++  is a client-side behaviour: it does not affect what the server sends to
++  the client.
++  The `users`, `rooms` and `servers` properties are optional and default to
++  an empty object if they are not defined.
++properties:
++  content:
++    type: object
++    properties:
++      enabled:
++        type: boolean
++        default: true
++        description: |-
++          A global on/off toggle for soft-ignoring. When `false`, the
++          configuration is deactivated without being discarded. Defaults to
++          `true` if omitted.
++      users:
++        type: object
++        description: |-
++          A mapping of user ID to the soft-ignore action to take for that
++          user.
++        patternProperties:
++          "^@":
++            x-pattern-format: mx-user-id
++            type: string
++            enum:
++              - ignore
++              - allow
++            description: |-
++              The soft-ignore action for this user: `ignore` to soft-ignore
++              them, `allow` to not soft-ignore them.
++      rooms:
++        type: object
++        description: |-
++          A mapping of room ID to the soft-ignore action to take for that
++          room.
++        patternProperties:
++          "^!":
++            x-pattern-format: mx-room-id
++            type: string
++            enum:
++              - ignore
++              - allow
++            description: |-
++              `ignore` to soft-ignore the room, or `allow` to not
++              soft-ignore the room.
++      servers:
++        type: object
++        description: |-
++          A mapping of server name to the soft-ignore action to take for
++          users on that server. Server names MUST only map to `ignore`.
++        additionalProperties:
++          type: string
++          enum:
++            - ignore
++          description: |-
++            `ignore` to soft-ignore users with this server name.
++  type:
++    enum:
++      - m.soft_ignore_config
++    type: string
++title: Soft Ignore Configuration
++type: object
