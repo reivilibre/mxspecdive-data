@@ -1,0 +1,1355 @@
+msc = 4560
+base_commit = "b82e21a5e4984b8bbda23fba0abc6bfa4884315a"
+patch_hash = "sha256:cb34abca3730221a89951f0b109797879defe0e308f14638555b8795b1ae8c82"
+
+[[change]]
+change = "endpoint-added"
+api = "client-server"
+operation_id = "getStrippedState"
+method = "POST"
+path = "/_matrix/client/v1/stripped_state/{roomIdOrAlias}"
+route = "/api/client/v1/stripped_state/_roomIdOrAlias_"
+file = "data/api/client-server/stripped_state.yaml"
+operation_json = '''
+{
+  "description": "This endpoint allows clients to ask for a room's [stripped state](/client-server-api/#stripped-state).\n\nIf the server is a resident of the provided room, it MUST generate the stripped\nstate itself based off of its copy of the room's current state, and MUST set its\nown server name in the `via` field of the response.\n\nIf the server can generate the stripped state locally, it MUST include ALL of the\n[allowed stripped state events](/client-server-api/#allowed-stripped-state-events)\nlisted in the request that are present in the room's state, regardless of their\n`state_key`.\n\nOtherwise, the server SHOULD ask the provided `via` servers using the\n[`POST /_matrix/federation/v1/stripped_state/{roomId}`](/server-server-api/#post_matrixfederationv1stripped_stateroomid)\nendpoint. The server MAY query vias in parallel, but in all cases MUST NOT return\nan error response unless ALL of the vias return an error response. The server MUST\nset the `via` field in the response to the name of the server whose successful\nresponse it decides to use.\n\nIf a via cannot be contacted for any reason, the server SHOULD treat it as if it\nreturned `M_NOT_FOUND`.\n\nServers SHOULD use the [visibility checks](/client-server-api/#stripped-state-visibility-checks)\nto determine if a user (possibly anonymous) may access a room's stripped state.\n\nClients SHOULD show the `via` in their UI when displaying data derived from\nstripped state, such as a room preview before joining, in a manner that indicates\nthat the displayed data was provided by the `via`. This is necessary to provide\naccountability and guard against malicious servers returning falsified room\npreviews, as it is impossible to validate the `via`'s response without joining\nthe room. If the `via` is the local server, clients MAY show an indicator that\nthe preview is trustworthy.",
+  "operationId": "getStrippedState",
+  "parameters": [
+    {
+      "description": "The room being queried.",
+      "example": "#monkeys:matrix.org",
+      "in": "path",
+      "name": "roomIdOrAlias",
+      "required": true,
+      "schema": {
+        "oneOf": [
+          {
+            "format": "mx-room-id",
+            "pattern": "^!",
+            "type": "string"
+          },
+          {
+            "format": "mx-room-alias",
+            "pattern": "^#",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "description": "A list of server names to request the stripped state from, if the local\nserver cannot provide it.\n\nIf more than 32 servers are supplied, the server MUST return `M_TOO_LARGE`.",
+      "example": [
+        "matrix.org",
+        "elsewhere.ca"
+      ],
+      "in": "query",
+      "name": "via",
+      "schema": {
+        "items": {
+          "format": "mx-server-name",
+          "type": "string"
+        },
+        "type": "array"
+      }
+    }
+  ],
+  "requestBody": {
+    "content": {
+      "application/json": {
+        "schema": {
+          "properties": {
+            "num_joined_members": {
+              "default": false,
+              "description": "Whether to include `num_joined_members` in the response. To speed up\nresponses, clients should not set this unless they intend to use it.",
+              "type": "boolean"
+            },
+            "state": {
+              "description": "The state event types to include in the response.\n\nIf this includes event types that are not\n[allowed stripped state events](/client-server-api/#allowed-stripped-state-events),\nthe server MUST return `M_INVALID_PARAM` *before* contacting any vias.",
+              "example": [
+                "m.room.create",
+                "m.room.name"
+              ],
+              "items": {
+                "description": "The `type` of a state event.",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        }
+      }
+    }
+  },
+  "responses": {
+    "200": {
+      "content": {
+        "application/json": {
+          "schema": {
+            "description": "The stripped state of a room.",
+            "properties": {
+              "num_joined_members": {
+                "description": "The number of members joined to the room.",
+                "example": 37,
+                "type": "integer"
+              },
+              "state": {
+                "description": "The stripped state events of the room matching the requested event types.\nMay be empty if no state events were requested, or if none of the requested\nevents existed in the target room.",
+                "items": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "description": "A stripped down state event, with only the `type`, `state_key`,\n`sender`, and `content` keys.",
+                  "properties": {
+                    "content": {
+                      "description": "The `content` for the event.",
+                      "title": "EventContent",
+                      "type": "object"
+                    },
+                    "sender": {
+                      "description": "The `sender` for the event.",
+                      "format": "mx-user-id",
+                      "pattern": "^@",
+                      "type": "string"
+                    },
+                    "state_key": {
+                      "description": "The `state_key` for the event.",
+                      "type": "string"
+                    },
+                    "type": {
+                      "description": "The `type` for the event.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "state_key",
+                    "content",
+                    "sender"
+                  ],
+                  "title": "StrippedStateEvent",
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "via": {
+                "description": "The server that provided the stripped state. This MUST be the local server's\nname if the local server provided the stripped state without asking a via.",
+                "example": "matrix.org",
+                "format": "mx-server-name",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "via"
+            ],
+            "title": "StrippedStateResponse",
+            "type": "object"
+          }
+        }
+      },
+      "description": "The room's stripped state was successfully fetched."
+    },
+    "400": {
+      "content": {
+        "application/json": {
+          "examples": {
+            "invalidStateType": {
+              "value": {
+                "errcode": "M_INVALID_PARAM",
+                "error": "Event type m.room.member is not in the allowed stripped state event list."
+              }
+            },
+            "tooManyVias": {
+              "value": {
+                "errcode": "M_TOO_LARGE",
+                "error": "Too many via servers supplied."
+              }
+            }
+          },
+          "schema": {
+            "description": "A Matrix-level Error",
+            "properties": {
+              "errcode": {
+                "description": "An error code.",
+                "example": "M_UNKNOWN",
+                "type": "string"
+              },
+              "error": {
+                "description": "A human-readable error message.",
+                "example": "An unknown error occurred",
+                "type": "string"
+              }
+            },
+            "required": [
+              "errcode"
+            ],
+            "title": "Error",
+            "type": "object"
+          }
+        }
+      },
+      "description": "An event type in `state` is not an allowed stripped state event, or more\nthan 32 vias were supplied."
+    },
+    "403": {
+      "content": {
+        "application/json": {
+          "examples": {
+            "response": {
+              "value": {
+                "errcode": "M_FORBIDDEN",
+                "error": "You are not allowed to view this room's stripped state."
+              }
+            }
+          },
+          "schema": {
+            "description": "A Matrix-level Error",
+            "properties": {
+              "errcode": {
+                "description": "An error code.",
+                "example": "M_UNKNOWN",
+                "type": "string"
+              },
+              "error": {
+                "description": "A human-readable error message.",
+                "example": "An unknown error occurred",
+                "type": "string"
+              }
+            },
+            "required": [
+              "errcode"
+            ],
+            "title": "Error",
+            "type": "object"
+          }
+        }
+      },
+      "description": "The requesting user may not view the room's stripped state."
+    },
+    "404": {
+      "content": {
+        "application/json": {
+          "examples": {
+            "response": {
+              "value": {
+                "errcode": "M_NOT_FOUND",
+                "error": "Room not found."
+              }
+            }
+          },
+          "schema": {
+            "description": "A Matrix-level Error",
+            "properties": {
+              "errcode": {
+                "description": "An error code.",
+                "example": "M_UNKNOWN",
+                "type": "string"
+              },
+              "error": {
+                "description": "A human-readable error message.",
+                "example": "An unknown error occurred",
+                "type": "string"
+              }
+            },
+            "required": [
+              "errcode"
+            ],
+            "title": "Error",
+            "type": "object"
+          }
+        }
+      },
+      "description": "The room could not be found locally or through any provided via."
+    }
+  },
+  "security": [
+    {},
+    {
+      "accessTokenBearer": []
+    }
+  ],
+  "summary": "Request the stripped state of a room."
+}'''
+
+[[change]]
+change = "endpoint-added"
+api = "server-server"
+operation_id = "getStrippedState"
+method = "POST"
+path = "/_matrix/federation/v1/stripped_state/{roomId}"
+route = "/api/federation/v1/stripped_state/_roomId_"
+file = "data/api/server-server/stripped_state.yaml"
+operation_json = '''
+{
+  "description": "This endpoint allows servers to ask other servers for a room's\n[stripped state](/client-server-api/#stripped-state).\n\nServers SHOULD use the [visibility checks for servers](/server-server-api/#stripped-state-visibility-checks-for-servers)\nto determine if the requesting server may access a room's stripped state.",
+  "operationId": "getStrippedState",
+  "parameters": [
+    {
+      "description": "The room being queried.",
+      "example": "!abc123:example.org",
+      "in": "path",
+      "name": "roomId",
+      "required": true,
+      "schema": {
+        "format": "mx-room-id",
+        "pattern": "^!",
+        "type": "string"
+      }
+    }
+  ],
+  "requestBody": {
+    "content": {
+      "application/json": {
+        "schema": {
+          "properties": {
+            "num_joined_members": {
+              "default": false,
+              "description": "Whether to include `num_joined_members` in the response.",
+              "type": "boolean"
+            },
+            "state": {
+              "description": "The state event types to include in the response.\n\nIf this includes event types that are not\n[allowed stripped state events](/client-server-api/#allowed-stripped-state-events),\nthe server MUST return `M_INVALID_PARAM`.",
+              "example": [
+                "m.room.create",
+                "m.room.name"
+              ],
+              "items": {
+                "description": "The `type` of a state event.",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        }
+      }
+    }
+  },
+  "responses": {
+    "200": {
+      "content": {
+        "application/json": {
+          "schema": {
+            "description": "The stripped state of a room.",
+            "properties": {
+              "num_joined_members": {
+                "description": "The number of members joined to the room.",
+                "example": 37,
+                "type": "integer"
+              },
+              "state": {
+                "description": "The stripped state events of the room matching the requested event types.",
+                "items": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "description": "A stripped down state event, with only the `type`, `state_key`,\n`sender`, and `content` keys.",
+                  "properties": {
+                    "content": {
+                      "description": "The `content` for the event.",
+                      "title": "EventContent",
+                      "type": "object"
+                    },
+                    "sender": {
+                      "description": "The `sender` for the event.",
+                      "format": "mx-user-id",
+                      "pattern": "^@",
+                      "type": "string"
+                    },
+                    "state_key": {
+                      "description": "The `state_key` for the event.",
+                      "type": "string"
+                    },
+                    "type": {
+                      "description": "The `type` for the event.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "state_key",
+                    "content",
+                    "sender"
+                  ],
+                  "title": "StrippedStateEvent",
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "title": "StrippedStateResponse",
+            "type": "object"
+          }
+        }
+      },
+      "description": "The room's stripped state was successfully fetched."
+    },
+    "400": {
+      "content": {
+        "application/json": {
+          "examples": {
+            "response": {
+              "value": {
+                "errcode": "M_INVALID_PARAM",
+                "error": "Event type m.room.member is not in the allowed stripped state event list."
+              }
+            }
+          },
+          "schema": {
+            "description": "A Matrix-level Error",
+            "properties": {
+              "errcode": {
+                "description": "An error code.",
+                "example": "M_UNKNOWN",
+                "type": "string"
+              },
+              "error": {
+                "description": "A human-readable error message.",
+                "example": "An unknown error occurred",
+                "type": "string"
+              }
+            },
+            "required": [
+              "errcode"
+            ],
+            "title": "Error",
+            "type": "object"
+          }
+        }
+      },
+      "description": "An event type in `state` is not an allowed stripped state event."
+    },
+    "403": {
+      "content": {
+        "application/json": {
+          "examples": {
+            "response": {
+              "value": {
+                "errcode": "M_FORBIDDEN",
+                "error": "You are not allowed to view this room's stripped state."
+              }
+            }
+          },
+          "schema": {
+            "description": "A Matrix-level Error",
+            "properties": {
+              "errcode": {
+                "description": "An error code.",
+                "example": "M_UNKNOWN",
+                "type": "string"
+              },
+              "error": {
+                "description": "A human-readable error message.",
+                "example": "An unknown error occurred",
+                "type": "string"
+              }
+            },
+            "required": [
+              "errcode"
+            ],
+            "title": "Error",
+            "type": "object"
+          }
+        }
+      },
+      "description": "The requesting server may not view the room's stripped state."
+    },
+    "404": {
+      "content": {
+        "application/json": {
+          "examples": {
+            "response": {
+              "value": {
+                "errcode": "M_NOT_FOUND",
+                "error": "Room not found."
+              }
+            }
+          },
+          "schema": {
+            "description": "A Matrix-level Error",
+            "properties": {
+              "errcode": {
+                "description": "An error code.",
+                "example": "M_UNKNOWN",
+                "type": "string"
+              },
+              "error": {
+                "description": "A human-readable error message.",
+                "example": "An unknown error occurred",
+                "type": "string"
+              }
+            },
+            "required": [
+              "errcode"
+            ],
+            "title": "Error",
+            "type": "object"
+          }
+        }
+      },
+      "description": "The room could not be found locally."
+    }
+  },
+  "security": [
+    {
+      "signedRequest": []
+    }
+  ],
+  "summary": "Request the stripped state of a room.",
+  "tags": [
+    "Room State"
+  ]
+}'''
+
+[[change]]
+change = "schema-added"
+new_json = "true"
+
+[change.anchor]
+api = "client-server"
+operation_id = "getRoomSummary"
+pointer = "/deprecated"
+
+[[change]]
+change = "schema-changed"
+old_json = '''"Retrieves a summary for a room.\n\nClients should note that requests for rooms where the user's membership\nis `invite` or `knock` might yield outdated, partial or even no data\nsince the server may not have access to the current state of the room.\n\nServers MAY allow unauthenticated access to this API if at least one of\nthe following conditions holds true:\n\n- The room has a [join rule](/client-server-api/#mroomjoin_rules) of `public`, `knock` or\n  `knock_restricted`.\n- The room has a `world_readable` [history visibility](/client-server-api/#room-history-visibility).\n\nServers should consider rate limiting requests that require a federation\nrequest more heavily if the client is unauthenticated."'''
+new_json = '''"Retrieves a summary for a room.\n\n**Deprecated:** This endpoint is deprecated in favour of\n[`POST /_matrix/client/v1/stripped_state/{roomIdOrAlias}`](/client-server-api/#post_matrixclientv1stripped_stateroomidoralias),\nand will be removed in a future specification version.\n\nClients should note that requests for rooms where the user's membership\nis `invite` or `knock` might yield outdated, partial or even no data\nsince the server may not have access to the current state of the room.\n\nServers MAY allow unauthenticated access to this API if at least one of\nthe following conditions holds true:\n\n- The room has a [join rule](/client-server-api/#mroomjoin_rules) of `public`, `knock` or\n  `knock_restricted`.\n- The room has a `world_readable` [history visibility](/client-server-api/#room-history-visibility).\n\nServers should consider rate limiting requests that require a federation\nrequest more heavily if the client is unauthenticated."'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "getRoomSummary"
+pointer = "/description"
+
+[[change]]
+change = "schema-added"
+new_json = "true"
+
+[change.anchor]
+api = "client-server"
+operation_id = "getSpaceHierarchy"
+pointer = "/deprecated"
+
+[[change]]
+change = "schema-changed"
+old_json = '"Paginates over the space tree in a depth-first manner to locate child rooms of a given space.\n\nWhere a child room is unknown to the local server, federation is used to fill in the details.\nThe servers listed in the `via` array should be contacted to attempt to fill in missing rooms.\n\nOnly [`m.space.child`](/client-server-api/#mspacechild) state events of the room are considered.\nInvalid child rooms and parent events are not covered by this endpoint."'
+new_json = '"Paginates over the space tree in a depth-first manner to locate child rooms of a given space.\n\n**Deprecated:** This endpoint is deprecated in favour of fetching\n[`m.space.child`](/client-server-api/#mspacechild) state events with the\n[`POST /_matrix/client/v1/stripped_state/{roomIdOrAlias}`](/client-server-api/#post_matrixclientv1stripped_stateroomidoralias)\nendpoint, and will be removed in a future specification version.\n\nWhere a child room is unknown to the local server, federation is used to fill in the details.\nThe servers listed in the `via` array should be contacted to attempt to fill in missing rooms.\n\nOnly [`m.space.child`](/client-server-api/#mspacechild) state events of the room are considered.\nInvalid child rooms and parent events are not covered by this endpoint."'
+
+[change.anchor]
+api = "client-server"
+operation_id = "getSpaceHierarchy"
+pointer = "/description"
+
+[[change]]
+change = "schema-added"
+new_json = "true"
+
+[change.anchor]
+api = "server-server"
+operation_id = "getSpaceHierarchy"
+pointer = "/deprecated"
+
+[[change]]
+change = "schema-changed"
+old_json = '''"Federation version of the Client-Server [`GET /hierarchy`](/client-server-api/#get_matrixclientv1roomsroomidhierarchy)\nendpoint. Unlike the Client-Server API version, this endpoint does not paginate. Instead, all\nthe space-room's children the requesting server could feasibly peek/join are returned. The\nrequesting server is responsible for filtering the results further down for the user's request.\n\nOnly [`m.space.child`](/client-server-api/#mspacechild) state events of the room are considered. Invalid child\nrooms and parent events are not covered by this endpoint.\n\nResponses to this endpoint should be cached for a period of time."'''
+new_json = '''"**Deprecated:** This endpoint is deprecated in favour of fetching\n[`m.space.child`](/client-server-api/#mspacechild) state events with the\n[`POST /_matrix/federation/v1/stripped_state/{roomId}`](/server-server-api/#post_matrixfederationv1stripped_stateroomid)\nendpoint, and will be removed in a future specification version.\n\nFederation version of the Client-Server [`GET /hierarchy`](/client-server-api/#get_matrixclientv1roomsroomidhierarchy)\nendpoint. Unlike the Client-Server API version, this endpoint does not paginate. Instead, all\nthe space-room's children the requesting server could feasibly peek/join are returned. The\nrequesting server is responsible for filtering the results further down for the user's request.\n\nOnly [`m.space.child`](/client-server-api/#mspacechild) state events of the room are considered. Invalid child\nrooms and parent events are not covered by this endpoint.\n\nResponses to this endpoint should be cached for a period of time."'''
+
+[change.anchor]
+api = "server-server"
+operation_id = "getSpaceHierarchy"
+pointer = "/description"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/client-server-api/_index.md"
+heading = "stripped-state-requests"
+text = "#### Stripped state requests"
+
+[change.after]
+document = "spec:content/client-server-api/_index.md"
+heading = "room-summaries"
+prefix = """
+rooms" %}}
+
+### Room Summaries
+
+"""
+exact = '{{% http-api spec="client-server" api="room_summary" %}}'
+suffix = """
+
+
+## User Data
+
+### User Directo"""
+start = 172781
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/client-server-api/_index.md"
+heading = "stripped-state-requests"
+text = """
+{{% boxes/note %}}
+This replaces the functionality of the deprecated
+[Room Summaries](#room-summaries) and client-server
+[Spaces module](#spaces) hierarchy endpoints, apart from the `membership`
+field of the room summary endpoint. Clients should traverse the space
+hierarchy by fetching `m.space.child` state events with the endpoint below.
+{{% /boxes/note %}}"""
+
+[change.after]
+document = "spec:content/client-server-api/_index.md"
+heading = "room-summaries"
+prefix = """
+rooms" %}}
+
+### Room Summaries
+
+"""
+exact = '{{% http-api spec="client-server" api="room_summary" %}}'
+suffix = """
+
+
+## User Data
+
+### User Directo"""
+start = 172781
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/client-server-api/_index.md"
+heading = "stripped-state-requests"
+text = """
+The following events may be requested in stripped form over federation, using
+the stripped state endpoints described in this section:"""
+
+[change.after]
+document = "spec:content/client-server-api/_index.md"
+heading = "room-summaries"
+prefix = """
+rooms" %}}
+
+### Room Summaries
+
+"""
+exact = '{{% http-api spec="client-server" api="room_summary" %}}'
+suffix = """
+
+
+## User Data
+
+### User Directo"""
+start = 172781
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/client-server-api/_index.md"
+heading = "stripped-state-requests"
+text = """
+-   `m.room.create`
+-   `m.room.name`
+-   `m.room.avatar`
+-   `m.room.topic`
+-   `m.room.join_rules`
+-   `m.room.canonical_alias`
+-   `m.room.guest_access`
+-   `m.room.history_visibility`
+-   `m.room.encryption`
+-   `m.space.child`
+-   `m.space.parent`"""
+
+[change.after]
+document = "spec:content/client-server-api/_index.md"
+heading = "room-summaries"
+prefix = """
+rooms" %}}
+
+### Room Summaries
+
+"""
+exact = '{{% http-api spec="client-server" api="room_summary" %}}'
+suffix = """
+
+
+## User Data
+
+### User Directo"""
+start = 172781
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/client-server-api/_index.md"
+heading = "stripped-state-requests"
+text = """
+Future MSCs may add more events to this list. Homeserver developers MUST NOT
+forbid events included in this list (including future extensions) from being
+requested, but MAY extend the list with additional state events, including
+vendor-specific state events, as they see fit."""
+
+[change.after]
+document = "spec:content/client-server-api/_index.md"
+heading = "room-summaries"
+prefix = """
+rooms" %}}
+
+### Room Summaries
+
+"""
+exact = '{{% http-api spec="client-server" api="room_summary" %}}'
+suffix = """
+
+
+## User Data
+
+### User Directo"""
+start = 172781
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/client-server-api/_index.md"
+heading = "stripped-state-requests"
+text = '{{% http-api spec="client-server" api="stripped_state" %}}'
+
+[change.after]
+document = "spec:content/client-server-api/_index.md"
+heading = "room-summaries"
+prefix = """
+rooms" %}}
+
+### Room Summaries
+
+"""
+exact = '{{% http-api spec="client-server" api="room_summary" %}}'
+suffix = """
+
+
+## User Data
+
+### User Directo"""
+start = 172781
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/client-server-api/_index.md"
+heading = "stripped-state-requests"
+text = """
+If the server can generate the stripped state locally, it MUST include ALL of
+the allowed stripped state events listed in the request that are present in the
+room's state, regardless of their `state_key`."""
+
+[change.after]
+document = "spec:content/client-server-api/_index.md"
+heading = "room-summaries"
+prefix = """
+rooms" %}}
+
+### Room Summaries
+
+"""
+exact = '{{% http-api spec="client-server" api="room_summary" %}}'
+suffix = """
+
+
+## User Data
+
+### User Directo"""
+start = 172781
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/client-server-api/_index.md"
+heading = "stripped-state-requests"
+text = """
+`num_joined_members` is derived from the room's `m.room.member` state events.
+Since there may be many thousands of `m.room.member` state events in a room, it
+is substantially more efficient to only send this field instead of including
+the room's complete membership list."""
+
+[change.after]
+document = "spec:content/client-server-api/_index.md"
+heading = "room-summaries"
+prefix = """
+rooms" %}}
+
+### Room Summaries
+
+"""
+exact = '{{% http-api spec="client-server" api="room_summary" %}}'
+suffix = """
+
+
+## User Data
+
+### User Directo"""
+start = 172781
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/client-server-api/_index.md"
+heading = "stripped-state-requests"
+text = """
+If the server is a resident of the provided room, it MUST generate the stripped
+state itself based off of its copy of the room's current state, and MUST set its
+own server name in the `via` field of the response. Otherwise, it SHOULD ask
+the provided `via` servers using the federation
+[`POST /_matrix/federation/v1/stripped_state/{roomId}`](/server-server-api/#post_matrixfederationv1stripped_stateroomid)
+endpoint. The server MAY query vias in parallel, but in all cases MUST NOT
+return an error response unless ALL of the vias return an error response. This
+is to handle future outdated servers returning `M_INVALID_PARAM` for state event
+types that are added to the allowlist in newer versions of Matrix. In all cases,
+the server MUST set the `via` field in the response to the name of the server
+whose successful response it decides to use."""
+
+[change.after]
+document = "spec:content/client-server-api/_index.md"
+heading = "room-summaries"
+prefix = """
+rooms" %}}
+
+### Room Summaries
+
+"""
+exact = '{{% http-api spec="client-server" api="room_summary" %}}'
+suffix = """
+
+
+## User Data
+
+### User Directo"""
+start = 172781
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/client-server-api/_index.md"
+heading = "stripped-state-requests"
+text = """
+If a via cannot be contacted for any reason, the server SHOULD treat it as if it
+returned `M_NOT_FOUND`."""
+
+[change.after]
+document = "spec:content/client-server-api/_index.md"
+heading = "room-summaries"
+prefix = """
+rooms" %}}
+
+### Room Summaries
+
+"""
+exact = '{{% http-api spec="client-server" api="room_summary" %}}'
+suffix = """
+
+
+## User Data
+
+### User Directo"""
+start = 172781
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/client-server-api/_index.md"
+heading = "stripped-state-requests"
+text = """
+Clients SHOULD show the `via` in their UI when displaying data derived from
+stripped state, such as a room preview before joining, in a manner that
+indicates that the displayed data was provided by the `via`. This is necessary
+to provide accountability and guard against malicious servers returning
+falsified room previews, as it is impossible to validate the `via`'s response
+without joining the room. If the `via` is the local server, clients MAY show an
+indicator that the preview is trustworthy."""
+
+[change.after]
+document = "spec:content/client-server-api/_index.md"
+heading = "room-summaries"
+prefix = """
+rooms" %}}
+
+### Room Summaries
+
+"""
+exact = '{{% http-api spec="client-server" api="room_summary" %}}'
+suffix = """
+
+
+## User Data
+
+### User Directo"""
+start = 172781
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/client-server-api/_index.md"
+heading = "stripped-state-visibility-checks"
+text = "##### Stripped state visibility checks"
+
+[change.after]
+document = "spec:content/client-server-api/_index.md"
+heading = "room-summaries"
+prefix = """
+rooms" %}}
+
+### Room Summaries
+
+"""
+exact = '{{% http-api spec="client-server" api="room_summary" %}}'
+suffix = """
+
+
+## User Data
+
+### User Directo"""
+start = 172781
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/client-server-api/_index.md"
+heading = "stripped-state-visibility-checks"
+text = """
+Servers SHOULD use the below rules to determine if a user (possibly anonymous)
+may access a room's stripped state. These are the same rules that currently
+apply to the room summary endpoint."""
+
+[change.after]
+document = "spec:content/client-server-api/_index.md"
+heading = "room-summaries"
+prefix = """
+rooms" %}}
+
+### Room Summaries
+
+"""
+exact = '{{% http-api spec="client-server" api="room_summary" %}}'
+suffix = """
+
+
+## User Data
+
+### User Directo"""
+start = 172781
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/client-server-api/_index.md"
+heading = "stripped-state-visibility-checks"
+text = """
+These checks can only be performed if the server is a resident of the room. They
+do not apply if the server is asking a via for the stripped state."""
+
+[change.after]
+document = "spec:content/client-server-api/_index.md"
+heading = "room-summaries"
+prefix = """
+rooms" %}}
+
+### Room Summaries
+
+"""
+exact = '{{% http-api spec="client-server" api="room_summary" %}}'
+suffix = """
+
+
+## User Data
+
+### User Directo"""
+start = 172781
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/client-server-api/_index.md"
+heading = "stripped-state-visibility-checks"
+text = """
+All checks use the room's current state. Checks that require an authenticated
+user are skipped if the request is anonymous."""
+
+[change.after]
+document = "spec:content/client-server-api/_index.md"
+heading = "room-summaries"
+prefix = """
+rooms" %}}
+
+### Room Summaries
+
+"""
+exact = '{{% http-api spec="client-server" api="room_summary" %}}'
+suffix = """
+
+
+## User Data
+
+### User Directo"""
+start = 172781
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/client-server-api/_index.md"
+heading = "stripped-state-visibility-checks"
+text = """
+1.  If the room's history visibility is `world_readable`, allow.
+2.  If the authenticated user is joined or invited to the room, allow.
+3.  If the room's join rule is `public`, `knock`, or `knock_restricted`, allow.
+4.  If the room's join rule is `restricted`, and the server
+    [is able to verify](/server-server-api/#restricted-rooms) that the
+    authenticated user fulfills all of the join conditions, allow.
+5.  Otherwise, deny."""
+
+[change.after]
+document = "spec:content/client-server-api/_index.md"
+heading = "room-summaries"
+prefix = """
+rooms" %}}
+
+### Room Summaries
+
+"""
+exact = '{{% http-api spec="client-server" api="room_summary" %}}'
+suffix = """
+
+
+## User Data
+
+### User Directo"""
+start = 172781
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/client-server-api/_index.md"
+heading = "stripped-state-visibility-checks"
+text = """
+If the user does not pass the checks, an error MUST be returned. This error
+SHOULD be `M_FORBIDDEN`, but servers MAY choose to return `M_NOT_FOUND` instead
+of `M_FORBIDDEN`. As clients MAY show different UI for the two error codes,
+server developers are encouraged to consider the security and user experience
+tradeoffs before doing this."""
+
+[change.after]
+document = "spec:content/client-server-api/_index.md"
+heading = "room-summaries"
+prefix = """
+rooms" %}}
+
+### Room Summaries
+
+"""
+exact = '{{% http-api spec="client-server" api="room_summary" %}}'
+suffix = """
+
+
+## User Data
+
+### User Directo"""
+start = 172781
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "stripped-state"
+text = "## Stripped state"
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "spaces"
+prefix = """
+out spaces from other servers.
+
+"""
+exact = '{{% http-api spec="server-server" api="space_hierarchy" %}}'
+suffix = """
+
+
+## Typing Notifications
+
+When """
+start = 49363
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "stripped-state"
+text = """
+To complement the [Client-Server API's stripped state
+endpoint](/client-server-api/#stripped-state-requests), homeservers need a way
+to request a room's [stripped state](/client-server-api/#stripped-state) from
+other servers."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "spaces"
+prefix = """
+out spaces from other servers.
+
+"""
+exact = '{{% http-api spec="server-server" api="space_hierarchy" %}}'
+suffix = """
+
+
+## Typing Notifications
+
+When """
+start = 49363
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "stripped-state"
+text = """
+The `state` array in a response MUST include ALL allowed stripped state events
+of the types listed in the request's `state` array that are present in the
+room's state, regardless of their `state_key`."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "spaces"
+prefix = """
+out spaces from other servers.
+
+"""
+exact = '{{% http-api spec="server-server" api="space_hierarchy" %}}'
+suffix = """
+
+
+## Typing Notifications
+
+When """
+start = 49363
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "stripped-state"
+text = '{{% http-api spec="server-server" api="stripped_state" %}}'
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "spaces"
+prefix = """
+out spaces from other servers.
+
+"""
+exact = '{{% http-api spec="server-server" api="space_hierarchy" %}}'
+suffix = """
+
+
+## Typing Notifications
+
+When """
+start = 49363
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "stripped-state-visibility-checks-for-servers"
+text = "### Stripped state visibility checks for servers"
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "spaces"
+prefix = """
+out spaces from other servers.
+
+"""
+exact = '{{% http-api spec="server-server" api="space_hierarchy" %}}'
+suffix = """
+
+
+## Typing Notifications
+
+When """
+start = 49363
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "stripped-state-visibility-checks-for-servers"
+text = """
+When responding to requests to the federation stripped state endpoint, servers
+SHOULD use the below rules to determine if the requesting server may access a
+room's stripped state."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "spaces"
+prefix = """
+out spaces from other servers.
+
+"""
+exact = '{{% http-api spec="server-server" api="space_hierarchy" %}}'
+suffix = """
+
+
+## Typing Notifications
+
+When """
+start = 49363
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "stripped-state-visibility-checks-for-servers"
+text = "All checks use the room's current state."
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "spaces"
+prefix = """
+out spaces from other servers.
+
+"""
+exact = '{{% http-api spec="server-server" api="space_hierarchy" %}}'
+suffix = """
+
+
+## Typing Notifications
+
+When """
+start = 49363
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "stripped-state-visibility-checks-for-servers"
+text = """
+1.  If the requesting server is ACLed from the room, deny.
+2.  If the server has at least one user joined to the room, allow.
+3.  If the room is `restricted`, and the requesting *server* [satisfies the join
+    conditions](#servers-and-join-conditions), allow.
+4.  Otherwise, proceed through the [visibility checks for
+    users](/client-server-api/#stripped-state-visibility-checks), treating the
+    server as an unauthenticated user."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "spaces"
+prefix = """
+out spaces from other servers.
+
+"""
+exact = '{{% http-api spec="server-server" api="space_hierarchy" %}}'
+suffix = """
+
+
+## Typing Notifications
+
+When """
+start = 49363
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "stripped-state-visibility-checks-for-servers"
+text = """
+If the server does not pass the checks, an error MUST be returned, which SHOULD
+be `M_FORBIDDEN`. Servers MAY choose to return `M_NOT_FOUND` instead of
+`M_FORBIDDEN`, as with the visibility checks for users, and with the same
+tradeoff."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "spaces"
+prefix = """
+out spaces from other servers.
+
+"""
+exact = '{{% http-api spec="server-server" api="space_hierarchy" %}}'
+suffix = """
+
+
+## Typing Notifications
+
+When """
+start = 49363
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "servers-and-join-conditions"
+text = "#### Servers and join conditions"
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "spaces"
+prefix = """
+out spaces from other servers.
+
+"""
+exact = '{{% http-api spec="server-server" api="space_hierarchy" %}}'
+suffix = """
+
+
+## Typing Notifications
+
+When """
+start = 49363
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "servers-and-join-conditions"
+text = """
+To perform visibility checks for a remote server asking for a `restricted`
+room's stripped state, the local server must determine if the remote server
+satisfies the room's join conditions. The concept of a server satisfying join
+conditions is unusual, but is necessary to allow remote servers to view
+`restricted` rooms' stripped state; otherwise they would be treated as anonymous
+users and not allowed to see the state at all. What it means for a server to
+satisfy a join condition depends on the join condition in question, and for
+some join conditions it may be impossible for a server to adequately satisfy
+them, but generally a server should be seen as satisfying a join condition if
+any of its users satisfy the condition."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "spaces"
+prefix = """
+out spaces from other servers.
+
+"""
+exact = '{{% http-api spec="server-server" api="space_hierarchy" %}}'
+suffix = """
+
+
+## Typing Notifications
+
+When """
+start = 49363
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "mroom_membership"
+text = "##### `m.room_membership`"
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "spaces"
+prefix = """
+out spaces from other servers.
+
+"""
+exact = '{{% http-api spec="server-server" api="space_hierarchy" %}}'
+suffix = """
+
+
+## Typing Notifications
+
+When """
+start = 49363
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "mroom_membership"
+text = """
+A server satisfies a `m.room_membership` join condition if any of its users are
+joined to the room listed in the condition."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "spaces"
+prefix = """
+out spaces from other servers.
+
+"""
+exact = '{{% http-api spec="server-server" api="space_hierarchy" %}}'
+suffix = """
+
+
+## Typing Notifications
+
+When """
+start = 49363
