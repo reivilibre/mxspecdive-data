@@ -1,0 +1,135 @@
+repository = "element-hq/element-web"
+number = 16243
+title = 'Nonintuitive workflow for setup and restoring secure backup - "Wrong Recovery Key"'
+url = "https://github.com/element-hq/element-web/issues/16243"
+state = "closed"
+labels = ["T-Defect"]
+author = "oxmie"
+created_at = "2021-01-22T17:41:55Z"
+updated_at = "2021-02-01T11:21:35Z"
+body = """
+### Description
+
+(Previous) Element version  (`v1.7.16`) has two options (`Secure Key`, `Secure Phrase`) to save your e2e room keys encrypted at your homeserver (named: `Secure Backup`). 
+
+I tried to figure out, how the `Secure Backup` works, because I get a message, that my last `secure key` is wrong (`Wrong Recovery Key`). During the research I totally lost my way, which new generated `secure key` is a valid one and which one not. 
+
+I think, that the current `secure backup` workflow is somehow broken or I really do not understand it :thinking:
+
+***
+
+### Steps to reproduce
+
+**Starting situation:**
+Login via an user account which does not have activated secure backup yet, but few sessions already exists. The synapse databases are as expected:
+```
+matrix-synapse=# SELECT * FROM e2e_room_keys WHERE user_id = '@trinity:************';
+ user_id | room_id | session_id | version | first_message_index | forwarded_count | is_verified | session_data 
+---------+---------+------------+---------+---------------------+-----------------+-------------+--------------
+(0 rows)
+```
+```
+matrix-synapse=# SELECT * FROM e2e_room_keys_versions WHERE user_id = '@trinity:************';
+ user_id | version | algorithm | auth_data | deleted | etag 
+---------+---------+-----------+-----------+---------+------
+(0 rows)
+```
+```
+matrix-synapse=# SELECT COUNT(*) FROM e2e_device_keys_json WHERE user_id = '@trinity:************';
+ count 
+-------
+     4
+(1 row)
+```
+And no recovery via secure backup is prompted. That is fine.
+![image](https://user-images.githubusercontent.com/61626020/105509795-2e9d2100-5cce-11eb-9706-3e0446cbfb26.png)
+
+Within the settings I can verify that no secure backup was setup yet:
+![image](https://user-images.githubusercontent.com/61626020/105505083-d152a100-5cc8-11eb-9ecd-521c3a2813ce.png)
+
+**Starting conversation and backup e2e room keys**
+1. I write a message to someone (same HS), which is received
+2. Afterwards I got to _Settings_ > _Security & Privacy_ > _Secure Backup_ and setup my first `Secure Backup` via a `Security Key`
+![image](https://user-images.githubusercontent.com/61626020/105505744-9d2bb000-5cc9-11eb-8243-77840a3296b7.png)
+![image](https://user-images.githubusercontent.com/61626020/105506040-e7149600-5cc9-11eb-876c-6773dff1a49c.png)
+3. I will download the `secure key`-file
+Now element starts to backup my room keys, which can checked within synapse and via the element as well:
+```
+matrix-synapse=# SELECT * FROM e2e_room_keys_versions WHERE user_id = '@trinity:************';
+        user_id         | version |               algorithm                |                                 auth_data                                                                                                                                   | deleted | etag 
+------------------------+---------+----------------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------+---------+------
+ @trinity:************  |       1 | m.megolm_backup.v1.curve25519-aes-sha2 | {"public_key":"Qou************smg","signatures":{"@trinity:************":{"ed25519:WtX************8Bk":"5f1************zCg","ed25519:JHB***QGA":"O0E************wDw"}}}     |       0 |     
+ @trinity:************  |       2 | m.megolm_backup.v1.curve25519-aes-sha2 | {"public_key":"ztA************9jc","signatures":{"@trinity:************":{"ed25519:JHB***KUHDQGA":"6mZ************MCg","ed25519:WtX************8Bk":"HjG************aDQ"}}} |       0 |    1
+(2 rows)
+```
+_(do not know, why there are two keys - maybe `enc` & `sig` or keys for session and user..?)_
+```
+matrix-synapse=# SELECT * FROM e2e_room_keys WHERE user_id = '@trinity:************';
+        user_id         |              room_id              |   session_id        | version | first_message_index | forwarded_count | is_verified |                            session_data                                              
+------------------------+-----------------------------------+---------------------+---------+---------------------+-----------------+-------------+---------------------------------------------------------------------------------------
+ @trinity:************  | !ceLuZGEPEACJKWzOjT:************  | qW0************mRJk |       2 |                   0 |               0 | t           | {"ciphertext":"SEQ1jNk************zRI","mac":"bSp****Ack","ephemeral":"0nE*******o20"}
+(1 row)
+```
+![image](https://user-images.githubusercontent.com/61626020/105510107-8cca0400-5cce-11eb-8d99-e98a82b2d6d0.png)
+
+**Start "recovery":**
+1. I log out and than log in again
+2. Now I will be asked for my `recovery (secure) key` and that is what I do: `use recovery key`
+![image](https://user-images.githubusercontent.com/61626020/105510498-ff3ae400-5cce-11eb-97b5-83650bc5f7d0.png)
+3. I will paste my copied `secure key` and this works. As well with my uploaded `secure key file`.
+![image](https://user-images.githubusercontent.com/61626020/105511009-afa8e800-5ccf-11eb-8556-3d0f7659bd15.png)
+!!**But I will not continue, assuming I "forgot" my key :see_no_evil: and `Go back` (3 times) an stuck in a loop ( :warning:). After a refresh I am logged in**
+4. I cannot read the message (of course, because I skipped the recovery) and go to _Settings_ > ... > _Secure Backup_
+![image](https://user-images.githubusercontent.com/61626020/105511806-9b191f80-5cd0-11eb-9df4-ca04d0512041.png)
+_(synapse tables are still not changed)_
+5. I choose `Restore from Backup` and paste my copied `secure key` and this works. As well with my uploaded `secure key file` again. I do not press `continue`, because I just want to see, if the key would be accepted..
+6. But remember I "lost my" `secure key`. Therefore I `Reset` my `Secure Backup` and choose `Security Key` again
+![image](https://user-images.githubusercontent.com/61626020/105512484-72455a00-5cd1-11eb-8a5a-498f80e80163.png)
+ 7. Afterwards I want to write a message (which was send) and get a warning that something is not save and attackers may get access (forgot to take a screenshot), but I went back up settings and see, that `Secure Backup` is not enabled for my user anymore.
+![image](https://user-images.githubusercontent.com/61626020/105513097-31017a00-5cd2-11eb-8a76-9b517e529bc2.png)
+
+The `secure key` was generated, **but** my message was **not saved** within the `secure backup`
+```
+matrix-synapse=# SELECT COUNT(*) FROM e2e_room_keys_versions WHERE user_id = '@trinity:************';
+ count 
+-------
+     3
+(1 row)
+```
+```
+matrix-synapse=# SELECT COUNT(*) FROM e2e_room_keys WHERE user_id = '@trinity:************';
+ count 
+-------
+     1
+(1 row)
+```
+If I press `Restore from Backup` and do **not** have to entry any password and elements tells me, that it has restored `0` messages :thinking:  and the settings looks like this:
+![image](https://user-images.githubusercontent.com/61626020/105513880-24c9ec80-5cd3-11eb-99e6-8b5ba34b60b2.png)
+
+If I write a message again and `Reset` my `Security Key` and than press `Restore from Backup` it will restore `1` message:
+
+What is my situation at this moment:
+- I generated 3 `secure keys` (1 initial and 2 via reset)
+
+After I logout and login again: I am asked for the `Secure key` and: **only my initial secure key** is accepted o.O (but I "forgot" this one...)... 
+Okay this time I used it to see, which messages are restored, but than I will be asked for a another `Secure Key` and this time my last (3.) key works! o.O
+
+I like to repeat this again:...
+1. sign out
+2. login
+3. restore backup key
+   1. `secure key` 1
+   2. `secure key` 3
+4. restoring successful ... 
+
+And again (but with skipping login recovery request):
+1. sign out
+2. login
+3. skip secure backup restoring
+4. successful login
+5. settings > ... > secure backup
+6. "Connect this session to Key Backup" -> Cancel 
+Afterwards I am asked to "Enter recovery key" but I click:
+![image](https://user-images.githubusercontent.com/61626020/1…"""
+
+[mentions]
