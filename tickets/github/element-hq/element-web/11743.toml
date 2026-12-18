@@ -1,0 +1,35 @@
+repository = "element-hq/element-web"
+number = 11743
+title = "Possible (minor) speed/stability optimization to room sorting algorithm"
+url = "https://github.com/element-hq/element-web/issues/11743"
+state = "closed"
+labels = [
+    "A-Performance",
+    "A-Room-List",
+    "T-Task",
+]
+author = "turt2live"
+created_at = "2019-12-31T23:06:40Z"
+updated_at = "2020-05-21T19:35:09Z"
+body = """
+*This is just an ephemeral thought while working on something else, hence the issue.*
+
+**TLDR**: Track where the list categories start and insert at the top when a category change happens. Also track the *position* of the sticky room rather than the room ID.
+
+In the new sorting algorithm (by-importance / breadcrumbs) we split the list into 4 categories: red, grey, bold, and idle. When we want to stick a room into a category we start top-down in hopes that the categories are short until we hit idle, and then we do recents sorting within the categories. During these steps we also track when we jump categories so we can start a new grouping.
+
+This causes problems like https://github.com/vector-im/riot-web/issues/9216 - a potential theory for this is while the iteration runs it loses track of the changes it made, so it re-inserts into the top of the list where it thinks the boundary lives. For example, consider the situation where the user has only bold and idle rooms and they receive 2 notifications: 1 grey and 1 red. When the algorithm goes to slot the rooms in, it might slot the red in first at the top of the list (because it saw the first room was bold), but it won't have remembered that so when it goes to slot the grey room in it also realizes that the first room of the working set is bold still, therefore inserting at position zero and above the red room. 
+
+Instead of iterating over an immutable list, we could statically track the position of each category, knowing that red is always going to be at zero. Then when we want to go slot a room in, we simply grab the slice between the start of the category we want and the next category (which might be the end of the list) and iterate to sort it into the recents collection. Afterwards, we update the position of any category boundaries which follow the change we made.
+
+This is theoretically faster for grey, bold, and idle rooms (with idle being the fastest) because a potentially large chunk of the room list can be skipped before iterating.
+
+Further assumptions can be made about the iteration too: when a category change occurs we just have to bump it to position zero of the category regardless of timestamp, which is closer to how it was supposed to work anyways. We don't do true recents ordering this way, but that is probably more desirable as fresher notifications are pushed to the top, similar to how the idle list works.
+
+This would also fix the idle category not respecting the fact that it's supposed to push freshly unread rooms to the top rather than somewhere miles down the list - in theory breadcrumbs fixes this though.
+
+A complication arises though: the room you're looking at is supposed to be sticky. That is to say even though it transitions from red to idle it's supposed to stay in the spot of the room list to avoid confusing the user. Instead of triggering the category change on the leading edge of the event, we use the falling edge (moving to a different room), therefore keeping the algorithm moderately sane. We could also improve the jumpiness by tracking the position within the category the room is supposed to be at so we know that if we end up re-sorting the category to keep N rooms above the sticky room. For example, if there are 2 rooms above our sticky room and a 3rd needs to be pushed on top, we make the stack form around the sticky room (insert at zero, switch 2 and 3, publish). Again, we avoid iteration in doing this.
+
+All told, it probably won't be dramatically faster, but it should be dramatically more stable. Hopefully."""
+
+[mentions]
