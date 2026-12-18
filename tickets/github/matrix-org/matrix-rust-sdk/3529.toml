@@ -1,0 +1,41 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 3529
+title = "crypto: events can be sent without an up-to-date member list causing UTDs"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/3529"
+state = "closed"
+labels = []
+author = "kegsay"
+created_at = "2024-06-11T08:49:40Z"
+updated_at = "2025-07-02T12:53:36Z"
+body = """
+I've seen two bug reports from the same user on EXA which shows the following:
+ - Get invited to a DM over federation
+ - Accept the invite
+ - Send some messages
+ - Those messages are UTD.
+ - ~45s later send more messages,  they are not UTD.
+
+The SDK is _supposed_ to hit `/members` prior to sending encrypted events to ensure they have an up-to-date member list. This is done in https://github.com/matrix-org/matrix-rust-sdk/blob/0c97c85aea952887b3d7677932b96af492808a42/crates/matrix-sdk/src/room/futures.rs#L166-L168
+
+I see no evidence of a `/members` hit when sending the event.
+
+However, this is complicated by the several confounding factors:
+ - the app itself also asks for `/members` and then immediately cancels the job, causing `kotlinx.coroutines.JobCancellationException: Job was cancelled; job=SupervisorJobImpl{Cancelling}@6f96c4a` - this is normal behaviour when you back out of a room quickly before it can fully load.
+ - `sync_members` will not actually sync the members if the user is invited _and_ history visibility is `HistoryVisibility::WorldReadable | HistoryVisibility::Invited`
+ - the SS request doesn't return the member event of the inviter in this scenario because it's before the join event and the client doesn't `required_state: [[m.room.member, *]]`.
+ - the client is stuck unable to upload OTKs due to https://github.com/matrix-org/matrix-rust-sdk/issues/1415 which is causing `/keys/upload` to HTTP 400.
+
+These factors mean there's several things which could be going wrong here:
+ - Can calling [Room.members()](https://github.com/matrix-org/matrix-rust-sdk/blob/1510f87fa07ac0dd9ae8d229ef32cbc246cd5161/crates/matrix-sdk/src/room/mod.rs#L645) break the state machine such that it doesn't call it again when you send an event?
+ - Is there a race condition where you can send an event after you join but before the rust SDK layer believes you are joined, so `sync_members` doesn't actually sync members? 
+ - The SDK does eventually learn that the inviter is in the room, but how? SS isn't telling the SDK directly, so what mechanism is being used here? `/messages`? That doesn't make sense as it's historical state.
+ - Does the inability to upload OTKs cause the state machine to terminate early or something?
+
+
+There's a lot of moving parts here but I've done due diligence:
+ - haproxy logs on the server show that `/members` is only hit one time, just after the `/join` (this was triggered by EXA)
+ - haproxy logs show the response size is about right for 2 members to be returned in the JSON, indicating that the server likely did include the inviter in the response.
+"""
+
+[mentions]
+events = ["m.room.member"]

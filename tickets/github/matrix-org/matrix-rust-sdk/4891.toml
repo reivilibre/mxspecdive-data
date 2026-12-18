@@ -1,0 +1,130 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 4891
+title = "Got erroneous `VirtualTimelineItem::TimelineStart` while back-paginating"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/4891"
+state = "closed"
+labels = ["A-Timeline"]
+author = "zecakeh"
+created_at = "2025-04-06T13:06:04Z"
+updated_at = "2025-07-02T12:53:44Z"
+body = """
+This happens with an empty event cache store, but a non-empty state store. So the room is known from the SDK and was already synced, but it is not in the event cache store.
+
+After creating the client, we launch sync and we create a `Timeline` as soon as possible and request a backward pagination.
+
+This is what we get in the logs:
+
+```
+2025-04-06T09:27:50.694838Z TRACE run_backwards_once{batch_size=20}: matrix_sdk::event_cache::pagination: waiting for a pagination token…
+2025-04-06T09:27:50.732739Z DEBUG fractal::session::model::session::imp: Received sync response
+2025-04-06T09:27:53.693053Z TRACE run_backwards_once{batch_size=20}: matrix_sdk::event_cache::pagination: done waiting
+2025-04-06T09:27:53.707697Z TRACE run_backwards_once{batch_size=20}: matrix_sdk::event_cache::room::private: chunk is fully loaded and non-empty: reached_start=true
+```
+
+This happens in every room with new messages received via sync, but only when the timeline is not limited.
+
+It seems to be a race condition because we are waiting for the pagination token for back-pagination, but we never receive it. And at the same time we get one from sync that is not transmitted to back-pagination.
+
+The bug can be reproduced with this test, with the next-to-last assertion that fails:
+
+```rust
+// Can be pasted as-is in /crates/matrix-sdk/tests/integration/event_cache.rs
+
+#[async_test]
+async fn test_sync_while_back_paginate() {
+    let server = MatrixMockServer::new().await;
+    let tmp_dir = tempfile::tempdir().unwrap();
+
+    let room_id = room_id!("!galette:saucisse.bzh");
+    let f = EventFactory::new().room(room_id).sender(user_id!("@ben:saucisse.bzh"));
+
+    // Previous batch of events which will be received via /messages, in reverse
+    // chronological order.
+    let prev_events = vec![
+        f.text_msg("messages3").event_id(event_id!("$messages3")).into_raw_timeline(),
+        f.text_msg("messages2").event_id(event_id!("$messages2")).into_raw_timeline(),
+        f.text_msg("messages1").event_id(event_id!("$messages1")).into_raw_timeline(),
+    ];
+
+    // Batch of events which will be received via /sync, in chronological
+    // order.
+    let sync_events = [
+        f.text_msg("sync1").event_id(event_id!("$sync1")).into_raw_timeline(),
+        f.text_msg("sync2").event_id(event_id!("$sync2")).into_raw_timeline(),
+        f.text_msg("sync3").event_id(event_id!("$sync3")).into_raw_timeline(),
+    ];
+
+    {
+        let client = server.client_builder().sqlite_store(&tmp_dir).build().await;
+
+        server.sync_joined_room(&client, room_id).await;
+    }
+
+    let client = server.client_builder().sqlite_store(&tmp_dir).build().await;
+    let room = client.get_room(room_id).unwrap();
+
+    client.event_cache().subscribe().unwrap();
+    client.event_cache().enable_storage().unwrap();
+
+    let (room_event_cache, _drop_handles) = room.event_cache().await.unwrap();
+    let (initial_events, mut subscriber) = room_event_cache.subscribe().await;
+    assert!(initial_events.is_empty());
+
+    // Mock /messages in case we use the prev_batch token from sync.
+    server
+        .mock_room_messages()
+        .match_from("token-before-sync-from-sync")
+        .ok(RoomMessagesResponseTemplate::default()
+            .end_token("token-before-messages")
+            .events(prev_events))
+        .named("messages")
+        .mount()
+        .await;
+    // Mock /messages in case we use no token.
+    server
+        .mock_room_messages()
+        .ok(RoomMessagesResponseTemplate::default()
+            .end_token("token-before-sync-from-messages")
+            .events(sync_events.clone().into_iter().rev().collect()))
+        .named("messages")
+        .mount()
+        .await;
+
+    // Spawn back pagination.
+    let pagination = room_event_cache.pagination();
+    let back_pagination_handle =
+        spawn(async move { pagination.run_backwards_once(3).await.unwrap() });
+
+    // Receive a non-limited sync while back pagination is happening.
+    server
+        .sync_room(
+            &client,
+            JoinedRoomBuilder::new(room_id)
+                .set_timeline_prev_batch("token-before-sync-from-sync")
+                .add_timeline_bulk(sync_events.into_iter().map(ruma::serde::Raw::cast)),
+        )
+        .await;
+
+    assert_let_timeout!(
+        Ok(RoomEventCacheUpdate::UpdateTimelineEvents { diffs, .. }) = subscriber.recv()
+    );
+    assert_eq!(diffs.len(), 1);
+    assert_let!(VectorDiff::Append { values } = &diffs[0]);
+
+    assert_eq!(values.len(), 3);
+    assert_event_matches_msg(&values[0], "sync1");
+    assert_event_matches_msg(&values[1], "sync2");
+    assert_event_matches_msg(&values[2], "sync3");
+
+    assert!(subscriber.is_empty());
+
+    // Back pagination should succeed, and we have not reached the start.
+    let outcome = back_pagination_handle.await.unwrap();
+    assert!(outcome.reached_start.not());
+    assert_eq!(outcome.events.len(), 3);
+}
+```
+
+"""
+
+[mentions]
