@@ -1,0 +1,43 @@
+repository = "element-hq/element-x-ios"
+number = 3700
+title = "Stop spawning `Task`s inside of Combine `sink` closure."
+url = "https://github.com/element-hq/element-x-ios/issues/3700"
+state = "open"
+labels = ["T-Task"]
+author = "pixlwave"
+created_at = "2025-01-23T12:52:05Z"
+updated_at = "2025-01-23T12:52:45Z"
+body = '''
+#3699 highlighted an issue with this pattern where there's a race condition when
+
+1. The Task uses the value from the publisher
+2. The async method called `await`s something and then uses that value.
+3. The publisher is called multiple times in close succession.
+
+This is obvious when you think about it, but this was the first instance where we saw the race condition in action. At this time, searching for the following regex reveals 27 instances of `Task`s inside of `.sink`s.
+
+`\.sink\s*\{[^\}]*?(?:\s*\{[^\}]*?\}[^\}]*?)*\s*Task\s*\{(?:[^{}]*|\{[^{}]*\})*\}`
+
+<details>
+<summary>Note about the regex:</summary>
+
+It needs some work, as it never finishes searching (either in Xcode or via SwiftLint). A faster one is as follows, but it doesn't find instances where there's a block before the task:
+
+`\.sink\s*\{[^\}]*?Task\s*\{(?:[^{}]*|\{[^{}]*\})*\}`
+
+</details>
+
+Looking at the 27 instances only 3 of them (at the time of writing) really meet the requirements for being an issue:
+
+https://github.com/element-hq/element-x-ios/blob/a70189d3180a9607dfd5715be3edfd08cb8b8a26/ElementX/Sources/Services/Timeline/TimelineController/MockRoomTimelineController.swift#L155-L163
+https://github.com/element-hq/element-x-ios/blob/a70189d3180a9607dfd5715be3edfd08cb8b8a26/ElementX/Sources/UITests/UITestsNotificationCenter.swift#L27-L35
+https://github.com/element-hq/element-x-ios/blob/a70189d3180a9607dfd5715be3edfd08cb8b8a26/ElementX/Sources/Screens/BlockedUsersScreen/BlockedUsersScreenViewModel.swift#L35-L38
+
+
+We could go about fixing this in 2 ways:
+- Re-write all of the sinks to use the `for await in` which would be tedious.
+- Add an `asyncSink` method on Publisher that wraps everything up neatly make sure we finish processing one value before the next and use this instead.
+
+Either way we should also add a SwiftLint rule to prevent us doing this in the future.'''
+
+[mentions]
