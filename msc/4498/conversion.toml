@@ -1,0 +1,178 @@
+base_commit = "42b1e7091ffdfdbb3ef26f1a9aed5c4ffca58f54"
+patch_hash = "sha256:f0be3e85d797bf5c5faab91678d212bc0eac6998c2edbc8d2f5d38d47f94ee51"
+alias = []
+notes = [
+    'The MSC says the `M_HELD`/`202` behaviour affects "all event-sending endpoints in the Client-Server API" but does not enumerate them. Endpoints given a `202` response are the room-event sending endpoints: ban, unban, inviteUser, joinRoomById, joinRoom, kick, knockRoom, leaveRoom, redactEvent, sendMessage, setRoomStateWithKey, inviteBy3PID, scheduleDelayedEvent and sendDelayedEvent. createRoom, sendToDevice, setTyping, postReceipt and setPresence were left out as they do not send room events in the same sense; add them if a wider interpretation is intended.',
+    "The unstable requirement that `202` status codes are only returned when the request contains `?msc4498=true` is expressed as an optional `msc4498` query parameter on each affected endpoint (including the server-server `/sign` endpoint) rather than as a [[unstable]] entry, because [[unstable]] entries describe renamed identifiers, not parameters.",
+    "The server-server policy server keeps returning the stable `M_HELD` code in the schema; the unstable `ORG.MATRIX.MSC4498_HELD` code from the MSC's unstable prefix section is not representable as a schema change and is noted here instead. The same applies to the `org.matrix.msc4498.held` name in the client event definition: the schema uses `held` with the unstable name given in [[unstable]] below.",
+    "The MSC's fallback section (a server receiving `202 M_HELD` for an event it did not send SHOULD discard it; a policy server MAY refuse to sign an event sent anyway; detection by comparing the event origin with the `/sign` request origin) is described in a block placed at the end of the policy-server prose in the Server-Server API, as there is no schema field for it.",
+    "The held-event lifecycle (the policy server federating the approved event, the sender's server updating `unsigned.held.state` to `accepted`, the parenthetical that a server may also send `rejected` down the sync stream, and the allowance for a server not to track or re-return held events) is expressed as a prose block at the policy-server signature-request section.",
+    "The `m.event_rejected` `signature` field is described as signing `content`, which is how the MSC words it; the MSC does not say exactly which bytes are signed beyond that. The field uses the same `patternProperties` shape as `signed_third_party_invite`, and the example reuses that definition's server name and key id because the MSC gives no concrete example.",
+    "The MSC notes that clients receiving the same event ID twice may be disrupted, and that implementations should test this; this is left as a note in the `unsigned.held` description rather than a separate block.",
+]
+
+[provenance]
+profile = "spec-conversion"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-18T21:59:32Z"
+
+[provenance.inputs]
+base = "42b1e7091ffdfdbb3ef26f1a9aed5c4ffca58f54"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:8308e5db40a292aeef5dff2f18f9ecf78524b795f8d1e1fa21bb146d7d199282"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[unstable]]
+unstable = "org.matrix.msc4498.event_rejected"
+
+[unstable.anchor]
+event = "m.event_rejected"
+pointer = ""
+
+[[unstable]]
+unstable = "org.matrix.msc4498.held"
+
+[unstable.anchor]
+event = "m.room.member"
+pointer = "/properties/unsigned/properties/held"
+
+[[event_kind]]
+event = "m.event_rejected"
+kind = "to-device"
+
+[[block]]
+text = """
+A `202` response means the Policy Server is holding the event pending
+moderation. The homeserver MUST NOT send the event to the room until the
+Policy Server approves it. Where the `/sign` request was caused by a
+Client-Server API request, the homeserver SHOULD proxy the `202` status and
+`M_HELD` error code to the client."""
+
+[block.anchor]
+kind = "schema"
+api = "server-server"
+operation_id = "askPolicyServerToSign"
+pointer = "/responses/202"
+
+[[block]]
+text = """
+If the Policy Server responds with `202 M_HELD`, the event is being held pending
+moderation and MUST NOT be sent to the room until the Policy Server approves
+it. The sender's homeserver SHOULD deliver the held event to the sender's sync
+stream with `unsigned.held.state` set to `pending`, but the event MUST NOT be
+delivered to other users in the room.
+
+When the Policy Server approves a held event, it federates the event to the
+room itself, including to the sender's homeserver. When the sender's homeserver
+sees the event echoed this way, it un-holds the event and delivers the event to
+the original sender's sync stream again with `unsigned.held.state` set to
+`accepted`, so the client sees the same event ID twice.
+
+After an event is accepted or rejected, the homeserver is not required to track
+it any further, though it MAY watch for rejection and send that down the sync
+stream too. The homeserver does not need to remember where in the sync stream a
+held event resides: if a client re-syncs or backpaginates over a previously
+synced section, the homeserver MAY omit the held event, whatever its state."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "asking-for-a-policy-server-signature-on-an-event"
+prefix = """
+g them to clients and servers.
+
+"""
+exact = "After asking for a signature, homeservers SHOULD [validate](#validating-policy-server-signatures)"
+suffix = """
+
+the returned signature before c"""
+start = 68552
+
+[[block]]
+text = """
+A server receiving `202 M_HELD` treats the event as held. The held event MUST NOT
+be used as a `prev_event` of later events until the Policy Server has explicitly
+accepted it."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "determining-if-a-policy-server-is-enabled-in-a-room"
+prefix = """
+s or power levels in the room.
+
+"""
+exact = "If a room has enabled a Policy Server, *all* servers in that room MUST [ask that"
+suffix = """
+
+Policy Server](#asking-for-a-po"""
+start = 63708
+
+[[block]]
+text = """
+An event held by the Policy Server (`202 M_HELD`) has not failed the Policy
+Server check: it is pending moderation and is not soft failed or dropped. If a
+server receives `202 M_HELD` for an event it did not send, it SHOULD discard
+that event rather than soft fail, reject, or accept it."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "soft-failure"
+prefix = """
+e %}}
+{{% added-in v="1.18" %}}
+"""
+exact = "Events can also be soft failed if they fail [Policy Server checks](#validating-policy-server-signatures)."
+suffix = """
+
+{{% /boxes/note %}}
+
+{{% added-"""
+start = 30117
+
+[[block]]
+text = """
+`202 M_HELD` is not a rejection: the Policy Server has accepted the event for
+moderation. The homeserver MUST NOT soft fail or discard the event on that
+basis, and instead holds it as described above."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "validating-policy-server-signatures"
+prefix = """
+uest which was generating the
+  """
+exact = "event. If the Policy Server returned an error, that error SHOULD be provided"
+suffix = """
+
+  to the client verbatim. The e"""
+start = 67321
+
+[[block]]
+text = """
+If the Policy Server holds an event pending moderation, the homeserver may
+proxy the `202 M_HELD` response to the client. Clients may use the
+`unsigned.held.state` property on the event in their sync stream to show the
+event as "not yet fully sent".
+
+If the Policy Server rejects a held event, it sends an `m.event_rejected`
+[to-device](#send-to-device-messaging) message to all of the sender's devices.
+Clients SHOULD verify the `signature` against the room's `m.room.policy` state
+event, SHOULD ignore unverified messages, and SHOULD render the event as a send
+failure once verified."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/policy_servers.md"
+heading = "security-considerations"
+prefix = """
+s Policy Server, if desirable.
+
+"""
+exact = "Homeservers might request and receive a valid signature for an event, but delay"
+suffix = """
+
+or never send the event. "Moder"""
+start = 4367
