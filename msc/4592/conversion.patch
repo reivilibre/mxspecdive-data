@@ -1,0 +1,181 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..a36ccfe 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -4304,6 +4304,32 @@ When the requested user does not exist, homeservers MAY choose whether to
+ respond with 403 or 404. If the server denies profile look-up in all but the
+ required cases, 403 is RECOMMENDED.
+ 
++#### Pronouns
++
++{{% added-in v="1.21" %}}
++
++Profiles MAY have an optional `m.pronouns` field. Within it MUST be a string `summary`
++containing the text for clients to display. These fields can be fetched through the
++[profile API endpoints](#profiles).
++
++Clients MUST limit the `summary` string to 40 characters, both when setting and when
++rendering the value. Clients MUST also enforce that the field is plaintext only.
++
++`m.pronouns` SHOULD also be allowed within `m.room.member` events, and only rendered
++within the room containing said event.
++
++An example of the `m.pronouns` profile field is:
++
++```json
++{
++  "avatar_url": "…",
++  "displayname": "…",
++  "m.pronouns": {
++    "summary": "it/she/they"
++  }
++}
++```
++
+ ##### Events on Change of Profile Information
+ 
+ Because the profile display name and avatar information are likely to be
+diff --git a/data/api/client-server/profile.yaml b/data/api/client-server/profile.yaml
+index 61b2720..cab0692 100644
+--- a/data/api/client-server/profile.yaml
++++ b/data/api/client-server/profile.yaml
+@@ -50,13 +50,13 @@ paths:
+         - in: path
+           name: keyName
+           description: The name of the profile field to set. This MUST be either
+-            `avatar_url`, `displayname`, `m.tz`, or a custom field following the
++            `avatar_url`, `displayname`, `m.tz`, `m.pronouns`, or a custom field following the
+             [Common Namespaced Identifier Grammar](/appendices/#common-namespaced-identifier-grammar).
+           required: true
+           example: "displayname"
+           schema:
+             type: string
+-            pattern: '^(avatar_url|displayname|m\.tz|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
++            pattern: '^(avatar_url|displayname|m\.tz|m\.pronouns|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
+       requestBody:
+         description: A JSON object containing the property whose name matches
+           the `keyName` specified in the URL. See `additionalProperties` for
+@@ -79,6 +79,11 @@ paths:
+                 Servers MAY choose to validate the value. Clients MUST expect unknown or invalid
+                 values.
+ 
++                For `m.pronouns`, the value MUST be an object with a string `summary`
++                property containing the text for clients to display. Clients MUST limit the
++                string to 40 characters, both when setting and when rendering the value, and
++                MUST enforce that it is plaintext only.
++
+                 For custom keys, any JSON type is allowed. Servers MAY not validate
+                 these values, but clients SHOULD follow the format defined for that key.
+               additionalProperties: true
+@@ -168,7 +173,7 @@ paths:
+           example: "displayname"
+           schema:
+             type: string
+-            pattern: '^(avatar_url|displayname|m\.tz|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
++            pattern: '^(avatar_url|displayname|m\.tz|m\.pronouns|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
+       responses:
+         "200":
+           description: The profile field value was retrieved.
+@@ -227,7 +232,7 @@ paths:
+           example: "displayname"
+           schema:
+             type: string
+-            pattern: '^(avatar_url|displayname|m\.tz|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
++            pattern: '^(avatar_url|displayname|m\.tz|m\.pronouns|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
+       responses:
+         "200":
+           description: The profile field was deleted or it doesn't exist.
+@@ -312,6 +317,17 @@ paths:
+                     x-addedInMatrixVersion: "1.16"
+                     type: string
+                     description: The user's time zone.
++                  m.pronouns:
++                    type: object
++                    description: |-
++                      The user's pronouns, if they have set them, otherwise not present.
++                    properties:
++                      summary:
++                        type: string
++                        description: |-
++                          The text for clients to display. Clients MUST limit the string to 40
++                          characters, both when setting and when rendering the value. Clients
++                          MUST also enforce that the field is plaintext only.
+                 additionalProperties:
+                   x-addedInMatrixVersion: "1.16"
+                   description: Additional profile fields.
+@@ -322,6 +338,9 @@ paths:
+                       "avatar_url": "mxc://matrix.org/SDGdghriugerRg",
+                       "displayname": "Alice Margatroid",
+                       "m.tz": "Europe/London",
++                      "m.pronouns": {
++                        "summary": "it/she/they"
++                      },
+                       "m.example_field": "custom_value",
+                     }
+         "403":
+diff --git a/data/api/server-server/query.yaml b/data/api/server-server/query.yaml
+index 4176373..9ccfdd6 100644
+--- a/data/api/server-server/query.yaml
++++ b/data/api/server-server/query.yaml
+@@ -142,7 +142,7 @@ paths:
+             given field in the response. If not specified, the server MUST return the full,
+             public, profile for the user.
+ 
+-            Defined values are `displayname`, `avatar_url` and `m.tz`. In addition to these
++            Defined values are `displayname`, `avatar_url`, `m.tz` and `m.pronouns`. In addition to these
+             servers MAY allow users to set additional key/value pairs.
+           schema:
+             type: string
+@@ -184,6 +184,15 @@ paths:
+                       the [IANA Time Zone Database](https://www.iana.org/time-zones). Requesting
+                       servers MUST tolerate invalid or unknown values.
+                     x-addedInMatrixVersion: "1.16"
++                  m.pronouns:
++                    type: object
++                    description: The user's pronouns, if they have set them, otherwise excluded
++                      from the response or set to `null`.
++                    properties:
++                      summary:
++                        type: string
++                        description: The text for clients to display. Clients MUST limit the string
++                          to 40 characters and enforce that it is plaintext only.
+                 additionalProperties:
+                   description: Additional profile fields.
+               examples:
+diff --git a/data/event-schemas/examples/m.room.member.yaml b/data/event-schemas/examples/m.room.member.yaml
+index 85e9a9e..2ab4825 100644
+--- a/data/event-schemas/examples/m.room.member.yaml
++++ b/data/event-schemas/examples/m.room.member.yaml
+@@ -7,6 +7,9 @@
+     "membership": "join",
+     "avatar_url": "mxc://example.org/SEsfnsuifSDFSSEF",
+     "displayname": "Alice Margatroid",
++    "m.pronouns": {
++      "summary": "she/her"
++    },
+     "reason": "Looking for support"
+   }
+ }
+diff --git a/data/event-schemas/schema/m.room.member.yaml b/data/event-schemas/schema/m.room.member.yaml
+index 7be9c1c..ebe7f9e 100644
+--- a/data/event-schemas/schema/m.room.member.yaml
++++ b/data/event-schemas/schema/m.room.member.yaml
+@@ -60,6 +60,18 @@ properties:
+         type:
+           - "string"
+           - "null"
++      m.pronouns:
++        description: |-
++          The pronouns for this user, if any. Only rendered within the room containing
++          this event.
++        type: object
++        properties:
++          summary:
++            type: string
++            description: |-
++              The text for clients to display. Clients MUST limit the string to 40
++              characters, both when setting and when rendering the value. Clients MUST
++              also enforce that the field is plaintext only.
+       membership:
+         description: The membership state of the user.
+         enum:
