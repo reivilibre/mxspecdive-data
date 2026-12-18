@@ -1,0 +1,230 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..6ff1708 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -1766,6 +1766,94 @@ authentication type.
+ 4. [Refresh the access token](#token-refresh-flow) with the [refresh token grant](#refresh-token-grant) when it expires.
+ 5. [Revoke the tokens](#token-revocation) when the users wants to log out of the client.
+ 
++#### Login hints
++
++There are times when a client already knows, or has asked for, the user's
++identity before redirecting them to the homeserver's account management
++interface to log in or manage their devices. The client can pass this
++information to the homeserver with a `login_hint` parameter, based on the
++optional `login_hint` parameter defined in
++[OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html).
++
++##### Format
++
++To allow for new types of hints in the future and to be able to identify and
++parse them easily, a login hint contains a prefix before the value, separated
++by a colon. The ABNF syntax is as follows:
++
++```nohighlight
++login-hint = prefix ":" value
++
++prefix = 1*prefix-char
++
++prefix-char = %x21-39 / %x3B-7E ; VCHAR excluding ":"
++
++value = 1*VCHAR
++```
++
++##### The `mxid` hint type
++
++This specification defines a login hint type which contains the user's
++[Matrix user ID](/appendices/#user-identifiers). Its prefix is `mxid` (all
++lowercase) and its value is a Matrix user ID.
++
++For example, a valid login hint value is `mxid:@example-user:example.com`.
++
++A client MAY start a login flow by asking the user for their Matrix user ID. It
++SHOULD then parse the domain, discover the homeserver and its
++[server metadata](#server-metadata-discovery), [register with the
++homeserver](#client-registration) and start the appropriate authorisation flow,
++all in one step.
++
++Alternatively, a login hint MAY also be used when the user is already logged in
++and the client already knows the user's Matrix user ID — for example, when
++requesting additional scopes, when redirecting to the homeserver's account
++management UI, or when provided to a new device through QR code login.
++
++In these cases, to improve the user experience, the Matrix user ID MAY be sent
++to the homeserver as a `login_hint` parameter, using the format above and the
++`mxid` hint type.
++
++##### Homeserver assistance
++
++The following are examples of what a homeserver could do to assist the user
++when a login hint is provided. None of them are required:
++
++- Prefill the username in the username and password form, or replace the
++  username field with a preview of the user's profile.
++- Filter the login methods presented to the ones available to the user.
++- Pass a suitable hint value to an upstream identity provider, configured on a
++  per-provider basis by the homeserver's administrator.
++- Log out an existing session with a different user, or switch to the correct
++  session if multiple concurrent sessions are supported, before showing the
++  consent screen or account management interface.
++
++##### Server support
++
++The [server metadata](#server-metadata-discovery) includes the optional
++`org.matrix.login_hint_types_supported` property, which is a list of login hint
++types that the server supports.
++
++##### Security considerations
++
++{{% boxes/note %}}
++Filtering the login methods available to a user based on a login hint may
++reveal too much information about the user's account and the methods they have
++available, allowing malicious actors to focus their efforts. However, other
++platforms have started being honest about the methods available to a user in
++their multi-step flows, deciding that the user experience benefit outweighs the
++security risks.
++{{% /boxes/note %}}
++
++{{% boxes/note %}}
++If a homeserver forwards a login hint to an upstream identity provider, care
++should be taken if the upstream provider expects personally identifiable
++information as the hint value, such as an email address, as providing it would
++leak that information during the login flow. It is only recommended to provide
++such a value in an enterprise SSO situation where the value is predictable and
++public, like a work email address.
++{{% /boxes/note %}}
++
+ #### Login flows
+ 
+ Logging in and obtaining an access token with the OAuth 2.0 API should be done
+@@ -1815,6 +1903,18 @@ The client then constructs the authorisation request URL using the
+ | `response_mode`         | `fragment` or `query` (see "[Callback](#callback)" below). |
+ | `code_challenge`        | Computed from the `code_verifier` value generated previously using the SHA-256 algorithm, as described in [RFC 7636](https://datatracker.ietf.org/doc/html/rfc7636). |
+ | `code_challenge_method` | `S256`                                             |
++| `login_hint`            | Optional. A [login hint](#login-hints) indicating the account that the user intends to sign in with. |
++
++If the client includes a `login_hint` parameter, the homeserver MUST handle
++the parameter even if the `openid` scope is not requested. The homeserver
++SHOULD then assist the user to complete the login flow with the correct
++account.
++
++The client MUST be prepared to handle the case where the account that the user
++signs in to is not the account that was initially suggested, especially if the
++homeserver does not support the `login_hint` parameter or the user mistakenly
++uses the wrong credentials. The client MAY inform the user that a different
++account was used and present an option to try again.
+ 
+ This authorisation request URL must be opened in the user's browser:
+ 
+@@ -1839,6 +1939,13 @@ https://account.example.com/oauth2/auth?
+     code_challenge_method = S256
+ ```
+ 
++A sample authorisation request including a `login_hint`, with the line breaks
++removed and the values properly encoded:
++
++```nohighlight
++https://account.example.com/oauth2/auth?client_id=s6BhdRkqt3&response_type=code&response_mode=fragment&redirect_uri=https%3A%2F%2Fapp.example.com%2Foauth2-callback&scope=urn%3Amatrix%3Aclient%3Aapi%3A*+urn%3Amatrix%3Aclient%3Adevice%3AAAABBBCCCDDD&state=ewubooN9weezeewah9fol4oothohroh3&code_challenge=72xySjpngTcCxgbPfFmkPHjMvVDl2jW1aWP7-J6rmwU&code_challenge_method=S256&login_hint=mxid%3A%40example-user%3Aexample.com
++```
++
+ <a id="callback"></a> **Callback**
+ 
+ Once completed, the user is redirected to the `redirect_uri`, with either a
+@@ -1961,6 +2068,13 @@ the `device_authorization_endpoint` as defined in
+ |-------------|----------------------------------------------------------------|
+ | `client_id` | The client ID returned from client registration.               |
+ | `scope`     | `urn:matrix:client:api:* urn:matrix:client:device:<device_id>` with the `device_id` generated previously. |
++| `login_hint` | Optional. A [login hint](#login-hints) indicating the account that the user intends to sign in with. |
++
++If the client includes a `login_hint` parameter, the homeserver SHOULD assist
++the user to complete the login flow with the correct account. As with the
++[authorisation code flow](#authorisation-code-flow), the client MUST be
++prepared to handle the user signing in to a different account than the one
++initially suggested.
+ 
+ Sample device authorisation request:
+ 
+@@ -1972,6 +2086,16 @@ Content-Type: application/x-www-form-urlencoded
+ client_id=s6BhdRkqt3&scope=urn%3Amatrix%3Aclient%3Aapi%3A%2A%20urn%3Amatrix%3Aclient%3Adevice%3AAABBBCCCDDD
+ ```
+ 
++Sample device authorisation request including a `login_hint`:
++
++```
++POST /oauth2/device HTTP/1.1
++Host: account.example.com
++Content-Type: application/x-www-form-urlencoded
++
++client_id=s6BhdRkqt3&scope=urn%3Amatrix%3Aclient%3Aapi%3A%2A%20urn%3Amatrix%3Aclient%3Adevice%3AAABBBCCCDDD&login_hint=mxid%3A%40example-user%3Aexample.com
++```
++
+ **Device authorisation response**
+ 
+ The server responds with a JSON object as defined in
+@@ -2623,6 +2747,14 @@ The account management URL MAY accept the following minimum query parameters.
+ 
+ {{% definition path="schemas/oauth2-account-management-url" %}}
+ 
++For example, if `@example-user:example.com` wishes to delete the device
++`ABCDEFGH` where the advertised `account_management_uri` was
++`https://account.example.com/myaccount`, the client could open a link to:
++
++```nohighlight
++https://account.example.com/myaccount?action=org.matrix.device_delete&device_id=ABCDEFGH&login_hint=mxid%3A%40example-user%3Aexample.com
++```
++
+ ##### Account management URL actions
+ 
+ Account management actions are unique to the application. They SHOULD follow the
+diff --git a/data/api/client-server/oauth_server_metadata.yaml b/data/api/client-server/oauth_server_metadata.yaml
+index eb78952..808bc1c 100644
+--- a/data/api/client-server/oauth_server_metadata.yaml
++++ b/data/api/client-server/oauth_server_metadata.yaml
+@@ -129,6 +129,20 @@ paths:
+                     items:
+                       type: string
+                       description: A PKCE code challenge method that the server supports.
++                  org.matrix.login_hint_types_supported:
++                    type: array
++                    description: |-
++                      List of login hint types that the server supports.
++
++                      A login hint type is the prefix of a `login_hint` parameter, as described in
++                      [Login hints](/client-server-api/#login-hints). For example, `mxid` indicates
++                      that the server supports hints that contain a Matrix user ID.
++
++                      This is an extension [defined in this specification](/client-server-api/#login-hints).
++                    items:
++                      type: string
++                      description: A login hint type that the server supports.
++                    example: ["mxid"]
+                   prompt_values_supported:
+                     type: array
+                     description: |-
+@@ -197,6 +211,7 @@ paths:
+                   "grant_types_supported": ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"],
+                   "response_modes_supported": ["query", "fragment"],
+                   "code_challenge_methods_supported": ["S256"],
++                  "org.matrix.login_hint_types_supported": ["mxid"],
+                   "account_management_uri": "https://account.example.com/manage",
+                   "account_management_actions_supported": [
+                     "org.matrix.profile",
+diff --git a/data/schemas/oauth2-account-management-url.yaml b/data/schemas/oauth2-account-management-url.yaml
+index d622084..66363be 100644
+--- a/data/schemas/oauth2-account-management-url.yaml
++++ b/data/schemas/oauth2-account-management-url.yaml
+@@ -27,3 +27,14 @@ properties:
+ 
+       If the `org.matrix.device_view` or `org.matrix.device_delete` actions are advertised as
+       supported by the server then the server SHOULD support the `device_id` parameter.
++  login_hint:
++    type: string
++    description: |-
++      A login hint that the client wishes to pass to the server, using the format defined in
++      [Login hints](/client-server-api/#login-hints) and a hint type advertised by the server in
++      [`org.matrix.login_hint_types_supported`](/client-server-api/#server-metadata-discovery).
++
++      The server SHOULD assist the user to perform the action with the account it was intended
++      for.
++    pattern: "^[!-9;-~]+:[!-~]+$"
++    example: "mxid:@example-user:example.com"
