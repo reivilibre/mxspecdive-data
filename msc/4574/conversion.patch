@@ -1,0 +1,186 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..9d121b2 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -3736,6 +3736,7 @@ This specification describes the following relationship types:
+ * [Event annotations](#event-annotations-and-reactions).
+ * [Threads](#threading).
+ * [References](#reference-relations).
++* [Linked state events](#linked-state-events) (`m.state_content`).
+ 
+ #### Aggregations of child events
+ 
+@@ -4398,6 +4399,7 @@ that profile.
+ | [Spaces](#spaces)                                          | Optional  | Optional | Optional | Optional | Optional |
+ | [Sticker Messages](#sticker-messages)                      | Optional  | Optional | Optional | Optional | Optional |
+ | [Sticky Events](#sticky-events)                            | Optional  | Optional | Optional | Optional | Optional |
++| [Linked state events](#linked-state-events)                | Optional  | Optional | Optional | Optional | Optional |
+ | [Third-party Networks](#third-party-networks)              | Optional  | Optional | Optional | Optional | Optional |
+ | [Threading](#threading)                                    | Optional  | Optional | Optional | Optional | Optional |
+ | [Invite permission](#invite-permission)                    | Optional  | Optional | Optional | Optional | Optional |
+@@ -4497,4 +4499,5 @@ systems.
+ {{% cs-module name="Mutual Rooms" filename="mutual_rooms" %}}
+ {{% cs-module name="Delayed Events" filename="delayed_events" %}}
+ {{% cs-module name="Sticky Events" filename="sticky_events" %}}
++{{% cs-module name="Linked state events" filename="linked_state_events" %}}
+ {{% cs-module name="Real-Time Communication (MatrixRTC)" filename="matrixrtc" %}}
+diff --git a/content/client-server-api/modules/linked_state_events.md b/content/client-server-api/modules/linked_state_events.md
+new file mode 100644
+index 0000000..377cd94
+--- /dev/null
++++ b/content/client-server-api/modules/linked_state_events.md
+@@ -0,0 +1,65 @@
++### Linked state events
++
++A state event can contain its content indirectly by using an
++[event relationship](#forming-relationships-between-events) with a `rel_type`
++of `m.state_content`. This is useful for keeping state private, for example by
++keeping the actual state content in an [`m.room.encrypted`](#mroomencrypted)
++event, or otherwise storing it in a separate event.
++
++An `m.state_content` relationship is placed directly in the `content` of the
++state event, rather than inside `m.relates_to`:
++
++```json
++{
++  "type": "org.example.custom_state",
++  "state_key": "someKey",
++  "content": {
++    "rel_type": "m.state_content",
++    "event_id": "$someEventIdABCD"
++  }
++}
++```
++
++When a state event is delivered to a client and its `content` contains this
++relationship, and the homeserver can resolve the relationship in the same
++room, the homeserver SHOULD include the referenced event in a `linked_event`
++field of the state event. Including the entire event next to the local
++`content` saves the client a network request to fetch the linked event and
++allows for faster state processing.
++
++For example, the state event delivered to the client would look like:
++
++```json
++{
++  "type": "org.example.custom_state",
++  "state_key": "someKey",
++  "content": {
++    "rel_type": "m.state_content",
++    "event_id": "$someEventIdABCD"
++  },
++  "linked_event": {
++    "content": {
++      "algorithm": "m.megolm.v1.aes-sha2",
++      "ciphertext": "AwgAEnACgAkLmt6qF84IK++J7UDH2Za1YVchHyprqTqsg...",
++      "device_id": "RJYKSTBOIE",
++      "sender_key": "IlRMeOPX2e0MurIyfWEucYBRVOEEUMrOHqn/8mLqMjA",
++      "session_id": "X3lUlvLELLYxeTx4yOVu6UDpasGEVO0Jbu+QFnm0cKQ"
++    },
++    "event_id": "$someEventIdABCD",
++    "origin_server_ts": 1432735824653,
++    "sender": "@alice:example.org",
++    "type": "m.room.encrypted",
++    "unsigned": {
++      "age": 1234
++    }
++  }
++}
++```
++
++The `linked_event` field contains the event referenced by the state event's
++`event_id`, in the same format as other events returned to clients. The
++homeserver generates this field; it is not part of the event as sent by
++clients and is not covered by the event's signature.
++
++If the homeserver cannot resolve the relationship, or the linked event is in a
++different room, the `linked_event` field is not included.
+diff --git a/data/api/client-server/definitions/client_event_without_room_id.yaml b/data/api/client-server/definitions/client_event_without_room_id.yaml
+index 37c7a06..deed8df 100644
+--- a/data/api/client-server/definitions/client_event_without_room_id.yaml
++++ b/data/api/client-server/definitions/client_event_without_room_id.yaml
+@@ -87,6 +87,19 @@ properties:
+           expired. Whether the event is still sticky, and for how long, is indicated
+           by `sticky_duration_remaining_ms` in `unsigned`.
+         example: 600000
++  linked_event:
++    title: LinkedEvent
++    description: |-
++      The event linked to by this state event through an `m.state_content`
++      relationship in its `content`, if the homeserver could resolve the
++      relationship in the same room. See
++      [Linked state events](/client-server-api/#linked-state-events).
++
++      This field is generated by the homeserver and is only present when the
++      state event is delivered to clients. It is not part of the event as sent
++      by clients and it is not covered by the event's signature.
++    allOf:
++      - $ref: "../../../event-schemas/schema/core-event-schema/linked_event.yaml"
+   unsigned:
+     title: UnsignedData
+     type: object
+diff --git a/data/event-schemas/schema/core-event-schema/linked_event.yaml b/data/event-schemas/schema/core-event-schema/linked_event.yaml
+new file mode 100644
+index 0000000..45e1e8e
+--- /dev/null
++++ b/data/event-schemas/schema/core-event-schema/linked_event.yaml
+@@ -0,0 +1,38 @@
++$schema: https://json-schema.org/draft/2020-12/schema
++
++title: LinkedEvent
++description: |-
++  An event referenced by a state event through an `m.state_content`
++  relationship. See [Linked state events](/client-server-api/#linked-state-events).
++type: object
++required:
++  - event_id
++  - type
++  - sender
++  - origin_server_ts
++  - content
++properties:
++  event_id:
++    description: The globally unique identifier for this event.
++    type: string
++    format: mx-event-id
++    pattern: "^\\$"
++  type:
++    description: The type of the event.
++    type: string
++  sender:
++    description: Contains the fully-qualified ID of the user who sent this event.
++    type: string
++    format: mx-user-id
++    pattern: "^@"
++  origin_server_ts:
++    description: Timestamp (in milliseconds since the unix epoch) on originating homeserver
++      when this event was sent.
++    type: integer
++    format: int64
++  content:
++    description: The body of this event, as created by the client which sent it.
++    type: object
++  unsigned:
++    description: Contains optional extra information about the event.
++    type: object
+diff --git a/data/event-schemas/schema/core-event-schema/sync_state_event.yaml b/data/event-schemas/schema/core-event-schema/sync_state_event.yaml
+index 8b03d61..5af1d84 100644
+--- a/data/event-schemas/schema/core-event-schema/sync_state_event.yaml
++++ b/data/event-schemas/schema/core-event-schema/sync_state_event.yaml
+@@ -32,5 +32,16 @@ allOf:
+         as room members. With the exception of a few events, state events set with a
+         given user's ID as the state key MUST only be set by that user.
+       type: string
++    linked_event:
++      description: |-
++        The event linked to by this state event through an `m.state_content`
++        relationship in its `content`, if the homeserver could resolve the
++        relationship in the same room. See
++        [Linked state events](/client-server-api/#linked-state-events).
++
++        This field is generated by the homeserver and is only present when the
++        state event is delivered to clients. It is not part of the event as sent
++        by clients and it is not covered by the event's signature.
++      $ref: linked_event.yaml
+   required:
+   - state_key
