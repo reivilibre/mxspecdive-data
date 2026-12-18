@@ -1,0 +1,239 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..34b7d93 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -4491,6 +4491,7 @@ systems.
+ {{% cs-module name="Event replacements" filename="event_replacements" %}}
+ {{% cs-module name="Event annotations and reactions" filename="event_annotations" %}}
+ {{% cs-module name="Recently used emoji" filename="recent_emoji" %}}
++{{% cs-module name="Per-message profiles" filename="per_message_profiles" %}}
+ {{% cs-module name="Image packs" filename="image_packs" %}}
+ {{% cs-module name="Threading" filename="threading" %}}
+ {{% cs-module name="Reference relations" filename="reference_relations" %}}
+diff --git a/content/client-server-api/modules/per_message_profiles.md b/content/client-server-api/modules/per_message_profiles.md
+new file mode 100644
+index 0000000..ff7bbf3
+--- /dev/null
++++ b/content/client-server-api/modules/per_message_profiles.md
+@@ -0,0 +1,55 @@
++### Per-message profiles
++
++Users and bots can override their profile info for a single message, using the
++`m.per_message_profile` field in the content of an [`m.room.message`](#mroommessage)
++event. This module adds a method for storing reusable profiles, so that users do
++not have to re-enter their profile info for every message they send.
++
++#### Account data
++
++The profiles are stored in an `m.per_message_profiles` account data event, which
++can be stored in both global account data and room account data.
++
++{{% event event="m.per_message_profiles" %}}
++
++Each profile is an object which can contain an `id`, `displayname` and
++`avatar_url`, plus an optional `triggers` array. The `id`, `displayname` and
++`avatar_url` are copied as-is into the `m.per_message_profile` field of an
++outgoing `m.room.message` event. All unknown fields of a profile (that is,
++everything except `triggers`) SHOULD be copied into the message as well.
++
++The `triggers` field defines ways to use the profile conveniently. It is
++intended to be private and MUST be excluded when copying the profile into an
++outgoing message. Specifying triggers is not required.
++
++Each trigger can contain one or more conditions. This module defines two:
++`prefix` and `suffix`, which require the input text to start with or end with
++the specified string respectively. When a trigger matches, the relevant prefix
++and/or suffix is removed from the text, unless the `keep_trigger` field is set
++to `true`. If both are present, the input must both start with the prefix and
++end with the suffix to match, and the prefix and suffix must not overlap.
++
++Triggers are checked in order such that all triggers of the first profile take
++priority over the second profile. Per-room profiles always take priority over
++global profiles.
++
++The triggers defined by this module are case-sensitive. They do not require
++extra whitespace or any special characters, but the string itself can contain
++those. Clients MAY trim out additional leading or trailing whitespace after
++removing the trigger.
++
++#### Default profile
++
++If none of the triggers match and the user has not otherwise indicated a
++specific profile they want to use, clients SHOULD use the profile whose `id` is
++set in the `default_profile_id` field.
++
++Room account data is preferred for choosing the default profile. If no
++`default_profile_id` field is set in room account data, or if the value is
++`null`, the global value is used instead. If the value is an empty string, then
++no profile is used by default, even if there is a global value.
++
++{{% boxes/note %}}
++Disabling the default profile is done using an empty string instead of `null`
++because telling apart `null` and `undefined` is difficult in many languages.
++{{% /boxes/note %}}
+diff --git a/data/api/client-server/definitions/per_message_profile.yaml b/data/api/client-server/definitions/per_message_profile.yaml
+new file mode 100644
+index 0000000..797041a
+--- /dev/null
++++ b/data/api/client-server/definitions/per_message_profile.yaml
+@@ -0,0 +1,42 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++type: object
++title: Per-message Profile
++description: |-
++  A profile which can be used to override a user's profile info for a single
++  message. This is copied as-is into the `m.per_message_profile` field of the
++  content of an `m.room.message` event, except for the `triggers` field which
++  is only used when sending a message and MUST be excluded from outgoing events.
++properties:
++  id:
++    type: string
++    description: A unique identifier for the profile within the list of profiles.
++  displayname:
++    type: string
++    description: The display name of the user to use for the message.
++  avatar_url:
++    type: string
++    format: mx-mxc-uri
++    pattern: "^mxc://"
++    description: The avatar URL of the user to use for the message.
++  triggers:
++    type: array
++    description: |-
++      The triggers which, when matched against the text of a message, cause the
++      profile to be used. Triggers are private and MUST NOT be copied into
++      outgoing messages.
++    items:
++      $ref: ./per_message_profile_trigger.yaml
++additionalProperties: true
+diff --git a/data/api/client-server/definitions/per_message_profile_trigger.yaml b/data/api/client-server/definitions/per_message_profile_trigger.yaml
+new file mode 100644
+index 0000000..f9683d6
+--- /dev/null
++++ b/data/api/client-server/definitions/per_message_profile_trigger.yaml
+@@ -0,0 +1,40 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++type: object
++title: Per-message Profile Trigger
++description: |-
++  A trigger for a per-message profile. A trigger can contain one or more
++  conditions; if both `prefix` and `suffix` are present, the input text MUST
++  start with the prefix and end with the suffix for the trigger to match, and
++  the prefix and suffix MUST NOT overlap.
++properties:
++  prefix:
++    type: string
++    description: |-
++      The text which the input message must start with for the trigger to
++      match. When the trigger matches, the prefix is removed from the text
++      unless `keep_trigger` is set to `true`.
++  suffix:
++    type: string
++    description: |-
++      The text which the input message must end with for the trigger to match.
++      When the trigger matches, the suffix is removed from the text unless
++      `keep_trigger` is set to `true`.
++  keep_trigger:
++    type: boolean
++    description: |-
++      If set to `true`, the prefix and/or suffix of the trigger are not removed
++      from the text when the trigger matches. Defaults to `false`.
++additionalProperties: true
+diff --git a/data/event-schemas/examples/m.per_message_profiles.yaml b/data/event-schemas/examples/m.per_message_profiles.yaml
+new file mode 100644
+index 0000000..7b8cf90
+--- /dev/null
++++ b/data/event-schemas/examples/m.per_message_profiles.yaml
+@@ -0,0 +1,25 @@
++{
++  "$ref": "core/event.json",
++  "type": "m.per_message_profiles",
++  "content": {
++    "default_profile_id": null,
++    "profiles": [
++      {
++        "id": "cat",
++        "displayname": "Cat 🐈️",
++        "triggers": [
++          {"prefix": "meow ", "suffix": " meow", "keep_trigger": true},
++          {"prefix": "cat: "}
++        ]
++      },
++      {
++        "id": "black_cat",
++        "displayname": "🐈‍⬛",
++        "avatar_url": "mxc://maunium.net/hgXsKqlmRfpKvCZdUoWDkFQo",
++        "triggers": [
++          {"prefix": "mrrp:"}
++        ]
++      }
++    ]
++  }
++}
+diff --git a/data/event-schemas/schema/m.per_message_profiles.yaml b/data/event-schemas/schema/m.per_message_profiles.yaml
+new file mode 100644
+index 0000000..d56b79e
+--- /dev/null
++++ b/data/event-schemas/schema/m.per_message_profiles.yaml
+@@ -0,0 +1,35 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++description: |-
++  A list of reusable per-message profiles for the user. This event can be
++  stored in both global account data and room account data. It is of type
++  `m.per_message_profiles`.
++properties:
++  content:
++    properties:
++      default_profile_id:
++        type:
++          - string
++          - "null"
++        description: |-
++          The `id` of the profile to use if none of the triggers match. If the
++          value is `null` or unset in room account data, the global value is
++          used instead. If the value is an empty string, no profile is used by
++          default, even if there is a global value.
++      profiles:
++        type: array
++        description: The list of profiles, in the order in which their triggers are checked.
++        items:
++          $ref: ../../api/client-server/definitions/per_message_profile.yaml
++    required:
++      - profiles
++    type: object
++  type:
++    enum:
++      - m.per_message_profiles
++    type: string
++title: Per-message Profiles
++type: object
