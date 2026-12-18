@@ -1,0 +1,189 @@
+diff --git a/data/api/server-server/query-v2.yaml b/data/api/server-server/query-v2.yaml
+new file mode 100644
+index 0000000..f6f1604
+--- /dev/null
++++ b/data/api/server-server/query-v2.yaml
+@@ -0,0 +1,183 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Federation Query API
++  version: 1.0.0
++paths:
++  /query/directory:
++    get:
++      summary: Query for the room ID and resident homeservers for a room alias
++      description: |-
++        Performs a query to get the mapped room ID, list of resident homeservers
++        in the room, and an expiry time for a given room alias, along with
++        signatures attesting to the authenticity of the response.
++
++        If the receiving server owns the alias, and the alias is known, it MUST
++        attach an expiry to the response, sign it, and return it. The server MUST
++        set `expires_ts` to no later than 7 days in the future and no earlier than
++        1 minute in the future.
++
++        If the receiving server owns the alias, but the alias is not known, it
++        MUST return a signed `404 M_NOT_FOUND` error response so that the
++        authoritative server's response can be passed along by proxy servers.
++
++        If the receiving server does not own the alias, it may act as a proxy
++        server: it should query the alias's origin server directly, verify the
++        signature and expiry of the response, and either pass the response along
++        or, if the origin server cannot be reached, serve a fresh cached response
++        that was signed by the origin server. If the response is invalid, it
++        MUST be discarded and resolution MAY continue with another trusted
++        server. If resolution is impossible, the proxy server MUST respond with
++        an unsigned `502 M_NOT_FOUND` error.
++
++        Proxy servers MUST NOT query other proxy servers over federation, in
++        order to prevent recursion loops.
++      operationId: queryRoomDirectoryV2
++      security:
++        - signedRequest: []
++      parameters:
++        - in: query
++          name: room_alias
++          description: The room alias to query.
++          required: true
++          example: "#room_alias:example.org"
++          schema:
++            type: string
++            format: mx-room-alias
++            pattern: "^#"
++      responses:
++        "200":
++          description: The corresponding room ID, list of known resident homeservers,
++            and expiry time for the room, signed by the authoritative server.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  room_id:
++                    type: string
++                    description: The room ID mapped to the queried room alias.
++                    example: "!roomid1234:example.org"
++                  servers:
++                    type: array
++                    description: |-
++                      An array of server names that are likely to hold the given room. This
++                      list may or may not include the server answering the query.
++                    items:
++                      type: string
++                  expires_ts:
++                    type: integer
++                    format: int64
++                    description: |-
++                      A POSIX timestamp in milliseconds after which this response MUST
++                      be considered stale and MUST NOT be used or cached.
++                    example: 1778991778468
++                  signatures:
++                    type: object
++                    description: |-
++                      The signatures of the authoritative server which attest to the
++                      authenticity of the response.
++                    allOf:
++                      - $ref: ../../schemas/server-signatures.yaml
++                required:
++                  - room_id
++                  - servers
++                  - expires_ts
++                  - signatures
++              examples:
++                response:
++                  value: {
++                    "room_id": "!roomid1234:example.org",
++                    "servers": [
++                      "example.org",
++                      "example.com",
++                      "another.example.com:8449"
++                    ],
++                    "expires_ts": 1778991778468,
++                    "signatures": {
++                      "example.org": {
++                        "ed25519:1": "abcdef..."
++                      }
++                    }
++                  }
++        "404":
++          description: |-
++            The room alias was not found. The authoritative server MUST sign this
++            error response.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  errcode:
++                    type: string
++                    description: An error code.
++                    example: M_NOT_FOUND
++                  error:
++                    type: string
++                    description: A human-readable error message.
++                    example: Room alias not found.
++                  signatures:
++                    type: object
++                    description: |-
++                      The signatures of the authoritative server which attest to the
++                      authenticity of the error response.
++                    allOf:
++                      - $ref: ../../schemas/server-signatures.yaml
++                required:
++                  - errcode
++                  - signatures
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Room alias not found.",
++                    "signatures": {
++                      "example.org": {
++                        "ed25519:1": "abcdef..."
++                      }
++                    }
++                  }
++        "502":
++          description: |-
++            The room alias could not be resolved because the receiving server was
++            unable to contact the authoritative server or any other trusted server.
++            This response is not signed.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Room alias could not be resolved."
++                  }
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8448
++      basePath:
++        default: /_matrix/federation/v2
++components:
++  securitySchemes:
++    signedRequest:
++      $ref: definitions/security.yaml#/signedRequest
