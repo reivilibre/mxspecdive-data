@@ -1,32 +1,201 @@
 base_commit = "b82e21a5e4984b8bbda23fba0abc6bfa4884315a"
-patch_hash = "sha256:403953385e02f63fb0f4d0312c43bb4acd9c72e25bd86c205e03b6c2a1771b5b"
+patch_hash = "sha256:22f616806dcb716ef7781ccdbbb233bac6fa7b260266dc6680d6afcbbeeffdea"
+alias = []
 notes = [
-    "The MSC declares no unstable prefix of its own: it relies on the unstable names from MSC4388, which is not yet in /work/spec. The two device authorisation endpoints are new in this conversion and have no unstable path given by the MSC, so no [[alias]] entries are emitted.",
-    "The device authorisation endpoints (POST /_matrix/client/v1/device_authorization and POST /_matrix/client/v1/oauth2/device/token) are given the relative paths shown in the MSC's HTTP examples; the MSC does not fix their paths, as they are normally reached through device_authorization_endpoint/token_endpoint from the server metadata.",
-    "The secure out-of-band channel, message transport and rendezvous session API are defined by MSC4388, which is not in /work/spec. The prose describes the messages as exchanged over the secure channel and points implementers at MSC4388, rather than specifying the channel or transport.",
-    "The MSC's single /keys/upload request with the cross-signing signature adds no fields to the shared /keys/upload schema, so it is expressed only as prose in the E2EE 'Uploading keys' section and the QR flow steps.",
-    "The discoverability checks, the 'fail fast' recommendation and the security considerations/threat model are advisory and are not represented as schema; protocol-relevant points are summarised in the new prose section.",
-    "Several UX details (how the check code is displayed, how the browser session is opened, user warnings) are left to client implementation by the MSC and are not encoded in the specification.",
-    "No x-addedInMatrixVersion markers or changelog entries were added, as the MSC is not in a release yet.",
+    "MSC4108 adds no new HTTP endpoints or unstable aliases: the new device uses the existing device authorisation flow (the RFC 8628 OAuth endpoints are described in prose and are not modelled as OpenAPI paths) together with the existing `GET /_matrix/client/v1/auth_metadata`, `GET /_matrix/client/v3/devices/{deviceId}` and `POST /_matrix/client/v3/keys/upload` endpoints.",
+    "The `m.login.*` messages are exchanged over the secure out-of-band channel established by QR code sign-in (MSC4388, which is not in the specification yet) rather than the Matrix event system. Their JSON payloads carry their fields at the top level with no `content` wrapper, so their schemas are flat and do not inline the core event schema; they are recorded as kind `other`.",
+    "MSC4108 gives no unstable names of its own for its message types or fields: its Unstable prefix section says it relies on the unstable names from MSC4388.",
+    "The discoverability checks, flow steps and security recommendations are recorded as blocks attached to the device authorisation flow prose and the `uploadKeys` request, since the prose under `content/` is not edited.",
+    "`m.login.failure.reason` is left as a plain string with the defined values listed in its description rather than an enum, because clients MUST handle unrecognised reasons generically; `protocol` and `protocols` values are enumerated for the login protocols currently defined, while the MSC says unrecognised values MUST be ignored.",
+    "The single `/keys/upload` request that carries the new device's keys and its self-signing signature needs no schema change: the existing `device_keys.signatures` object already permits the additional signature.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T02:05:57Z"
+generated_at = "2026-12-18T12:10:18Z"
 
 [provenance.inputs]
 base = "b82e21a5e4984b8bbda23fba0abc6bfa4884315a"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:29f97879d9608ad5e58efcf4056b6d913ad9420d40823ea099ba09d1a286b852"
-prompt = "sha256:8fdfb71a264f0ee2a73b2190b491d6d80733307c314ea2188b6f9b56d121c3d4"
+prompt = "sha256:ef74d29cb7c71f80c0b59c0c5f836a4deafc00316b37d3b387c2a55b0bd02dd1"
 
-[[alias]]
-method = "POST"
-stable_path = "/_matrix/client/v1/device_authorization"
-unstable_path = "/_matrix/client/unstable/org.matrix.msc4108/device_authorization"
+[[event_kind]]
+event = "m.login.declined"
+kind = "other"
 
-[[alias]]
-method = "POST"
-stable_path = "/_matrix/client/v1/oauth2/device/token"
-unstable_path = "/_matrix/client/unstable/org.matrix.msc4108/oauth2/device/token"
+[[event_kind]]
+event = "m.login.failure"
+kind = "other"
+
+[[event_kind]]
+event = "m.login.protocol"
+kind = "other"
+
+[[event_kind]]
+event = "m.login.protocol_accepted"
+kind = "other"
+
+[[event_kind]]
+event = "m.login.protocols"
+kind = "other"
+
+[[event_kind]]
+event = "m.login.secrets"
+kind = "other"
+
+[[event_kind]]
+event = "m.login.success"
+kind = "other"
+
+[[block]]
+text = """
+##### Login via QR code
+
+An existing, authenticated device can sign in a new device by scanning or
+displaying a QR code. The devices establish a secure out-of-band channel and
+exchange messages over it to negotiate the sign in. The new device obtains an
+access token from the homeserver using the [device authorisation
+flow](#device-authorisation-flow), after which the existing device shares the
+secrets needed to set up end-to-end encryption: the private cross-signing keys
+(master, self-signing and user-signing) and, if used, the server-side key
+backup decryption key and the currently used backup version.
+
+Before offering the feature, devices should check that it is available: that
+the homeserver is using the OAuth 2.0 API with the device authorisation grant
+available (using [server metadata discovery](#server-metadata-discovery)), and
+that the user has cross-signing set up and the existing device has the master,
+self-signing and user-signing keys stored locally. A device generating the QR
+code can also check that the rendezvous session API is available. A new device
+that scanned the QR code MUST wait for the `m.login.protocols` message from the
+existing device before starting the login.
+
+The messages exchanged over the secure channel are `m.login.protocols`,
+`m.login.protocol`, `m.login.protocol_accepted`, `m.login.failure`,
+`m.login.declined`, `m.login.success` and `m.login.secrets`. Clients MUST ignore
+any fields in these messages that they do not recognise, and any unrecognised
+values of those fields, and MUST fall back to handling an unrecognised `reason`
+in `m.login.failure` generically. Login protocol identifiers and failure
+reasons follow the [Common Namespaced Identifier
+Grammar](/appendices/#common-namespaced-identifier-grammar); the `m.` prefix is
+reserved for values defined by the Matrix specification, and other values MUST
+NOT use the `m.` prefix and SHOULD instead use the reverse domain name
+convention (for example `org.example.my_protocol`).
+
+The sign in proceeds as follows:
+
+1. The existing device sends `m.login.protocols` with its homeserver's [base
+   URL](#getwellknownmatrixclient) and the login protocols it offers. Currently
+   the only login protocol is `m.device_authorization_grant`, meaning that the
+   homeserver supports the `urn:ietf:params:oauth:grant-type:device_code` grant
+   type. The `base_url` in the message is authoritative for the login. If the
+   new device generated the QR code, it may receive this message before it
+   trusts the secure channel; it MUST NOT act on its contents, or send
+   `m.login.protocol`, until the secure channel is trusted.
+2. The new device selects a protocol it supports from `protocols`, ignoring
+   any that it does not recognise; if none is supported, it MUST send an
+   `m.login.failure` with reason `m.unsupported_protocol` and stop. For
+   `m.device_authorization_grant`, it checks the homeserver's OAuth 2.0 server
+   metadata, performs dynamic client registration or uses a static `client_id`,
+   makes a device authorisation request to the `device_authorization_endpoint`,
+   and parses the device authorisation response.
+3. The new device sends `m.login.protocol` with `protocol`, `device_id`,
+   `verification_uri` and, if present, `verification_uri_complete`.
+4. The existing device checks that the requested `protocol` is one it offered
+   and supports, and that no device with the given `device_id` already exists
+   (using [GET /_matrix/client/v3/devices/{deviceId}](#get_matrixclientv3devicesdeviceid)
+   and expecting a 404 response), rejecting failures with an `m.login.failure`
+   with reason `m.unsupported_protocol` or `m.device_already_exists`. It then
+   opens `verification_uri_complete`, falling back to `verification_uri`, in a
+   system browser and sends `m.login.protocol_accepted`. If the URI could not
+   be opened, it sends `m.login.failure` with reason
+   `m.unable_to_open_verification_uri`; if the user denies permission to open
+   the browser, `m.user_cancelled`.
+5. The user is asked by the homeserver to consent to the sign in in the
+   browser.
+6. On receipt of `m.login.protocol_accepted`, the new device displays the
+   `user_code` and polls the `token_endpoint` with a device access token request
+   at intervals no shorter than `interval` and bounded by `expires_in`. On
+   success it sends `m.login.success`; if the user denies the request,
+   `m.login.declined`; if the grant expires, `m.login.failure` with reason
+   `m.authorization_expired`.
+7. On receipt of `m.login.success`, the existing device confirms the device has
+   logged in with [GET /_matrix/client/v3/devices/{deviceId}](#get_matrixclientv3devicesdeviceid)
+   and expects a 200 response, repeating the request for up to 10 seconds if
+   necessary. If the device is not found, it MUST NOT share any secrets: it
+   sends `m.login.failure` with reason `m.device_not_found` and stops.
+8. The existing device sends `m.login.secrets` with the private cross-signing
+   keys and, if it is using server-side key backup, the backup decryption key
+   and backup details.
+9. The new device stores the secrets, generates its cross-signing signature,
+   and uploads its device keys together with that signature in a single
+   [POST /_matrix/client/v3/keys/upload](#post_matrixclientv3keysupload)
+   request."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "device-authorisation-flow"
+prefix = """
+ent:device:AAABBBCCCDDD"
+}
+```
+
+"""
+exact = "Finally, the client can call the [`/whoami`](#get_matrixclientv3accountwhoami)"
+suffix = """
+
+endpoint to get the user ID tha"""
+start = 82981
+
+[[block]]
+text = """
+Security considerations for signing in via QR code:
+
+- Existing clients SHOULD warn the user about the dangers of scanning a QR code
+  from an untrusted source before scanning it, and a mechanism to start
+  scanning (for example via a deep link) MUST NOT bypass such warnings.
+- The consent screen shown by the homeserver during the device authorisation
+  grant SHOULD make it explicit that the user is signing in another device.
+- Native clients SHOULD gate QR code login behind additional protection, such
+  as biometrics. Servers MAY require additional factors of authentication
+  during the login, and SHOULD send new device login notifications to the user
+  after it.
+- Clients MAY choose to only open `verification_uri_complete` and
+  `verification_uri` URIs with an `https` scheme, or to warn the user before
+  opening a URI with an unusual scheme.
+- After obtaining the access token, the new device calls the
+  [`/whoami`](#get_matrixclientv3accountwhoami) endpoint to determine which user
+  was authenticated; it MAY then prompt the user to confirm that they wish to
+  proceed."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "device-authorisation-flow"
+prefix = """
+ent:device:AAABBBCCCDDD"
+}
+```
+
+"""
+exact = "Finally, the client can call the [`/whoami`](#get_matrixclientv3accountwhoami)"
+suffix = """
+
+endpoint to get the user ID tha"""
+start = 82981
+
+[[block]]
+text = """
+When a new device is signed in via QR code login, it uploads its device keys and
+the cross-signing signature for itself in a single `/keys/upload` request: the
+`device_keys` object then includes an additional signature made by the user's
+self-signing key. This avoids other devices seeing the new device as unverified
+and incorrectly prompting the user to verify it."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "uploadKeys"
+pointer = "/requestBody/content/application~1json/schema/properties/device_keys"
