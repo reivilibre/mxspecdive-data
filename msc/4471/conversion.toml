@@ -1,0 +1,269 @@
+base_commit = "42b1e7091ffdfdbb3ef26f1a9aed5c4ffca58f54"
+patch_hash = "sha256:46ce458f343c09cbf172ce26d36ce1d4950e0121e85b13b05e557725ff55af3a"
+alias = []
+notes = [
+    "The MSC's examples show the `m.stream` descriptor as a content property of `m.room.message`; it has been added to the base `m.room.message` schema and to every existing `m.room.message` msgtype schema. Future room event types that may reuse the mechanism are not altered.",
+    "The MSC describes encrypted stream payloads with a `ciphertext` field; the existing `ciphertext` schema (string or Olm map) was left as is and covers the string form used by `m.stream.v1.aes-gcm`.",
+    "The MSC does not define a schema for the `m.new_content` of the final edit (which omits `m.stream`), so no schema change was made for it; the behaviour is described in a block.",
+    "No new HTTP endpoints or modifications to existing endpoints are proposed by the MSC: streams use the existing `/sendToDevice` endpoint and `/sync` `to_device.events` delivery, so no OpenAPI files were changed.",
+]
+
+[provenance]
+profile = "spec-conversion"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-18T15:38:52Z"
+
+[provenance.inputs]
+base = "42b1e7091ffdfdbb3ef26f1a9aed5c4ffca58f54"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:62e9cb98045f683f0f10c8626526d5fb20dac9f56cd597f5f60d5e02d53feb90"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[unstable]]
+unstable = "org.matrix.msc4471.stream"
+
+[unstable.anchor]
+event = "m.room.message"
+pointer = "/properties/content/properties/m.stream"
+
+[[unstable]]
+unstable = "org.matrix.msc4471.stream.cancel"
+
+[unstable.anchor]
+event = "m.stream.cancel"
+pointer = ""
+
+[[unstable]]
+unstable = "org.matrix.msc4471.stream.subscribe"
+
+[unstable.anchor]
+event = "m.stream.subscribe"
+pointer = ""
+
+[[unstable]]
+unstable = "org.matrix.msc4471.stream.update"
+
+[unstable.anchor]
+event = "m.stream.update"
+pointer = ""
+
+[[event_kind]]
+event = "m.stream.cancel"
+kind = "to-device"
+
+[[event_kind]]
+event = "m.stream.subscribe"
+kind = "to-device"
+
+[[event_kind]]
+event = "m.stream.update"
+kind = "to-device"
+
+[[block]]
+text = """
+An event stream is a live, non-durable companion to a room event. Stream
+updates are transient: they are not inserted into the room DAG, are not state,
+are not returned by room history APIs, and must not create push notifications,
+unread counts, receipts, or relations. Delivery is best effort.
+
+A room event advertises a stream by including an `m.stream` property in its
+content. The descriptor is scoped to the room event containing it: the stream
+identifier is the tuple `(room_id, event_id)`. The `device_id` field names the
+publisher device to which subscriptions should be sent, which must be owned by
+the sender of the room event. `expiry_ms` is the lifetime of the descriptor in
+milliseconds counted from the room event's `origin_server_ts`; if omitted,
+clients should assume a short implementation-defined lifetime. The publisher
+device must not send updates for an expired descriptor."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/send_to_device.md"
+heading = "send-to-device-messaging"
+prefix = """
+ly once to each
+client device.
+
+"""
+exact = "The primary motivation for this API is exchanging data that is"
+suffix = """
+
+meaningless or undesirable to p"""
+start = 251
+
+[[block]]
+text = """
+After receiving a room event with an `m.stream` descriptor, a device may
+subscribe by sending an `m.stream.subscribe` to-device event to the sender of
+the containing room event and the descriptor's `device_id`. As streams incur
+load on the subscriber, the publisher, and intermediate homeservers, clients
+should subscribe only when the event containing the descriptor is currently
+visible to the user; otherwise they should not subscribe and should instead
+wait for the final edit.
+
+The publisher device should accept the subscription only if it is the device
+named by the descriptor's `device_id`, it has a registered active stream for
+`(room_id, event_id)`, the requested `subscriber_device_id` is non-empty and
+belongs to the subscribing user, and the subscribing user is allowed to see the
+descriptor event and receive the stream: the subscriber should currently be
+joined to the room and allowed to see the event under normal room history
+visibility rules, and for encrypted streams the subscriber device should be
+eligible to receive encrypted room content under the publisher device's E2EE
+trust policy.
+
+Either side may cancel a subscription by sending an `m.stream.cancel` to-device
+event for the subscription tuple. If the publisher device rejects a
+subscription, it should send `m.stream.cancel` to the subscribing user. An
+accepted subscription remains active until either side cancels it, the stream
+completes, or the descriptor expires. A subscriber should cancel its
+subscription when it no longer wants updates, such as when the event leaves
+view. If a duplicate subscription is accepted and `resync` is false or omitted,
+the publisher device should not resend already-sent stream content.
+
+The cancellation codes are `m.unknown_stream`, `m.invalid_subscription`,
+`m.forbidden`, `m.limit_exceeded`, and `m.user_cancelled`."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/send_to_device.md"
+heading = "client-behaviour"
+prefix = "erver-api/#extensions-to-sync). "
+exact = """
+Clients should
+inspect the `type` of each returned event, and ignore any they do not
+understand."""
+suffix = """
+
+
+#### Server behaviour
+
+Servers"""
+start = 1242
+
+[[block]]
+text = """
+The publisher device sends stream updates to active subscriber devices as
+`m.stream.update` to-device events. Each update either replaces or appends to
+the transient `body` being rendered for the streamable event.
+
+Clients should initialise the current transient `body` from the `body` field of
+the room event containing the stream descriptor before applying any stream
+updates; an `op: "append"` update with `seq: 1` is valid and appends to the
+descriptor event's initial `body`. For `op: "replace"`, clients should replace
+the current transient `body` with the update's `content.body`; for
+`op: "append"`, they should append `content.body`. Stream updates do not replace
+the containing event's content and cannot add, remove, or modify `m.stream`,
+`msgtype`, `format`, `formatted_body`, `m.relates_to`, mentions, or any other
+message content fields. After applying a stream update, clients should render
+the transient `body` and ignore any current `formatted_body`.
+
+Clients should ignore updates with a `seq` less than or equal to the latest
+sequence number already applied for that stream. An `op: "replace"` update is
+always a valid new baseline, even after a gap. If a client receives
+`op: "append"` after a gap in `seq`, it should stop applying append updates for
+that stream and resubscribe with `resync: true` if the stream is still wanted;
+while waiting for the replacement baseline it may continue rendering the last
+successfully applied transient `body`.
+
+When a publisher device accepts a subscription and has pending transient `body`
+content beyond the descriptor event, it should send either an `op: "append"`
+update for text beyond the descriptor event's `body` or an `op: "replace"`
+update containing the current complete transient `body`. If `resync` is true,
+the publisher should send an `op: "replace"` update. It should continue sending
+`op: "append"` updates as text becomes available, or `op: "replace"` updates
+when the transient `body` needs to be replaced.
+
+For each subscriber device, the publisher device should avoid sending another
+`m.stream.update` while the previous update for that subscriber device is still
+being sent to the publisher's homeserver. While a send is in progress, the
+publisher device should accumulate newly generated text and send it as a single
+later update. Publisher devices should include updates for multiple subscriber
+devices in the same `/sendToDevice` request when possible, using different
+per-device content as needed, to reduce HTTP traffic to the publisher's
+homeserver."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/send_to_device.md"
+heading = "server-behaviour"
+prefix = """
+nd delete them from
+the store.
+
+"""
+exact = "If there is a large queue of send-to-device messages, the server should"
+suffix = """
+
+limit the number sent in each `"""
+start = 1949
+
+[[block]]
+text = """
+When generation completes and the answer has stabilised, the sender should edit
+the room event containing the `m.stream` descriptor. The edit should replace
+the descriptor event's visible content with the final message content and omit
+`m.stream` from `m.new_content`, because the ephemeral stream is no longer
+necessary.
+
+Clients which understand Matrix event replacement should render the final
+edited content as the durable result. Clients which understand event streams
+should also treat an edit of the descriptor event whose `m.new_content` omits
+`m.stream` as a signal that the stream has finished and clean up any
+subscription state."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/event_replacements.md"
+heading = "validity-of-replacement-events"
+prefix = """
+n
+   `m.new_content` property.
+
+"""
+exact = "If any of these criteria are not satisfied, implementations should ignore the"
+suffix = """
+
+replacement event (the content """
+start = 2212
+
+[[block]]
+text = """
+If the room event containing a stream descriptor is encrypted, the descriptor is
+visible only to clients which can decrypt that room event. Stream to-device
+messages should also be encrypted.
+
+Stream encryption uses the `m.stream.v1.aes-gcm` algorithm. The descriptor's
+`m.stream.encryption` object carries the algorithm name and a 32-byte `key`
+encoded as URL-safe unpadded Base64; the publisher device generates the key
+when creating the descriptor. Each transient payload is encrypted independently
+using that key.
+
+Encrypted stream subscribe, cancel, and update payloads are sent as to-device
+`m.room.encrypted` events whose content has the fields `algorithm` (set to
+`m.stream.v1.aes-gcm`), `stream_id`, `iv`, and `ciphertext`, with the latter
+three encoded as URL-safe unpadded Base64. The `iv` is a fresh random AES-GCM
+nonce for each encrypted payload. The `stream_id` is computed as
+`base64url_unpadded(HMAC-SHA-256(key, room_id || event_id))`, where `room_id`
+and `event_id` are UTF-8 strings concatenated in that order.
+
+After decryption, clients must verify that the plaintext `room_id` and
+`event_id` match the descriptor identified by the `stream_id`. Clients must
+ignore encrypted stream events with an unknown `stream_id`, unknown inner type,
+invalid authentication tag, or mismatched routing fields."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
+heading = "molmv1curve25519-aes-sha2"
+prefix = """
+lish Curve25519 one-time keys.
+
+"""
+exact = "The content of an [`m.room.encrypted`](#mroomencrypted) event using Olm has the following format:"
+suffix = """
+
+
+```json
+{
+  "content": {
+    """"
+start = 88247

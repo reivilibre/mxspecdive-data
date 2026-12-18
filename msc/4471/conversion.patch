@@ -1,0 +1,525 @@
+diff --git a/data/event-schemas/examples/m.stream.cancel.yaml b/data/event-schemas/examples/m.stream.cancel.yaml
+new file mode 100644
+index 0000000..754fc9e
+--- /dev/null
++++ b/data/event-schemas/examples/m.stream.cancel.yaml
+@@ -0,0 +1,10 @@
++{
++  "content": {
++    "room_id": "!room:example.org",
++    "event_id": "$event:example.org",
++    "subscriber_device_id": "SUBSCRIBERDEVICE",
++    "code": "m.unknown_stream",
++    "reason": "Unknown or expired stream"
++  },
++  "type": "m.stream.cancel"
++}
+diff --git a/data/event-schemas/examples/m.stream.subscribe.yaml b/data/event-schemas/examples/m.stream.subscribe.yaml
+new file mode 100644
+index 0000000..cac4474
+--- /dev/null
++++ b/data/event-schemas/examples/m.stream.subscribe.yaml
+@@ -0,0 +1,9 @@
++{
++  "content": {
++    "room_id": "!room:example.org",
++    "event_id": "$event:example.org",
++    "subscriber_device_id": "SUBSCRIBERDEVICE",
++    "resync": false
++  },
++  "type": "m.stream.subscribe"
++}
+diff --git a/data/event-schemas/examples/m.stream.update.yaml b/data/event-schemas/examples/m.stream.update.yaml
+new file mode 100644
+index 0000000..706dfb3
+--- /dev/null
++++ b/data/event-schemas/examples/m.stream.update.yaml
+@@ -0,0 +1,12 @@
++{
++  "content": {
++    "room_id": "!room:example.org",
++    "event_id": "$event:example.org",
++    "seq": 1,
++    "op": "replace",
++    "content": {
++      "body": "The answer is still being generated."
++    }
++  },
++  "type": "m.stream.update"
++}
+diff --git a/data/event-schemas/schema/components/m.stream.yaml b/data/event-schemas/schema/components/m.stream.yaml
+new file mode 100644
+index 0000000..f7e0864
+--- /dev/null
++++ b/data/event-schemas/schema/components/m.stream.yaml
+@@ -0,0 +1,50 @@
++$schema: https://json-schema.org/draft/2020-12/schema
++
++type: object
++title: StreamDescriptor
++description: |-
++  A stream descriptor advertising that a room event has a live, non-durable
++  companion [event stream](/client-server-api/#event-streams).
++
++  It is included as the `m.stream` property in the content of a room event.
++properties:
++  device_id:
++    type: string
++    description: |-
++      The ID of the publisher device to which subscriptions should be sent.
++      This device must be owned by the sender of the room event containing the
++      descriptor.
++  expiry_ms:
++    type: integer
++    description: |-
++      The lifetime of the descriptor in milliseconds, counted from the room
++      event's `origin_server_ts`.
++
++      If omitted, clients should assume a short implementation-defined
++      lifetime.
++  encryption:
++    type: object
++    title: StreamEncryption
++    description: |-
++      Information about the encryption of the stream. If absent, the stream is
++      not encrypted.
++    properties:
++      algorithm:
++        type: string
++        enum:
++          - m.stream.v1.aes-gcm
++        description: |-
++          The encryption algorithm used for the stream. The value of this field
++          determines which other properties will be present.
++      key:
++        type: string
++        format: mx-urlsafe-unpadded-base64
++        description: |-
++          The 32-byte key used to encrypt the stream, encoded as
++          [URL-safe unpadded Base64](/appendices/#url-safe-unpadded-base64).
++          The publisher device generates the key when creating the descriptor.
++    required:
++      - algorithm
++      - key
++required:
++  - device_id
+diff --git a/data/event-schemas/schema/m.room.encrypted.yaml b/data/event-schemas/schema/m.room.encrypted.yaml
+index e48bf63..c2a23c1 100644
+--- a/data/event-schemas/schema/m.room.encrypted.yaml
++++ b/data/event-schemas/schema/m.room.encrypted.yaml
+@@ -18,6 +18,7 @@ properties:
+         enum:
+           - m.olm.v1.curve25519-aes-sha2
+           - m.megolm.v1.aes-sha2
++          - m.stream.v1.aes-gcm
+         description: |-
+           The encryption algorithm used to encrypt this event. The
+           value of this field determines which other properties will be
+@@ -38,9 +39,10 @@ properties:
+                   description: The Olm message type.
+         description: |-
+           The encrypted content of the event. Either the encrypted payload
+-          itself, in the case of a Megolm event, or a map from the recipient
+-          Curve25519 identity key to ciphertext information, in the case of an
+-          Olm event. For more details, see [Messaging Algorithms](/client-server-api/#messaging-algorithms).
++          itself, in the case of a Megolm or `m.stream.v1.aes-gcm` event, or a
++          map from the recipient Curve25519 identity key to ciphertext
++          information, in the case of an Olm event. For more details, see
++          [Messaging Algorithms](/client-server-api/#messaging-algorithms).
+       sender_key:
+         type: string
+         deprecated: true
+@@ -80,6 +82,26 @@ properties:
+         description: |-
+           The ID of the session used to encrypt the message. Required with
+           Megolm.
++      stream_id:
++        type: string
++        format: mx-urlsafe-unpadded-base64
++        description: |-
++          The identifier of the stream the encrypted payload belongs to, encoded
++          as [URL-safe unpadded Base64](/appendices/#url-safe-unpadded-base64).
++
++          Required with `m.stream.v1.aes-gcm`. It is computed as
++          `base64url_unpadded(HMAC-SHA-256(key, room_id || event_id))`, where
++          `room_id` and `event_id` are UTF-8 strings concatenated in that order
++          and `key` is the key from the `m.stream` descriptor's `encryption`
++          object.
++      iv:
++        type: string
++        format: mx-urlsafe-unpadded-base64
++        description: |-
++          A fresh random AES-GCM nonce for each encrypted payload, encoded as
++          [URL-safe unpadded Base64](/appendices/#url-safe-unpadded-base64).
++
++          Required with `m.stream.v1.aes-gcm`.
+     required:
+       - algorithm
+       - ciphertext
+diff --git a/data/event-schemas/schema/m.room.message$m.audio.yaml b/data/event-schemas/schema/m.room.message$m.audio.yaml
+index 462933c..57abfe2 100644
+--- a/data/event-schemas/schema/m.room.message$m.audio.yaml
++++ b/data/event-schemas/schema/m.room.message$m.audio.yaml
+@@ -61,6 +61,8 @@ properties:
+           Required if the file is encrypted. An [EncryptedFile](/client-server-api/#definition-encryptedfile) structure.
+         title: EncryptedFile
+         type: object
++      m.stream:
++        $ref: components/m.stream.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.emote.yaml b/data/event-schemas/schema/m.room.message$m.emote.yaml
+index a6f1876..a240d70 100644
+--- a/data/event-schemas/schema/m.room.message$m.emote.yaml
++++ b/data/event-schemas/schema/m.room.message$m.emote.yaml
+@@ -24,6 +24,8 @@ properties:
+           The formatted version of the `body`. This is required if `format`
+           is specified.
+         type: string
++      m.stream:
++        $ref: components/m.stream.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.file.yaml b/data/event-schemas/schema/m.room.message$m.file.yaml
+index ca9a6ce..cf87db6 100644
+--- a/data/event-schemas/schema/m.room.message$m.file.yaml
++++ b/data/event-schemas/schema/m.room.message$m.file.yaml
+@@ -74,6 +74,8 @@ properties:
+           Required if the file is encrypted. An [EncryptedFile](/client-server-api/#definition-encryptedfile) structure.
+         title: EncryptedFile
+         type: object
++      m.stream:
++        $ref: components/m.stream.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.image.yaml b/data/event-schemas/schema/m.room.message$m.image.yaml
+index f36d5f7..775102a 100644
+--- a/data/event-schemas/schema/m.room.message$m.image.yaml
++++ b/data/event-schemas/schema/m.room.message$m.image.yaml
+@@ -51,6 +51,8 @@ properties:
+           Required if the file is encrypted. An [EncryptedFile](/client-server-api/#definition-encryptedfile) structure.
+         title: EncryptedFile
+         type: object
++      m.stream:
++        $ref: components/m.stream.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml b/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
+index 9fc7e27..8015cb8 100644
+--- a/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
++++ b/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
+@@ -56,6 +56,8 @@ properties:
+         enum:
+           - m.key.verification.request
+         type: string
++      m.stream:
++        $ref: components/m.stream.yaml
+     required:
+       - from_device
+       - methods
+diff --git a/data/event-schemas/schema/m.room.message$m.location.yaml b/data/event-schemas/schema/m.room.message$m.location.yaml
+index 507f6a7..71e29fd 100644
+--- a/data/event-schemas/schema/m.room.message$m.location.yaml
++++ b/data/event-schemas/schema/m.room.message$m.location.yaml
+@@ -40,6 +40,8 @@ properties:
+               - $ref: core-event-schema/msgtype_infos/thumbnail_info.yaml
+             description:  Metadata about the image referred to in `thumbnail_url`.
+         title: LocationInfo
++      m.stream:
++        $ref: components/m.stream.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.notice.yaml b/data/event-schemas/schema/m.room.message$m.notice.yaml
+index 5ca72d9..0aa90bb 100644
+--- a/data/event-schemas/schema/m.room.message$m.notice.yaml
++++ b/data/event-schemas/schema/m.room.message$m.notice.yaml
+@@ -24,6 +24,8 @@ properties:
+           The formatted version of the `body`. This is required if `format`
+           is specified.
+         type: string
++      m.stream:
++        $ref: components/m.stream.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.server_notice.yaml b/data/event-schemas/schema/m.room.message$m.server_notice.yaml
+index 9dcf435..1df6a51 100644
+--- a/data/event-schemas/schema/m.room.message$m.server_notice.yaml
++++ b/data/event-schemas/schema/m.room.message$m.server_notice.yaml
+@@ -28,6 +28,8 @@ properties:
+           The kind of usage limit the server has exceeded. Required if the notice type is
+           `m.server_notice.usage_limit_reached`.
+         type: string
++      m.stream:
++        $ref: components/m.stream.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.text.yaml b/data/event-schemas/schema/m.room.message$m.text.yaml
+index e0279e9..dddae39 100644
+--- a/data/event-schemas/schema/m.room.message$m.text.yaml
++++ b/data/event-schemas/schema/m.room.message$m.text.yaml
+@@ -24,6 +24,8 @@ properties:
+           The formatted version of the `body`. This is required if `format`
+           is specified.
+         type: string
++      m.stream:
++        $ref: components/m.stream.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.video.yaml b/data/event-schemas/schema/m.room.message$m.video.yaml
+index 0f3c515..c268c09 100644
+--- a/data/event-schemas/schema/m.room.message$m.video.yaml
++++ b/data/event-schemas/schema/m.room.message$m.video.yaml
+@@ -84,6 +84,8 @@ properties:
+           Required if the file is encrypted. An [EncryptedFile](/client-server-api/#definition-encryptedfile) structure.
+         title: EncryptedFile
+         type: object
++      m.stream:
++        $ref: components/m.stream.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message.yaml b/data/event-schemas/schema/m.room.message.yaml
+index 561286a..6a8b134 100644
+--- a/data/event-schemas/schema/m.room.message.yaml
++++ b/data/event-schemas/schema/m.room.message.yaml
+@@ -13,6 +13,8 @@ properties:
+       msgtype:
+         description: 'The type of message, e.g. `m.image`, `m.text`'
+         type: string
++      m.stream:
++        $ref: components/m.stream.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.stream.cancel.yaml b/data/event-schemas/schema/m.stream.cancel.yaml
+new file mode 100644
+index 0000000..d4a472b
+--- /dev/null
++++ b/data/event-schemas/schema/m.stream.cancel.yaml
+@@ -0,0 +1,71 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++
++description: |-
++  Sent by either the publisher device or the subscriber device to cancel a
++  [stream subscription](/client-server-api/#stream-subscriptions). The
++  publisher device also sends it to reject a subscription it will not accept.
++
++  It is sent as a [to-device](/client-server-api/#send-to-device-messaging)
++  event. If the stream is encrypted, it is sent as an
++  [`m.room.encrypted`](/client-server-api/#mroomencrypted) event using the
++  stream encryption algorithm described in
++  [stream encryption](/client-server-api/#stream-encryption).
++properties:
++  content:
++    properties:
++      room_id:
++        type: string
++        format: mx-room-id
++        pattern: "^!"
++        description: |-
++          The room containing the event with the stream descriptor.
++      event_id:
++        type: string
++        format: mx-event-id
++        pattern: "^\\$"
++        description: |-
++          The event containing the stream descriptor.
++      subscriber_device_id:
++        type: string
++        description: |-
++          The subscriber device whose subscription is being cancelled.
++      code:
++        type: string
++        description: |-
++          A machine-readable reason for the cancellation.
++
++          The following codes are defined:
++
++          * `m.unknown_stream`: The publisher device does not have an active
++            stream for the requested descriptor, or the descriptor has expired.
++          * `m.invalid_subscription`: The subscription request is malformed or
++            names an invalid subscriber device.
++          * `m.forbidden`: The publisher device declined because the subscriber
++            is not allowed to receive updates.
++          * `m.limit_exceeded`: The publisher device declined because of
++            implementation limits.
++          * `m.user_cancelled`: The subscriber device no longer wants updates
++            for the stream.
++
++          Other codes should use the Java package naming convention.
++      reason:
++        type: string
++        description: |-
++          An optional human-readable reason for the cancellation, for
++          debugging. Clients should not rely on this value.
++    required:
++      - room_id
++      - event_id
++      - subscriber_device_id
++      - code
++    type: object
++  type:
++    enum:
++      - m.stream.cancel
++    type: string
++title: StreamCancel
++type: object
+diff --git a/data/event-schemas/schema/m.stream.subscribe.yaml b/data/event-schemas/schema/m.stream.subscribe.yaml
+new file mode 100644
+index 0000000..e8d4f59
+--- /dev/null
++++ b/data/event-schemas/schema/m.stream.subscribe.yaml
+@@ -0,0 +1,58 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++
++description: |-
++  Sent by a subscriber device to the publisher device named in an
++  `m.stream` descriptor to subscribe to the stream of
++  [stream updates](/client-server-api/#stream-subscriptions) for the room event
++  containing the descriptor.
++
++  It is sent as a [to-device](/client-server-api/#send-to-device-messaging)
++  event. If the stream is encrypted, it is sent as an
++  [`m.room.encrypted`](/client-server-api/#mroomencrypted) event using the
++  stream encryption algorithm described in
++  [stream encryption](/client-server-api/#stream-encryption).
++
++  The subscription is identified by the tuple `(room_id, event_id,
++  subscriber_device_id)`.
++properties:
++  content:
++    properties:
++      room_id:
++        type: string
++        format: mx-room-id
++        pattern: "^!"
++        description: |-
++          The room containing the event with the stream descriptor.
++      event_id:
++        type: string
++        format: mx-event-id
++        pattern: "^\\$"
++        description: |-
++          The event containing the stream descriptor.
++      subscriber_device_id:
++        type: string
++        description: |-
++          The subscriber device which should receive stream updates.
++      resync:
++        type: boolean
++        description: |-
++          If `true`, the subscriber device requests a fresh `op: "replace"`
++          baseline of the stream instead of a continuation of the updates it
++          has already received.
++
++          Defaults to `false` if omitted.
++    required:
++      - room_id
++      - event_id
++      - subscriber_device_id
++    type: object
++  type:
++    enum:
++      - m.stream.subscribe
++    type: string
++title: StreamSubscribe
++type: object
+diff --git a/data/event-schemas/schema/m.stream.update.yaml b/data/event-schemas/schema/m.stream.update.yaml
+new file mode 100644
+index 0000000..18f4b00
+--- /dev/null
++++ b/data/event-schemas/schema/m.stream.update.yaml
+@@ -0,0 +1,77 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++
++description: |-
++  Sent by a publisher device to a subscribed subscriber device to update the
++  transient `body` of a room event advertising an `m.stream` descriptor.
++
++  It is sent as a [to-device](/client-server-api/#send-to-device-messaging)
++  event. If the stream is encrypted, it is sent as an
++  [`m.room.encrypted`](/client-server-api/#mroomencrypted) event using the
++  stream encryption algorithm described in
++  [stream encryption](/client-server-api/#stream-encryption).
++
++  Each update either replaces or appends to the transient `body` being rendered
++  for the streamable event. Clients should initialize the current transient
++  `body` from the `body` of the room event containing the stream descriptor
++  before applying any stream updates.
++properties:
++  content:
++    properties:
++      room_id:
++        type: string
++        format: mx-room-id
++        pattern: "^!"
++        description: |-
++          The room containing the event with the stream descriptor.
++      event_id:
++        type: string
++        format: mx-event-id
++        pattern: "^\\$"
++        description: |-
++          The event containing the stream descriptor.
++      seq:
++        type: integer
++        description: |-
++          A monotonically increasing sequence number for the subscriber device's
++          view of the stream.
++
++          The `seq` values are scoped to the stream as delivered from the
++          publisher device to a particular subscriber device, and must not be
++          treated as globally comparable across subscriber devices.
++      op:
++        type: string
++        enum:
++          - replace
++          - append
++        description: |-
++          The operation to apply to the current transient `body`.
++      content:
++        type: object
++        title: StreamUpdateContent
++        description: |-
++          The operation payload.
++        properties:
++          body:
++            type: string
++            description: |-
++              For `op: "replace"`, the new transient `body`. For `op: "append"`,
++              the text to append to the current transient `body`.
++        required:
++          - body
++    required:
++      - room_id
++      - event_id
++      - seq
++      - op
++      - content
++    type: object
++  type:
++    enum:
++      - m.stream.update
++    type: string
++title: StreamUpdate
++type: object
