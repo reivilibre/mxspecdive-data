@@ -1,12 +1,12 @@
 [provenance]
 profile = "ambiguity-review"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T00:52:38Z"
+generated_at = "2026-12-18T02:18:26Z"
 
 [provenance.inputs]
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:05bd908e85bae6c3cd9655dde73fe0e6d3c72503e8fb401e8f316120f9f2342d"
-prompt = "sha256:8e62619eb416eb61884c2f20c93660273bd771a6b78e989e4d0290d881d3aea6"
+prompt = "sha256:04ce1401fd5f174475c27070d72df477a3353a39042bef41e3c0061230272a4a"
 
 [[ambiguity]]
 id = "connection-scoped-state-and-re-enable"
@@ -123,6 +123,58 @@ start = 4935
 
 [ambiguity.advice]
 text = "Servers should return the events in ascending chronological order (oldest first, by the server's received ordering) within each room's `events`. Clients should not rely on array order for conflict resolution, using `origin_server_ts + sticky.duration_ms` and `event_id` tie-break as the sticky events module defines."
+
+[[ambiguity]]
+id = "expiry-timing-during-response"
+title = "No rule that `sticky_duration_remaining_ms` must be positive for events returned in the extension"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC says the server MUST include `unsigned.sticky_duration_remaining_ms` as the authoritative remaining duration, but does not state that it must be positive for every event returned, nor what to do if an event expires during request processing or while a response is cached. The sticky events module makes that an explicit MUST for `/sync`; the MSC only inherits it by implication."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4480/text.md"
+heading = "proposal"
+prefix = """
+onse.
+
+As with regular `/sync`, """
+exact = """
+no matter whether the sticky event is delivered in the `timeline`
+section or the `sticky_events` extension, the server MUST include an `unsigned.sticky_duration_remaining_ms`
+property with the authoritative remaining sticky duration in milliseconds."""
+suffix = """
+
+
+Clients MUST use this value as"""
+start = 1751
+
+[ambiguity.advice]
+text = "Servers should omit any sticky event whose computed remaining duration is not positive when the response is serialised, as the sticky events module requires for `/sync`. Clients should discard events whose `sticky_duration_remaining_ms` is absent or not positive rather than relying on `origin_server_ts + duration_ms`."
+
+[[ambiguity]]
+id = "extension-disabled-long-poll"
+title = "Long-polling behaviour while the extension is disabled or toggled is not described"
+category = "undefined-behaviour"
+severity = "low"
+description = "The Connections section says no room is in scope while the extension is disabled, and enabling it partway through a connection counts as all rooms entering scope, but the Long-polling section does not say whether toggling the extension between requests changes wake-up behaviour, or whether a waiting sync should be woken when the client enables the extension."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4480/text.md"
+heading = "connections"
+prefix = """
+s the purpose of
+sticky events. """
+exact = "While the extension is disabled, no room is in scope for it."
+suffix = """
+
+
+A new connection, including on"""
+start = 5820
+
+[ambiguity.advice]
+text = "Servers should evaluate scope from the extension object of the request being processed, and treat enabling the extension as a state change that may return immediately with sticky events. Clients should issue a new request rather than rely on waking an existing long poll when toggling the extension."
 
 [[ambiguity]]
 id = "flicker-behaviour"
@@ -300,6 +352,32 @@ start = 696
 text = "Reject `limit` < 1 with `M_INVALID_PARAM` (400) and treat non-integers similarly. Never return more than the requested `limit` per room. If a server cap is applied, still include newly arrived sticky events that appear in the timeline; do not silently drop sticky events solely because of the cap. Clients should not assume `limit` is honoured exactly."
 
 [[ambiguity]]
+id = "long-poll-scope-only-updates"
+title = "Whether a room entering scope with existing unexpired sticky events wakes a long poll is unclear"
+category = "undefined-behaviour"
+severity = "low"
+description = "The long-polling section says a sticky event sent in an in-scope room counts as an update, and that undelivered sticky events cause a return. It is not explicit whether a room becoming in scope (for example through a new list subscription) with no newly sent event but with unexpired sticky events should wake a waiting request, nor whether enabling the extension on a waiting connection does."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4480/text.md"
+heading = "long-polling"
+prefix = """
+vered again.
+
+### Long-polling
+
+"""
+exact = "A sticky event sent in an in-scope room counts as an update for the purposes of long-polling."
+suffix = """
+ It
+causes a waiting sync reques"""
+start = 6125
+
+[ambiguity.advice]
+text = "Servers should return immediately whenever the next response would contain any sticky event, whether newly sent or newly in scope, and otherwise long-poll normally. Clients should not assume a poll only returns early for new events, and should re-request after changing extension scope."
+
+[[ambiguity]]
 id = "long-poll-wakeup-semantics"
 title = "Whether undelivered sticky events or new membership trigger a long-poll return is partly defined"
 category = "undefined-behaviour"
@@ -319,6 +397,31 @@ start = 6375
 
 [ambiguity.advice]
 text = "Servers should check for undelivered sticky events (including those in newly in-scope rooms and after extension enable) before waiting, return immediately with them, and otherwise long-poll as normal. Clients should not rely on an empty response to mean all sticky events are delivered if the extension was just enabled."
+
+[[ambiguity]]
+id = "orphaned-undelivered-events-after-expiry"
+title = "No guidance on sticky events that expire between being queued for delivery and being sent"
+category = "undefined-behaviour"
+severity = "low"
+description = "The MSC requires delivery of all unexpired sticky events on scope entry, and allows events to be spread over several responses, but says nothing about events that expire while queued for a paginated backlog. A client whose `pos` still expects events that have since expired leaves the server unable to both omit expired events and preserve the oldest-`limit` pagination rule."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4480/text.md"
+heading = "scope"
+prefix = """
+T
+NOT have sticky events sent.
+
+"""
+exact = """
+Whenever a room enters scope on a connection, the server MUST send all unexpired sticky events for
+that room."""
+suffix = " This applies on an initial sync"
+start = 3506
+
+[ambiguity.advice]
+text = "Servers should re-check expiry when generating each response, silently drop events that have expired since queuing, and not count them towards `limit`. Clients should treat an empty response as the end of the backlog and not expect a fixed number of events after a join or scope entry."
 
 [[ambiguity]]
 id = "outbox-and-resource-limits"
@@ -560,6 +663,31 @@ start = 6727
 text = "Servers should apply a fixed per-room cap (for example 100 as in `/sync`) and document it; never return zero events for a room with eligible sticky events unless the cap is zero (which should be rejected). Clients should treat the cap as opaque and rely on the pagination stream rather than the returned count."
 
 [[ambiguity]]
+id = "startup-sync-with-enabled-extension"
+title = "Initial sync (no `pos`) with the extension enabled has no stated response-size or flooding rule"
+category = "undefined-behaviour"
+severity = "low"
+description = "Connections says enabling the extension makes every in-scope room enter scope, and Scope says an initial sync (no `pos`) also brings every room into scope. It is not said whether `limit` applies to this initial flood, whether a server may cap the total number of rooms with sticky events in one response, or whether the client can page through rooms across responses without a per-extension token."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4480/text.md"
+heading = "scope"
+prefix = """
+ed sticky events for
+that room. """
+exact = """
+This applies on an initial sync (no `pos`), when the room first comes into scope on
+the connection and when it re-enters scope after having dropped out."""
+suffix = """
+ In the latter case, the server
+"""
+start = 3616
+
+[ambiguity.advice]
+text = "Servers should still apply `limit` per room on the initial sync and, if needed, cap the number of rooms returned per response, remembering the remainder against the connection `pos`. Clients should expect the initial response to be the largest and keep consuming responses until a poll returns nothing new."
+
+[[ambiguity]]
 id = "timeline-limit-interaction"
 title = "How the extension limit interacts with the sliding sync timeline limit and filters is not fully defined"
 category = "undefined-behaviour"
@@ -659,3 +787,29 @@ start = 7123
 
 [ambiguity.advice]
 text = "While unstable, servers should accept and emit only `org.matrix.msc4354.sticky_events` (and optionally also the stable name for forward compatibility); after stabilisation, accept both but prefer the stable name. Clients should send whichever name matches the server's advertised spec/versions and tolerate responses under either key."
+
+[[ambiguity]]
+id = "unstable-prefix-response-name"
+title = "Unstable prefix section covers the extension name but not response placement or stable-name rejection"
+category = "unclear-wording"
+severity = "low"
+description = "The Unstable prefix section says the extension name `sticky_events` should be `org.matrix.msc4354.sticky_events` while unstable, but does not say whether that is the key inside `extensions` in both directions, whether the stable name must be ignored or rejected, whether both may be present in a response, or whether inner fields (`rooms`, `events`) are affected."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4480/text.md"
+heading = "unstable-prefix"
+prefix = """
+[MSC4354].
+
+## Unstable prefix
+
+"""
+exact = """
+While this proposal is not considered stable, the extension name `sticky_events` should be referred
+to as `org.matrix.msc4354.sticky_events`."""
+suffix = " Note that this is using the ori"
+start = 7123
+
+[ambiguity.advice]
+text = "While unstable, servers should accept and emit only `org.matrix.msc4354.sticky_events` as the key under `extensions`, leaving inner fields unchanged; clients should send that name and accept either name in responses, tolerating both being present."
