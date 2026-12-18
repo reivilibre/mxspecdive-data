@@ -1,0 +1,318 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..b4334e7 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -3736,6 +3736,7 @@ This specification describes the following relationship types:
+ * [Event annotations](#event-annotations-and-reactions).
+ * [Threads](#threading).
+ * [References](#reference-relations).
++* [WebXDC](#webxdc) (`m.webxdc`).
+ 
+ #### Aggregations of child events
+ 
+@@ -4382,6 +4383,7 @@ that profile.
+ | [Policy Servers](#policy-servers)                          | Optional  | Optional | Optional | Optional | Optional |
+ | [OpenID](#openid)                                          | Optional  | Optional | Optional | Optional | Optional |
+ | [Real-Time Communication (MatrixRTC)](#matrixrtc)          | Optional  | Optional | Optional | Optional | Optional |
++| [WebXDC](#webxdc)                                          | Optional  | Optional | Optional | Optional | Optional |
+ | [Recently used emoji](#recently-used-emoji)                | Optional  | Optional | Optional | Optional | Optional |
+ | [Reference Relations](#reference-relations)                | Optional  | Optional | Optional | Optional | Optional |
+ | [Reporting Content](#reporting-content)                    | Optional  | Optional | Optional | Optional | Optional |
+@@ -4498,3 +4500,4 @@ systems.
+ {{% cs-module name="Delayed Events" filename="delayed_events" %}}
+ {{% cs-module name="Sticky Events" filename="sticky_events" %}}
+ {{% cs-module name="Real-Time Communication (MatrixRTC)" filename="matrixrtc" %}}
++{{% cs-module name="WebXDC" filename="webxdc" %}}
+diff --git a/content/client-server-api/modules/webxdc.md b/content/client-server-api/modules/webxdc.md
+new file mode 100644
+index 0000000..6b73892
+--- /dev/null
++++ b/content/client-server-api/modules/webxdc.md
+@@ -0,0 +1,122 @@
++### WebXDC
++
++This module defines how [WebXDC](https://webxdc.org/) applications can be
++shared and used within Matrix rooms. A WebXDC application is distributed as an
++`.xdc` file, and its state is shared by sending updates as Matrix events. This
++module requires no server-side changes: it operates entirely at the event
++layer, so there is no capability for clients to check for.
++
++#### Events
++
++A WebXDC context is started by sending an [`m.webxdc.start`](#mwebxdcstart)
++event, which points at the `.xdc` file to use. Updates to the context are sent
++as `m.room.message` events, related to the start event with an `m.relates_to`
++relationship of `rel_type` `m.webxdc`.
++
++{{% event event="m.webxdc.start" %}}
++
++{{% event event="m.webxdc.data" title="`m.room.message` carrying a WebXDC update" %}}
++
++#### Client behaviour
++
++##### Starting a context
++
++To start a WebXDC context, a client sends an `m.webxdc.start` event with a
++`content.url` pointing at the WebXDC media as an `mxc://` URI. The file MUST be
++a `.xdc` file. The optional `content.name` gives a human-readable name for the
++application, and the optional `content.icon` and `content.icon_mime` describe an
++icon for it: `content.icon_mime` MUST be present if and only if `content.icon`
++is present.
++
++On receiving an `m.webxdc.start` event, a client can display it, alongside
++`content.name` and `content.icon`/`content.icon_mime`, as an invitation to enter
++the WebXDC context.
++
++When entering the context, the client MUST set `window.webxdc.selfAddr` to the
++user's MXID, and `window.webxdc.selfName` to the user's name in the room (or the
++global display name from the profile API if unavailable, otherwise falling back
++to the MXID).
++
++##### Sending updates
++
++Whenever the WebXDC application calls
++`window.webxdc.sendUpdate(update, desc)`, the client MUST send an
++`m.room.message` event related to the original `m.webxdc.start` event with a
++`rel_type` of `m.webxdc`. The `content.body` field is the description `desc`, if
++given. The required `m.webxdc.data` field contains a JSON-encoded object
++representing `update`; if the update contains floating-point numbers,
++`m.webxdc.data` MUST be stored as a string.
++
++For example, a client calling:
++
++```js
++window.webxdc.sendUpdate(
++    {
++        payload: {graze: 430, score: 5300},
++        info: window.webxdc.selfName + ' got over the Spellcard!',
++        summary: "Score: 5300"
++    },
++    "New Score on Mt. Ooe"
++);
++```
++
++would send an event like:
++
++```json
++{
++    "content": {
++        "msgtype": "m.text",
++        "m.relates_to": { "event_id": "$WebXDCStart1", "rel_type": "m.webxdc" },
++        "body": "Marisa got over the Spellcard!",
++        "m.webxdc.data": {
++            "payload": {
++                "graze": 430,
++                "score": 5300
++            },
++            "info": "Marisa got over the Spellcard!",
++            "summary": "Score: 5300"
++        }
++    },
++    "sender": "@marisa:magic.forest",
++    "room_id": "!former:hell.club",
++    "event_id": "$WebXDCEvent",
++    "type": "m.room.message"
++}
++```
++
++##### Receiving updates
++
++Clients receiving such an event (including their own updates) MUST process it
++with the listener set with `window.webxdc.setUpdateListener`. The update's
++`payload` is the `content` `m.webxdc.data` object; its `info`, `document` and
++`summary` fields are `content.m.webxdc.data.info`,
++`content.m.webxdc.data.document` and `content.m.webxdc.data.summary`
++respectively. The `serial` and `max_serial` fields are the current and last
++event's `origin_server_ts` fields respectively. Clients MUST also check for
++such events, ideally via the relations API.
++
++##### Sending messages to the chat
++
++The `window.webxdc.sendToChat(message)` function sends a regular event to the
++current room, with the `content.body` field set to the `message.text` value.
++If the `media.file` value exists, the event is sent as the corresponding media
++type.
++
++##### Realtime channels
++
++`window.webxdc.joinRealtimeChannel` is experimental, and this module defines
++no mapping between it and Matrix. Clients MUST set the function to the
++JavaScript `undefined` until an MSC which explicitly declares support for it is
++merged into the specification.
++
++#### Security considerations
++
++WebXDC applications are packaged web applications, so clients MUST take care to
++conceal secrets such as the user's access token, and MUST follow
++[the WebXDC constraints](https://webxdc.org/docs/spec/messenger.html#webview-constraints-for-running-apps).
++A malicious user could use WebXDC to exploit vulnerabilities in a browser or
++JavaScript engine to break out of a sandbox. Clients MUST consult the user
++before starting a WebXDC session and warn of potential risks, especially with
++untrusted entities. Users can also craft WebXDC events not created through the
++application itself, or with a modified version of the application, so WebXDC
++application developers must consider the source of a payload.
+diff --git a/data/event-schemas/examples/m.webxdc.data.yaml b/data/event-schemas/examples/m.webxdc.data.yaml
+new file mode 100644
+index 0000000..28da162
+--- /dev/null
++++ b/data/event-schemas/examples/m.webxdc.data.yaml
+@@ -0,0 +1,20 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.room.message",
++  "content": {
++    "msgtype": "m.text",
++    "body": "Marisa got over the Spellcard!",
++    "m.relates_to": {
++      "event_id": "$WebXDCStart1",
++      "rel_type": "m.webxdc"
++    },
++    "m.webxdc.data": {
++      "payload": {
++        "graze": 430,
++        "score": 5300
++      },
++      "info": "Marisa got over the Spellcard!",
++      "summary": "Score: 5300"
++    }
++  }
++}
+diff --git a/data/event-schemas/examples/m.webxdc.start.yaml b/data/event-schemas/examples/m.webxdc.start.yaml
+new file mode 100644
+index 0000000..fb3c8fa
+--- /dev/null
++++ b/data/event-schemas/examples/m.webxdc.start.yaml
+@@ -0,0 +1,10 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.webxdc.start",
++  "content": {
++    "name": "Storm on Mt. Ooe",
++    "url": "mxc://hell.club/WebXDCFileForClients",
++    "icon": "mxc://hell.club/AnIconForTheWebXDC",
++    "icon_mime": "image/png"
++  }
++}
+diff --git a/data/event-schemas/schema/m.webxdc.data.yaml b/data/event-schemas/schema/m.webxdc.data.yaml
+new file mode 100644
+index 0000000..07ff3b2
+--- /dev/null
++++ b/data/event-schemas/schema/m.webxdc.data.yaml
+@@ -0,0 +1,65 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++description: |-
++  An `m.room.message` event carrying a WebXDC update, sent in response to a
++  `window.webxdc.sendUpdate` call in a [WebXDC](#webxdc) context.
++
++  The update is identified by the presence of the required `m.webxdc.data`
++  property, and is related to the [`m.webxdc.start`](#mwebxdcstart) event
++  which started the context with an `m.relates_to` relationship of `rel_type`
++  `m.webxdc`. The `body` property holds the description passed to
++  `window.webxdc.sendUpdate`, if any.
++
++  `m.webxdc.data` is a JSON-encoded object as described by
++  [WebXDC](https://webxdc.org/). Where an update contains floating-point
++  numbers, `m.webxdc.data` MUST be stored as a JSON-encoded string instead of
++  an object.
++properties:
++  content:
++    type: object
++    properties:
++      msgtype:
++        description: |-
++          The type of the message.
++        type: string
++      body:
++        description: |-
++          The description of the update, if one was given.
++        type: string
++      m.webxdc.data:
++        description: |-
++          A JSON-encoded object representing the update passed to
++          `window.webxdc.sendUpdate`, or a JSON-encoded string of that object
++          if the update contains floating-point numbers.
++        oneOf:
++          - type: object
++          - type: string
++      m.relates_to:
++        description: |-
++          The relationship to the [`m.webxdc.start`](#mwebxdcstart) event which
++          started the WebXDC context.
++        type: object
++        properties:
++          rel_type:
++            type: string
++            enum:
++              - m.webxdc
++          event_id:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++            description: The event ID of the `m.webxdc.start` event being updated.
++        required:
++          - rel_type
++          - event_id
++    required:
++      - m.webxdc.data
++  type:
++    enum:
++      - m.room.message
++    type: string
++title: WebXDC update
++type: object
+diff --git a/data/event-schemas/schema/m.webxdc.start.yaml b/data/event-schemas/schema/m.webxdc.start.yaml
+new file mode 100644
+index 0000000..71f525e
+--- /dev/null
++++ b/data/event-schemas/schema/m.webxdc.start.yaml
+@@ -0,0 +1,46 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++description: |-
++  This event is used to start a [WebXDC](#webxdc) context in a room. It
++  points at a WebXDC application package stored as media.
++properties:
++  content:
++    type: object
++    properties:
++      name:
++        type: string
++        description: |-
++          An optional human-readable name for the WebXDC application.
++      url:
++        type: string
++        format: mx-mxc-uri
++        pattern: "^mxc:\\/\\/"
++        description: |-
++          The [`mxc://` URI](/client-server-api/#matrix-content-mxc-uris) of the
++          WebXDC application package. MUST be a `.xdc` file.
++      icon:
++        type: string
++        format: mx-mxc-uri
++        pattern: "^mxc:\\/\\/"
++        description: |-
++          An optional [`mxc://` URI](/client-server-api/#matrix-content-mxc-uris)
++          of an icon for the WebXDC application.
++
++          MUST be present if and only if `icon_mime` is present.
++      icon_mime:
++        type: string
++        description: |-
++          The MIME type of the icon referenced by `icon`.
++
++          MUST be present if and only if `icon` is present.
++    required:
++      - url
++  type:
++    enum:
++      - m.webxdc.start
++    type: string
++title: WebXDC start
++type: object
