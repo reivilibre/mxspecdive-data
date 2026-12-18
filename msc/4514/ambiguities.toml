@@ -1,12 +1,12 @@
 [provenance]
 profile = "ambiguity-review"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T01:01:08Z"
+generated_at = "2026-12-18T02:22:05Z"
 
 [provenance.inputs]
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:0d1aa635859f5eac79c78c6028239e1e6ab5bfeaa7660ed66eff85472b0301ac"
-prompt = "sha256:8e62619eb416eb61884c2f20c93660273bd771a6b78e989e4d0290d881d3aea6"
+prompt = "sha256:04ce1401fd5f174475c27070d72df477a3353a39042bef41e3c0061230272a4a"
 
 [[ambiguity]]
 id = "413-endpoint-list-receiving-vs-sending"
@@ -22,14 +22,16 @@ heading = "proposal"
 prefix = "trix-spec-proposals/pull/4513), "
 exact = """
 this proposal
-permits 413 HTTP status codes to be returned on the following endpoints"""
+permits 413 HTTP status codes to be returned on the following endpoints because they (sometimes)
+generate EDUs in normal operation:"""
 suffix = """
- because they (sometimes)
-genera"""
+
+
+* [`PUT /_matrix/federation/v1"""
 start = 1261
 
 [ambiguity.advice]
-text = "Implement 413 `M_TOO_LARGE` on the listed endpoints at the point where the generated EDU would exceed 65536 bytes (on client-server: reject the client request; on federation `/send`: reject the incoming transaction). Do not assume the list is exhaustive on the receiving side: any endpoint you operate that may generate an EDU can safely return 413 `M_TOO_LARGE` when the generated EDU is too large. Clients should handle 413 with or without an `errcode` generically, and should not treat it as proof that the endpoint is unsupported."
+text = "Implement 413 `M_TOO_LARGE` on the listed endpoints at the point where the generated EDU would exceed 65536 bytes (on client-server: reject the client request; on federation `/send`: reject the incoming transaction). Do not assume the list is exhaustive on the receiving side: any endpoint you operate that may generate an EDU can safely return 413 `M_TOO_LARGE` when the generated EDU is too large. Clients should handle 413 with or without an `errcode` generically, and should not treat it as proof that the endpoint is unsupported. Also, on `PUT /_matrix/federation/v1/send/{txnId}` always reject an oversized transaction before processing any PDU or EDU so a 413 is atomic and the sender can split and resend."
 
 [[ambiguity]]
 id = "413-error-code-mandatory"
@@ -83,11 +85,38 @@ start = 3617
 text = "Enforce the 65536-byte limit on outgoing EDUs as soon as possible, since sending smaller EDUs is compatible with old receivers. On receipt, reject oversized EDUs (or the transaction containing them) with 413 only when the peer is known or believed to support the limit; otherwise consider accepting and truncating/dropping the EDU with a log entry to avoid breaking federation with un-upgraded servers. Do not gate the limit behind a feature flag that peers can discover, because namespacing or capability negotiation is explicitly unavailable."
 
 [[ambiguity]]
+id = "edu-format-measurement-unclear"
+title = "Not stated which JSON object is measured, nor that the EDU is unsigned; 'formatted' is vague"
+category = "unclear-wording"
+severity = "medium"
+description = "The only normative sentence sets the limit on an EDU 'when formatted as Canonical JSON', but the federation specification defines an EDU as an object with `edu_type` and `content`, while transactions wrap EDUs and sign the whole payload. The MSC does not explicitly say to serialise the EDU object exactly as it appears in `edus` (and not the transaction or the signed request), nor whether any `signatures` or `unsigned` fields added by a transport are part of the count. Implementers on sending and receiving sides could measure different objects, so a sender accepts an EDU a receiver rejects (or vice versa)."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4514/text.md"
+heading = "proposal"
+prefix = """
+for more detail.
+
+
+## Proposal
+
+"""
+exact = "EDUs MUST NOT exceed 65536 bytes when formatted as [Canonical JSON](https://spec.matrix.org/v1.19/appendices/#canonical-json)."
+suffix = """
+
+This matches the [size limit fo"""
+start = 259
+
+[ambiguity.advice]
+text = "Serialise the EDU object as it would appear in the `edus` array, with only `edu_type` and `content`, using canonical JSON (UTF-8, sorted keys, no superfluous whitespace) and take the length of that UTF-8 byte sequence. Do not include transaction envelope fields or transport-level `signatures`. When receiving, rather than measuring whatever raw JSON you received, parse the EDU and re-serialise it by this rule before comparing against 65536 bytes, so whitespace or key order in the transmitter's encoding does not decide the outcome."
+
+[[ambiguity]]
 id = "edu-limit-scope-edu-vs-transaction"
 title = "Unclear whether the 65536-byte limit applies per EDU or to the transaction envelope"
 category = "unclear-wording"
 severity = "medium"
-description = "The proposal says 'EDUs MUST NOT exceed 65536 bytes' but does not define which serialisation of an EDU is measured. In the federation transaction it is an element of the `edus` array (the `{edu_type, content}` object), while the same EDU is also signed as part of a transaction or sign-request payload. Implementers could measure the EDU object, an EDU plus the per-EDU overhead inside a transaction, or a whole transaction, and would enforce and accept different limits. The following sentence ('this limit also implicitly creates a maximum size for a /send transaction') suggests a transaction-level reading, which would contradict the per-EDU wording."
+description = "The proposal says 'EDUs MUST NOT exceed 65536 bytes' but does not define which serialisation of an EDU is measured. In the federation transaction it is an element of the `edus` array (the `{edu_type, content}` object), while the same EDU is also signed as part of a transaction or sign-request payload. Implementers could measure the EDU object, an EDU plus the per-EDU overhead inside a transaction, or a whole transaction, and would enforce and accept different limits. The following sentence ('this limit also implicitly creates a maximum size for a /send transaction') suggests a transaction-level reading, which would contradict the per-EDU wording. The MSC also says that the limit 'implicitly creates a maximum size for a `/send` transaction', which is consistent with a per-EDU limit being inherited by the transaction envelope, but it does not say how that derived transaction limit is to be computed."
 
 [ambiguity.anchor]
 kind = "text"
@@ -114,7 +143,7 @@ id = "edu-limit-unicode-and-canonical-json"
 title = "Unclear how byte count is computed for non-ASCII EDU content"
 category = "unclear-wording"
 severity = "low"
-description = "The limit says '65536 bytes when formatted as Canonical JSON' but does not state that the bytes are the UTF-8 encoding of the canonical JSON text, nor whether signing constructs (such as the `signatures` removed before signing) are included in the count. An implementer could count bytes of the JSON string in the implementation language's default encoding, count characters, or include or exclude the `signatures` object, giving different thresholds for EDUs with non-ASCII content (for example user IDs or display names)."
+description = "The limit says '65536 bytes when formatted as Canonical JSON' but does not state whether the count includes any signing or transport framing, nor whether it is inclusive. Canonical JSON is defined as a UTF-8 encoding, so the encoding itself is answered; what remains open is whether an EDU that is signed (for example inside a transaction or sign-request) is measured before or after signatures are added, and whether exactly 65536 bytes is allowed. Implementers could count characters, include or exclude signatures, or use a strict less-than comparison, giving different thresholds for EDUs with non-ASCII content or large signatures."
 
 [ambiguity.anchor]
 kind = "text"
@@ -237,6 +266,51 @@ start = 3498
 text = "Implement the limit as a configurable constant defaulting to 65536 bytes so it can be raised in a maintenance release if needed, and do not hard-code assumptions about peer limits beyond the current value. When receiving, apply the configured limit; when sending, use the configured limit. Keep the value aligned with whatever the MSC is amended to and record the version of the limit in logs so interop issues are diagnosable."
 
 [[ambiguity]]
+id = "m-too-large-shared-common-code"
+title = "M_TOO_LARGE is a common error code and 413 not registered against the endpoints"
+category = "missing-error"
+severity = "low"
+description = "The Client-Server API already lists `M_TOO_LARGE` among the common error codes ('The request or entity was too large'), and the content repository uses 413 with `M_TOO_LARGE` for uploads. The MSC does not say how an EDU-size failure on the listed client-server endpoints is distinguished from other `M_TOO_LARGE` failures (for example a general request size limit or a future per-endpoint limit), and none of the listed endpoints documents a 413 response in the current specification. Clients that branch only on 413 will be fine, but those that inspect `M_TOO_LARGE` cannot tell which limit was hit or what the maximum is."
+
+[ambiguity.advice]
+text = "Return 413 with `M_TOO_LARGE` for EDU-size failures without assuming clients can distinguish it from other `M_TOO_LARGE` causes. Do not add new error metadata unless the MSC defines it; clients should treat `M_TOO_LARGE` on the listed endpoints as a permanent size failure of that request and reduce the payload. Servers should document the EDU boilerplate allowance alongside the limit."
+
+[[ambiguity]]
+id = "no-schema-assistance"
+title = "No schema, OpenAPI response, or spec text change is described"
+category = "missing-schema"
+severity = "medium"
+description = "The proposal changes behaviour of eight existing endpoints and the definition of an EDU, but does not say where the limit belongs in the specification: whether `api/server-server/definitions/edu.yaml` should gain a size constraint, whether the `413` response with `M_TOO_LARGE` should be declared on the listed endpoints in the OpenAPI definitions (the federation `/send` and the client-server endpoints currently declare no 413 response at all), or whether `M_TOO_LARGE` should be added to the common error codes. Without this, the spec change is prose only and generated documentation/clients will not expose the limit or response."
+
+[ambiguity.advice]
+text = "Implement the check independently of the generated spec types, treating 413 `M_TOO_LARGE` as a possible response on the listed endpoints (and on any other EDU-producing endpoint) even though the OpenAPI definitions do not list it. When editing the specification, add the 413 response to the listed endpoint definitions and a description of the limit to the EDU definition and the Server-Server API 'EDUs' section, and describe `M_TOO_LARGE` as a common error code."
+
+[[ambiguity]]
+id = "not-applicable-edu-producing-endpoints"
+title = "Endpoints that generate EDUs but are not listed are left undefined"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The list of endpoints permitted to return 413 covers only presence, typing, receipt, to-device, device update and key-signing upload endpoints. Other client-server operations generate EDUs as a side effect (room creation and hero aliases, profile/display name changes feeding `m.presence`, room join/leave/profile updates feeding `m.device_list_update`, newly added device and device renames, key queries that cause `m.device_list_update`), and any future EDU type will be generated by an endpoint not on the list. It is unclear whether such endpoints may return 413, must accept and truncate the EDU, or must fail differently, so clients and peers cannot rely on consistent handling of an oversized request that would produce an oversized EDU."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4514/text.md"
+heading = "proposal"
+prefix = "trix-spec-proposals/pull/4513), "
+exact = """
+this proposal
+permits 413 HTTP status codes to be returned on the following endpoints because they (sometimes)
+generate EDUs in normal operation:"""
+suffix = """
+
+
+* [`PUT /_matrix/federation/v1"""
+start = 1261
+
+[ambiguity.advice]
+text = "Treat the list as the endpoints where 413 is documented, but also cap any EDU you generate from other endpoints: on client-server endpoints that do not have a named 413 contract, reject the request with 400 or 413 and `M_TOO_LARGE` rather than emitting an oversized EDU, and never emit an oversized EDU from these side effects. On federation, expect 413 on any transaction that could produce an EDU, not just `/send`. Document the behaviour of your own servers in release notes so clients can adapt."
+
+[[ambiguity]]
 id = "to-device-message-size-rule"
 title = "No per-message size limit is stated for a to-device message"
 category = "missing-limit"
@@ -307,3 +381,34 @@ start = 997
 
 [ambiguity.advice]
 text = "Treat a 413 from /send as 'nothing persisted' (the receiver should validate the whole body before processing any PDU or EDU) and resend as new transactions with fresh `txnId`s, splitting `edus` and `pdus` into chunks whose serialised bodies are comfortably below the receiver's likely limit (for example 256 KiB). Receivers should check size before starting work so a 413 is atomic. Both sides should be able to re-send the same logical EDU content idempotently (to-device messages already carry `message_id`, and `m.device_list_update` carries `stream_id`/`prev_id`)."
+
+[[ambiguity]]
+id = "unstable-prefix-none-for-federation"
+title = "No negotiation or versioning means peers cannot know the limit applies"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The unstable prefix section gives no way for a server to signal that it enforces or expects the EDU limit. Because there is no version, capability or feature flag and the MSC is acknowledged not to be backwards compatible, a sender cannot tell whether a peer will reject an oversized EDU with 413, drop it, or accept it, and a receiver cannot tell whether an oversized EDU from a peer is malicious or an old implementation. Interoperability during the months before the limit is generally deployed is therefore guesswork."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4514/text.md"
+heading = "unstable-prefix"
+prefix = """
+deration.
+
+
+## Unstable prefix
+
+"""
+exact = "None possible - implementations need to be able to reject large EDUs without namespacing."
+suffix = """
+
+
+
+## Dependencies
+
+This proposa"""
+start = 4214
+
+[ambiguity.advice]
+text = "Always enforce the limit on outgoing EDUs immediately and treat an incoming oversized EDU defensively (for example log and drop the EDU without failing the transaction, or reject with 413 only if the peer is known to support the limit). Do not use a capability flag to gate the check. Consider accepting EDUs slightly over the limit from peers that do not expose support for it, but never generate them yourself."
