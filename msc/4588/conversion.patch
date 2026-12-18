@@ -1,0 +1,77 @@
+diff --git a/content/client-server-api/modules/secrets.md b/content/client-server-api/modules/secrets.md
+index acb4d98..dac3250 100644
+--- a/content/client-server-api/modules/secrets.md
++++ b/content/client-server-api/modules/secrets.md
+@@ -72,6 +72,11 @@ default key.
+ 
+ ###### `m.secret_storage.v1.aes-hmac-sha2`
+ 
++When using the `m.secret_storage.v1.aes-hmac-sha2` algorithm, clients MUST
++generate a key of length 256 bits. If clients encounter existing keys that are
++not 256 bits (for example, if a user provides such a key when asked), they MUST
++consider them invalid and SHOULD encourage the user to generate a new key.
++
+ For the purposes of allowing clients to check whether a user has correctly
+ entered the key, keys for use with the `m.secret_storage.v1.aes-hmac-sha2`
+ algorithm are stored with some additional data.
+@@ -100,9 +105,11 @@ When storing a key, clients SHOULD:
+     through the MAC calculation.)
+ 
+ This process can be repeated by a client checking if the key is correct: the
+-MAC should match if the key is correct. Note, however, that these properties
+-are **optional**. If they are not present, clients must assume that the key is
+-valid.
++MAC should match if the key is correct.
++
++The `iv` and `mac` properties are **required**. If clients find an existing
++key without these properties, they MUST consider the key invalid. They SHOULD
++warn the user and encourage them to generate a new key.
+ 
+ Note also, that although clients SHOULD use unpadded base64 as specified above,
+ some existing implementations use standard [RFC4648-compliant
+@@ -119,8 +126,8 @@ with this algorithm is therefore as follows:
+ | name        | string | Optional. The name of the key.                                                                       |
+ | algorithm   | string | **Required.** The encryption algorithm to be used for this key: `m.secret_storage.v1.aes-hmac-sha2`. |
+ | passphrase  | object | See [deriving keys from passphrases](#deriving-keys-from-passphrases) section for a description of this property. |
+-| iv          | string | Optional. The 16-byte initialization vector for the validation check, encoded as base64.             |
+-| mac         | string | Optional. The MAC of the result of encrypting 32 bytes of 0, encoded as base64.                      |
++| iv          | string | **Required.** The 16-byte initialization vector for the validation check, encoded as base64.         |
++| mac         | string | **Required.** The MAC of the result of encrypting 32 bytes of 0, encoded as base64.                  |
+ 
+ For example, it could look like:
+ 
+@@ -278,15 +285,21 @@ has an `algorithm` property that indicates how to generate the key from
+ the passphrase. Other properties of the `passphrase` property are
+ defined by the `algorithm` specified.
+ 
+-Currently, the only algorithm defined is `m.pbkdf2`. For the `m.pbkdf2` algorithm, the `passphrase` property has the
+-following properties:
++Currently, the only algorithm defined is `m.pbkdf2`. When using the
++`m.pbkdf2` algorithm to derive a key from a passphrase, clients MUST generate
++a key with the number of bits corresponding to the algorithm (i.e. 256 bits),
++and MUST omit the `bits` property from the `passphrase` property. If clients
++receive `m.pbkdf2` passphrase metadata that includes the `bits` property, they
++MUST behave as if the `bits` property were unset.
++
++For the `m.pbkdf2` algorithm, the `passphrase` property has the following
++properties:
+ 
+ | Parameter  | Type    | Description                                                            |
+ |------------|---------|------------------------------------------------------------------------|
+ | algorithm  | string  | **Required.** Must be `m.pbkdf2`                                       |
+ | salt       | string  | **Required.** The salt used in PBKDF2.                                 |
+ | iterations | integer | **Required.** The number of iterations to use in PBKDF2.               |
+-| bits       | integer | Optional. The number of bits to generate for the key. Defaults to 256. |
+ 
+ The key is generated using PBKDF2 with SHA-512 as the hash, using the
+ salt given in the `salt` parameter, and the number of iterations given
+@@ -299,8 +312,7 @@ Example:
+     "passphrase": {
+         "algorithm": "m.pbkdf2",
+         "salt": "MmMsAlty",
+-        "iterations": 100000,
+-        "bits": 256
++        "iterations": 100000
+     },
+     ...
+ }
