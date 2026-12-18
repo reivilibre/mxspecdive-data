@@ -1,0 +1,176 @@
+diff --git a/data/api/client-server/users.yaml b/data/api/client-server/users.yaml
+index 34026a1..5dc540b 100644
+--- a/data/api/client-server/users.yaml
++++ b/data/api/client-server/users.yaml
+@@ -16,7 +16,7 @@ info:
+   title: Matrix Client-Server User Directory API
+   version: 1.0.0
+ paths:
+-  /user_directory/search:
++  "/v3/user_directory/search":
+     post:
+       summary: Searches the user directory.
+       description: |-
+@@ -118,6 +118,153 @@ paths:
+                 $ref: definitions/errors/rate_limited.yaml
+       tags:
+         - User directory
++  "/v4/user_directory/search":
++    post:
++      summary: Searches the user directory.
++      description: |-
++        Performs a search for users. The homeserver may determine which
++        subset of users are searched. However, the homeserver MUST at a
++        minimum consider users who are visible to the requester based
++        on their membership in rooms known to the homeserver. This means:
++
++        -   users that share a room with the requesting user
++        -   users who are joined to rooms known to the homeserver that have a
++            `public` [join rule](/client-server-api/#mroomjoin_rules)
++        -   users who are joined to rooms known to the homeserver that have a
++            `world_readable` [history visibility](/client-server-api/#room-history-visibility)
++
++        The search MUST consider local users to the homeserver, and SHOULD
++        query remote users as part of the search.
++
++        The search is performed case-insensitively on user IDs and display
++        names preferably using a collation determined based upon the
++        `Accept-Language` header provided in the request, if present.
++
++        Each result may include the user's profile in an `m.profile` object.
++        The fields included in that object are controlled by the optional
++        `profile_fields` request property.
++
++        This endpoint replaces
++        [`POST /_matrix/client/v3/user_directory/search`](/client-server-api/#post_matrixclientv3user_directorysearch),
++        which cannot carry arbitrary profile fields in its response.
++
++        Servers SHOULD take care not to allow frequent requests for large
++        profile fields to become a denial-of-service vector.
++      operationId: searchUserDirectoryV4
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                search_term:
++                  type: string
++                  description: The term to search for
++                  example: foo
++                limit:
++                  type: integer
++                  description: The maximum number of results to return. Defaults to 10.
++                  example: 10
++                profile_fields:
++                  type: array
++                  description: |-
++                    The profile fields the client requests to be returned in
++                    the `m.profile` object of each result.
++
++                    The server SHOULD include the listed fields in `m.profile`.
++                    If not given, the server MAY choose which profile fields are
++                    returned by default.
++                  items:
++                    type: string
++                    example: display_name
++              required:
++                - search_term
++        required: true
++      responses:
++        "200":
++          description: The results of the search.
++          content:
++            application/json:
++              schema:
++                type: object
++                required:
++                  - results
++                  - limited
++                properties:
++                  results:
++                    type: array
++                    description: Ordered by rank and then whether or not profile info is available.
++                    items:
++                      title: User
++                      type: object
++                      required:
++                        - user_id
++                      properties:
++                        user_id:
++                          type: string
++                          example: "@foo:bar.com"
++                          description: The user's matrix user ID.
++                          format: mx-user-id
++                          pattern: "^@"
++                        display_name:
++                          type: string
++                          example: Foo
++                          description: The display name of the user, if one exists.
++                        avatar_url:
++                          type: string
++                          format: mx-mxc-uri
++                          pattern: "^mxc:\\/\\/"
++                          example: mxc://bar.com/foo
++                          description: The avatar url, as an [`mxc://`
++                            URI](/client-server-api/#matrix-content-mxc-uris),
++                            if one exists.
++                        m.profile:
++                          type: object
++                          title: Profile
++                          description: |-
++                            The user's profile, as an object mapping profile field
++                            names to their values.
++
++                            The server SHOULD include the fields requested in
++                            `profile_fields`, and MAY include additional fields.
++                            When `profile_fields` was not supplied, the server MAY
++                            choose which fields to include by default.
++                          additionalProperties: true
++                          example: {
++                            "avatar_url": "mxc://bar.com/foo",
++                            "display_name": "Foo",
++                            "org.example.job_title": "Breaker of things"
++                          }
++                  limited:
++                    type: boolean
++                    description: Indicates if the result list has been truncated by the limit.
++              examples:
++                response:
++                  value: {
++                    "results": [
++                      {
++                        "user_id": "@foo:bar.com",
++                        "display_name": "Foo",
++                        "avatar_url": "mxc://bar.com/foo",
++                        "m.profile": {
++                          "avatar_url": "mxc://bar.com/foo",
++                          "display_name": "Foo",
++                          "org.example.job_title": "Breaker of things"
++                        }
++                      }
++                    ],
++                    "limited": false
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - User directory
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+@@ -129,7 +276,7 @@ servers:
+       hostname:
+         default: localhost:8008
+       basePath:
+-        default: /_matrix/client/v3
++        default: /_matrix/client
+ components:
+   securitySchemes:
+     accessTokenBearer:
