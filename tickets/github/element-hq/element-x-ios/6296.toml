@@ -1,0 +1,99 @@
+repository = "element-hq/element-x-ios"
+number = 6296
+title = "Fix the crash when signing back in after a soft logout"
+url = "https://github.com/element-hq/element-x-ios/issues/6296"
+state = "closed"
+labels = [
+    "T-Defect",
+    "ai-generated",
+    "follow-up",
+]
+author = "Velin92"
+created_at = "2026-10-07T17:00:48Z"
+updated_at = "2026-10-08T13:14:34Z"
+body = '''
+## Summary
+Signing back in from the soft-logout screen should take the user back into their session. Today it most likely crashes on `fatalError("Unknown transition")`. Add the missing state machine transition so the re-login sets up the session like a restore does.
+
+Sentry: ELEMENT-X-IOS-XW
+
+## Origin
+- Raised in: the code review of element-hq/element-x-ios#6295 ("Introduce a user session manager"). The reviewer set it aside as pre-existing and out of scope.
+- Date: 2026-10-07
+- Code at the time: develop at [`dafda65cb`](https://github.com/element-hq/element-x-ios/tree/dafda65cbe95abcd4e486bb8bcac885c7d61d0b4)
+- Deferred because: it predates the multi-account work and is unrelated to it, so it gets its own small fix rather than going into that PR.
+
+## Context
+`AppCoordinatorStateMachine` allows `.createdUserSession` to move from `.softLogout` to `.signedIn` ([AppCoordinatorStateMachine.swift#L69-L70](https://github.com/element-hq/element-x-ios/blob/dafda65cbe95abcd4e486bb8bcac885c7d61d0b4/ElementX/Sources/Application/AppCoordinatorStateMachine.swift#L69-L70)):
+
+```swift
+stateMachine.addRoutes(event: .createdUserSession, transitions: [.signedOut => .signedIn,
+                                                                 .softLogout => .signedIn])
+```
+
+The soft-logout screen sends exactly that event once the user signs in again, in `AppCoordinator.startAuthenticationSoftLogout()` ([AppCoordinator.swift#L766-L769](https://github.com/element-hq/element-x-ios/blob/dafda65cbe95abcd4e486bb8bcac885c7d61d0b4/ElementX/Sources/Application/AppCoordinator.swift#L766-L769)):
+
+```swift
+case .signedIn(let session):
+    self.userSession = session
+    self.softLogoutCoordinator = nil
+    stateMachine.processEvent(.createdUserSession)
+```
+
+But the transition handler in `AppCoordinator.setupStateMachine()` ([AppCoordinator.swift#L626-L661](https://github.com/element-hq/element-x-ios/blob/dafda65cbe95abcd4e486bb8bcac885c7d61d0b4/ElementX/Sources/Application/AppCoordinator.swift#L626-L661)) only handles `.createdUserSession` from `.signedOut` and from `.restoringSession`. The `(.softLogout, .createdUserSession, .signedIn)` transition therefore falls through to:
+
+```swift
+default:
+    fatalError("Unknown transition: \(context)")
+```
+
+History:
+- The `.softLogout` state, the route and the soft-logout screen came in #1681 (`ec3f5d425`, 2023-09-28, "Use a universal link for the OIDC callback.").
+- `git log -S` finds no commit that ever added a handler case for this transition.
+- No test covers the soft-logout re-login (only `SoftLogoutScreenViewModelTests` exists, for the screen itself).
+
+**Not verified at runtime.** Reaching the soft-logout screen needs the homeserver to answer `M_UNKNOWN_TOKEN` with `soft_logout: true`, which is uncommon. That may be why this hasn't surfaced. Sentry confirms it in production: ELEMENT-X-IOS-XW.
+
+## Options considered
+1. **Add the missing case and set up the session as a restore** (`setupUserSession(isNewLogin: false)`).
+   - Touches only `setupStateMachine()`.
+   - A soft-logout re-login keeps the same device and crypto store, so it is not a new login. The onboarding flow still runs on its own if anything is outstanding (`OnboardingFlowCoordinator.shouldStart` checks verification, app lock, analytics and notifications).
+2. **Add the case with `setupUserSession(isNewLogin: true)`.**
+   - Also one line.
+   - It would force the onboarding cover (`shouldStart` returns true whenever `isNewLogin` is set) for someone who only re-entered their password. That's unnecessary and likely confusing.
+3. **Drop the `.softLogout` state and go through `.signedOut`.**
+   - Removes a state.
+   - The OIDC callback routing relies on `stateMachine.state == .softLogout` (`handleDeepLink`, `.oAuthCallback`), so it is a much larger change for no user benefit.
+
+## Recommended approach
+Option 1. It follows the existing `(.restoringSession, .createdUserSession, .signedIn)` case at [AppCoordinator.swift#L644](https://github.com/element-hq/element-x-ios/blob/dafda65cbe95abcd4e486bb8bcac885c7d61d0b4/ElementX/Sources/Application/AppCoordinator.swift#L644): an existing account coming back, not a first login.
+
+## Implementation plan
+1. In `AppCoordinator.setupStateMachine()`, add `case (.softLogout, .createdUserSession, .signedIn): setupUserSession(isNewLogin: false)` next to the restore case.
+2. Check that `setupUserSession` replaces the stopped `UserSessionFlowCoordinator` left over from `logout(isSoft: true)`. `logout` stops it but doesn't nil it, and `setupUserSession` assigns a new one. Also confirm nothing still subscribed to the old one fires.
+3. Keep the `default: fatalError` for genuinely unknown transitions.
+4. If element-hq/element-x-ios#6295 has merged by then, the `.signedIn` branch registers the session through `userSessionManager.add(session)` and `configureActiveSession()` instead of `self.userSession = session`. The fix is the same either way.
+
+## Testing
+- AppCoordinator has no unit tests, and `AppCoordinatorStateMachine` isn't covered either. If it's cheap, add a small test that the state machine reaches `.signedIn` from `.softLogout`. The crash itself sits in AppCoordinator's handler, so a manual check is the real proof.
+- **Manual check:** trigger a soft logout in a debug build. For example, temporarily send `.signOut(isSoft: true, disableAppLock: false)` from a developer action, or use a homeserver that soft-logs-out expired tokens. Then sign back in from the soft-logout screen. You should land on the room list with no crash, and onboarding should appear only if something is outstanding.
+- Build, then run the full unit suite.
+
+## Risks and open questions
+- If `logout(isSoft: true)` left anything else half-torn-down (the call service was released, indicators were retracted), check that `setupUserSession` plus the session configuration restore it all.
+- Product: confirm that the user should land straight back in the app after a soft-logout re-login, with no onboarding.
+
+## Acceptance criteria
+- [ ] Signing back in from the soft-logout screen lands on the room list without a crash.
+- [ ] The `(.softLogout, .createdUserSession, .signedIn)` transition is handled explicitly. `default: fatalError` remains for unknown transitions.
+- [ ] The manual check above has been done; a state machine test has been added if feasible.
+
+## Notes for the implementing agent
+- Read the repo's agent instructions first (`AGENTS.md`), and use any skills or tooling it describes.
+- Line numbers above may have drifted, so locate code by symbol (`setupStateMachine`, `startAuthenticationSoftLogout`).
+
+---
+_Drafted by an AI agent from a working session and reviewed by @Velin92 before filing. Verify the analysis against the current code before acting on it._
+'''
+
+[mentions]

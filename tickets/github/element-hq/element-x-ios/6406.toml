@@ -1,0 +1,67 @@
+repository = "element-hq/element-x-ios"
+number = 6406
+title = "iOS: incoming call doesn't ring — NSE fails hasActiveRoomCall with Synapse native sliding sync"
+url = "https://github.com/element-hq/element-x-ios/issues/6406"
+state = "closed"
+labels = []
+author = "nanyina"
+created_at = "2026-10-25T02:52:33Z"
+updated_at = "2026-10-28T17:59:37Z"
+body = """
+### Platform / versions
+
+- Element X iOS **26.10.4 (248)**, iPhone 16 Pro, iOS 27.0.0
+- Peer on the call: Element X Android 26.10.0
+- Homeserver: **Synapse 1.163.2** (self-hosted, SQLite), native simplified sliding sync enabled
+- Server experimental features on: `msc4075_enabled`, `msc4143_enabled`, `msc4222_enabled`, `msc3266_enabled`
+- MatrixRTC backend: LiveKit 1.13.10 + lk-jwt-service; `.well-known/matrix/client` advertises `org.matrix.msc4143.rtc_foci`
+- Calls themselves work end-to-end (audio + video, `connectionType: udp`, verified on the SFU)
+
+### What happens
+
+With the app backgrounded or the phone locked, an incoming **1:1** call only produces a normal notification. There is no CallKit full-screen incoming call UI and no ringtone. Opening the app afterwards shows the call fine.
+
+### NSE log
+
+```
+02:36:35.635  Processing event: $... in room !...   NotificationHandler.swift:46
+02:36:41.014  The room no longer has an ongoing call, handling as push notification
+                                                    NotificationHandler.swift:235
+```
+
+Notes:
+
+- There is **no** `Non-ringing call notification, handling as push notification` line, so `notification_type == "ring"` was detected correctly and the CallKit branch was entered.
+- Between processing (35.6s) and the downgrade (41.0s) the NSE logs **no sync request at all** — the room snapshot never gains the active call, and the 5 s `subscribeToRoomInfoUpdates` wait expires.
+- Decryption of the notification event succeeds (Megolm session arrives via to-device and `retry_decryption` completes).
+
+### Server-side evidence that the call is present
+
+- The caller's `org.matrix.msc3401.call.member` state event is persisted **1.5 s before** the RTC notification event is processed (stream orderings 10181 → 10182).
+- The notification event is `org.matrix.msc4075.rtc.notification`, sent **encrypted** (`m.megolm.v1.aes-sha2`).
+- Push delivery is healthy: Synapse → `https://matrix.org/_matrix/push/v1/notify` returns 200 and the pusher's `last_success` advances.
+- Repeating the same test 6+ times (voice and video, mobile and Wi-Fi) always ends in the same downgrade line.
+
+### Suspicion
+
+`hasActiveRoomCall()` never becomes true because the NSE's sliding-sync snapshot does not contain the room's call membership. On this server the notification client requests `/_matrix/client/unstable/org.matrix.simplified_msc3575/sync` and gets a small (≈2.5 kB) response.
+
+We could not test a v3-sync fallback: setting `experimental_features.msc3575_enabled: false` on Synapse 1.163.2 does not disable the endpoint nor remove `org.matrix.simplified_msc3575` from `/_matrix/client/versions`.
+
+### Question
+
+- Is the NSE's notification sliding-sync request supposed to include `org.matrix.msc3401.call.member` (and `m.call.member`) in `required_state`?
+- Is there a known incompatibility between Element X's notification extension and Synapse's **native** simplified sliding sync (as opposed to the old sliding-sync proxy) that would make the room snapshot lack call state?
+
+Happy to provide full NSE/app logs and any server-side data needed.
+"""
+
+[mentions]
+mscs = [
+    3266,
+    3401,
+    3575,
+    4075,
+    4143,
+    4222,
+]

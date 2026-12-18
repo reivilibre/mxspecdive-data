@@ -1,0 +1,101 @@
+repository = "element-hq/element-x-ios"
+number = 6198
+title = "Resume the app lock continuation when linking a device ends in a forced logout"
+url = "https://github.com/element-hq/element-x-ios/issues/6198"
+state = "closed"
+labels = [
+    "A-App-Lock",
+    "O-Occasional",
+    "S-Minor",
+    "T-Defect",
+    "ai-generated",
+    "follow-up",
+]
+author = "Velin92"
+created_at = "2026-09-25T10:50:50Z"
+updated_at = "2026-09-28T10:28:03Z"
+body = """
+## Summary
+When linking a new device asks for the App Lock PIN and the PIN screen ends in a forced logout, `LinkNewDeviceFlowCoordinator` never resumes the `CheckedContinuation` that `LinkNewDeviceScreenViewModel` is waiting on. The task stays suspended forever and keeps the view model alive, and the Swift runtime reports a leaked continuation. The fix is to resume with `false` on that path too.
+
+## Origin
+- Raised in: analysis for #6197, which looks at how results travel back through actions, in the [scope update comment](https://github.com/element-hq/element-x-ios/issues/6197#issuecomment-5830302524).
+- Date: 2026-09-25
+- Code at the time: `develop` at [`cc07e07`](https://github.com/element-hq/element-x-ios/tree/cc07e078339ef38f9f76a1a8808dcd5b01f9b081)
+- Deferred because: it was found while analysing a different change. It's a small, independent fix and shouldn't wait for #6197.
+
+## Context
+`LinkNewDeviceScreenViewModel.verifyAndLink(_:)` runs in an unstructured `Task` ([L48](https://github.com/element-hq/element-x-ios/blob/cc07e078339ef38f9f76a1a8808dcd5b01f9b081/ElementX/Sources/Screens/LinkNewDeviceScreen/LinkNewDeviceScreenViewModel.swift#L48)). When the device owner check returns `.appLockPINRequired`, it suspends on a checked continuation until the flow reports the PIN result ([L98](https://github.com/element-hq/element-x-ios/blob/cc07e078339ef38f9f76a1a8808dcd5b01f9b081/ElementX/Sources/Screens/LinkNewDeviceScreen/LinkNewDeviceScreenViewModel.swift#L98)):
+
+```swift
+private func verifyWithAppLockPIN() async -> Bool {
+    await withCheckedContinuation { continuation in
+        actionsSubject.send(.verifyWithAppLockPIN(continuation))
+    }
+}
+```
+
+`LinkNewDeviceFlowCoordinator.presentAppLockScreen(continuation:)` shows `AppLockScreen` in `.verifyDeviceOwner` mode and resumes the continuation from the screen's actions ([L74](https://github.com/element-hq/element-x-ios/blob/cc07e078339ef38f9f76a1a8808dcd5b01f9b081/ElementX/Sources/FlowCoordinators/LinkNewDeviceFlowCoordinator.swift#L74)):
+
+```swift
+switch action {
+case .appUnlocked:
+    continuation.resume(returning: true)
+    navigationStackCoordinator.setFullScreenCoverCoordinator(nil)
+case .cancelVerifyDeviceOwner:
+    continuation.resume(returning: false)
+    navigationStackCoordinator.setFullScreenCoverCoordinator(nil)
+case .forceLogout:
+    actionsSubject.send(.forceLogout) // ← the continuation is never resumed
+}
+```
+
+`AppLockScreenViewModel` sends `.forceLogout` in two situations:
+- The user confirms "reset PIN", in the [`confirmResetPIN` alert](https://github.com/element-hq/element-x-ios/blob/cc07e078339ef38f9f76a1a8808dcd5b01f9b081/ElementX/Sources/Screens/AppLock/AppLockScreen/AppLockScreenViewModel.swift#L70).
+- The user runs out of PIN attempts ([L83](https://github.com/element-hq/element-x-ios/blob/cc07e078339ef38f9f76a1a8808dcd5b01f9b081/ElementX/Sources/Screens/AppLock/AppLockScreen/AppLockScreenViewModel.swift#L83), [`forceLogout()`](https://github.com/element-hq/element-x-ios/blob/cc07e078339ef38f9f76a1a8808dcd5b01f9b081/ElementX/Sources/Screens/AppLock/AppLockScreen/AppLockScreenViewModel.swift#L91)).
+
+The flow forwards `.forceLogout` through `SettingsFlowCoordinator` and the app logs out.
+
+**Consequences**
+- The `Task` running `verifyAndLink` is suspended forever. It captured `self` strongly, so `LinkNewDeviceScreenViewModel` and everything it holds (`clientProxy`, `appLockService`, the link-new-device service) are never released.
+- When the flow's `cancellables` are released, the unresumed `CheckedContinuation` is destroyed, and the runtime logs `SWIFT TASK CONTINUATION MISUSE: verifyWithAppLockPIN() leaked its continuation!`.
+- User-visible impact is low because the session is being logged out anyway, hence minor severity. It happens occasionally, on a forced logout or PIN reset from this specific screen.
+
+## Options considered
+1. **Resume with `false` on `.forceLogout`**, before forwarding the action. One line in `LinkNewDeviceFlowCoordinator`. It fixes this path but leaves the "every branch must resume exactly once" requirement unenforced for future branches.
+2. **Make a missed resume impossible.** Wrap the continuation so it resumes at most once and resumes with `false` when the wrapper is released or the cover is dismissed. #6197 proposes a general `ActionReply` type built on `AsyncStream` that does this for every action with a result, and its migration step 6 converts this exact path. That's a larger change and depends on #6197's design being agreed.
+
+## Recommended approach
+Option 1 now, because it's tiny, safe and independent. #6197 will make this class of bug structurally impossible later. In the `.forceLogout` branch, call `continuation.resume(returning: false)` before `actionsSubject.send(.forceLogout)`. The view model then sets its mode back to `.readyToLink(.idle)` and returns, while the app logs out. Keep the full-screen cover as it is, since logging out replaces the whole UI.
+
+## Implementation plan
+1. In `ElementX/Sources/FlowCoordinators/LinkNewDeviceFlowCoordinator.swift`, `presentAppLockScreen(continuation:)`: add `continuation.resume(returning: false)` as the first line of the `.forceLogout` case.
+2. Check for any other exit path from that sink or the presented cover where the continuation could still be dropped, for example the flow being torn down while the PIN screen is showing. If there is one, resume `false` there too, or note it in #6197. Not verified.
+
+## Testing
+- **Unit, if feasible:** there's no `LinkNewDeviceFlowCoordinator` test today. If one can be built with the existing mocks (`AppLockServiceMock`, the flow's parameters), trigger `.forceLogout` from the app lock screen and assert that the view model's awaited verification returns `false`.
+- **Otherwise:** extend `UnitTests/Sources/LinkNewDeviceScreenViewModelTests.swift`, which already captures the `verifyWithAppLockPIN` continuation in `appLockPINRequiredRequestsVerification`, with a case that resumes `false` and asserts the mode returns to `.readyToLink(.idle)`. That locks the view model side of the contract.
+- **Manual:**
+  1. Enable App Lock with a PIN and biometrics unavailable or disabled.
+  2. Go to Settings, then Link new device, pick a device type, and get the PIN screen.
+  3. Tap "Forgot PIN?" and confirm, or enter a wrong PIN until the limit is reached.
+  4. Before the fix, the Xcode console shows the continuation misuse warning and the memory graph still has `LinkNewDeviceScreenViewModel` after logout. After the fix, neither happens.
+
+## Risks and open questions
+- Resuming the continuation lets `verifyAndLink` continue briefly during logout. It only sets `state.mode` and returns, so it should be harmless. Not verified on device.
+
+## Acceptance criteria
+- [ ] Every branch in `presentAppLockScreen(continuation:)` resumes the continuation exactly once.
+- [ ] No continuation misuse warning and no retained `LinkNewDeviceScreenViewModel` after a forced logout from the link-new-device PIN screen.
+- [ ] A test covers the `false` result path.
+
+## Notes for the implementing agent
+- Read the repo's agent instructions first (`AGENTS.md`, which `CLAUDE.md` includes) and use any skills or tooling it describes.
+- Line numbers above may have drifted, so locate code by symbol.
+- Related: #6197 proposes a structural fix for this whole class of bug.
+
+---
+_Drafted by an AI agent from a working session and reviewed by @Velin92 before filing. Verify the analysis against the current code before acting on it._
+"""
+
+[mentions]

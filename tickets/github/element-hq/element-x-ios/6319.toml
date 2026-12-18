@@ -1,0 +1,108 @@
+repository = "element-hq/element-x-ios"
+number = 6319
+title = "Room pickers never load more than the first 100 rooms"
+url = "https://github.com/element-hq/element-x-ios/issues/6319"
+state = "closed"
+labels = [
+    "A-Room-List",
+    "T-Defect",
+    "ai-generated",
+    "follow-up",
+]
+author = "Velin92"
+created_at = "2026-10-12T08:37:49Z"
+updated_at = "2026-10-12T11:47:19Z"
+body = """
+## Summary
+Since 26.08.4, the forward, share, add-to-space and search room pickers stop at the first page of rooms (100) and never load more when scrolled to the bottom. A one-line change in `RoomSummaryProvider` restores their pagination and keeps the home screen's prefetch as it is.
+
+## Origin
+- Raised in: working session on a fix branch off `develop` (fix PR to follow)
+- Date: 2026-10-12
+- Code at the time: [`14e33866c`](https://github.com/element-hq/element-x-ios/blob/14e33866ced2456f99a0039087363357d946c551/ElementX/Sources/Services/Room/RoomSummary/RoomSummaryProvider.swift#L190-L207), `RoomSummaryProvider.setupVisibleRangeObservers`
+- Introduced by: [9dd9fd9 "Prefetch the next room list page before reaching the bottom"](https://github.com/element-hq/element-x-ios/commit/9dd9fd9176015dcd09ae89d8a9d573262117baa1). First shipped in `release/26.08.4` and present in `26.09.0` to `26.09.2`. Last unaffected release: `26.08.3`.
+- Deferred because: not deferred. The fix is ready, and this issue tracks the bug so the fix PR can reference it.
+
+## Steps to reproduce
+1. Use an account with more than 100 joined rooms.
+2. Open one of the room pickers: Forward on a message, sharing into Element X from another app, a space's Add rooms, or the Rooms tab of the new Search screen.
+3. Scroll to the bottom of the room list.
+
+**Expected:** more rooms load as the end of the list is reached.
+**Actual:** the list stops at 100 rooms.
+
+Reproduced with a unit test against `RoomSummaryProvider`; not yet checked on a device.
+
+## Context
+The four pickers share [`clientProxy.alternateRoomSummaryProvider`](https://github.com/element-hq/element-x-ios/blob/14e33866ced2456f99a0039087363357d946c551/ElementX/Sources/Services/Client/ClientProxy.swift#L1582-L1587), which uses the default page size of 100. They don't track a visible range. Instead they signal the edges of the list through `updateVisibleRange` with empty ranges:
+
+```swift
+case .top:
+    roomSummaryProvider.updateVisibleRange(0..<0)
+case .bottom:
+    let roomCount = roomSummaryProvider.roomListPublisher.value.count
+    roomSummaryProvider.updateVisibleRange(roomCount..<roomCount)
+```
+
+The same helper is in [`SpaceAddRoomsScreenViewModel`](https://github.com/element-hq/element-x-ios/blob/14e33866ced2456f99a0039087363357d946c551/ElementX/Sources/Screens/Spaces/SpaceAddRoomsScreen/SpaceAddRoomsScreenViewModel.swift#L115-L125), [`SearchScreenViewModel`](https://github.com/element-hq/element-x-ios/blob/14e33866ced2456f99a0039087363357d946c551/ElementX/Sources/Screens/SearchScreen/SearchScreenViewModel.swift#L260-L270), [`MessageForwardingScreenViewModel`](https://github.com/element-hq/element-x-ios/blob/14e33866ced2456f99a0039087363357d946c551/ElementX/Sources/Screens/MessageForwardingScreen/MessageForwardingScreenViewModel.swift#L113-L123) and [`RoomSelectionScreenViewModel`](https://github.com/element-hq/element-x-ios/blob/14e33866ced2456f99a0039087363357d946c551/ElementX/Sources/Screens/RoomSelectionScreen/RoomSelectionScreenViewModel.swift#L96-L106).
+
+Before 9dd9fd9, a throttled sink added a page when `range.upperBound >= rooms.count`, so `roomCount..<roomCount` worked. 9dd9fd9 moved page adding into a new [unthrottled prefetch sink](https://github.com/element-hq/element-x-ios/blob/14e33866ced2456f99a0039087363357d946c551/ElementX/Sources/Services/Room/RoomSummary/RoomSummaryProvider.swift#L192-L207):
+
+```swift
+guard let self,
+      !range.isEmpty,
+      range.upperBound >= rooms.count - Int(roomListPageSize) / 2,
+      rooms.count != roomCountOnLastPageAddRequest else {
+    return
+}
+```
+
+`!range.isEmpty` keeps the subject's initial `0..<0`, and the pickers' top signal, from requesting a page. That matters for short lists, where the threshold is 0 or below. But the guard also drops the pickers' bottom signal `roomCount..<roomCount`, so `addOnePage()` is never called for them.
+
+The subscription sink further down also filters out empty ranges. It only runs for the home provider (`shouldUpdateVisibleRange: true`), so it doesn't affect the pickers.
+
+## Options considered
+1. **Accept the empty bottom range in the provider.** Replace `!range.isEmpty` with `range.upperBound > 0`. Touches one line in `RoomSummaryProvider`. For any non-empty range the result is the same, so the home screen's prefetch is unchanged. The only new input it lets through is `n..<n` with `n > 0`, which only the pickers send. It also covers any future caller that uses the same signal.
+2. **Make the pickers send a non-empty range,** such as `max(roomCount - 1, 0)..<roomCount`. Same behaviour, but it repeats the edit in four view models, and the provider would keep silently dropping the empty range that the pickers' doc comments describe.
+3. **Add an explicit pagination API** (`loadNextPage()` / `resetToFirstPage()`) to `RoomSummaryProviderProtocol`. This is the clearest contract, but it touches the protocol, the generated mocks, four view models and the throttling logic, which is too much for a regression fix.
+
+## Recommended approach
+Option 1. It restores the pre-9dd9fd9 handling of the pickers' bottom signal and keeps what the guard was for: `0..<0` is still skipped.
+
+Combined with the threshold, `range.upperBound > 0` works out to `range.upperBound >= max(1, threshold)`. That is the "clamp so that it stays positive" that the 9dd9fd9 commit message describes, but which the code never had.
+
+The dedup via `roomCountOnLastPageAddRequest` is unchanged:
+- Repeated bottom signals at the same room count request a single page.
+- A search can't leave a picker stuck. The SDK's `set_filter` keeps the page limit, so if the count after a filter change equals the last request, every match is already shown.
+- Reaching the top still resets to one page and re-arms the dedup.
+
+## Implementation plan
+1. `RoomSummaryProvider.setupVisibleRangeObservers`, page-add sink: replace `!range.isEmpty` with `range.upperBound > 0`, plus a one-line comment saying why `isEmpty` is the wrong check.
+2. `RoomSummaryProviderTests`: add a `roomListPageSize` parameter to `setup`, and a `loadRooms(count:)` helper that feeds `RoomSDKMock` rooms through the captured `RoomListEntriesListener`.
+
+Both steps are done in the prepared fix.
+
+## Testing
+- `reachingTheBottomAddsAPage`: with 10 rooms and a page size of 10, `10..<10` calls `addOnePage` once, and a repeat before the page loads doesn't call it again. Fails without the fix (`addOnePageCallsCount → 0`).
+- `scrollingNearTheBottomPrefetchesAPage`: pins the home screen's half-page threshold (`0..<4` adds no page, `1..<5` adds one).
+- `reachingTheTopDoesNotAddAPage`: with 4 rooms and a page size of 10, `0..<0` adds no page. Fails if the guard is removed entirely.
+- Manual: with more than 100 joined rooms, scroll each picker to the bottom and check that more rooms load, then scroll back to the top and check the list resets.
+
+## Risks and open questions
+- The only `updateVisibleRange` callers are the home screen and the four pickers. The home screen always sends non-empty ranges, so its behaviour is unchanged.
+
+## Acceptance criteria
+- [ ] The forward, share, add-to-space and search room pickers load more pages when scrolled to the bottom.
+- [ ] The home screen still prefetches the next page half a page before the end.
+- [ ] `0..<0` (the initial value and the pickers' top signal) never requests a page.
+- [ ] The unit tests above are added and pass.
+
+## Notes for the implementing agent
+- Read the repo's `AGENTS.md` first and use the tooling it describes.
+- Line numbers above may have drifted, so locate code by symbol.
+
+---
+_Drafted by an AI agent from a working session and reviewed by @Velin92 before filing. Verify the analysis against the current code before acting on it._
+"""
+
+[mentions]

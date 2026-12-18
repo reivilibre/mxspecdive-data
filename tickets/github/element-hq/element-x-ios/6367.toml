@@ -1,0 +1,92 @@
+repository = "element-hq/element-x-ios"
+number = 6367
+title = "Stop live location shares when they expire, even if the phone doesn't move"
+url = "https://github.com/element-hq/element-x-ios/issues/6367"
+state = "closed"
+labels = [
+    "A-Location",
+    "T-Defect",
+    "ai-generated",
+    "follow-up",
+]
+author = "Velin92"
+created_at = "2026-10-19T15:02:44Z"
+updated_at = "2026-10-20T08:45:17Z"
+body = '''
+## Summary
+A live location share only notices it has expired when a new GPS location arrives. If the phone doesn't move, it never gets one, so the share is never stopped: GPS and the blue location indicator stay on and the room banner keeps saying you're sharing. Shares should stop at their expiry time even without location updates.
+
+## Origin
+- Raised in: working session on branch `mauroromito/per-account-live-location` (draft PR https://github.com/element-hq/element-x-ios/pull/6346), by @Velin92
+- Date: 2026-10-16
+- Code at the time: [expiry check in `LiveLocationManager.sendLocationToActiveRooms(_:)` on develop @ 074a2d7](https://github.com/element-hq/element-x-ios/blob/074a2d79106a29b85ee87e0b69e04d3703cdc6fb/ElementX/Sources/Services/Location/LiveLocationManager.swift#L308-L317), moved to [`LiveLocationService.sendLocationToActiveRooms(_:)` in #6346 @ 89534c9](https://github.com/element-hq/element-x-ios/blob/89534c9846391046e48c50271aaf6733755b26f3/ElementX/Sources/Services/Location/LiveLocationService.swift#L235-L245)
+- Deferred because: #6346 only moves the live location code into an app-level manager and per-account services. This bug already exists on develop, so it gets its own fix.
+
+## Context
+Live location sharing has shipped (no feature flag). Each stored share (`LiveLocationSession`) has an `expirationDate`, but the only place that checks it is the send loop:
+
+```swift
+for (roomID, session) in sessions {
+    if Date() >= session.expirationDate {
+        MXLog.info("Live location session expired for room: \(roomID)")
+        await stopLiveLocation(roomID: roomID)
+        continue
+    }
+    ...
+```
+
+That loop only runs when Core Location delivers a new location. The distance filter is `liveLocationMinimumDistanceUpdate` ([`AppSettings`, default 10 m](https://github.com/element-hq/element-x-ios/blob/074a2d79106a29b85ee87e0b69e04d3703cdc6fb/ElementX/Sources/Application/Settings/AppSettings.swift#L313-L314)), so a phone that stays still gets no updates. There is no timer anywhere in the live location code.
+
+What the user sees when they share for 15 minutes and put the phone on a desk:
+- After 15 minutes the share is still stored, so `startUpdatingLocation()` keeps running: battery drain and the blue background location indicator stay on.
+- `RoomScreenViewModel` and `LocationSharingScreenViewModel` read the stored shares, so the room banner and the map keep saying the user is sharing.
+- Other clients already show the share as ended (they use the beacon's timeout), so the two sides disagree.
+- It only ends when the user moves 10 m or stops it by hand. If the app is relaunched, the expired share is restored and GPS starts again.
+
+## Options considered
+1. **One expiry task per account's service**: a single task that sleeps until the earliest `expirationDate`, then stops every share that has expired. It is rescheduled whenever the stored shares change (the service already subscribes to them). Shares that expired while the app wasn't running are removed when the service starts. Touches only `LiveLocationService`. Exact timing, no polling.
+2. **Repeating timer** (e.g. `Timer.publish(every: 60, ...)`) that checks every share. Simple, but up to a minute late, wakes the app all the time while sharing, and still needs the launch clean-up.
+3. **Timer in the app-level `LiveLocationManager`**: after #6346 the manager doesn't own any shares (each account's service does), so it would have to ask every service. Wrong layer.
+
+## Recommended approach
+Option 1, in `LiveLocationService` (after #6346; on develop the same logic lives in the per-session `LiveLocationManager`). It follows existing patterns:
+- `@CancellableTask` (`ElementX/Sources/Other/CancellableTask.swift`, used by e.g. `WindowManager.switchTask`) cancels the previous expiry task when a new one is assigned.
+- `TimeProvider` (`clock` + `now`, defined in `ElementCallService.swift`) makes the wait testable. `ElementCallService` takes `timeProvider: TimeProvider? = nil` and defaults to `TimeProvider(clock: ContinuousClock(), now: Date.init)`; `ElementCallServiceTests` drive it with `ManualClock` (`UnitTests/Sources/TestUtilities/ManualClock.swift`).
+
+## Implementation plan
+1. `LiveLocationService.init`: add `timeProvider: TimeProvider? = nil`, stored with the same default as `ElementCallService`.
+2. Still in `init`, before `isSharingSubject` is created: remove shares whose `expirationDate` has passed from `userSettings.account.liveLocationSharingSessionsByRoomID`, then send their stop events in a background `Task` (best effort, like `stopLiveLocation(roomID:)`). Doing it before `isSharingSubject` is set means GPS never starts for them.
+3. Add `@CancellableTask private var expiryTask: Task<Void, Never>?`. In the existing `liveLocationSharingSessionsByRoomIDPublisher` sink, call a new `scheduleExpiry(for: sessions)`:
+   - no shares → `expiryTask = nil`;
+   - otherwise sleep `max(0, earliest.timeIntervalSince(now()))` on `timeProvider.clock`, then stop every share with `now() >= expirationDate`. Stopping changes the store, so the sink schedules the next expiry.
+4. Keep the check in `sendLocationToActiveRooms(_:)` as a guard, using `timeProvider.now()` instead of `Date()`.
+5. Shares still waiting for the server echo (`startingLiveLocationSharingSessionsByRoomID`) aren't stored yet; they get a timer once they are promoted, so nothing extra is needed for them.
+
+## Testing
+In `UnitTests/Sources/LiveLocationServiceTests.swift` (Swift Testing), with a `ManualClock` and a settable `currentDate`, as in `ElementCallServiceTests`:
+- `aShareStopsWhenItExpiresWithoutLocationUpdates`: store a share that expires in 60 s, `await clock.waitForScheduledSleep()`, move the date and the clock on by 60 s, then `deferFulfillment` on the stored shares becoming empty; expect `roomProxy.stopLiveLocationShareCalled` and `!service.isSharingPublisher.value`.
+- `onlyTheExpiredShareStops`: shares expiring in 60 s and 120 s; after 60 s only the first is gone and the next scheduled sleep is 60 s; after another 60 s both are gone.
+- `sharesThatExpiredBeforeLaunchAreStopped`: store an already-expired share, create the service, expect `!service.isSharingPublisher.value` straight away and the stop event sent.
+- The existing `sharesStoredBeforeLaunchAreShared` (expiry `.distantFuture`) must still pass.
+- Manual check (simulator, fixed custom location): start a short share, don't move; when it expires the location indicator turns off and the room banner disappears.
+
+## Risks and open questions
+- The task must keep running in the background. While location updates run with `allowsBackgroundLocationUpdates = true` and `pausesLocationUpdatesAutomatically = false` the app isn't suspended, so it should; worth checking once on a device. If the app is killed instead, step 2 cleans up on the next launch.
+- `TimeProvider` lives in `ElementCallService.swift`. Reusing it from another service is fine; moving it to `ElementX/Sources/Other/` is optional tidying.
+- Unverified: whether the Rust SDK's own beacon stream (`liveLocationOwnInfoUpdatesPublisher`) ever reports a share as no longer live when it times out. If it did, the service could listen for that instead, but a local timer is needed either way for the GPS and banner.
+
+## Acceptance criteria
+- [ ] A share stops at its expiry time even when no location update arrives.
+- [ ] When the last share expires, location updates stop and the background location indicator turns off.
+- [ ] The room banner and the sharing screen stop saying "sharing" at expiry.
+- [ ] Shares that expired while the app wasn't running are removed at launch and don't start GPS.
+- [ ] Unit tests cover the cases above without real sleeps.
+
+## Notes for the implementing agent
+- Read the repo's agent instructions first (`AGENTS.md`, `CONTRIBUTING.md`) and use any skills or tooling it describes.
+- Line numbers above may have drifted, so locate code by symbol.
+
+---
+_Drafted by an AI agent from a working session and reviewed by @Velin9…'''
+
+[mentions]

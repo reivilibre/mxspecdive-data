@@ -1,0 +1,93 @@
+repository = "element-hq/element-x-ios"
+number = 6340
+title = "Fix the crash when confirming the server selection screen twice during sign-in"
+url = "https://github.com/element-hq/element-x-ios/issues/6340"
+state = "closed"
+labels = [
+    "A-Authentication",
+    "T-Defect",
+    "ai-generated",
+    "follow-up",
+]
+author = "Velin92"
+created_at = "2026-10-15T09:16:12Z"
+updated_at = "2026-10-15T10:34:54Z"
+body = """
+## Summary
+Confirming the server selection screen twice in quick succession (for example tapping Continue, then the keyboard's Done key) crashes the app when the server only supports password login. The screen should ignore a second confirm while the first one is still running.
+
+## Origin
+- Raised in: working session on branch `mauroromito/superpowers-issue-investigation-f51199`, investigating Sentry ELEMENT-X-IOS-XED
+- Date: 2026-10-15
+- Code at the time: [`ServerSelectionScreenViewModel.process(viewAction:)` at `27e59a8`](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/Screens/Authentication/ServerSelectionScreen/ServerSelectionScreenViewModel.swift#L67-L73)
+- Deferred because: not deferred. The fix and a regression test are ready on the branch above. This issue tracks the bug for the bugfix PR.
+
+## Context
+Sentry ELEMENT-X-IOS-XED: 1 event, 1 user, 26.09.1 (245), iOS 27.0.1, iPhone.
+
+```
+Fatal error: Unexpected transition: Context(event: Optional(ElementX.AuthenticationFlowCoordinator.Event.continueWithPassword), fromState: ElementX.AuthenticationFlowCoordinator.State.loginScreen, toState: ElementX.AuthenticationFlowCoordinator.State.loginScreen, userInfo: nil)
+```
+
+Stack: `ServerSelectionScreenViewModel.fetchLoginURLIfNeededAndContinue` → `ServerSelectionScreenCoordinator.start` (sink) → `AuthenticationFlowCoordinator.showServerSelectionScreen` (sink, `tryEvent(.continueWithPassword)`) → state machine error handler → `fatalError`.
+
+What happens:
+
+1. Every `.confirm` starts a new `Task`, and nothing stops a second one ([ServerSelectionScreenViewModel.swift#L67-L73](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/Screens/Authentication/ServerSelectionScreen/ServerSelectionScreenViewModel.swift#L67-L73)):
+   ```swift
+   case .confirm:
+       switch state.mode {
+       case .userInput:
+           Task { await configureHomeserver() }
+       case .picker:
+           Task { await pickServer() }
+       }
+   ```
+2. Two controls send `.confirm`: the Continue button and the text field's `.onSubmit` (keyboard Done) ([ServerSelectionScreen.swift#L82-L83](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/Screens/Authentication/ServerSelectionScreen/View/ServerSelectionScreen.swift#L82-L83), [#L93-L106](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/Screens/Authentication/ServerSelectionScreen/View/ServerSelectionScreen.swift#L93-L106)). `submit()` only checks `hasValidationError` and does not dismiss the keyboard.
+3. The "Loading" modal does not cover the keyboard. It is drawn in the overlay `PassthroughWindow` ([WindowManager.swift#L193](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/Application/Windowing/WindowManager.swift#L193)), and the system keyboard lives in its own window above it. So Done can be pressed for the whole time the server is being configured (a network call). A double tap on Continue only has about one frame before the modal is drawn.
+4. Both tasks reach `fetchLoginURLIfNeededAndContinue` and send `.continueWithPassword` ([#L121-L125](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/Screens/Authentication/ServerSelectionScreen/ServerSelectionScreenViewModel.swift#L121-L125)). The first moves the flow from `.serverSelectionScreen` to `.loginScreen`. The second has no route from `.loginScreen` ([AuthenticationFlowCoordinator.swift#L206-L210](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/FlowCoordinators/AuthenticationFlowCoordinator.swift#L206-L210)), so the error handler crashes ([#L246-L253](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/FlowCoordinators/AuthenticationFlowCoordinator.swift#L246-L253)).
+
+The code on `develop` behaves the same as in `release/26.09.1` (only renames since).
+
+Related: Sentry ELEMENT-X-IOS-WT (25.12.0) was the same bug in the older `ServerConfirmationScreenViewModel`, which 6efa8743f merged into this screen. On `develop`, a double confirm against an OAuth server opens two OAuth presenters instead of crashing; this fix covers that too.
+
+## Options considered
+1. **Stored-task guard in the view model**: keep the running confirm `Task`, ignore `.confirm` while it is set, clear it when the task ends. Touches only `ServerSelectionScreenViewModel`. Same pattern as `QRCodeLoginScreenViewModel.currentTask` ([#L119](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/Screens/QRCodeLoginScreen/QRCodeLoginScreenViewModel.swift#L119)) and `TimelineViewModel.paginateBackwardsTask` ([#L637-L652](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/Screens/Timeline/TimelineViewModel.swift#L637-L652)). The check and the assignment both run synchronously on the main actor in `process(viewAction:)`, so there is no race.
+2. **Loading state in the view**: add `isLoading` to the view state, disable Continue and return early in `submit()`, like `LoginScreen`'s `canSubmit`. Needs a render before the button disables, and touches models, view model and view.
+3. **Ignore the duplicate in the flow coordinator**: drop `.continueWithPassword` unless the state is `.serverSelectionScreen`. Hides the duplicate server configuration and the double OAuth presenter, and goes against the convention that unexpected transitions crash.
+
+## Recommended approach
+Option 1. It is the smallest change, fixes the cause where it starts, covers both modes (`.userInput`, `.picker`) and the OAuth path, and follows an existing pattern. The guard clears when the task finishes, so confirming again after navigating back from the login screen still works.
+
+```swift
+case .confirm:
+    guard confirmTask == nil else { return }
+    confirmTask = Task {
+        switch state.mode {
+        case .userInput:
+            await configureHomeserver()
+        case .picker:
+            await pickServer()
+        }
+        confirmTask = nil
+    }
+```
+
+## Implementation plan
+1. `ServerSelectionScreenViewModel`: add `private var confirmTask: Task<Void, Never>?` and wrap the `.confirm` handling as above. (Done on the branch.)
+2. `ServerSelectionScreenViewModelTests`: add `userInputConfirmTwiceContinuesOnce`. (Done on the branch.)
+
+## Testing
+- New test: sends `.confirm` twice back to back against the password-only `example.com` mock. It expects exactly one `.continueWithPassword` (a `deferFailure` with a counter) and one `makeAuthenticationClient` call. It then confirms again and expects the flow to continue, which shows the guard resets. It failed before the fix with "The flow should only continue once." and passes after.
+- The full `ServerSelectionScreenViewModelTests` suite passes (16/16) on the iPhone 17 (iOS 27.0) simulator.
+- Optional manual check: sign in with a password-only server, tap Continue and then quickly press Done on the keyboard. The login screen should open once and the app should not crash.
+
+## Risks and open questions
+- The view model guard does not cover a tap that arrives after the first task has finished but before the login screen push completes. That window is small and not seen in Sentry.
+- Not part of this fix: dismissing the keyboard on submit (like `LoginScreen.submit()`) and disabling Continue while loading. These are optional polish.
+- The loading modal never covers the system keyboard on any screen. Other screens that pair a text field with a modal loading indicator may allow a double submit too; the follow-up for the start screen (Sentry ELEMENT-X-IOS-63G) is tracked separately.
+
+## Acceptance criteria
+- [ ] Repeated confirms are ignored while a confirmation is running, in both…"""
+
+[mentions]

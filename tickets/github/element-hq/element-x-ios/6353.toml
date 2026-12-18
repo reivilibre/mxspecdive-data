@@ -1,0 +1,85 @@
+repository = "element-hq/element-x-ios"
+number = 6353
+title = "Keep parent flows in sync with their child flows to fix stale-flow navigation crashes"
+url = "https://github.com/element-hq/element-x-ios/issues/6353"
+state = "open"
+labels = [
+    "A-Navigation",
+    "O-Uncommon",
+    "S-Critical",
+    "T-Defect",
+    "ai-generated",
+    "follow-up",
+]
+author = "Velin92"
+created_at = "2026-10-16T11:13:45Z"
+updated_at = "2026-10-19T09:13:26Z"
+body = """
+## Summary
+Some parent flow coordinators lose track of their child flows. The parent's state says one thing while its stored child reference says another. When the child later reports that it has finished, a strict parent crashes. The lenient Chats tab drops the event instead, keeps the dead room flow, and crashes on the next in-app link. Fix each mismatch where it starts, and add a debug check so that new mismatches fail tests straight away.
+
+## Origin
+- Raised in: working session on a local branch, split out of the work on a screen-level navigation lock in the base view models (`StateStoreViewModel`, `StateStoreViewModelV2`). That lock can't fix these crashes, because no screen action is involved.
+- Raised by: @Velin92
+- Date: 2026-10-16
+- Code at the time: [`074a2d791`](https://github.com/element-hq/element-x-ios/tree/074a2d79106a29b85ee87e0b69e04d3703cdc6fb) on `develop`
+- Deferred because: the design is still being agreed (how to split the PRs and how much to test are open). The fix touches three flow coordinators and will land as separate PRs.
+
+## Context
+
+### The crashes
+Sentry counts as of 2026-10-16. Line numbers below are from `074a2d791`.
+
+| Sentry | Users | Where it crashes | What happens |
+|---|---|---|---|
+| `ELEMENT-X-IOS-WV` | 26 | `RoomFlowCoordinator.handleAppRoute`, "This flow coordinator is `finished`", called from `ChatsTabFlowCoordinator.asyncHandleAppRoute` | The Chats tab holds a room flow that has already finished. Tapping a room link in the app sends `.childRoom` straight to it. |
+| `ELEMENT-X-IOS-YX` | 20 | Same guard, same caller (frame is compiler-generated) | Same as WV, most likely through a user or message link (`.roomMemberDetails` or `.childEvent`). |
+| `ELEMENT-X-IOS-WS` | 2 | Same guard, reached through `.selectRoom` → `handleSelectRoomTransition` | iPad. The room flow finished while a Chats tab sheet was open. Opening the same room again reuses the dead flow. |
+| `ELEMENT-X-IOS-CT6` | 1 | `SpaceFlowCoordinator` error handler: `.stopRoomFlow` from `.presentingChild` | A room flow was still alive after the space flow moved on to a child space. |
+| `ELEMENT-X-IOS-6Z4`, `ELEMENT-X-IOS-60M` | 1, 1 | `SpacesTabFlowCoordinator` error handler: `.deselectSpace` from `.spacesScreen(selectedSpaceID: nil)` | iPad only. The Spaces tab thought no space was selected while a space was still on screen. |
+
+`ELEMENT-X-IOS-6YY` (`RoomMembersFlowCoordinator`, "Unhandled transition") looks similar, but it isn't the same bug. The members flow lets member details open inside member details (`(_, .presentRoomMemberDetails)` maps from any state), then can't handle the back tap. That's a double-entry bug. It's left to the navigation-lock work.
+
+### One shape behind all of them
+A parent tracks each child in two places:
+1. a stored reference, like `roomFlowCoordinator` or `spaceFlowCoordinator`;
+2. a fact in its state, like `.roomList(detailState: .room)`, `.roomFlow` or `.spacesScreen(selectedSpaceID:)`.
+
+Some transitions update one and not the other. Later the child sends `.finished`, and the parent's state has no route for it. SwiftState calls the error handler with `toState == fromState` for every failed event. So strict parents `fatalError`, while the four lenient ones (Chats tab, room flow, start chat, app coordinator, lenient since `61326ed63`) log "Failed transition from equal states" and carry on with a dead child.
+
+Two things that look like causes but aren't:
+- **The dismissals aren't late.** `NavigationModule.tearDown` ([NavigationModule.swift#L28-L35](https://github.com/element-hq/element-x-ios/blob/074a2d79106a29b85ee87e0b69e04d3703cdc6fb/ElementX/Sources/Application/Navigation/NavigationModule.swift#L28-L35)) calls the dismissal callback synchronously, and only once. On iPhone, every back tap goes through `NavigationSplitCoordinator.setCompactStackModules`, so seeing it in a trace only means "the user went back".
+- **No flow sends `.finished` twice.** So making `.finished` safe to repeat wouldn't fix any of these.
+
+Every in-app link goes to the Chats tab, whatever tab the user is on ([UserSessionFlowCoordinator.swift#L164-L172](https://github.com/element-hq/element-x-ios/blob/074a2d79106a29b85ee87e0b69e04d3703cdc6fb/ElementX/Sources/FlowCoordinators/UserSessionFlowCoordinator.swift#L164-L172)). So once the Chats tab holds a dead room flow, a link tapped anywhere, even in the Spaces tab, crashes.
+
+### How each mismatch starts
+
+**WV, YX: the Chats tab keeps the room flow after it hands over to a space.**
+You open a space invite in the Chats tab and join it. The room flow moves to `.complete` and calls `dismissFlow(continuingWith:)`, which sends `.continueWithSpaceFlow` ([RoomFlowCoordinator.swift#L504](https://github.com/element-hq/element-x-ios/blob/074a2d79106a29b85ee87e0b69e04d3703cdc6fb/ElementX/Sources/FlowCoordinators/RoomFlowCoordinator.swift#L504), [#L906](https://github.com/element-hq/element-x-ios/blob/074a2d79106a29b85ee87e0b69e04d3703cdc6fb/ElementX/Sources/FlowCoordinators/RoomFlowCoordinator.swift#L906)). The Chats tab maps that to `.startSpaceFlow`, but `startSpaceFlow` never clears `roomFlowCoordinator` ([ChatsTabFlowCoordinator.swift#L579](https://github.com/element-hq/element-x-ios/blob/074a2d79106a29b85ee87e0b69e04d3703cdc6fb/ElementX/Sources/FlowCoordinators/ChatsTabFlowCoordinator.swift#L579)). Later, these lines forward routes to the dead flow:
+
+```swift
+case .childRoom(let roomID, let via):
+    if let roomFlowCoordinator {
+        roomFlowCoordinator.handleAppRoute(appRoute, animated: animated) // L110
+```
+
+The same happens at L129 (`.roomMemberDetails`) and L145 (`.childEvent`). The room flow then hits its guard:
+
+```swift
+guard stateMachine.state != .complete else {
+    fatalError("This flow coordinator is `finished` ☠️") // RoomFlowCoordinator.swift L131-L133
+}
+```
+
+The Chats tab can end up holding a dead room flow in other ways too. `.showUserProfileScreen` ([#L739](https://github.com/element-hq/element-x-ios/blob/074a2d79106a29b85ee87e0b69e04d3703cdc6fb/ElementX/Sources/FlowCoordinators/ChatsTabFlowCoordinator.swift#L739)) and `.showShareExtensionRoomList` ([#L265-L273](https://github.com/element-hq/element-x-ios/blob/074a2d79106a29b85ee87e0b69e04d3703cdc6fb/ElementX/Sources/FlowCoordinators/ChatsTabFlowCoordinator.swift#L265-L273)) change the state first and call `clearRoute` afterwards. The room flow's `.finished` then arrives as `.deselectRoom` in a state with no route for it, and it's only logged.
+
+Sentry gets no breadcrumbs or logs from these crashes, so which of these paths users actually took is inferred. The code paths themselves are certain.
+
+**WS: "room flow finished" has no route while a sheet is open.**
+`.deselectRoom` is only mapped from `.roomList` ([ChatsTabFlowCoordinatorStateMachine.swift#L163-L165](https://github.com/element-hq/element-x-ios/blob/074a2d79106a29b85ee87e0b69e04d3703cdc6fb/ElementX/Sources/FlowCoordinators/ChatsTabFlowCoordinatorStateMachine.swift#L163-L165)). The sheet states (feedback, report room, decline and block, transfer ownership, start chat and others) keep `detailState`, but they don't accept it. If the room flow finishes while one of them is open, the event is dropped. After the sheet closes, the state is `.roomList(detailState: .room(id))` with a dead flow. Opening that room again reuses it in `handleSelectRoomTransition` ([#L317](https://github.com/element-hq/element-x-ios/blob/074a2d79106a29b85ee87e0b69e04d3703cdc6fb/ElementX/Sources/FlowCoordinators/ChatsTabFlowCoordinator.swift#L317)).
+
+**CT6: one event stands for two different facts.**
+In a space, you tap an unjoined room. The room flow loads it asynchronously (`handleRoomRoute` awaits before `presentJoinRoomScreen`, [RoomFlowCoordinator.swift#L288-L295](https://github.com/element-hq/element-x-ios/blob/074a2d79106a29b85ee87e0b69e04d3703cdc6fb/ElementX/Sources/FlowCoordinators/RoomFlowCoordinator.swift#L288-L295)). If you tap a child space during that wait, `.startChildFlow` is accepted from `.roomFlow`:…"""
+
+[mentions]

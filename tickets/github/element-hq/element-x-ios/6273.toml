@@ -1,0 +1,118 @@
+repository = "element-hq/element-x-ios"
+number = 6273
+title = "Let TitleAndIcon take an attributed subtitle"
+url = "https://github.com/element-hq/element-x-ios/issues/6273"
+state = "closed"
+labels = [
+    "A-Compound",
+    "T-Task",
+    "ai-generated",
+    "follow-up",
+]
+author = "Velin92"
+created_at = "2026-10-05T11:59:43Z"
+updated_at = "2026-10-05T14:04:24Z"
+body = '''
+## Summary
+Let Compound's `TitleAndIcon` take an `AttributedString` subtitle. Then switch the multi-account announcement sheet over to it, so it no longer hand-builds the same icon, title and subtitle layout.
+
+## Origin
+- **Raised in:** review comment by @pixlwave on #6263: https://github.com/element-hq/element-x-ios/pull/6263#discussion_r4182426978
+- **Date:** 2026-10-05
+- **Code at the time:**
+  - [`TitleAndIcon` on develop @ 49457f7ae](https://github.com/element-hq/element-x-ios/blob/49457f7ae/compound-ios/Sources/Compound/Components/TitleAndIcon.swift#L17-L60)
+  - [`MultiAccountAnnouncementScreen.content` @ 4cd4381fe](https://github.com/element-hq/element-x-ios/blob/4cd4381fe/ElementX/Sources/Screens/MultiAccountAnnouncementScreen/View/MultiAccountAnnouncementScreen.swift#L40-L58)
+- **Deferred because:** it's a Compound component change, outside the scope of the announcement PR (#6263). It needs its own Compound snapshot update.
+
+## Context
+@pixlwave's review comment on `MultiAccountAnnouncementScreen.swift`:
+
+> Not super important but I wonder if we should update `TitleAndIcon` to support an attributed string as the subtitle instead.
+
+`TitleAndIcon` (`compound-ios/Sources/Compound/Components/TitleAndIcon.swift`) is our standard screen header. It shows a `BigIcon`, a `headingMDBold` title, and optionally a `bodyMD` subtitle and a small tertiary button. But the subtitle can only be a plain `String`:
+
+```swift
+public struct TitleAndIcon: View {
+    private let title: String
+    private let subtitle: String?
+    …
+    public init(title: String,
+                subtitle: String? = nil,
+                icon: KeyPath<CompoundIcons, Image>,
+                iconStyle: BigIcon.Style,
+                button: ButtonDetails? = nil)
+```
+
+The multi-account announcement sheet needs part of its body in bold: "Go to **Settings > Add account** to sign into another account…". `MultiAccountAnnouncementScreenViewState.init()` builds that as an `AttributedString`, using the `{bold}` placeholder with `AttributedString.replace(_:with:)` and `bold()` from `ElementX/Sources/Other/Extensions/AttributedString.swift`. Because `TitleAndIcon` can't take it, the screen's `content` repeats `TitleAndIcon`'s layout by hand:
+
+```swift
+VStack(spacing: 16) {
+    BigIcon(icon: \.userProfileSolid)
+    
+    VStack(spacing: 8) {
+        Text(L10n.screenMultiAccountAnnouncementTitle)
+            .font(.compound.headingMDBold)
+            .foregroundStyle(.compound.textPrimary)
+        
+        Text(context.viewState.description)
+            .font(.compound.bodyMD)
+            .foregroundStyle(.compound.textSecondary)
+    }
+    .multilineTextAlignment(.center)
+}
+```
+
+The fonts, colours and the 16pt/8pt spacing are identical to `TitleAndIcon`'s body, so the two can drift apart.
+
+`TitleAndIcon` currently has 10 call sites in `ElementX/Sources` and `compound-ios/Sources`, all passing a `String` subtitle or none. Compound's own preview snapshot (`compound-ios/Tests/CompoundTests/__Snapshots__/PreviewTests/titleAndIcon.*`) covers `TitleAndIcon_Previews.states`.
+
+## Options considered
+1. **Add an `AttributedString` overload and store the subtitle as `AttributedString?`.**
+   - The new public init takes `subtitle: AttributedString?`. The existing `String` init forwards to it via `AttributedString(_:)`, which does no markdown parsing, so existing strings are unchanged.
+   - Touches only `TitleAndIcon.swift`. Existing call sites don't change.
+   - Trade-off: two initialisers instead of one.
+2. **Change the existing `subtitle` parameter's type to `AttributedString?`.**
+   - One init, but all 10 call sites have to wrap their strings.
+   - Trade-off: churn with no real benefit.
+3. **Take the subtitle as a `@ViewBuilder` view, or as a `Text`.**
+   - The most flexible option.
+   - Trade-off: the component no longer enforces the subtitle's font and colour, and the API gets more generic.
+
+## Recommended approach
+Option 1. It's additive and keeps the component in charge of the subtitle's styling. `Text` already renders `AttributedString` runs: the existing `bold()` helper sets `inlinePresentationIntent = .stronglyEmphasized`, which renders as semibold at body size, matching the Figma for the announcement. It follows how ElementX already passes attributed copy to `Text`, for example `DeactivateAccountScreenViewState.info` and `MultiAccountAnnouncementScreenViewState.description`.
+
+## Implementation plan
+1. **`compound-ios/Sources/Compound/Components/TitleAndIcon.swift`**
+   - Change `private let subtitle: String?` to `AttributedString?`.
+   - Add `public init(title: String, subtitle: AttributedString?, icon: KeyPath<CompoundIcons, Image>, iconStyle: BigIcon.Style, button: ButtonDetails? = nil)`.
+   - Make the existing `String` init forward to it with `subtitle.map { AttributedString($0) }`.
+   - `body` stays `Text(subtitle)`, which works for both types.
+2. **The same file:** add a preview state with an attributed subtitle (a bold run) to `TitleAndIcon_Previews.states`. Then re-record the Compound `titleAndIcon` snapshots through the compound-ios test target.
+3. **`ElementX/Sources/Screens/MultiAccountAnnouncementScreen/View/MultiAccountAnnouncementScreen.swift`**
+   - Replace the hand-built `VStack` in `content` with `TitleAndIcon(title: L10n.screenMultiAccountAnnouncementTitle, subtitle: context.viewState.description, icon: \.userProfileSolid, iconStyle: .defaultSolid)`.
+   - Keep the existing `.frame(maxWidth: .infinity)` and paddings.
+4. **Optional:** look for other screens that hand-build `BigIcon` with a title and subtitle only because the subtitle is attributed, and switch any you find. None other was found when this was written. `SessionVerificationScreen` builds its own header but uses plain strings.
+
+## Testing
+- **Compound:** re-record and verify the `titleAndIcon` preview snapshot, which gains the new attributed state.
+- **ElementX:** `PreviewTests/PreviewTests/multiAccountAnnouncementScreen()` should pass **without** re-recording, since the layout is identical. Re-record only if it fails, and say why.
+- **Build:** the 10 existing call sites should compile unchanged.
+
+## Risks and open questions
+- Run the Compound snapshot tests on the simulator CI uses. See the `compound-ios.yml` workflow, which triggers on `compound-ios/**` changes.
+- `TitleAndIcon` still uses `.foregroundColor`. Switching to `.foregroundStyle` at the same time is optional and outside this task.
+
+## Acceptance criteria
+- [ ] `TitleAndIcon` accepts an `AttributedString` subtitle, and the existing `String` call sites are unchanged.
+- [ ] `TitleAndIcon_Previews` shows an attributed subtitle, and the Compound snapshots are updated.
+- [ ] `MultiAccountAnnouncementScreen` uses `TitleAndIcon`, and its preview snapshots are unchanged or re-recorded with a reason.
+
+## Notes for the implementing agent
+- Read the repo's agent instructions first (`AGENTS.md`), and use the tooling it describes: `xcodegen`, SwiftLint/SwiftFormat, and the Sourcery-generated preview tests.
+- Line numbers above may have drifted, so find code by symbol.
+
+---
+_Drafted by an AI agent from a working session and reviewed by @Velin92 before filing. Verify the analysis against the current code before acting on it._
+'''
+
+[mentions]

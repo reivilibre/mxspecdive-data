@@ -1,0 +1,100 @@
+repository = "element-hq/element-x-ios"
+number = 6154
+title = "CRITICAL: OOM / Memory Starvation from Heavy AI Workloads Corrupts Cache, Triggering Silent Runaway macOS Subsystem Thrashing Loop (~101TB written in 16 days)"
+url = "https://github.com/element-hq/element-x-ios/issues/6154"
+state = "open"
+labels = [
+    "O-Uncommon",
+    "S-Major",
+    "T-Defect",
+]
+author = "wernerzj"
+created_at = "2026-09-16T04:03:13Z"
+updated_at = "2026-09-30T15:23:17Z"
+body = """
+### Steps to reproduce
+
+1. Run Element X on a macOS machine with multiple active, encrypted (Megolm) timelines.
+2. Force/induce the host machine into an extreme physical memory starvation and compression state by executing high-demand memory workloads (specifically triggered in my case by loading and running heavy local AI LLM/diffusion models).
+3. While memory is starved and heavily compressed, allow incoming E2EE messages to hit the asynchronous client SlidingSync / EventCache loop.
+4. The application background threads or notification extensions hit an allocation failure or process interruption mid-flush.
+5. Transition back to a normal memory profile (e.g., close the heavy local AI models) and observe the system-wide background disk metrics over time.
+
+### Outcome
+
+Expected Outcome
+
+If an unexpected memory allocation panic occurs or a thread is aborted mid-flight under high memory pressure, the SDK should rely on immutable SQLite transaction boundaries to roll back safely. Upon system recovery, the client should identify the desync, invalidate the broken state, and cleanly re-fetch the timeline without getting trapped in an infinite rewrite loop.
+
+Actual Outcome (The Cascading System Failure)
+The client fails to recover gracefully when memory drops back down to normal, locking itself into a multi-process destructive feedback loop that runs completely silently:
+
+1. The Core Desync: The internal in-memory state buffer (LinkedChunk / cryptostore sequence) becomes fundamentally unaligned with the written SQLite cache markers. The client panics internally and attempts to continuously rebuild and tear down the local index.
+2. launchd Thrashing: The continuous crashes and respawns of the background sync/notification engine force launchd to write massive amounts of process logs and diagnostic files to disk (observed at 101+ GB).
+3. openspotlightd Loop: Because the local cache state files in ~/Library/Application Support/ are modified at near-microsecond frequencies by the broken loop, Spotlight panics. It flags the index as dirty, drops the index, and attempts to re-index the encrypted blocks endlessly (observed at 75+ GB).
+4. Kernel_task Avalanche: Due to the combination of rapid file I/O locks from Spotlight, continuous logging by launchd, and Element X's internal state retries, the OS virtual memory layer is completely overwhelmed. kernel_task steps in and initiates massive, nonstop page-file swapping to the SSD.
+
+Real-world Impact Metric: Over a period of just 16 days of online uptime, this hidden cascade generated over 101 TB of kernel host writes on my machine. The data amplification breakdown was directly proportional to Element X's broken state:
+
+- Element X: 350+ GB of raw SSD writes
+- launchd: 101+ GB of process/crash logging writes
+- openspotlightd: 75+ GB of broken indexing writes
+- kernel_task: 101+ TB of runaway virtual memory paging/swapping writes
+
+Additional Explanations & Technical Analysis
+
+The Cache Clearing Loop Trap
+
+- Manually clearing the application caches temporarily resolves the issue. However, this is only a temporary band-aid. The moment the host machine hits another physical memory starvation wall (such as spinning up a local AI model again), the local SQLite volume drops right back into the corrupted state, restarting the entire destructive cascade from scratch.
+
+The Danger of Silent Degradation
+- This runaway loop happens entirely in the background without throwing visible application crashes, system panics, or UI errors. The client appears to function completely normally on the surface to the end-user. A user will never notice their SSD life is being destroyed unless they happen to open Activity Monitor and explicitly audit their system write statistics.
+
+The Rust Memory-Mapped Trap
+- The core engine holds state dependencies in active memory buffers before committing them to SQLite. When an out-of-memory event or aggressive memory compression disrupts this pipeline, the state machine breaks. Returning to a normal system memory state does not resolve the issue because the database is already corrupted/desynced, and the client currently lacks an internal circuit breaker to stop the tight retry loop.
+
+Hardware Health Alert
+- Leaving an application unpatched that causes 101TB of writes in 16 days of uptime (in my case) will rapidly exhaust the TBW (Terabytes Written) lifespan of consumer Mac SSDs, leading to premature, unrecoverable hardware failure.
+
+A permanent architectural fix requires a strict "disk-first" source of truth (as discussed in architectural overhauls regarding the decoupling of in-memory caches from on-disk data), or an aggressive system-level throttling mechanism when transaction failures loop continuously.
+
+syslog produced within iOS produced similar memory exhaustion, but the native watchdog shuts down the excessive writes before they become destructive to the iPhone.
+
+#### Evidence of Divergence: iOS Guardrails vs. macOS Desktop Vulnerability
+A comparative analysis of this failure state under an iOS environment reveals the exact point of divergence between the platforms. Forensic analysis of an extracted `.ips` crash log from an iPhone (`iPhone16,2`) during a parallel memory exhaustion event reveals an identical underlying database freeze, but a completely different OS mitigation outcome:
+
+* **The iOS Mitigation (Captured Log Signature):** 
+  `Exception Type: EXC_CRASH (SIGKILL)`
+  `Termination Reason: Namespace RUNNINGBOARD, Code 3735883980 (0xDEDEADCC)`
+
+The `0xDEDEADCC` termination code confirms that when the Rust engine encountered a transaction freeze under memory starvation, the `RunningBoard` subsystem stepped in as a system guardrail. Because the background threads stalled trying to serialize state changes, the OS forcefully terminated the app mid-write for exceeding wall-clock execution limits. While this protects the iPhone from a runaway storage loop, it leaves the local database file inherently dirty/corrupted.
+
+* **Why the macOS Port Destroys Hardware:**
+  When this exact same codebase executes on macOS (compiled from the same multiplatform repository), the mobile `RunningBoard` background execution limits are absent. macOS intentionally allows desktop applications to run continuous, heavy background threads. 
+
+  Without the mobile termination guardrail to kill the stuck process, the un-flushed Rust memory buffer enters a permanent, tight panic-and-retry loop. macOS allows this loop to mutate file indices at microsecond frequencies, unleashing the catastrophic `openspotlightd` indexing storm and the 101TB `kernel_task` swap avalanche documented above.
+
+The core architectural flaw—holding transient state dependencies in memory structures that corrupt the underlying disk volume during memory pressure—is universal to both platforms. However, the lack of mobile-style termination guardrails in the macOS execution environment turns a silent mobile database crash into a severe, hardware-degrading storage thrashing loop.
+
+
+### Your phone model
+
+iPhone 15
+
+### Operating system version
+
+iOS 26.6.1 / Tahoe 26.6.1 (25G76)
+
+### Application version
+
+48
+
+### Homeserver
+
+Synapse + Element X
+
+### Will you send logs?
+
+No"""
+
+[mentions]

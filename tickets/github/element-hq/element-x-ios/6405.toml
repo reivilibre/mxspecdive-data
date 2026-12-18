@@ -1,0 +1,201 @@
+repository = "element-hq/element-x-ios"
+number = 6405
+title = "Element Call WebView UA is missing the `Mobile/` token, which silently disables simulcast on iOS (follow-up to #6005)"
+url = "https://github.com/element-hq/element-x-ios/issues/6405"
+state = "closed"
+labels = [
+    "A-Call",
+    "O-Uncommon",
+    "S-Minor",
+    "T-Defect",
+]
+author = "cholun60"
+created_at = "2026-10-25T01:25:36Z"
+updated_at = "2026-10-28T18:43:06Z"
+body = '''
+### Summary
+
+The in-app Element Call WebView sends a User-Agent without the `Mobile/` token.
+`livekit-client` parses that UA as **macOS**, so its iOS code paths never run —
+most visibly `isE2EESimulcastSupported()` returns `false` and the publisher
+falls back to a **single 720p layer** on every encrypted call.
+
+This is a follow-up to #6005. PR #6009 replaced `webView.customUserAgent` with
+`applicationNameForUserAgent`, which fixed the *browser name* detection, but
+`applicationNameForUserAgent` **replaces** the `Mobile/15E148` product token
+that WKWebView would otherwise append — so the OS detection is still wrong.
+
+### The UA
+
+Captured from our reverse proxy's access log, Element X 26.10.4 on iOS 18.7:
+
+```
+Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Element X
+```
+
+For comparison, the native Rust SDK (Matrix API) sends a different, correct UA:
+
+```
+Element X/26.10.4 (iPhone XS; iOS 18.7.9; Scale/2.00)
+```
+
+Note what is missing from the WebView UA versus real iOS Safari:
+
+* no `Mobile/15E148` — replaced by `applicationNameForUserAgent`
+* no `Version/18.0` — WKWebView does not add it for non-Safari apps
+
+### Why that disables simulcast
+
+`livekit-client` 2.22.3 (the version Element X bundles),
+`src/utils/browserParser.ts`:
+
+```js
+test: /safari|applewebkit/i   → matches → name = 'Safari'
+os:   ua.includes('mobile/') ? 'iOS' : 'macOS'
+      → no `Mobile/` token → os = 'macOS'          // ← the bug
+version: /version\/(\d+...)/  → no `Version/` token → version = ''
+```
+
+`src/room/utils.ts`:
+
+```js
+export function isE2EESimulcastSupported() {
+  const browser = getBrowser();
+  const supportedSafariVersion = '17.2'; // webkit bug 257803
+  if (browser) {
+    if (browser.name !== 'Safari' && browser.os !== 'iOS') return true;   // false: name IS Safari
+    else if (browser.os === 'iOS' && ... >= 17.2)          return true;   // false: os is 'macOS'
+    else if (browser.name === 'Safari' && compareVersions(browser.version, '17.2') >= 0)
+                                                           return true;   // false: version is ''
+    else                                                   return false;  // ← taken
+  }
+}
+```
+
+`src/room/participant/LocalParticipant.ts`:
+
+```js
+if (!isE2EESimulcastSupported() && this.roomOptions.e2ee) {
+  opts.simulcast = false;
+}
+```
+
+Since Element Call always sets up E2EE, every iOS publisher ends up with
+`simulcast = false`.
+
+Reproduced directly against the real library (both runs use an unmodified
+`livekit-client` 2.22.3; only the UA string differs):
+
+| UA | `os` | `osVersion` | `isE2EESimulcastSupported()` |
+|---|---|---|---|
+| Element X WebView (above) | `macOS` | `18.7` | **`false`** |
+| Real iOS Safari 18.7 | `iOS` | `18.7` | `true` |
+
+Note that `osVersion` is already parsed correctly as `18.7` — `getOSVersion()`
+keys off the `like Mac OS X` substring, which the WebView UA does contain.
+**Only `os` is wrong**, and that single field is what closes the gate.
+
+### Observed impact
+
+Measured on a self-hosted LiveKit SFU, 5-participant call, everyone's camera on,
+all tiles simultaneously visible (2 × iPhone Element X + 3 × desktop Chrome,
+same room, same VP8 codec, same server config):
+
+| Platform | `simulcast` reported by the SFU | Layers |
+|---|---|---|
+| iOS Element X | `false` | 1 — `[720p]` |
+| Desktop Chrome | `true` | 3 — `[180p, 360p, 720p]` |
+
+There is no `a=rid:` in the iOS SDP at all, so this is not dynacast pruning
+unsubscribed layers — the publisher never offers more than one. (And it is not
+a WebKit limitation either: see the on-device result below, where the same
+phones publish three layers once the UA is parsed correctly.)
+
+Consequences for server egress in that call, computed from the per-layer
+bitrates the SFU itself reports (so these do not depend on any host-level
+traffic counter):
+
+| Source | Streams the SFU must forward | Lowest layer available | Subtotal |
+|---|---|---|---|
+| 2 × iOS (no simulcast → only 720p exists) | 8 | 1.70 Mbps | **13.6 Mbps** |
+| 3 × Chrome (can be stepped down to 360p) | 12 | 0.45 Mbps | 5.4 Mbps |
+
+The two phones account for ~70 % of egress, and they are the part that cannot
+be reduced: with a single published layer the SFU has nothing cheaper to
+forward, however small the receiver's tile is.
+
+For scale, **those 8 iOS streams alone (13.6 Mbps) cost more than the entire
+5-participant call does once simulcast is enabled** (8.2 Mbps measured — see
+below). Because mobile publishers have no step-down headroom, SFU upstream
+becomes the binding constraint far earlier than it should: on our uplink a
+mostly-mobile camera-on call topped out at roughly 4 participants, versus the
+mid-teens we now extrapolate with simulcast working.
+
+### Suggested fix
+
+Keep the `Mobile/` product token when setting the WebView's application name.
+The line introduced by #6009 is `ElementX/Sources/Screens/CallScreen/View/CallScreen.swift:120`:
+
+```diff
+-configuration.applicationNameForUserAgent = InfoPlistReader.main.bundleDisplayName
++// WKWebView's default UA ends in the product token "Mobile/15E148", and
++// applicationNameForUserAgent *replaces* that suffix rather than appending to
++// it. Keep the token so UA sniffing still identifies this as mobile Safari.
++configuration.applicationNameForUserAgent = "Mobile/15E148 \(InfoPlistReader.main.bundleDisplayName)"
+```
+
+Alternatively, read the WebView's default UA (`webView.value(forKey: "userAgent")`
+or an empty-page `navigator.userAgent` probe) and append the app name to it, so
+the token survives whatever WebKit emits rather than being hardcoded.
+
+Either way the resulting UA keeps `Mobile/`, `livekit-client` detects `iOS`,
+and the existing iOS ≥ 17.2 gate then opens on its own — no change needed in
+`livekit-client`, and no need to weaken the WebKit 257803 guard for genuinely
+affected OS versions.
+
+### Also affected (same root cause, beyond simulcast)
+
+Fixing the UA re-enables five other iOS-specific code paths in
+`livekit-client` that are currently inert in Element X, because the device is
+seen as a Mac:
+
+| Location | What it does on iOS |
+|---|---|
+| `Room.startAudio` | Creates a silent dummy `<audio>` element to work around iOS autoplay policy |
+| `LocalTrack.waitForDimensions` | Waits 10 ms before `getSettings()`, because iOS reports wrong initial track dimensions |
+| `isSafari17Based()` | Skips the default resolution constraint on Safari 17+ |
+| `isSafariSvcApi()` | Uses the legacy SVC API + `scaleResolutionDown` on Safari 18.4+ |
+| `isVP9Supported()` | iOS-specific VP9 version check |
+
+### Verified workaround — and proof that WebKit is not the limitation
+
+**Confirmed on device (2026-10-25).** We self-hosted a patched Element Call
+and pointed two iPhones at it. The same two devices that published a single
+720p layer against the app-bundled Element Call now publish three:
+
+| Build the iPhone loaded | `simulcast` | Layers |
+|---|---|---|
+| App-bundled Element Call | `false` | 1 — `[720p]` |
+| Self-hosted, one-expression patch | **`true`** | **3 — `[320×180 @0.16 Mbps, 640×360 @0.45 Mbps, 1280×720 @1.70 Mbps]`** |
+
+Same phones, same iOS 18.7, same VP8, same SFU, same room. The only difference
+is the UA detection. **So WebKit publishes multi-encoding VP8 on iOS perfectly
+well** — the layers were never missing because of a platform limitation, they
+were missing because `livekit-client` switched them off after misreading the UA.
+
+The three layers are exactly Element Call's defaults (`[h180, h360]` plus the
+main encoding), i.e. nothing else had to be configured.
+
+To reproduce: self-host Element Call with a one-expression patch to
+`livekit-client`'s `browserParser.ts` so an `iPhone`/`iPad`/`iPod` UA is
+detected as iOS, then point Element X at it via Developer options →
+"Element Call base URL":
+
+```diff
+-      os: ua.includes('mobile/') ? 'iOS' : 'macOS',
++      os: (ua.includes('mobile/') || /ip(hone|ad|od)/.test(ua)) ? 'iOS' : 'macOS',
+```
+
+We chose this over making `isE2EESimulcastSupported()` fail open (the requ…'''
+
+[mentions]

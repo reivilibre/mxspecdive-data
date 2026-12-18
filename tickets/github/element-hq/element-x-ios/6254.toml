@@ -1,0 +1,99 @@
+repository = "element-hq/element-x-ios"
+number = 6254
+title = "Only offer joined rooms in the forward and share pickers"
+url = "https://github.com/element-hq/element-x-ios/issues/6254"
+state = "closed"
+labels = [
+    "O-Frequent",
+    "S-Minor",
+    "T-Defect",
+    "ai-generated",
+    "follow-up",
+]
+author = "Velin92"
+created_at = "2026-10-02T09:39:23Z"
+updated_at = "2026-10-02T12:44:35Z"
+body = '''
+## Summary
+The "Forward to" picker lists rooms you're only invited to, and forwarding to one of them always fails with a generic error. The picker, and very likely the share-destination picker too, should only offer rooms the user has joined.
+
+## Origin
+- Raised in: code review of element-hq/element-x-ios#6251 (Suggest recently visited rooms when forwarding messages)
+- Date: 2026-10-02
+- Code at the time: [`develop@8ddd161`](https://github.com/element-hq/element-x-ios/tree/8ddd161625b2a2fcd84abc33c71dfb10663a813e) and PR head [`69748c2`](https://github.com/element-hq/element-x-ios/tree/69748c271cbcf8c886f8fe9bd85bcdc34befe092)
+- Deferred because: it's a bug that already exists on develop, and fixing it changes the shared room list filter, which is outside the scope of #6251.
+
+## Context
+`MessageForwardingScreenViewModel` shows the rooms of the shared `alternateRoomSummaryProvider`, with no search, filtered like this:
+
+```swift
+// MessageForwardingScreenViewModel.swift
+if searchQuery.isEmpty {
+    self?.roomSummaryProvider.setFilter(.all(filters: []))
+} else {
+    self?.roomSummaryProvider.setFilter(.search(query: searchQuery))
+}
+```
+([L49](https://github.com/element-hq/element-x-ios/blob/8ddd161625b2a2fcd84abc33c71dfb10663a813e/ElementX/Sources/Screens/MessageForwardingScreen/MessageForwardingScreenViewModel.swift#L49))
+
+Neither filter is restricted to joined rooms. `RoomSummaryProvider.setFilter` always adds a base filter that keeps any non-left room, plus space invites:
+
+```swift
+// RoomSummaryProvider.swift
+let baseFilter: [RoomListEntriesDynamicFilterKind] = [.any(filters: [.all(filters: [.nonSpace, .nonLeft]),
+                                                                     .all(filters: [.space, .invite])]),
+                                                      .deduplicateVersions]
+```
+([L149](https://github.com/element-hq/element-x-ios/blob/8ddd161625b2a2fcd84abc33c71dfb10663a813e/ElementX/Sources/Services/Room/RoomSummary/RoomSummaryProvider.swift#L149))
+
+So pending room invites, and space invites, show up as forward targets. `updateRooms()` ([L85](https://github.com/element-hq/element-x-ios/blob/8ddd161625b2a2fcd84abc33c71dfb10663a813e/ElementX/Sources/Screens/MessageForwardingScreen/MessageForwardingScreenViewModel.swift#L85)) only drops the source room. When the user picks an invite and taps Send, `forward()` can't get a joined room:
+
+```swift
+guard case let .joined(targetRoomProxy) = await clientProxy.roomForIdentifier(roomID) else {
+    MXLog.error("Failed retrieving room to forward to with id: \(roomID)")
+    hasFailures = true
+    continue
+}
+```
+([L129](https://github.com/element-hq/element-x-ios/blob/8ddd161625b2a2fcd84abc33c71dfb10663a813e/ElementX/Sources/Screens/MessageForwardingScreen/MessageForwardingScreenViewModel.swift#L129))
+
+The result is the generic `L10n.errorUnknown` toast. If other rooms were selected too, those still get the messages.
+
+#6251 makes the mismatch visible. Its new Suggestions section already leaves out invites, spaces and upgraded rooms ([`loadSuggestedRooms`](https://github.com/element-hq/element-x-ios/blob/69748c271cbcf8c886f8fe9bd85bcdc34befe092/ElementX/Sources/Screens/MessageForwardingScreen/MessageForwardingScreenViewModel.swift#L112)):
+
+```swift
+.filter { $0.joinRequestType == nil && !$0.isSpace && !$0.isTombstoned }
+```
+
+The Chats section under it still lists those rooms, so one screen now applies two different rules.
+
+There's an existing pattern for this. Global search restricts its results with `.search(query:, joinedOnly: true)` ([SearchScreenViewModel L197](https://github.com/element-hq/element-x-ios/blob/8ddd161625b2a2fcd84abc33c71dfb10663a813e/ElementX/Sources/Screens/SearchScreen/SearchScreenViewModel.swift#L197)). The provider maps that to the SDK's `.joined` dynamic filter. `RoomSummaryProviderFilter.all` has no equivalent ([RoomSummaryProviderProtocol L40](https://github.com/element-hq/element-x-ios/blob/8ddd161625b2a2fcd84abc33c71dfb10663a813e/ElementX/Sources/Services/Room/RoomSummary/RoomSummaryProviderProtocol.swift#L40)).
+
+`RoomSelectionScreenViewModel`, the share-destination picker, uses the same `.all(filters: [])` / `.search(query:)` pair ([L41](https://github.com/element-hq/element-x-ios/blob/8ddd161625b2a2fcd84abc33c71dfb10663a813e/ElementX/Sources/Screens/RoomSelectionScreen/RoomSelectionScreenViewModel.swift#L41)), so it very likely lists invites as well. **Unverified:** what sharing into an invited room does today.
+
+## Options considered
+1. **Joined-only option on the provider filter**: add `joinedOnly: Bool = false` to `RoomSummaryProviderFilter.all`, mirroring `.search`. Append `.joined` to the Rust filters in `RoomSummaryProvider.setFilter`, and pass `joinedOnly: true` from both pickers, for both the empty and the search case. Touches the provider, its protocol, `RoomSummaryProviderMock`, and the two picker view models. The SDK does the filtering, so pagination stays correct (no pages that look empty after client-side filtering), and the solution follows an existing pattern.
+2. **Filter in each view model**: drop summaries with `joinRequestType != nil` in `updateRooms()`. Smallest change, but the `.reachedBottom` page logic uses `roomListPublisher.value.count`, which still includes the dropped rooms, so pages can look shorter than they are. It also has to be repeated in every picker.
+3. **Handle it at send time**: keep listing invites and show a specific error. Doesn't fix the confusing choice, so rejected.
+
+## Recommended approach
+Option 1. It reuses the `.search(query:, joinedOnly:)` pattern and the SDK's `.joined` filter, fixes both pickers at the source, and keeps pagination honest. The home room list keeps its default (`joinedOnly: false`), so invites still show there.
+
+## Implementation plan
+1. `RoomSummaryProviderProtocol.swift`: change `case all(filters: Set<RoomListFilter>)` to `case all(filters: Set<RoomListFilter>, joinedOnly: Bool = false)`. Check that every existing `.all(filters:)` call site and pattern match still compiles; most use the default.
+2. `RoomSummaryProvider.setFilter`: in `case let .all(filters, joinedOnly)`, append `.joined` when `joinedOnly` is true, as `.search` already does.
+3. `RoomSummaryProviderMock`: make `.all` honour `joinedOnly` by dropping `joinRequestType != nil`, matching its `.search` branch ([L46](https://github.com/element-hq/element-x-ios/blob/8ddd161625b2a2fcd84abc33c71dfb10663a813e/ElementX/Sources/Mocks/RoomSummaryProviderMock.swift#L46)).
+4. `MessageForwardingScreenViewModel`: use `.all(filters: [], joinedOnly: true)` and `.search(query: searchQuery, joinedOnly: true)`. `stop()` resets the shared provider to `.all(filters: [])` (default `joinedOnly: false`), which is right, because the provider is shared with other screens.
+5. `RoomSelectionScreenViewModel`: same change, once confirmed that sharing into an invite fails as well (see open questions).
+6. Decide on tombstoned rooms (see open questions). If they should go too, filter `!summary.isTombstoned` in `updateRooms()`. As far as I can tell the SDK has no non-tombstoned filter (unverified).
+
+## Testing
+- `MessageForwardingScreenViewModelTests`: load the provider with `.mockRooms + .mockInvites` and assert `state.rooms` (or `chats` after #6251) contains no invite IDs (`someAwesomeRoomId1`, `someAwesomeRoomId2`), both with an empty query and while searching.
+- Same for `RoomSelectionScreenViewModelTests`, if step 5 goes ahead.
+- Re-record the `messageForwardingScreen` and `roomSelectionScreen` preview snapshots if their mocks include invites.
+- Manual: with a pending room invite, open Forward and check the invite isn't listed, with and without a search. Then check the home room list still shows the invite.
+
+## Risks and open questions
+- **Upgraded (tombstoned) rooms**: `.deduplicateVersions` only hides an old room once its successor is joined, so tombstoned rooms whose successor you haven't joined stay in the list. Should the pickers hide them, as Suggestions does? Thi…'''
+
+[mentions]

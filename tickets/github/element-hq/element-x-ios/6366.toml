@@ -1,0 +1,78 @@
+repository = "element-hq/element-x-ios"
+number = 6366
+title = "Don't stop live location sharing on a temporary location error"
+url = "https://github.com/element-hq/element-x-ios/issues/6366"
+state = "closed"
+labels = [
+    "A-Location",
+    "T-Defect",
+    "ai-generated",
+    "follow-up",
+]
+author = "Velin92"
+created_at = "2026-10-19T15:02:42Z"
+updated_at = "2026-10-20T08:45:16Z"
+body = '''
+## Summary
+Live location sharing stops every share on any Core Location error, including the temporary `CLError.locationUnknown`. The app should ignore that one error, because Core Location keeps trying, and stop shares only on real failures.
+
+## Origin
+- Raised in: working session on branch `mauroromito/per-account-live-location` (draft PR https://github.com/element-hq/element-x-ios/pull/6346), by @Velin92
+- Date: 2026-10-16
+- Code at the time: [`LiveLocationManager.locationManager(_:didFailWithError:)` on develop @ 074a2d7](https://github.com/element-hq/element-x-ios/blob/074a2d79106a29b85ee87e0b69e04d3703cdc6fb/ElementX/Sources/Services/Location/LiveLocationManager.swift#L162-L165), and the same method in the reworked manager in #6346 [@ 89534c9](https://github.com/element-hq/element-x-ios/blob/89534c9846391046e48c50271aaf6733755b26f3/ElementX/Sources/Services/Location/LiveLocationManager.swift#L117-L120)
+- Deferred because: #6346 only moves the live location code into an app-level manager and per-account services. This bug already exists on develop, so it gets its own fix.
+
+## Context
+Live location sharing has shipped (no feature flag). On develop, the delegate method stops every share on any error:
+
+```swift
+func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+    MXLog.error("Location manager failed with error: \(error)")
+    stopAllSessions()
+}
+```
+
+In #6346 the same method lives in the app-level `LiveLocationManager` and calls `stopAllLiveLocations()`, which stops the shares of **every signed-in account**.
+
+Apple's [`locationManager(_:didFailWithError:)` docs](https://developer.apple.com/documentation/corelocation/cllocationmanagerdelegate/locationmanager(_:didfailwitherror:)) say that when Core Location can't get a location right away it reports `CLError.locationUnknown` and keeps trying, so the app can ignore that error and wait for the next update. Only `CLError.denied` is a reason to stop.
+
+So a short GPS gap (indoors, a tunnel, a cold start) ends every live location share for good. The user has to notice and start sharing again in each room.
+
+Losing permission is already handled elsewhere: `locationManagerDidChangeAuthorization(_:)` stops all shares when the status is no longer `.authorizedAlways` ([develop](https://github.com/element-hq/element-x-ios/blob/074a2d79106a29b85ee87e0b69e04d3703cdc6fb/ElementX/Sources/Services/Location/LiveLocationManager.swift#L143-L146)).
+
+## Options considered
+1. **Ignore `.locationUnknown`, stop on everything else**: one early return in `didFailWithError`. Touches only `LiveLocationManager`. Follows Apple's guidance exactly and keeps today's behaviour for real failures such as `.denied`.
+2. **Stop only on `.denied`, ignore all other errors**: also keeps shares alive through `.network` and other rare errors. Riskier: an unexpected permanent failure would leave a share "live" but silent until it expires.
+3. **Never stop in `didFailWithError`**: rely on the authorization callback for permission loss. Simplest, but swallows every unknown failure.
+
+## Recommended approach
+Option 1. It is the smallest change, matches Apple's documented handling, and keeps stopping on `.denied` (the authorization callback stops them too, but stopping twice is harmless: at worst a room gets a second best-effort stop event).
+
+## Implementation plan
+1. In `LiveLocationManager.locationManager(_:didFailWithError:)`, return early when `(error as? CLError)?.code == .locationUnknown`, logging it at `.info` (not `.error`) since it is expected. Keep the `.error` log and `stopAllLiveLocations()` for every other error.
+2. If #6346 has not merged yet, either stack the fix on its branch or make the same change in develop's per-session `LiveLocationManager` (`stopAllSessions()`); the logic is identical.
+
+## Testing
+In `UnitTests/Sources/LiveLocationManagerTests.swift` (Swift Testing). The delegate methods take a concrete `CLLocationManager`, so call them with `CLLocationManager()` as the existing tests do; the manager reads state from the injected `CLLocationManagerMock`.
+- `locationUnknownErrorKeepsTheShares`: add a sharing account, call `manager.locationManager(CLLocationManager(), didFailWithError: CLError(.locationUnknown))`, and assert its `stopAllLiveLocationsClosure` is never called. The stop runs in a `Task`, so use the existing `waitForConfirmation(expectedCount: 0, timeout:)` helper (`UnitTests/Sources/TestUtilities/WaitingConfirmation.swift`) with a short timeout.
+- `deniedErrorStopsEveryAccountsShares`: two sharing accounts, `CLError(.denied)`, `waitForConfirmation(expectedCount: 2)` like `losingAlwaysAuthorizationStopsEveryAccountsShares`.
+- Run the `UnitTests` scheme (focused suite, then the full suite).
+
+## Risks and open questions
+- Should `CLError.network` also be ignored? It can be temporary too, but Apple's docs only name `.locationUnknown`. Recommendation: leave it as a stop for now; needs a human call if we see it in logs.
+- No user-visible change apart from shares surviving GPS gaps, so no screenshots needed.
+
+## Acceptance criteria
+- [ ] A `CLError.locationUnknown` from Core Location no longer stops any live location share.
+- [ ] Any other error (e.g. `.denied`) still stops every account's shares.
+- [ ] Unit tests cover both cases.
+
+## Notes for the implementing agent
+- Read the repo's agent instructions first (`AGENTS.md`, `CONTRIBUTING.md`) and use any skills or tooling it describes.
+- Line numbers above may have drifted, so locate code by symbol.
+
+---
+_Drafted by an AI agent from a working session and reviewed by @Velin92 before filing. Verify the analysis against the current code before acting on it._
+'''
+
+[mentions]

@@ -1,0 +1,97 @@
+repository = "element-hq/element-x-ios"
+number = 6438
+title = "Room sheets are dismissed or reset when the window's width class changes"
+url = "https://github.com/element-hq/element-x-ios/issues/6438"
+state = "open"
+labels = [
+    "A-Navigation",
+    "T-Defect",
+    "ai-generated",
+    "follow-up",
+]
+author = "Velin92"
+created_at = "2026-10-29T00:45:54Z"
+updated_at = "2026-10-29T00:45:54Z"
+body = """
+## Summary
+When the window's horizontal size class changes while a sheet is open from a room, the tab container swaps to a different layout and rebuilds the views underneath it, so the sheet is dismissed or comes back reset. Make the tab container keep its content's identity across size class changes, so open sheets and their state survive.
+
+## Origin
+- Raised in: review of #6437 (drawing on pictures in the media upload preview)
+- Date: 2026-10-29
+- Code at the time: `develop` at [64ebcadbe](https://github.com/element-hq/element-x-ios/tree/64ebcadbe20a5243a599d0c3fbcf5e077782b724)
+- Deferred because: it is older than #6437 (it came with the tab rail in 7c245acaaf40a1825aba407e8c08cb523e6b9b46), it affects every sheet presented from a room rather than only the drawing editor, and it needs its own device checks. The team is aware of it.
+
+## Context
+`NavigationTabCoordinatorView` picks between two different containers based on the horizontal size class ([NavigationTabCoordinator.swift#L350-L356](https://github.com/element-hq/element-x-ios/blob/64ebcadbe20a5243a599d0c3fbcf5e077782b724/ElementX/Sources/Application/Navigation/NavigationTabCoordinator.swift#L350-L356)):
+
+```swift
+@ViewBuilder
+var tabView: some View {
+    if horizontalSizeClass == .regular, #available(iOS 26, *) {
+        tabRailLayout
+    } else {
+        tabViewLayout
+    }
+}
+```
+
+- `tabRailLayout` is an `HStack` of `TabRailView` plus only the selected tab's presentable.
+- `tabViewLayout` is a `TabView` holding every tab's presentable.
+
+The two branches have different structural identity. When the size class flips, SwiftUI throws away the tab presentables and builds new ones. That includes each tab's `NavigationSplitCoordinatorView`.
+
+`NavigationSplitCoordinatorView` already guards against the same problem one level down. It switches between a `NavigationStack` and a `NavigationSplitView` on size class, and hangs its sheet above that switch on purpose ([NavigationCoordinators.swift#L341-L361](https://github.com/element-hq/element-x-ios/blob/64ebcadbe20a5243a599d0c3fbcf5e077782b724/ElementX/Sources/Application/Navigation/NavigationCoordinators.swift#L341-L361)):
+
+```swift
+// This needs to be handled on the top level otherwise sheets
+// will be automatically dismissed on hierarchy changes.
+// Embedded NavigationStackCoordinators will present their sheets
+// through the NavigationSplitCoordinator as well.
+.sheet(item: $navigationSplitCoordinator.sheetModule) { module in
+```
+
+The tab container's branch swap sits above that "top level", so the guard doesn't help here. Room flows present through it. For example, the media upload preview ends up as `splitCoordinator.sheetCoordinator` (see `RoomFlowCoordinatorTests`). The tab coordinator's own `.sheet` and `.fullScreenCover` ([L327](https://github.com/element-hq/element-x-ios/blob/64ebcadbe20a5243a599d0c3fbcf5e077782b724/ElementX/Sources/Application/Navigation/NavigationTabCoordinator.swift#L327)) are attached outside `tabView`, so they are not affected.
+
+When it happens:
+- iPhone Plus / Pro Max on iOS 26+, rotated between portrait (compact) and landscape (regular). `horizontalSizeClass == .regular` also means these iPhones show the tab rail in landscape.
+- iPad on iOS 26+, when Stage Manager or Split View resizing crosses between compact and regular width.
+- Possibly iPad in Split View when backgrounding, if the app switcher snapshot is taken at a different size. The `scenePhase == .background` workaround for `columnVisibility` in `NavigationSplitCoordinatorView` hints at size changes there.
+
+Two possible outcomes, not verified on a device:
+- **(a) The sheet is dismissed.** SwiftUI writes `nil` to `sheetModule`, which tears down the presented coordinator. For the media upload preview, the caption, crops and drawing are lost.
+- **(b) The sheet is re-presented.** It comes back with a fresh view from the same coordinator: view model state survives, but `@State` resets (e.g. the preview's current page) and nested presentations are rebuilt. For example, the drawing editor reopens without its strokes, undo history or zoom.
+
+## Options considered
+1. **Keep the tab content in one stable container.** Always render the `TabView`. In regular width, hide its tab bar per tab (`barVisibility(in:)` already drives `.toolbar(_, for: .tabBar)`) and insert the rail as a sibling, e.g. `HStack { if isRegular { TabRailView(…) }; TabView(…) }`. The `TabView` keeps its position in the `HStack`, so the tab presentables and their split coordinators keep their identity. Touches `NavigationTabCoordinatorView` only. Trade-offs:
+   - In rail mode, unselected tabs stay alive, as they already do in compact.
+   - The `TabView`'s own top tab bar on iPadOS 26/27 must stay hidden in regular width.
+   - The rail and sidebar feedback-loop comment in `tabRailLayout` must still hold.
+2. **Present room-flow sheets from above the branch.** Route these sheets through the tab coordinator's `.sheet`, which is already outside `tabView`, instead of the split coordinator's. Touches every flow that calls `setSheetCoordinator` on a split or embedded stack coordinator, plus their tests. Trade-offs:
+   - It is a much wider change in presentation semantics.
+   - Only sheets are fixed. Split-view and stack state (pushed screens, column visibility) would still be rebuilt.
+3. **Accept the rebuild, and make re-presentation lossless.** Keep per-screen state in view models, as #6437 briefly did for drawing drafts. This treats the symptom screen by screen. Rejected.
+
+## Recommended approach
+Option 1. It fixes the cause in one place, for every sheet, full screen cover and split view state under a tab. It also follows the pattern `NavigationSplitCoordinatorView` already uses: anything that must survive a size class change must not sit under a branch that changes with it.
+
+## Implementation plan
+1. Reproduce first, on an iPhone 17 Pro Max simulator (iOS 26+) and an iPad simulator. Open a room, open the media upload preview with a caption, then rotate or resize across the size classes. Note whether outcome (a) or (b) happens. Never send anything, and leave the preview with Cancel. Repeat with another room sheet, e.g. room details → invite.
+2. In `NavigationTabCoordinatorView` (`ElementX/Sources/Application/Navigation/NavigationTabCoordinator.swift`), replace the `tabView` if/else with a single structure:
+   - the rail shown conditionally beside an always-present `TabView`;
+   - the tab bar hidden in regular width through `NavigationTabCoordinator.TabDetails.barVisibility(in:)`;
+   - the existing `isFullScreen` / window introspection and `CompoundBackgroundPreferenceKey` handling moved to the new structure.
+3. Check that the rail's background tracking (`railBackgroundColor`) and the iOS 27 sidebar divider still look right. Check that the rail and sidebar can't drive each other's widths (see the comment in `tabRailLayout`).
+4. Re-run step 1: the sheet and its state must survive both ways.
+
+## Testing
+- Unit tests don't cover SwiftUI identity. Do the manual checks from step 1 on iPhone Pro Max (portrait ↔ landscape) and iPad (Stage Manager resize, Split View), on iOS 26 and 27.
+- Run the UnitTests suite and the UI tests that cover tabs and split views. Re-record iPad and landscape snapshots only where the layout really changed. Expect some, since the container changes.
+- Check tab switching, badges, search tab activation and accessibility identifiers in both size classes.
+
+## Risks and open questions
+- iPadOS 26/27 `TabView` behaviour in regular width: whether the top tab bar can be reliably hidden with `.toolbar(.hidden, for: .tabBar)` in every tab, including the search tab. This is the main technical risk, and may need a spike.
+- Should iPhone Plus / Pro Max in landscape show the rail at all? Today the `.regular` check includes them. That is a product/design call.
+- Keeping unselected tabs alive in rail mode changes memory use and `onAppear` timing on iPad. This is probably fine, since compact already works …"""
+
+[mentions]

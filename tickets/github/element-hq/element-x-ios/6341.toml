@@ -1,0 +1,80 @@
+repository = "element-hq/element-x-ios"
+number = 6341
+title = "Fix the crash when tapping several sign-in buttons on the start screen in quick succession"
+url = "https://github.com/element-hq/element-x-ios/issues/6341"
+state = "open"
+labels = [
+    "A-Authentication",
+    "O-Uncommon",
+    "S-Critical",
+    "T-Defect",
+    "ai-generated",
+    "follow-up",
+]
+author = "Velin92"
+created_at = "2026-10-15T09:16:14Z"
+updated_at = "2026-10-21T11:46:43Z"
+body = """
+## Summary
+Tapping two sign-in buttons on the start screen in quick succession (for example "Create account" or "Sign in manually", then "Sign in with QR code") crashes the app. Start screen actions should only drive the flow while the start screen is still the current step, and the direct sign-in path should not run twice.
+
+## Origin
+- Raised in: working session on branch `mauroromito/superpowers-issue-investigation-f51199`, while investigating Sentry ELEMENT-X-IOS-XED (same crash family); this is Sentry ELEMENT-X-IOS-63G
+- Date: 2026-10-15
+- Code at the time: [`AuthenticationStartScreenViewModel.process(viewAction:)` at `27e59a8`](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/Screens/Authentication/StartScreen/AuthenticationStartScreenViewModel.swift#L82-L111)
+- Deferred because: different screen, and it needs its own guard design (synchronous and async actions race each other). Kept out of the ELEMENT-X-IOS-XED fix to keep that PR small.
+
+## Context
+Sentry ELEMENT-X-IOS-63G: 4 events, 3 users, all 26.09.1 (245) on iOS 27.x, last seen 2026-10-01.
+
+```
+Fatal error: Unexpected transition: Context(event: Optional(ElementX.AuthenticationFlowCoordinator.Event.loginWithQR), fromState: ElementX.AuthenticationFlowCoordinator.State.serverSelectionScreen, toState: ElementX.AuthenticationFlowCoordinator.State.serverSelectionScreen, userInfo: nil)
+```
+
+Stack: `AuthenticationStartScreen.buttons` (button action) → `AuthenticationStartScreenViewModel.process` → `AuthenticationStartScreenCoordinator.start` (sink) → `AuthenticationFlowCoordinator.showStartScreen` (sink) → `tryEvent` → state machine error handler → `fatalError`. So the QR tap was handled after the flow had already moved on to the server selection screen.
+
+The start screen sends navigation actions with no in-flight guard ([AuthenticationStartScreenViewModel.swift#L94-L102](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/Screens/Authentication/StartScreen/AuthenticationStartScreenViewModel.swift#L94-L102)):
+
+```swift
+case .loginWithQR:
+    actionsSubject.send(.loginWithQR)
+case .login:
+    Task { await login() }
+case .register:
+    actionsSubject.send(.register)
+
+case .continueWithClassic(let account):
+    Task { await login(classicAppAccount: account) }
+```
+
+- `.loginWithQR` and `.register` are sent synchronously.
+- `.login` hops through a `Task`. In the default configuration it then sends `.login`. With a provisioning link, a single account provider or an Element Classic account it first runs `loginDirectly`, which configures the server over the network ([#L115-L164](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/Screens/Authentication/StartScreen/AuthenticationStartScreenViewModel.swift#L115-L164)).
+
+The flow coordinator forwards every start screen action straight to the state machine, without checking which step is current ([AuthenticationFlowCoordinator.swift#L272-L295](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/FlowCoordinators/AuthenticationFlowCoordinator.swift#L272-L295)). `loginWithQR`, `selectServer`, `reportProblem` and `developerOptions` are only routed from `.startScreen` ([#L191](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/FlowCoordinators/AuthenticationFlowCoordinator.swift#L191), [#L198-L203](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/FlowCoordinators/AuthenticationFlowCoordinator.swift#L198-L203), [#L216-L226](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/FlowCoordinators/AuthenticationFlowCoordinator.swift#L216-L226)), so any of them arriving one step late crashes.
+
+Likely mechanism (inferred from the stack, not reproduced): the first tap moves the flow to `.serverSelectionScreen` and pushes that screen. The start screen's buttons stay tappable for a moment, during the `.login` task hop and probably the push animation, so the second tap sends `.loginWithQR` from the wrong step.
+
+A second path gives the same crash as ELEMENT-X-IOS-XED from a different stack, not yet seen in Sentry. When the start screen signs in directly, a double tap on the sign-in button starts two `loginDirectly` tasks. Both send `.loginDirectlyWithPassword`, which the flow turns into `tryEvent(.continueWithPassword)` ([#L286-L287](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/FlowCoordinators/AuthenticationFlowCoordinator.swift#L286-L287)). The second one arrives in `.loginScreen` and crashes. With an OAuth server, two `.loginDirectlyWithOAuth` start two OAuth presenters instead (no crash). Here the loading modal narrows the window to about one frame, because this screen has no keyboard.
+
+## Options considered
+1. **State check in the flow coordinator**: at the top of the `showStartScreen` sink, ignore the action (and log) unless `stateMachine.state == .startScreen`. One place, covers every start screen button, synchronous or async, and the push animation. Does not stop two `loginDirectly` tasks from configuring the server twice or opening two OAuth presenters.
+2. **Guards in the view model**: a stored-task guard for the async login paths, plus a "has navigated" flag for the synchronous actions. The flag must be reset when the user comes back to the start screen. The QR flow is a sheet, so `onAppear` does not fire when it is dismissed, which means the coordinator would have to reset the flag. More coupling and easy to get stuck.
+3. **Block touches during navigation**: disable the start screen buttons while a navigation is in progress. View-level, timing-dependent and hard to test.
+
+## Recommended approach
+Option 1, plus the stored-task part of option 2 for the async login paths:
+
+- Flow coordinator: only handle start screen actions while the flow is at `.startScreen`. This fixes the cross-button race behind ELEMENT-X-IOS-63G. It does not hide a real bug in the state machine: start screen actions only make sense while the start screen is the current step, and the error handler keeps crashing on any other unexpected transition.
+- View model: guard `.login` and `.continueWithClassic` with a stored task, the same pattern as the ELEMENT-X-IOS-XED fix in `ServerSelectionScreenViewModel` (`confirmTask`) and `QRCodeLoginScreenViewModel.currentTask` ([#L119](https://github.com/element-hq/element-x-ios/blob/27e59a81e46032eaa4f84e2ed06a88e6a33ba74e/ElementX/Sources/Screens/QRCodeLoginScreen/QRCodeLoginScreenViewModel.swift#L119)). This stops the server being configured twice and two OAuth presenters opening.
+
+Do not use the `@CancellableTask` wrapper (already in this view model for `reloadClassicAppSecretsTask`): cancelling the old task does not stop it from sending its action.
+
+## Implementation plan
+1. `AuthenticationFlowCoordinator.showStartScreen`: at the top of the action sink, `guard stateMachine.state == .startScreen else { ... return }`, with an `MXLog.info` naming the current state. Do not log the action's associated values: `loginHint` can be an email address, and the OAuth case carries authorization data.
+2. `AuthenticationStartScreenViewModel`: add `private var loginTask: Task<Void, Never>?`. In `.login` and `.continueWithClassic`: `guard loginTask == nil else { return }`, assign the task synchronously in `process(viewAction:)`, and set it back to `nil` at the end of the task.
+3. `AuthenticationStartScreenViewModelTests`: add the regression tests below.
+
+## Testing
+- `AuthenticationStartScreenViewModelTests`: send `.login` twice back to back with a password-only provisioned server (`setupViewModel(provisioningParameters: .init(accountProvider: "company.com", loginHint: ...), supportsOAuth: false)`, as in `provisionedPasswordSta…"""
+
+[mentions]

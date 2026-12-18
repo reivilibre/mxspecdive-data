@@ -1,0 +1,95 @@
+repository = "element-hq/element-x-ios"
+number = 6658
+title = "Replace the custom RoundedCornerShape with SwiftUI's UnevenRoundedRectangle"
+url = "https://github.com/element-hq/element-x-ios/issues/6658"
+state = "closed"
+labels = [
+    "T-Task",
+    "ai-generated",
+    "follow-up",
+]
+author = "Velin92"
+created_at = "2026-12-09T15:05:47Z"
+updated_at = "2026-12-10T15:32:55Z"
+body = """
+## Summary
+Replace the app's hand-drawn `RoundedCornerShape` (and its `cornerRadius(_:corners:)` helper) with SwiftUI's own shapes, `UnevenRoundedRectangle` where only some corners are rounded and `RoundedRectangle` where all four are, then delete the custom shape. The app should look the same afterwards.
+
+## Origin
+- Raised in: https://github.com/element-hq/element-x-ios/pull/6629#discussion_r4784480604, a review comment by `pixlwave` on the PR "Choose which account to share with".
+- Date: 2026-12-03
+- Code at the time: `cardShape(isTop:)` in the account switcher view added by that PR (commit `b486b5d794f55eb3deb8dfe3e0539f4275f8b03b`). The type is being renamed during review, so find it by symbol.
+- Deferred because: the reviewer calls it unrelated to that PR. It touches the timeline bubbles and other shared views, so it deserves its own PR.
+
+## Context
+The review comment, on a line that uses `UnevenRoundedRectangle`:
+
+> Woah TIL. Unrelated to this PR we should replace `RoundedCornerShape` with this `UnevenRoundedRectangle`.
+
+The code it reacted to:
+
+```swift
+return AnyShape(UnevenRoundedRectangle(topLeadingRadius: isTop ? radius : 0,
+                                       bottomLeadingRadius: isTop ? 0 : radius,
+                                       bottomTrailingRadius: isTop ? 0 : radius,
+                                       topTrailingRadius: isTop ? radius : 0))
+```
+
+The custom shape lives in [`RoundedCornerShape.swift`](https://github.com/element-hq/element-x-ios/blob/ee78a7ef0ee6b7f2d6b03c15b5cfdfbd25908652/ElementX/Sources/Other/SwiftUI/Views/RoundedCornerShape.swift). It takes one radius and a UIKit `UIRectCorner` set, draws the outline by hand with quarter-circle arcs, and clamps the radius to half the shorter side. The same file adds a `View.cornerRadius(_:corners:)` helper that clips to that shape.
+
+`UnevenRoundedRectangle` has been in SwiftUI since iOS 16 and the app deploys to iOS 18.5 (`project.yml`), so no availability check is needed.
+
+### Every use on `develop` (commit `ee78a7ef0`)
+
+Direct uses of the shape:
+
+| # | Where | Today | Equivalent |
+|---|-------|-------|------------|
+| 1 | [`VisualListItem`](https://github.com/element-hq/element-x-ios/blob/ee78a7ef0ee6b7f2d6b03c15b5cfdfbd25908652/ElementX/Sources/Other/SwiftUI/Views/VisualListItem.swift#L12-L44) | Background shape, radius 14. `ListPosition.roundedCorners` returns a `UIRectCorner`: `.single` all four, `.top` the top pair, `.middle` none, `.bottom` the bottom pair. | `UnevenRoundedRectangle` with the top pair at 14 for `.single`/`.top` and the bottom pair at 14 for `.single`/`.bottom`. `roundedCorners` is only used here, so replace it with something that returns `RectangleCornerRadii`. |
+| 2 | [`UserIndicatorModalView`](https://github.com/element-hq/element-x-ios/blob/ee78a7ef0ee6b7f2d6b03c15b5cfdfbd25908652/ElementX/Sources/Other/UserIndicator/UserIndicatorModalView.swift#L47) | `.clipShape(RoundedCornerShape(radius: 12.0, corners: .allCorners))` | `RoundedRectangle(cornerRadius: 12)` |
+| 3 | [`UserIndicatorToastView`](https://github.com/element-hq/element-x-ios/blob/ee78a7ef0ee6b7f2d6b03c15b5cfdfbd25908652/ElementX/Sources/Other/UserIndicator/UserIndicatorToastView.swift#L34) | `.clipShape(RoundedCornerShape(radius: 24.0, corners: .allCorners))`. At normal text sizes the toast is shorter than 48pt, so the clamp turns it into a pill. | `RoundedRectangle(cornerRadius: 24)`. Check the clamp still gives a pill. |
+| 4 | [`BackgroundView` in `CompletionSuggestionView.swift`](https://github.com/element-hq/element-x-ios/blob/ee78a7ef0ee6b7f2d6b03c15b5cfdfbd25908652/ElementX/Sources/Screens/RoomScreen/ComposerToolbar/View/CompletionSuggestionView.swift#L88-L100) | `.clipShape(RoundedCornerShape(radius: shadowRadius, corners: [.topLeft, .topRight]))`, radius 20 | `UnevenRoundedRectangle(topLeadingRadius: 20, topTrailingRadius: 20)` |
+| 5 | [`TimelineItemBubbleBackgroundModifier`](https://github.com/element-hq/element-x-ios/blob/ee78a7ef0ee6b7f2d6b03c15b5cfdfbd25908652/ElementX/Sources/Screens/Timeline/View/Style/TimelineItemBubbleBackground.swift#L29-L70) | Radius 12. Clips with `.cornerRadius(12, corners: roundedCorners)` and, when there is a border colour, strokes a second `RoundedCornerShape` in an overlay. `roundedCorners` depends on `timelineGroupStyle` and `isOutgoing` (see below). | One `UnevenRoundedRectangle` value used for both the clip and the stroke. |
+
+Uses that only go through the `cornerRadius(_:corners:)` helper, all with `.allCorners`, so a plain `RoundedRectangle` clip replaces each:
+
+| # | Where | Today |
+|---|-------|-------|
+| 6 | [`JoinRoomScreen`](https://github.com/element-hq/element-x-ios/blob/ee78a7ef0ee6b7f2d6b03c15b5cfdfbd25908652/ElementX/Sources/Screens/JoinRoomScreen/View/JoinRoomScreen.swift#L239), twice (lines 239 and 263) | `.cornerRadius(14, corners: .allCorners)` |
+| 7 | [`RoomPollsHistoryScreen`](https://github.com/element-hq/element-x-ios/blob/ee78a7ef0ee6b7f2d6b03c15b5cfdfbd25908652/ElementX/Sources/Screens/RoomPollsHistoryScreen/View/RoomPollsHistoryScreen.swift#L79) | `.cornerRadius(12, corners: .allCorners)` |
+| 8 | [`TimelineReplyView`](https://github.com/element-hq/element-x-ios/blob/ee78a7ef0ee6b7f2d6b03c15b5cfdfbd25908652/ElementX/Sources/Screens/Timeline/View/Replies/TimelineReplyView.swift#L236) | `.cornerRadius(icon?.cornerRadii ?? 0.0, corners: .allCorners)`, so 4 or 0 |
+
+There are no uses in `NSE`, `ShareExtension`, `compound-ios` or the `Enterprise` submodule (checked at `c7e2f868`).
+
+### The bubble corners (use 5)
+
+Today's `roundedCorners`, with the square corners spelled out:
+
+| Group style | Outgoing: square corner(s) | Incoming: square corner(s) |
+|-------------|----------------------------|----------------------------|
+| `.single` | none | none |
+| `.first` | bottom right | bottom left |
+| `.middle` | top right, bottom right | top left, bottom left |
+| `.last` | top right | top left |
+
+In words: the square corners sit on the bubble's own side (right for outgoing, left for incoming). The top one is square unless the bubble starts a group, the bottom one unless it ends a group.
+
+### Right-to-left layout
+
+`UnevenRoundedRectangle` names its corners leading and trailing, while `UIRectCorner` says left and right. That looks like a behaviour change for right-to-left languages, but it is not: custom shapes already mirror in right-to-left. The SwiftUI docs for `Shape.layoutDirectionBehavior` say it "Defaults to `.mirrors` when deploying on iOS 17.0" or later, and the existing snapshot `timelineItemBubbledStylerView.Mock-Timeline-RTL-iPhone-en-GB.png` confirms it: the outgoing group sits on the left and its square corners are on the left too.
+
+So `.topLeft` already behaves as top leading. Map left to leading and right to trailing, and add no mirroring of your own.
+
+Only the bubble is asymmetric left to right. Its clip is covered by that snapshot. Its border stroke (drawn only when content scanning fails) has no right-to-left preview, so whether it mirrors today is unverified.
+
+## Options considered
+1. **System shape per call site**: `UnevenRoundedRectangle` for uses 1, 4 and 5, `RoundedRectangle` for the all-corner uses. Delete the shape and the helper. Touches 8 files plus the deleted one. Each call site says exactly what it draws, with no UIKit type in view code.
+2. **Keep `cornerRadius(_:corners:)`, reimplement it on `UnevenRoundedRectangle`**: smallest diff (one file plus the three direct uses). Keeps `UIRectCorner` in SwiftUI views and keeps a helper whose name shadows SwiftUI's deprecated `cornerRadius(_:antialiased:)`.
+3. **`UnevenRoundedRectangle` everywhere**: uniform, but four equal radii is just a `RoundedRectangle` written the long way.
+
+## Recommended approach
+Option 1. It is what the reviewer asked for, removes the most code, and matches how the rest of the app already clips to all-corner shapes (`RoundedRectangle(cornerRadius:)` appears about 48 times under `ElementX/Sources`).
+
+Pass `style: .circular` on every re…"""
+
+[mentions]

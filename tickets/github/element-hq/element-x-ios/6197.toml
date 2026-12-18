@@ -1,0 +1,70 @@
+repository = "element-hq/element-x-ios"
+number = 6197
+title = "Let actions carry a one-shot reply instead of exposing result methods on coordinators"
+url = "https://github.com/element-hq/element-x-ios/issues/6197"
+state = "open"
+labels = [
+    "T-Task",
+    "ai-generated",
+    "follow-up",
+]
+author = "Velin92"
+created_at = "2026-09-25T09:16:51Z"
+updated_at = "2026-09-30T15:22:30Z"
+body = """
+> [!IMPORTANT]
+> **Scope widened.** This issue now covers every place where a screen reacts to the result of an action served elsewhere, not only `clearMessageSelection()`, using a continuation-based one-shot reply. Read the follow-up comment first, since it replaces the "Recommended approach" and "Implementation plan" below where they differ: https://github.com/element-hq/element-x-ios/issues/6197#issuecomment-5830302524
+
+## Summary
+Let the message forwarding action carry an "on sent" callback, so the timeline that started a forward can clear its own message selection. The flow coordinator would no longer have to call back into screen coordinators through public `clearMessageSelection()` methods. This would be the first step toward actions that support callbacks or async results in general.
+
+## Origin
+- Raised in: review of #6190, https://github.com/element-hq/element-x-ios/pull/6190#discussion_r4090610669 (by @stefanceriu)
+- Date: 2026-09-25
+- Code at the time: PR head [`167c4729a`](https://github.com/element-hq/element-x-ios/tree/167c4729a67f88f0a717c6ea3fabdb728e51ebd7). Later commits on the PR renamed `clearSelection()` to `clearMessageSelection()` and `MessageForwardingItem` to `MessageForwardingPayload`. This issue uses the new names.
+- Deferred because: it changes the forwarding action path through several screens and flows, which was too much for the multi-select PR.
+
+## Context
+The review comment:
+
+> I'm sometimes wondering if we should revamp the whole action system so it supports callbacks/async finishes and we no longer have to expose these kinds of things. I'm not a fan of having all kinds of public methods for internal functionality.
+
+With multi-select (#6190), tapping Forward keeps the selection while the forwarding screen is open. The selection is cleared only once the messages are sent, so cancelling the picker returns to it. Actions today are fire-and-forget Combine events, so the result has no way back to the timeline. Instead, the flow reaches into the screens:
+
+- `RoomFlowCoordinator.presentMessageForwarding(with:)` handles `.sent` from the forwarding screen and calls a private `clearMessageSelection()` ([code at the time](https://github.com/element-hq/element-x-ios/blob/167c4729a67f88f0a717c6ea3fabdb728e51ebd7/ElementX/Sources/FlowCoordinators/RoomFlowCoordinator.swift#L1298)):
+  ```swift
+  private func clearMessageSelection() {
+      roomScreenCoordinator?.clearMessageSelection()
+      childThreadScreenCoordinators.forEach { $0.clearMessageSelection() }
+  }
+  ```
+- That needs public pass-through methods that exist only for this purpose:
+  - `TimelineViewModelProtocol.clearMessageSelection()` ([L25](https://github.com/element-hq/element-x-ios/blob/167c4729a67f88f0a717c6ea3fabdb728e51ebd7/ElementX/Sources/Screens/Timeline/TimelineViewModelProtocol.swift#L25))
+  - `RoomScreenCoordinator.clearMessageSelection()` ([L241](https://github.com/element-hq/element-x-ios/blob/167c4729a67f88f0a717c6ea3fabdb728e51ebd7/ElementX/Sources/Screens/RoomScreen/RoomScreenCoordinator.swift#L241))
+  - `ThreadTimelineScreenCoordinator.clearMessageSelection()` ([L183](https://github.com/element-hq/element-x-ios/blob/167c4729a67f88f0a717c6ea3fabdb728e51ebd7/ElementX/Sources/Screens/ThreadTimelineScreen/ThreadTimelineScreenCoordinator.swift#L183))
+- Clearing every open timeline's selection is only safe because a single timeline can be selecting at any time.
+
+**Existing pattern to follow.** The reaction emoji picker already sends a result back to the screen that asked for it:
+- [`TimelineInteractionHandler.displayEmojiPicker(for:)`](https://github.com/element-hq/element-x-ios/blob/1b12955fa6a6e6045c4768eb5ba80ef428ca1c24/ElementX/Sources/Screens/Timeline/TimelineInteractionHandler.swift#L600) creates an `AsyncStream<String>` and sends its continuation in `.displayEmojiPicker(selectedEmojis:continuation:)`. It then consumes the stream itself.
+- Each coordinator relays the continuation. `RoomFlowCoordinator` can't put it in its state, because `State` must be `Hashable`. So it passes it through [`RoomFlowCoordinatorStateMachine.EventUserInfo.emojiPickerContinuation`](https://github.com/element-hq/element-x-ios/blob/1b12955fa6a6e6045c4768eb5ba80ef428ca1c24/ElementX/Sources/FlowCoordinators/RoomFlowCoordinatorStateMachine.swift#L88) with `tryEvent(_:userInfo:)`, and reads it back in the route handler ([RoomFlowCoordinator L434](https://github.com/element-hq/element-x-ios/blob/1b12955fa6a6e6045c4768eb5ba80ef428ca1c24/ElementX/Sources/FlowCoordinators/RoomFlowCoordinator.swift#L434)).
+
+**Where the forwarding action travels today.** Search for `displayMessageForwarding` / `presentMessageForwarding`:
+- `TimelineViewModelAction.displayMessageForwarding(forwardingPayload:)`, sent by `TimelineViewModel` for both single and multi-message forwards.
+- Relayed by `RoomScreenViewModel` → `RoomScreenCoordinator`, `ThreadTimelineScreenViewModel` → `ThreadTimelineScreenCoordinator`, `PinnedEventsTimelineScreenViewModel` → `PinnedEventsTimelineScreenCoordinator` → `PinnedEventsTimelineFlowCoordinator`, and the media timeline and preview path (`TimelineMediaPreviewViewModel`, `MediaEventsTimelineScreenViewModel` / `Coordinator` → `MediaEventsTimelineFlowCoordinator`).
+- Ends in `RoomFlowCoordinatorStateMachine.Event.presentMessageForwarding(forwardingPayload:)` / `State.messageForwarding(forwardingPayload:previousState:)` and `RoomFlowCoordinator.presentMessageForwarding(with:)`. The pinned flow presents its own sheet in `PinnedEventsTimelineFlowCoordinator.presentMessageForwarding(with:)`.
+- `MessageForwardingScreenCoordinatorAction` reports `.dismiss` or `.sent(roomIDs:)`.
+
+## Options considered
+1. **"On sent" closure on the action.** `displayMessageForwarding(forwardingPayload:onSent:)` with `onSent: (@MainActor () -> Void)?`. It's relayed unchanged through the screens and passed through `EventUserInfo` in `RoomFlowCoordinator`. `presentMessageForwarding` calls it on `.sent`. Touches the action enums and relays listed above, the state machine user info, and the pinned flow. Simplest one-shot result, and it's the same mechanism as the emoji picker. Callers must capture `[weak self]`.
+2. **Async result.** `TimelineViewModel` awaits the outcome, using an `AsyncStream` like the emoji picker or a checked continuation. Reads naturally as `if await forward(...) == .sent { clear }`. A checked continuation must be resumed exactly once on every path, including swipe-to-dismiss and flow teardown. Forgetting one leaks or traps, so a stream that's finished on dismiss is safer. More moving parts than a closure for a single result.
+3. **Generic result-carrying actions.** A shared type (e.g. `ActionCompletion<Result>`) that any action can carry, with a documented convention for coordinators and flows. This is the full "revamp" from the review. It's broader: every action family would need to adopt it, and it needs team agreement on the convention.
+
+## Recommended approach
+Option 1, built so it can become option 3 later. It fixes the concrete smell with the least code and reuses a pattern the codebase already has (continuation → `EventUserInfo` → route handler). Adopting a shared type across all actions is a team decision and shouldn't block this. If the team later agrees on option 3, the closure becomes the first user of that type.
+
+## Implementation plan
+1. **Action.** In `TimelineModels.swift`, change `TimelineViewModelAction.displayMessageForwarding` to carry `onSent: (@MainActor () -> Void)?`. Actions holding closures can't synthesise `Equatable`/`Hashable`, so check whether any of these enums rely on that. The emoji picker case already holds a continuation, so probably not.
+2. **Timeline view model.** In `TimelineViewModel.forwardSelection()`, pass `onSent: { [weak self] in self?.clearMessageSelection() }`. In the single-message `forwardMessage(itemID:)`, pass `nil`. Make `clearMessageSelection()` private and remove it from `TimelineViewModelProtocol`.
+3. **Relays.** Add the paramete…"""
+
+[mentions]
