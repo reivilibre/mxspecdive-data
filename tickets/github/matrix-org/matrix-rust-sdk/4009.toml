@@ -1,0 +1,122 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 4009
+title = "FFI bindings crash on iOS in RoomListItem.initTimeline when built in debug mode"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/4009"
+state = "closed"
+labels = []
+author = "Johennes"
+created_at = "2024-09-16T18:33:23Z"
+updated_at = "2024-09-19T06:08:05Z"
+body = """
+I'm hitting a weird `EXC_BAD_ACCESS` with the FFI bindings on iOS. I'm using the following example code:
+
+```
+import UIKit
+import AuthenticationServices
+
+var client: Client! = nil
+var ssoHandler: SsoHandler! = nil
+var syncService: SyncService! = nil
+var listener: AllRoomsListener! = nil
+var roomListService: RoomListService! = nil
+var handle: TaskHandle! = nil
+
+var asSession: ASWebAuthenticationSession! = nil
+
+class ViewController: UIViewController {
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+    
+        Task {
+            try Thread.sleep(forTimeInterval: 2)
+            
+            client = try! await ClientBuilder()
+                .serverNameOrHomeserverUrl(serverNameOrUrl: "https://chat.dev.unomed.ch")
+                .sessionPaths(dataPath: URL.applicationSupportDirectory.path(percentEncoded: false).appending("/").appending(UUID().uuidString),
+                              cachePath: URL.cachesDirectory.path(percentEncoded: false).appending("/").appending(UUID().uuidString))
+                .slidingSyncVersionBuilder(versionBuilder: .proxy(url: "https://ssync.dev.unomed.ch"))
+                .build()
+            
+            ssoHandler = try! await client.startSsoLogin(redirectUrl: "test.matrix://Main", idpId: nil)
+            
+            let url = URL(string: ssoHandler.url())!
+            asSession = ASWebAuthenticationSession(url: url, callbackURLScheme: "test.matrix") { callbackURL, error in
+                Task {
+                    try! await ssoHandler.finish(callbackUrl: callbackURL!.absoluteString)
+                    
+                    let session = try client.session()
+                    print(session)
+        
+                    // Create a sync service which controls the sync loop.
+                    syncService = try await client.syncService().finish()
+        
+                    // Listen to room list updates.
+                    listener = AllRoomsListener()
+                    roomListService = syncService.roomListService()
+                    handle = try await roomListService.allRooms().entries(listener: listener)
+        
+                    // Start the sync loop.
+                    await syncService.start()
+                }
+            }
+            asSession.presentationContextProvider = self
+            asSession.start()
+        }
+    }
+}
+
+extension ViewController: ASWebAuthenticationPresentationContextProviding {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        return view.window!
+    }
+}
+
+class AllRoomsListener: RoomListEntriesListener {
+    
+    /// The user's list of rooms.
+    var rooms: [RoomListItem] = []
+    
+    func onUpdate(roomEntriesUpdate: [RoomListEntriesUpdate]) {
+        // Update the user's room list on each update.
+        print(roomEntriesUpdate)
+        for update in roomEntriesUpdate {
+            switch update {
+            case .reset(values: let values):
+                rooms = values
+            case .append(values: let values):
+                rooms.append(contentsOf: values)
+            case .pushBack(value: let value):
+                rooms.append(value)
+
+                if !value.isTimelineInitialized() && (try? roomListService.room(roomId: value.id())) != nil {
+                    Task {
+                        try! await Task.sleep(nanoseconds: NSEC_PER_SEC * 30)
+                        do {
+>>>                         try await value.initTimeline(eventTypeFilter: nil, internalIdPrefix: nil)
+                            print(value.id())
+                        } catch {
+                            print(error)
+                        }
+                    }
+                }
+            default:
+                break // Handle all the other cases accordingly.
+            }
+        }
+    }
+}
+```
+
+I thought it's a race condition initially which is why I added some `sleep` statements but that didn't help. The app crashes when calling `pollFunc` inside `initTimeline`.
+
+Interestingly it _only_ crashes when I build the bindings in debug mode but not when using `--release`. I'm using the following command to build the SDK:
+
+```
+unset SDKROOT && cargo xtask swift build-framework --target aarch64-apple-ios-sim (--release)
+```
+
+![Screenshot 2024-09-16 at 20 22 33](https://github.com/user-attachments/assets/dffb723e-d6a5-4b77-a947-75a3049f98c8)
+"""
+
+[mentions]

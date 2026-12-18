@@ -1,0 +1,44 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 3395
+title = "Room previews using the room summary API from MSC3266 fail for remote rooms"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/3395"
+state = "closed"
+labels = []
+author = "marwing"
+created_at = "2024-05-09T11:46:20Z"
+updated_at = "2024-05-16T08:58:42Z"
+body = """
+I noticed this when trying the new room permalink support in Element X iOS.
+
+When requesting the room summary for a room that isn't in the room directory, the SDK tries the MSC3266 room summary endpoint next.
+For example, when opening the URL `https://matrix.to/#/#matrix:matrix.org`, the following request reaches my server:
+```
+GET /_matrix/client/unstable/im.nheko.summary/rooms/!OGEhHVWSdvArJzumhm:matrix.org/summary
+```
+Notice the absence of `via` URL parameters. This results in an error on the client and synapse complaining in the logs:
+```
+SynapseError: 400 - Missing via to query remote room
+```
+and returning:
+```json
+{"errcode":"M_UNKNOWN","error":"Missing via to query remote room"}
+```
+The SDK then falls back to `/state` and `/joined_members` which fail because my server doesn't know the room.
+
+This results in unavailable room previews for rooms that my server doesn't know about, aka remote rooms. For a single-user homeserver, this affects virtually all rooms since, if I'm not already in the room, my server likely doesn't know about it.
+
+matrix.to uses the same API, however when telling it to use my server the summary call works and I can view room details. The API request differs in two interesting ways:
+```
+GET /_matrix/client/unstable/im.nheko.summary/rooms/%23matrix%3Amatrix.org/summary?via=matrix.org&_cacheBuster=1365069511896160
+```
+1. The summary API is called with the room alias from the permalink instead of the room id, and
+2. `via` parameters are added, in this case from the server name in the alias.
+
+Either of which is apparently enough to get the expected result from the API (based on manual testing).
+
+A similar problem happens for permalinks already containing `via` parameters, where the parameters are not passed on. For example, `https://matrix.to/#/!OGEhHVWSdvArJzumhm:matrix.org?via=matrix.org&via=wolfo.tech&via=blob.cat` results in the same API request and the same synapse error.
+
+The relevant code was introduced in #3339, which only passes the room id to ruma: https://github.com/matrix-org/matrix-rust-sdk/blob/74b79d8212f1f4f161625bad34acfb4acf8ff65f/crates/matrix-sdk/src/room_preview.rs#L135-L139"""
+
+[mentions]
+mscs = [3266]
