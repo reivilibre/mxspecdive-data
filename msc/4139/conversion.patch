@@ -1,0 +1,357 @@
+diff --git a/data/event-schemas/examples/m.conversation.reply.yaml b/data/event-schemas/examples/m.conversation.reply.yaml
+new file mode 100644
+index 0000000..dbc57c8
+--- /dev/null
++++ b/data/event-schemas/examples/m.conversation.reply.yaml
+@@ -0,0 +1,14 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.conversation.reply",
++  "content": {
++    "m.used_prompt": {
++      "id": "surprise"
++    },
++    "m.text": [
++      {
++        "body": "🎲❓"
++      }
++    ]
++  }
++}
+diff --git a/data/event-schemas/schema/components/m_prompts_content_block.yaml b/data/event-schemas/schema/components/m_prompts_content_block.yaml
+new file mode 100644
+index 0000000..f56bcfa
+--- /dev/null
++++ b/data/event-schemas/schema/components/m_prompts_content_block.yaml
+@@ -0,0 +1,83 @@
++$schema: https://json-schema.org/draft/2020-12/schema
++title: PromptsContentBlock
++description: |-
++  Describes actions another user in the room can take to further a
++  conversation with the sender. Contained within the event's `content`
++  alongside the fallback representation of the event.
++
++  Clients which recognise this content block SHOULD render `intro` in place
++  of the event, and the `prompts` in order below it. Clients which do not
++  recognise it will render the remainder of the event as a fallback.
++type: object
++properties:
++  intro:
++    type: object
++    title: Intro
++    description: |-
++      The event to render instead of the event this content block is
++      contained in. It is not required that `intro.type` matches the
++      enclosing event's `type`, though it is considered good practice to
++      do so.
++    properties:
++      type:
++        type: string
++        description: The type of the event to render.
++      content:
++        type: object
++        description: The content of the event to render.
++  scope:
++    type: array
++    description: |-
++      The users who should see the prompts. Other users may see something
++      like "you do not have permission to reply to this message" instead of
++      prompts.
++
++      When not supplied, all users who can see the message can respond. When
++      an empty array, no one can respond. Clients SHOULD NOT show prompts to
++      users who are descoped.
++    items:
++      type: string
++      format: mx-user-id
++      pattern: "^@"
++      example: "@alice:example.org"
++  prompts:
++    type: array
++    description: |-
++      The options a user has, in the order they SHOULD be rendered.
++
++      Clients which support this content block SHOULD use buttons for
++      `preset` prompts (using the provided `label`), and text inputs with
++      `label` as a prefix or placeholder for `input` prompts.
++    items:
++      type: object
++      title: Prompt
++      description: |-
++        One option a user can take in a conversation, either a `preset` button
++        or an `input` field.
++      properties:
++        type:
++          type: string
++          enum:
++            - preset
++            - input
++          description: |-
++            The prompt type: `preset` (show a button) or `input` (shown below).
++        id:
++          type: string
++          description: |-
++            An opaque ID the bot uses to figure out what prompt the user
++            picked.
++        validator:
++          type: string
++          description: |-
++            Only for `input` prompts. A regular expression the client can use
++            to test input locally. Optional: when not provided the client
++            should accept *any* input, including an empty string.
++        label:
++          $ref: prompt_label.yaml
++      required:
++        - type
++        - id
++        - label
++required:
++  - prompts
+diff --git a/data/event-schemas/schema/components/m_used_prompt_content_block.yaml b/data/event-schemas/schema/components/m_used_prompt_content_block.yaml
+new file mode 100644
+index 0000000..97e1eb6
+--- /dev/null
++++ b/data/event-schemas/schema/components/m_used_prompt_content_block.yaml
+@@ -0,0 +1,14 @@
++$schema: https://json-schema.org/draft/2020-12/schema
++title: UsedPromptContentBlock
++description: |-
++  Describes which prompt of the event being replied to the sender used to
++  continue a conversation. Contained within the event's `content` alongside
++  the representation of the user's answer.
++type: object
++properties:
++  id:
++    type: string
++    description: |-
++      The `id` of the prompt that was used.
++required:
++  - id
+diff --git a/data/event-schemas/schema/components/prompt_label.yaml b/data/event-schemas/schema/components/prompt_label.yaml
+new file mode 100644
+index 0000000..0dc9be3
+--- /dev/null
++++ b/data/event-schemas/schema/components/prompt_label.yaml
+@@ -0,0 +1,43 @@
++$schema: https://json-schema.org/draft/2020-12/schema
++type: object
++title: PromptLabel
++description: |-
++  An extensible event with deliberately no `type`.
++properties:
++  m.text:
++    $ref: m_text_content_block.yaml
++  m.file:
++    type: object
++    title: FileContentBlock
++    description: |-
++      A file representation of the label.
++    properties:
++      url:
++        description: |-
++          The URL (typically [`mxc://` URI](/client-server-api/#matrix-content-mxc-uris))
++          to the file.
++        type: string
++        format: mx-mxc-uri
++        pattern: "^mxc:\\/\\/"
++  m.image_details:
++    type: object
++    title: ImageDetailsContentBlock
++    description: |-
++      Intrinsic dimensions of an image representation.
++
++      Clients SHOULD impose their own maximums and minimums here.
++    properties:
++      width:
++        description: The width of the image in pixels.
++        type: integer
++      height:
++        description: The height of the image in pixels.
++        type: integer
++  m.alt_text:
++    type: object
++    title: AltTextContentBlock
++    description: |-
++      Alternative text for the representation.
++    properties:
++      m.text:
++        $ref: m_text_content_block.yaml
+diff --git a/data/event-schemas/schema/m.conversation.reply.yaml b/data/event-schemas/schema/m.conversation.reply.yaml
+new file mode 100644
+index 0000000..252485d
+--- /dev/null
++++ b/data/event-schemas/schema/m.conversation.reply.yaml
+@@ -0,0 +1,30 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++description: |-
++  Sent by a user to continue a conversation started by another user's
++  `m.prompts` content block.
++
++  The event names the prompt the user picked in `m.used_prompt`, and carries
++  the user's answer alongside the usual fallback representations of the
++  answer. For `preset` prompts this is typically the `label` verbatim, while
++  `input` prompts may require some creative editing, such as "Other: 2d20".
++
++  The event is typically sent as a threaded reply to the event containing
++  the prompts.
++properties:
++  content:
++    properties:
++      m.used_prompt:
++        $ref: components/m_used_prompt_content_block.yaml
++      m.text:
++        $ref: components/m_text_content_block.yaml
++    type: object
++  type:
++    enum:
++      - m.conversation.reply
++    type: string
++title: ConversationReply
++type: object
+diff --git a/data/event-schemas/schema/m.room.message$m.audio.yaml b/data/event-schemas/schema/m.room.message$m.audio.yaml
+index 462933c..869ba9c 100644
+--- a/data/event-schemas/schema/m.room.message$m.audio.yaml
++++ b/data/event-schemas/schema/m.room.message$m.audio.yaml
+@@ -61,6 +61,8 @@ properties:
+           Required if the file is encrypted. An [EncryptedFile](/client-server-api/#definition-encryptedfile) structure.
+         title: EncryptedFile
+         type: object
++      m.prompts:
++        $ref: components/m_prompts_content_block.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.emote.yaml b/data/event-schemas/schema/m.room.message$m.emote.yaml
+index a6f1876..4eafd4a 100644
+--- a/data/event-schemas/schema/m.room.message$m.emote.yaml
++++ b/data/event-schemas/schema/m.room.message$m.emote.yaml
+@@ -24,6 +24,8 @@ properties:
+           The formatted version of the `body`. This is required if `format`
+           is specified.
+         type: string
++      m.prompts:
++        $ref: components/m_prompts_content_block.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.file.yaml b/data/event-schemas/schema/m.room.message$m.file.yaml
+index ca9a6ce..c288f81 100644
+--- a/data/event-schemas/schema/m.room.message$m.file.yaml
++++ b/data/event-schemas/schema/m.room.message$m.file.yaml
+@@ -74,6 +74,8 @@ properties:
+           Required if the file is encrypted. An [EncryptedFile](/client-server-api/#definition-encryptedfile) structure.
+         title: EncryptedFile
+         type: object
++      m.prompts:
++        $ref: components/m_prompts_content_block.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.image.yaml b/data/event-schemas/schema/m.room.message$m.image.yaml
+index f36d5f7..1dbbbe0 100644
+--- a/data/event-schemas/schema/m.room.message$m.image.yaml
++++ b/data/event-schemas/schema/m.room.message$m.image.yaml
+@@ -51,6 +51,8 @@ properties:
+           Required if the file is encrypted. An [EncryptedFile](/client-server-api/#definition-encryptedfile) structure.
+         title: EncryptedFile
+         type: object
++      m.prompts:
++        $ref: components/m_prompts_content_block.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml b/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
+index 9fc7e27..69ae745 100644
+--- a/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
++++ b/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
+@@ -56,6 +56,8 @@ properties:
+         enum:
+           - m.key.verification.request
+         type: string
++      m.prompts:
++        $ref: components/m_prompts_content_block.yaml
+     required:
+       - from_device
+       - methods
+diff --git a/data/event-schemas/schema/m.room.message$m.location.yaml b/data/event-schemas/schema/m.room.message$m.location.yaml
+index 507f6a7..9923d03 100644
+--- a/data/event-schemas/schema/m.room.message$m.location.yaml
++++ b/data/event-schemas/schema/m.room.message$m.location.yaml
+@@ -40,6 +40,8 @@ properties:
+               - $ref: core-event-schema/msgtype_infos/thumbnail_info.yaml
+             description:  Metadata about the image referred to in `thumbnail_url`.
+         title: LocationInfo
++      m.prompts:
++        $ref: components/m_prompts_content_block.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.notice.yaml b/data/event-schemas/schema/m.room.message$m.notice.yaml
+index 5ca72d9..d6fc6b7 100644
+--- a/data/event-schemas/schema/m.room.message$m.notice.yaml
++++ b/data/event-schemas/schema/m.room.message$m.notice.yaml
+@@ -24,6 +24,8 @@ properties:
+           The formatted version of the `body`. This is required if `format`
+           is specified.
+         type: string
++      m.prompts:
++        $ref: components/m_prompts_content_block.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.server_notice.yaml b/data/event-schemas/schema/m.room.message$m.server_notice.yaml
+index 9dcf435..f848e50 100644
+--- a/data/event-schemas/schema/m.room.message$m.server_notice.yaml
++++ b/data/event-schemas/schema/m.room.message$m.server_notice.yaml
+@@ -28,6 +28,8 @@ properties:
+           The kind of usage limit the server has exceeded. Required if the notice type is
+           `m.server_notice.usage_limit_reached`.
+         type: string
++      m.prompts:
++        $ref: components/m_prompts_content_block.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.text.yaml b/data/event-schemas/schema/m.room.message$m.text.yaml
+index e0279e9..4b7b877 100644
+--- a/data/event-schemas/schema/m.room.message$m.text.yaml
++++ b/data/event-schemas/schema/m.room.message$m.text.yaml
+@@ -24,6 +24,8 @@ properties:
+           The formatted version of the `body`. This is required if `format`
+           is specified.
+         type: string
++      m.prompts:
++        $ref: components/m_prompts_content_block.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.video.yaml b/data/event-schemas/schema/m.room.message$m.video.yaml
+index 0f3c515..83e04e5 100644
+--- a/data/event-schemas/schema/m.room.message$m.video.yaml
++++ b/data/event-schemas/schema/m.room.message$m.video.yaml
+@@ -84,6 +84,8 @@ properties:
+           Required if the file is encrypted. An [EncryptedFile](/client-server-api/#definition-encryptedfile) structure.
+         title: EncryptedFile
+         type: object
++      m.prompts:
++        $ref: components/m_prompts_content_block.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message.yaml b/data/event-schemas/schema/m.room.message.yaml
+index 561286a..9a73b6b 100644
+--- a/data/event-schemas/schema/m.room.message.yaml
++++ b/data/event-schemas/schema/m.room.message.yaml
+@@ -13,6 +13,8 @@ properties:
+       msgtype:
+         description: 'The type of message, e.g. `m.image`, `m.text`'
+         type: string
++      m.prompts:
++        $ref: components/m_prompts_content_block.yaml
+     required:
+       - msgtype
+       - body
