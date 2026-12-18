@@ -1,0 +1,290 @@
+diff --git a/content/client-server-api/modules/end_to_end_encryption.md b/content/client-server-api/modules/end_to_end_encryption.md
+index 2d3cc4e..3e659aa 100644
+--- a/content/client-server-api/modules/end_to_end_encryption.md
++++ b/content/client-server-api/modules/end_to_end_encryption.md
+@@ -350,6 +350,13 @@ field, and as a result should remove her from its list of tracked users.
+ When encryption is enabled in a room, files should be uploaded encrypted
+ on the homeserver.
+ 
++Two attachment encryption schemes are defined: `v2`, which uses AES-CTR, and
++`v3`, which uses [FLOE](https://github.com/Snowflake-Labs/floe-specification/blob/main/spec/README.md).
++
++###### Sending AES-CTR-encrypted attachments
++
++The `v2` encryption scheme uses AES-CTR.
++
+ In order to achieve this, the client generates a single-use 256-bit AES
+ key, and encrypts the file using AES-CTR. The counter is 64 bits long,
+ starting at 0 and prefixed by a random 64-bit Initialization Vector (IV),
+@@ -382,14 +389,98 @@ file type. The key is sent using the [JSON Web
+ Key](https://tools.ietf.org/html/rfc7517#appendix-A.3) format, with a
+ [W3C extension](https://w3c.github.io/webcrypto/#iana-section-jwk).
+ 
+-###### Extensions to `m.room.message` msgtypes
++###### Sending FLOE-encrypted attachments
++
++The `v3` encryption scheme uses
++[FLOE](https://github.com/Snowflake-Labs/floe-specification/blob/main/spec/README.md).
++The keys are placed in `file` objects in the same way as with the `v2` scheme,
++but the fields are different. The `v` field is `v3`. The `key` and `iv` fields
++are not used. Instead, the `floe_key` and `floe_header` fields contain the FLOE
++key and header respectively, encoded as unpadded standard base64.
++
++Additional authenticated data (AAD) is not used by this scheme. Clients MUST use
++an empty value as the AAD. Only the `FLOE_BODY` part of the FLOE ciphertext is
++uploaded to the media repository.
++
++The `hashes` -> `sha256` field is used as before, covering the entire
++`FLOE_BODY`. However, the hash is not required for data that is not fully
++available at message send time, such as a video stream. Clients MUST still
++include the hash for normal file uploads. If the hash is present, it MUST be
++verified when downloading the file.
++
++FLOE has one parameter which can take different values: `ENC_SEG_LEN`. This
++specification restricts that parameter to 4 KiB, i.e. `4096`, because it
++determines how large a chunk the receiving client has to buffer in memory. All
++other parameters are hardcoded to the values in the FLOE specification:
++`AEAD` is `AES-GCM-256`, `KDF` is `HKDF-EXPAND-SHA-384`, and `FLOE_IV_LEN` is
++32.
++
++As per the FLOE specification, clients MUST verify that the parameters embedded
++in the header received over the wire match these hardcoded parameters,
++including `ENC_SEG_LEN` being `4096`.
++
++The new encryption scheme is not backwards-compatible. Old clients are unable
++to view attachments encrypted with it. Clients SHOULD NOT use this scheme for
++sending normal files before decryption is widely supported.
++
++Unlike the AES-CTR scheme, the FLOE ciphertext length is not equal to the
++plaintext length. The `size` field under `info` is defined to be the
++unencrypted file length, so it is less than the ciphertext length when using
++FLOE. The field remains informational and has no additional behaviour (for
++instance, it is not used to truncate the file after decryption). For AES-CTR,
++the ciphertext and plaintext have the same length, so the distinction does not
++matter.
++
++Omitting the full-file hash means a server with the FLOE key and header could
++substitute the file in an undetectable manner. This is considered acceptable
++for the streaming use cases. FLOE still ensures that an attacker without the
++key cannot modify the ciphertext, so only room members who received the key can
++modify it. Omitting the hash when there is no technical reason to do so is
++forbidden.
++
++Example `m.room.message` event containing a FLOE-encrypted image:
++
++```json
++{
++  "content": {
++    "body": "cat.jpg",
++    "file": {
++      "floe_header": "AAAAABAAAAAAIEAEdNga2y5bl1DLr4SWyc5LqujDxTe11MvN0/xV0PaNbDEf641UUqBZ19mMpJnNOIXK3dge5cevhV/a7rwfS6E",
++      "floe_key": "igAFh5gtEMIC+jDZ1pY9u1sOgsEAnqsbbPu3+vqjFO0",
++      "hashes": {
++        "sha256": "Yb1ZnFrVyRHQYKz4MIRyJG9vFIrjdCrBGCXR9wBmlLo"
++      },
++      "url": "mxc://maunium.net/NnLIbFTdLrekiiodajhUGtCA",
++      "v": "v3"
++    },
++    "info": {
++      "h": 640,
++      "mimetype": "image/jpeg",
++      "size": 22104,
++      "w": 479
++    },
++    "m.mentions": {},
++    "msgtype": "m.image"
++  },
++  "event_id": "$143273582443PhrSn:example.org",
++  "origin_server_ts": 1432735824653,
++  "room_id": "!jEsUZKDJdhlrceRyVU:example.org",
++  "sender": "@example:example.org",
++  "type": "m.room.message",
++  "unsigned": {
++      "age": 1234
++  }
++}
++```
++
++##### Extensions to `m.room.message` msgtypes
+ 
+ This module adds `file` and `thumbnail_file` properties, of type
+ [`EncryptedFile`](#definition-encryptedfile), to `m.room.message` msgtypes that
+ reference files, such as [m.file](#mfile) and [m.image](#mimage), replacing the
+ `url` and `thumbnail_url` properties.
+ 
+-Example `m.room.message` event containing an encrypted image:
++Example `m.room.message` event containing an AES-CTR-encrypted image:
+ 
+ ```json
+ {
+diff --git a/data/api/client-server/definitions/encrypted_file.yaml b/data/api/client-server/definitions/encrypted_file.yaml
+index 329599c..4382044 100644
+--- a/data/api/client-server/definitions/encrypted_file.yaml
++++ b/data/api/client-server/definitions/encrypted_file.yaml
+@@ -18,6 +18,11 @@ description: |
+   Information on an encrypted media blob, including its location in the
+   [content repository](/client-server-api/#content-repository), and the keys
+   necessary to decrypt it.
++
++  There are two encryption schemes: `v2`, which uses AES-CTR, and `v3`, which
++  uses [FLOE](https://github.com/Snowflake-Labs/floe-specification/blob/main/spec/README.md).
++  The `key` and `iv` fields are used by the `v2` scheme, while the `floe_key`
++  and `floe_header` fields are used by the `v3` scheme.
+ properties:
+   url:
+     type: string
+@@ -27,7 +32,7 @@ properties:
+   key:
+     type: object
+     title: JWK
+-    description: A [JSON Web Key](https://tools.ietf.org/html/rfc7517#appendix-A.3) object.
++    description: A [JSON Web Key](https://tools.ietf.org/html/rfc7517#appendix-A.3) object. Used by the `v2` encryption scheme.
+     properties:
+       kty:
+         type: string
+@@ -61,27 +66,43 @@ properties:
+   iv:
+     type: string
+     format: mx-unpadded-base64
+-    description: The 128-bit unique counter block used by AES-CTR, encoded as [unpadded Base64](/appendices/#unpadded-base64).
++    description: The 128-bit unique counter block used by AES-CTR, encoded as [unpadded Base64](/appendices/#unpadded-base64). Used by the `v2` encryption scheme.
+     example: "w+sE15fzSc0AAAAAAAAAAA"
++  floe_key:
++    type: string
++    format: mx-unpadded-base64
++    description: The FLOE key, encoded as [unpadded standard Base64](/appendices/#unpadded-base64). Used by the `v3` encryption scheme.
++    example: "igAFh5gtEMIC+jDZ1pY9u1sOgsEAnqsbbPu3+vqjFO0"
++  floe_header:
++    type: string
++    format: mx-unpadded-base64
++    description: The FLOE header, encoded as [unpadded standard Base64](/appendices/#unpadded-base64). Used by the `v3` encryption scheme.
++    example: "AAAAABAAAAAAIEAEdNga2y5bl1DLr4SWyc5LqujDxTe11MvN0/xV0PaNbDEf641UUqBZ19mMpJnNOIXK3dge5cevhV/a7rwfS6E"
+   hashes:
+     type: object
+     title: EncryptedFileHashes
+     description:
+-      A map from an algorithm name to a hash of the ciphertext. Clients MUST support the SHA-256 hash, which uses the key `sha256`.
++      A map from an algorithm name to a hash of the ciphertext. Clients MUST support the SHA-256 hash, which uses the key `sha256`. With the `v3` encryption scheme, the hash covers the entire `FLOE_BODY` and is not required for data that is not fully available at message send time, such as a video stream. If the hash is present, it MUST be verified when downloading the file.
+     properties:
+       sha256:
+         type: string
+         format: mx-unpadded-base64
+         description: The hash of the ciphertext. encoded as [unpadded Base64](/appendices/#unpadded-base64).
+         example: "fdSLu/YkRx3Wyh3KQabP3rd6+SFiKg5lsJZQHtkSAYA"
+-    required: ['sha256']
+   v:
+     type: string
+-    description: Version of the encrypted attachment’s protocol. Must be `v2`.
+-    example: v2
++    description: Version of the encrypted attachment’s protocol. Must be `v2` or `v3`.
++    example: v3
+ required:
+   - url
+-  - key
+-  - iv
+   - hashes
+   - v
++anyOf:
++  - required: [key, iv]
++    properties:
++      v:
++        const: v2
++  - required: [floe_key, floe_header]
++    properties:
++      v:
++        const: v3
+diff --git a/data/event-schemas/schema/core-event-schema/msgtype_infos/image_info.yaml b/data/event-schemas/schema/core-event-schema/msgtype_infos/image_info.yaml
+index c19eca1..677bc95 100644
+--- a/data/event-schemas/schema/core-event-schema/msgtype_infos/image_info.yaml
++++ b/data/event-schemas/schema/core-event-schema/msgtype_infos/image_info.yaml
+@@ -16,7 +16,13 @@ properties:
+     description: The mimetype of the image, e.g. `image/jpeg`.
+     type: string
+   size:
+-    description: Size of the image in bytes.
++    description: |-
++      Size of the image in bytes.
++
++      When the image is encrypted with [FLOE](/client-server-api/#sending-floe-encrypted-attachments),
++      this is the unencrypted (plaintext) size, which is less than the size of
++      the ciphertext. The field is informational only and is not used to
++      truncate the file after decryption.
+     type: integer
+   thumbnail_url:
+     description: |-
+diff --git a/data/event-schemas/schema/core-event-schema/msgtype_infos/thumbnail_info.yaml b/data/event-schemas/schema/core-event-schema/msgtype_infos/thumbnail_info.yaml
+index c3b063d..3940e05 100644
+--- a/data/event-schemas/schema/core-event-schema/msgtype_infos/thumbnail_info.yaml
++++ b/data/event-schemas/schema/core-event-schema/msgtype_infos/thumbnail_info.yaml
+@@ -16,7 +16,13 @@ properties:
+     description: The mimetype of the image, e.g. `image/jpeg`.
+     type: string
+   size:
+-    description: Size of the image in bytes.
++    description: |-
++      Size of the image in bytes.
++
++      When the image is encrypted with [FLOE](/client-server-api/#sending-floe-encrypted-attachments),
++      this is the unencrypted (plaintext) size, which is less than the size of
++      the ciphertext. The field is informational only and is not used to
++      truncate the file after decryption.
+     type: integer
+ title: ThumbnailInfo
+ type: object
+diff --git a/data/event-schemas/schema/m.room.message$m.audio.yaml b/data/event-schemas/schema/m.room.message$m.audio.yaml
+index 462933c..983e195 100644
+--- a/data/event-schemas/schema/m.room.message$m.audio.yaml
++++ b/data/event-schemas/schema/m.room.message$m.audio.yaml
+@@ -41,7 +41,13 @@ properties:
+             description: The mimetype of the audio e.g. `audio/aac`.
+             type: string
+           size:
+-            description: The size of the audio clip in bytes.
++            description: |-
++              The size of the audio clip in bytes.
++
++              When the audio clip is encrypted with [FLOE](/client-server-api/#sending-floe-encrypted-attachments),
++              this is the unencrypted (plaintext) size, which is less than the size of
++              the ciphertext. The field is informational only and is not used to
++              truncate the file after decryption.
+             type: integer
+         title: AudioInfo
+         type: object
+diff --git a/data/event-schemas/schema/m.room.message$m.file.yaml b/data/event-schemas/schema/m.room.message$m.file.yaml
+index ca9a6ce..dd32f26 100644
+--- a/data/event-schemas/schema/m.room.message$m.file.yaml
++++ b/data/event-schemas/schema/m.room.message$m.file.yaml
+@@ -37,7 +37,13 @@ properties:
+             description: The mimetype of the file e.g. `application/msword`.
+             type: string
+           size:
+-            description: The size of the file in bytes.
++            description: |-
++              The size of the file in bytes.
++
++              When the file is encrypted with [FLOE](/client-server-api/#sending-floe-encrypted-attachments),
++              this is the unencrypted (plaintext) size, which is less than the size of
++              the ciphertext. The field is informational only and is not used to
++              truncate the file after decryption.
+             type: integer
+           thumbnail_url:
+             description: |-
+diff --git a/data/event-schemas/schema/m.room.message$m.video.yaml b/data/event-schemas/schema/m.room.message$m.video.yaml
+index 0f3c515..bc32820 100644
+--- a/data/event-schemas/schema/m.room.message$m.video.yaml
++++ b/data/event-schemas/schema/m.room.message$m.video.yaml
+@@ -47,7 +47,13 @@ properties:
+             description: The mimetype of the video e.g. `video/mp4`.
+             type: string
+           size:
+-            description: The size of the video in bytes.
++            description: |-
++              The size of the video in bytes.
++
++              When the video is encrypted with [FLOE](/client-server-api/#sending-floe-encrypted-attachments),
++              this is the unencrypted (plaintext) size, which is less than the size of
++              the ciphertext. The field is informational only and is not used to
++              truncate the file after decryption.
+             type: integer
+           thumbnail_url:
+             description: |-
