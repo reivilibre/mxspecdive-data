@@ -1,0 +1,191 @@
+diff --git a/data/api/client-server/cross_signing.yaml b/data/api/client-server/cross_signing.yaml
+index ca5d1af..5072e3d 100644
+--- a/data/api/client-server/cross_signing.yaml
++++ b/data/api/client-server/cross_signing.yaml
+@@ -35,9 +35,9 @@ paths:
+         - there is no existing master signing key uploaded to the homeserver, OR
+         - there is an existing master signing key and it exactly matches the
+           master signing key provided in the request body. If there are any additional
+-          keys provided in the request (self-signing key, user-signing key) they MUST also
+-          match the existing keys stored on the server. In other words, the request contains
+-          no new keys.
++          keys provided in the request (self-signing key, user-signing key, TOFU signing
++          key) they MUST also match the existing keys stored on the server. In other words,
++          the request contains no new keys.
+ 
+         This allows clients to freely upload one set of keys, but not modify/overwrite keys if
+         they already exist. Allowing clients to upload the same set of keys more than once
+@@ -79,6 +79,14 @@ paths:
+                     request.
+                   allOf:
+                     - $ref: definitions/cross_signing_key.yaml
++                tofu_signing_key:
++                  description: |-
++                    Optional. The user\'s TOFU signing key (TSK). Must be signed by
++                    the accompanying master signing key, or by the user\'s most recently
++                    uploaded master signing key if no master signing key is included in the
++                    request.
++                  allOf:
++                    - $ref: definitions/cross_signing_key.yaml
+                 auth:
+                   description: |-
+                     Additional authentication information for the
+@@ -127,6 +135,20 @@ paths:
+                       "ed25519:base64+master+public+key": "signature+of+user+signing+key"
+                     }
+                   }
++                },
++                "tofu_signing_key": {
++                  "user_id": "@alice:example.com",
++                  "usage": [
++                    "m.cross_signing.tofu_signing"
++                  ],
++                  "keys": {
++                    "ed25519:base64+tofu+signing+public+key": "base64+tofu+signing+public+key"
++                  },
++                  "signatures": {
++                    "@alice:example.com": {
++                      "ed25519:base64+master+public+key": "signature+of+tofu+signing+key"
++                    }
++                  }
+                 }
+               }
+         description: The keys to be published.
+diff --git a/data/api/client-server/definitions/cross_signing_key.yaml b/data/api/client-server/definitions/cross_signing_key.yaml
+index 32647e3..3c130f1 100644
+--- a/data/api/client-server/definitions/cross_signing_key.yaml
++++ b/data/api/client-server/definitions/cross_signing_key.yaml
+@@ -26,7 +26,7 @@ properties:
+       What the key is used for.
+     items:
+       type: string
+-      enum: ["master", "self_signing", "user_signing"]
++      enum: ["master", "self_signing", "user_signing", "m.cross_signing.tofu_signing"]
+   keys:
+     type: object
+     additionalProperties:
+diff --git a/data/api/client-server/keys.yaml b/data/api/client-server/keys.yaml
+index 44f1ee2..945efde 100644
+--- a/data/api/client-server/keys.yaml
++++ b/data/api/client-server/keys.yaml
+@@ -281,6 +281,28 @@ paths:
+                         signatures:
+                           "@alice:example.com":
+                             ed25519:base64+master+public+key: signature+of+user+signing+key
++                  tofu_signing_keys:
++                    type: object
++                    description: |-
++                      Information on the TOFU signing keys of the queried users. A map
++                      from user ID, to TOFU signing key information.  For each key, the
++                      information returned will be the same as uploaded via
++                      `/keys/device_signing/upload`.
++                    patternProperties:
++                      "^@":
++                        x-pattern-format: mx-user-id
++                        allOf:
++                          - $ref: definitions/cross_signing_key.yaml
++                    example:
++                      "@alice:example.com":
++                        user_id: "@alice:example.com"
++                        usage:
++                          - m.cross_signing.tofu_signing
++                        keys:
++                          ed25519:base64+tofu+signing+public+key: base64+tofu+signing+public+key
++                        signatures:
++                          "@alice:example.com":
++                            ed25519:base64+master+public+key: signature+of+tofu+signing+key
+       tags:
+         - End-to-end encryption
+   /keys/claim:
+diff --git a/data/event-schemas/examples/m.signatures_hash.yaml b/data/event-schemas/examples/m.signatures_hash.yaml
+new file mode 100644
+index 0000000..6e8eccf
+--- /dev/null
++++ b/data/event-schemas/examples/m.signatures_hash.yaml
+@@ -0,0 +1,6 @@
++{
++  "type": "m.signatures_hash",
++  "content": {
++    "sha256": "fdSLu/YkRx3Wyh3KQabP3rd6+SFiKg5lsJZQHtkSAYA"
++  }
++}
+diff --git a/data/event-schemas/examples/m.signatures_hash_request.yaml b/data/event-schemas/examples/m.signatures_hash_request.yaml
+new file mode 100644
+index 0000000..3d65147
+--- /dev/null
++++ b/data/event-schemas/examples/m.signatures_hash_request.yaml
+@@ -0,0 +1,4 @@
++{
++  "type": "m.signatures_hash_request",
++  "content": {}
++}
+diff --git a/data/event-schemas/schema/m.signatures_hash.yaml b/data/event-schemas/schema/m.signatures_hash.yaml
+new file mode 100644
+index 0000000..29d222e
+--- /dev/null
++++ b/data/event-schemas/schema/m.signatures_hash.yaml
+@@ -0,0 +1,31 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++
++description: |-
++  Sent by a client in response to an `m.signatures_hash_request` event, to
++  confirm the hash of the complete set of cross-signing signatures that it
++  knows about. It is sent as an encrypted
++  [to-device](/client-server-api/#send-to-device-messaging) event.
++properties:
++  content:
++    properties:
++      sha256:
++        type: string
++        description: |-
++          The SHA256 hash of the canonical JSON encoding of the complete set of
++          cross-signing signatures known to the device, in the format for
++          uploading to
++          [`/keys/signatures/upload`](/client-server-api/#post_matrixclientv3keyssignaturesupload).
++          That is, a map from user ID, to key ID, to a signed JSON object for
++          that key, excluding any `unsigned` fields.
++    required:
++      - sha256
++    type: object
++  type:
++    enum:
++      - m.signatures_hash
++    type: string
++type: object
+diff --git a/data/event-schemas/schema/m.signatures_hash_request.yaml b/data/event-schemas/schema/m.signatures_hash_request.yaml
+new file mode 100644
+index 0000000..36dbafe
+--- /dev/null
++++ b/data/event-schemas/schema/m.signatures_hash_request.yaml
+@@ -0,0 +1,27 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++
++description: |-
++  Sent by a client to ask the user's other devices to confirm the hash of the
++  complete set of cross-signing signatures that they know about. It is sent as
++  an encrypted [to-device](/client-server-api/#send-to-device-messaging)
++  event.
++
++  Devices SHOULD periodically send this request to each other, so that a
++  homeserver dropping TOFU signatures cannot deny key pinning without being
++  noticed. The receiving device is expected to respond with an
++  `m.signatures_hash` event.
++
++  This event has no fields in its content.
++properties:
++  content:
++    properties: {}
++    type: object
++  type:
++    enum:
++      - m.signatures_hash_request
++    type: string
++type: object
