@@ -1,0 +1,180 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..e975d8d 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -3240,6 +3240,26 @@ The current endpoints which support lazy-loading room members are:
+ -   [`/rooms/<room_id>/messages`](/client-server-api/#get_matrixclientv3roomsroomidmessages)
+ -   [`/rooms/{roomId}/context/{eventId}`](/client-server-api/#get_matrixclientv3roomsroomidcontexteventid)
+ 
++### Profile field updates
++
++The `users` section of the [`/sync`](#get_matrixclientv3sync) response, which
++carries updates to users' [profile](#profiles) fields, is controlled by the
++optional `profile_fields` field of a filter. It has a single `ids` field: a
++list of profile field IDs to include. If `ids` is not set, it defaults to an
++empty list, meaning no profile field updates are returned. The `/sync` endpoint
++MUST only return profile fields which the client explicitly asks for using a
++filter.
++
++For example:
++
++```json
++{
++  "profile_fields": {
++    "ids": ["m.status", "displayname", "avatar_url"]
++  }
++}
++```
++
+ ### API endpoints
+ 
+ {{% http-api spec="client-server" api="filter" %}}
+@@ -3555,6 +3575,41 @@ take a copy of the state dictionary, and *rewind* S1, in order to
+ correctly calculate the display name for M0.
+ {{% /boxes/rationale %}}
+ 
++#### Profile updates
++
++In addition to rooms, the response to `/sync` MAY include a top-level `users`
++section, which carries updates to users' [profile](#profiles) fields. It is
++keyed by user ID, and each entry holds a `profile_updates` object mapping each
++profile field ID to its new value. Each value entirely overrides the existing
++value of that profile field. If a value is `null`, the field is treated as
++having been removed from the user's profile.
++
++The `profile_updates` field itself MAY be `null`, to inform the client that it
++should stop tracking the profile of that user, for example because the user no
++longer shares a room with the client's user.
++
++Which profile fields are returned is controlled by the `profile_fields` field of
++the [filter](#profile-field-updates); if the client does not request any field
++IDs, no profile field updates are returned.
++
++Homeservers SHOULD include updates for all users that a user shares a room
++with, though they MAY restrict this set further by default. Homeservers SHOULD
++NOT send profile updates for users who do not share at least one room with the
++syncing user. Homeservers MUST include updates that the syncing user has made
++themselves, so that their other devices are aware of the changes.
++
++Updates made since the last `since` token MUST be returned. If multiple updates
++to the same field have happened since `since`, only the latest SHOULD be
++returned. A `/sync` request with no `since` token MUST return all *current*
++values of the requested profile fields.
++
++To avoid gaps in the information available to clients, homeservers MAY
++communicate current profile fields through `users.<user_id>.profile_updates`
++even if those fields have not been updated recently, for example when a user
++joins a room containing users the client has not seen before. When
++[lazy-loading room members](#lazy-loading-room-members) is enabled, homeservers
++MAY send a reduced set of profile information.
++
+ {{% http-api spec="client-server" api="sync" %}}
+ 
+ {{% http-api spec="client-server" api="old_sync" %}}
+diff --git a/data/api/client-server/definitions/sync_filter.yaml b/data/api/client-server/definitions/sync_filter.yaml
+index da03f37..21d1be2 100644
+--- a/data/api/client-server/definitions/sync_filter.yaml
++++ b/data/api/client-server/definitions/sync_filter.yaml
+@@ -38,6 +38,22 @@ properties:
+     allOf:
+     - $ref: event_filter.yaml
+     description: The user account data that isn't associated with rooms to include.
++  profile_fields:
++    title: ProfileFieldFilter
++    description: |-
++      The profile field updates to include in the `users` section of the
++      [`/sync`](/client-server-api/#get_matrixclientv3sync) response.
++    type: object
++    properties:
++      ids:
++        description: |-
++          A list of profile field IDs to include. If this list is absent, it
++          defaults to an empty list, meaning no profile field updates are
++          returned.
++        items:
++          type: string
++        type: array
++        default: []
+   room:
+     title: RoomFilter
+     description: Filters to be applied to room data.
+diff --git a/data/api/client-server/filter.yaml b/data/api/client-server/filter.yaml
+index 4c32014..b137784 100644
+--- a/data/api/client-server/filter.yaml
++++ b/data/api/client-server/filter.yaml
+@@ -92,7 +92,14 @@ paths:
+                   "type",
+                   "content",
+                   "sender"
+-                ]
++                ],
++                "profile_fields": {
++                  "ids": [
++                    "m.status",
++                    "displayname",
++                    "avatar_url"
++                  ]
++                }
+               }
+         description: The filter to upload.
+         required: true
+diff --git a/data/api/client-server/sync.yaml b/data/api/client-server/sync.yaml
+index 9a38958..ecec725 100644
+--- a/data/api/client-server/sync.yaml
++++ b/data/api/client-server/sync.yaml
+@@ -468,6 +468,32 @@ paths:
+                                   this room.
+                                 allOf:
+                                   - $ref: definitions/event_batch.yaml
++                  users:
++                    title: Users
++                    type: object
++                    description: |-
++                      Updates to the profile fields of users.
++                    patternProperties:
++                      "^@":
++                        x-pattern-format: mx-user-id
++                        title: User
++                        type: object
++                        properties:
++                          profile_updates:
++                            title: ProfileUpdates
++                            type: ["object", "null"]
++                            description: |-
++                              Updates to the profile fields of this user, mapped
++                              as profile field ID to the field's new value.
++
++                              Each value entirely overrides the existing value of
++                              the profile field. If a value is `null`, the field
++                              is treated as having been removed from the user's
++                              profile.
++
++                              MAY be `null` itself, to inform the client that it
++                              should stop tracking the profile of this user.
++                            additionalProperties: true
+                   presence:
+                     title: Presence
+                     type: object
+@@ -698,8 +724,22 @@ paths:
+                         }
+                       },
+                       "leave": {}
++                    },
++                  "users": {
++                    "@alice:example.org": {
++                      "profile_updates": {
++                        "m.status": {
++                          "text": "Swimming in the Great Lakes!",
++                          "emoji": "🏊️"
++                        },
++                        "m.call": null
++                      }
++                    },
++                    "@bob:example.org": {
++                      "profile_updates": null
+                     }
+                   }
++                }
+       tags:
+         - Room participation
+ servers:
