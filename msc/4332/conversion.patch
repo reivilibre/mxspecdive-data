@@ -1,0 +1,487 @@
+diff --git a/data/event-schemas/examples/m.bot.commands.yaml b/data/event-schemas/examples/m.bot.commands.yaml
+new file mode 100644
+index 0000000..ef8f4d1
+--- /dev/null
++++ b/data/event-schemas/examples/m.bot.commands.yaml
+@@ -0,0 +1,77 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.bot.commands",
++  "state_key": "@bot:example.org",
++  "content": {
++    "sigil": "!",
++    "commands": [
++      {
++        "syntax": "botname {action} {roomId} {timeoutSeconds} {applyToPolicy} {userId...}",
++        "arguments": [
++          {
++            "type": "enum",
++            "description": {
++              "m.text": [
++                {
++                  "body": "The action to take."
++                }
++              ]
++            },
++            "enum": [
++              "ban",
++              "ban_and_suspend"
++            ]
++          },
++          {
++            "type": "room_id",
++            "description": {
++              "m.text": [
++                {
++                  "body": "The room ID."
++                }
++              ]
++            }
++          },
++          {
++            "type": "integer",
++            "description": {
++              "m.text": [
++                {
++                  "body": "The timeout in seconds."
++                }
++              ]
++            }
++          },
++          {
++            "type": "boolean",
++            "description": {
++              "m.text": [
++                {
++                  "body": "Whether to apply this to the policy."
++                }
++              ]
++            }
++          },
++          {
++            "type": "user_id",
++            "description": {
++              "m.text": [
++                {
++                  "body": "The user ID(s)."
++                }
++              ]
++            },
++            "variadic": true
++          }
++        ],
++        "description": {
++          "m.text": [
++            {
++              "body": "An example command with arguments."
++            }
++          ]
++        }
++      }
++    ]
++  }
++}
+diff --git a/data/event-schemas/schema/components/bot_command.yaml b/data/event-schemas/schema/components/bot_command.yaml
+new file mode 100644
+index 0000000..c447eef
+--- /dev/null
++++ b/data/event-schemas/schema/components/bot_command.yaml
+@@ -0,0 +1,76 @@
++type: object
++title: m.bot.command
++description: |-
++  Identifies a bot command that a client sent, so bots do not need to unpack
++  the message's `body` string when commands are sent this way.
++
++  The client includes this block on the `m.room.message` event it creates when
++  the user sends a command advertised by a bot's `m.bot.commands` state event.
++  The event's `body` is the command's `syntax` with its argument placeholders
++  replaced by the user-supplied values, prefixed with the bot's `sigil`
++  (defaulting to `!`), and the client SHOULD mention the bot in `m.mentions`.
++
++  The syntax is effectively used as a command ID, so bots can identify which
++  command the client is using without needing to track arbitrary strings.
++  Whether the bot unpacks this string is an implementation detail.
++example: {
++  "syntax": "botname {action} {roomId} {timeoutSeconds} {applyToPolicy} {userId...}",
++  "arguments": {
++    "action": "ban_and_suspend",
++    "roomId": {
++      "id": "!room:example.org",
++      "via": ["second.example.org"]
++    },
++    "timeoutSeconds": 42,
++    "applyToPolicy": true,
++    "userId...": ["@alice:example.org", "@bob:example.org"]
++  }
++}
++properties:
++  syntax:
++    description: |-
++      The syntax of the command, as advertised in the bot's `m.bot.commands`
++      state event. Placeholders for positional arguments are the text between an
++      opening curly brace and its matching closing curly brace, without the
++      braces. For example, `botname {action} {roomId}` has the arguments
++      `action` and `roomId`. A literal `{` is not supported in a command's
++      syntax. Nested braces are included in the argument name: `{{var}}` becomes
++      the argument `{var}` with another `}` tacked on.
++    type: string
++  arguments:
++    description: |-
++      The values the user supplied for the command's arguments, keyed by
++      argument name. An argument's name is its placeholder name without the
++      surrounding curly braces. Variadic arguments use the name of the
++      parameter with `...` appended, and an array as their value type.
++
++      The value type depends on the argument's `type` in the bot's
++      `m.bot.commands` state event:
++
++      - `string`, `enum`, `user_id`, `room_alias`, `event_id`, `server_name`
++        and `permalink` values are strings.
++      - `integer` values are integers. Clients may convert user input that
++        looks like an integer from a string.
++      - `boolean` values are booleans. Clients may convert user input such as
++        "yes" to a boolean.
++      - `room_id` values are an object with the room ID in `id` and,
++        optionally, the servers to join through in `via`.
++    type: object
++    additionalProperties:
++      description: |-
++        The value of an argument. The value type depends on the argument's type.
++
++        Variadic arguments have an array of values as their value type.
++      oneOf:
++        - type: string
++        - type: integer
++        - type: boolean
++        - $ref: room_id_argument_value.yaml
++        - type: array
++          items:
++            oneOf:
++              - type: string
++              - $ref: room_id_argument_value.yaml
++required:
++  - syntax
++  - arguments
+diff --git a/data/event-schemas/schema/components/room_id_argument_value.yaml b/data/event-schemas/schema/components/room_id_argument_value.yaml
+new file mode 100644
+index 0000000..d3d8db2
+--- /dev/null
++++ b/data/event-schemas/schema/components/room_id_argument_value.yaml
+@@ -0,0 +1,21 @@
++type: object
++title: RoomIdArgumentValue
++description: |-
++  The value of a `room_id` argument. Room IDs are represented as an object
++  because they can carry routing information too.
++properties:
++  id:
++    description: The room ID.
++    type: string
++    format: mx-room-id
++    pattern: "^!"
++  via:
++    description: |-
++      The servers to use when resolving the room ID, as in
++      [Routing](/appendices/#routing). Optional, but recommended.
++    type: array
++    items:
++      type: string
++      format: mx-server-name
++required:
++  - id
+diff --git a/data/event-schemas/schema/m.bot.commands.yaml b/data/event-schemas/schema/m.bot.commands.yaml
+new file mode 100644
+index 0000000..6d6d18b
+--- /dev/null
++++ b/data/event-schemas/schema/m.bot.commands.yaml
+@@ -0,0 +1,146 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  Advertises the commands a bot can accept in the room. The `state_key` is the
++  bot's own [user ID](/appendices/#user-identifiers), to prevent other users or
++  bots from changing it.
++
++  When presenting command options to users, clients SHOULD use this event to
++  suggest per-bot commands too, unless the user ID implied by the `state_key` is
++  not joined to the room. State keys which are not valid user IDs (such as an
++  empty string) are treated as users who cannot join the room.
++
++  Clients SHOULD be aware that some bots may attempt to create conflicts with
++  built-in commands or with other bots' commands. Where a bot command conflicts
++  with a built-in command, clients SHOULD NOT show the bot's option to the user.
++  Where a conflict with another bot's commands exists, clients SHOULD show the
++  bot's name or user ID in the autocomplete text (for example
++  `@Giphy /gif {search}`). Clients MAY always disambiguate commands this way to
++  avoid future conflicts with built-in commands, and may give their built-in
++  commands precedence over any bot's commands.
++
++  When sending a command, the client creates an `m.room.message` event with an
++  `m.bot.command` content block and a mention of the bot in `m.mentions`.
++properties:
++  content:
++    properties:
++      sigil:
++        description: |-
++          The prefix used to invoke a command. Defaults to `!` if not specified.
++
++          Clients can use this to show the user a consistent experience in the
++          form of slash commands, but ultimately send the command as a
++          sigil-prefixed string to the room. For example, the UI might say
++          `/botname`, but the command becomes `!botname` upon sending.
++        type: string
++        example: "!"
++      commands:
++        description: The commands the bot accepts.
++        type: array
++        items:
++          type: object
++          title: BotCommand
++          properties:
++            syntax:
++              description: |-
++                The syntax of the command. The text between an opening curly
++                brace and its matching closing curly brace is a placeholder for
++                a positional argument, and is the argument's name. For example,
++                `botname {action} {roomId}` has the arguments `action` and
++                `roomId`.
++
++                A literal `{` is not supported in a command's syntax. Nested
++                braces are included in the argument name: `{{var}}` becomes the
++                argument `{var}` with another `}` tacked on.
++
++                The syntax is effectively used as a command ID, so bots can
++                identify which command a client is using without needing to
++                track arbitrary strings.
++              type: string
++              example: "botname {action} {roomId} {timeoutSeconds} {applyToPolicy} {userId...}"
++            arguments:
++              description: |-
++                The arguments of the command, in the order they appear in
++                `syntax`.
++
++                An argument's name is its placeholder name without the
++                surrounding curly braces. Variadic arguments use the name of
++                the parameter with `...` appended to it, as sent in the
++                `m.bot.command` content block's `arguments` object.
++              type: array
++              items:
++                type: object
++                title: BotCommandArgument
++                properties:
++                  type:
++                    description: The type of the argument.
++                    type: string
++                    enum:
++                      - string
++                      - integer
++                      - boolean
++                      - enum
++                      - user_id
++                      - room_id
++                      - room_alias
++                      - event_id
++                      - server_name
++                      - permalink
++                  description:
++                    description: |-
++                      A human-readable description of the argument, in the
++                      form of an extensible event content block. Translations
++                      can later be supported through `m.text` content blocks.
++                    type: object
++                    title: BotCommandArgumentDescription
++                    properties:
++                      m.text:
++                        $ref: components/m_text_content_block.yaml
++                  enum:
++                    description: |-
++                      The allowed values of the argument. Only required, and
++                      only used, when `type` is `enum`.
++                    type: array
++                    items:
++                      type: string
++                  variadic:
++                    description: |-
++                      Whether the argument accepts multiple values. Defaults to
++                      `false` when not supplied.
++
++                      Can only apply to the last argument of a command.
++                    type: boolean
++                required:
++                  - type
++                  - description
++            description:
++              description: |-
++                A human-readable description of the command, in the form of an
++                extensible event content block. Translations can later be
++                supported through `m.text` content blocks.
++              type: object
++              title: BotCommandDescription
++              properties:
++                m.text:
++                  $ref: components/m_text_content_block.yaml
++          required:
++            - syntax
++            - arguments
++            - description
++    required:
++      - commands
++    type: object
++  state_key:
++    description: The user ID of the bot advertising the commands.
++    type: string
++    format: mx-user-id
++    pattern: "^@"
++  type:
++    enum:
++      - m.bot.commands
++    type: string
++title: BotCommands
++type: object
+diff --git a/data/event-schemas/schema/m.room.message$m.audio.yaml b/data/event-schemas/schema/m.room.message$m.audio.yaml
+index 462933c..58959eb 100644
+--- a/data/event-schemas/schema/m.room.message$m.audio.yaml
++++ b/data/event-schemas/schema/m.room.message$m.audio.yaml
+@@ -61,6 +61,8 @@ properties:
+           Required if the file is encrypted. An [EncryptedFile](/client-server-api/#definition-encryptedfile) structure.
+         title: EncryptedFile
+         type: object
++      m.bot.command:
++        $ref: components/bot_command.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.emote.yaml b/data/event-schemas/schema/m.room.message$m.emote.yaml
+index a6f1876..2143a85 100644
+--- a/data/event-schemas/schema/m.room.message$m.emote.yaml
++++ b/data/event-schemas/schema/m.room.message$m.emote.yaml
+@@ -24,6 +24,8 @@ properties:
+           The formatted version of the `body`. This is required if `format`
+           is specified.
+         type: string
++      m.bot.command:
++        $ref: components/bot_command.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.file.yaml b/data/event-schemas/schema/m.room.message$m.file.yaml
+index ca9a6ce..fb59dab 100644
+--- a/data/event-schemas/schema/m.room.message$m.file.yaml
++++ b/data/event-schemas/schema/m.room.message$m.file.yaml
+@@ -74,6 +74,8 @@ properties:
+           Required if the file is encrypted. An [EncryptedFile](/client-server-api/#definition-encryptedfile) structure.
+         title: EncryptedFile
+         type: object
++      m.bot.command:
++        $ref: components/bot_command.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.image.yaml b/data/event-schemas/schema/m.room.message$m.image.yaml
+index f36d5f7..6e9bd68 100644
+--- a/data/event-schemas/schema/m.room.message$m.image.yaml
++++ b/data/event-schemas/schema/m.room.message$m.image.yaml
+@@ -51,6 +51,8 @@ properties:
+           Required if the file is encrypted. An [EncryptedFile](/client-server-api/#definition-encryptedfile) structure.
+         title: EncryptedFile
+         type: object
++      m.bot.command:
++        $ref: components/bot_command.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml b/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
+index 9fc7e27..7587d22 100644
+--- a/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
++++ b/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
+@@ -56,6 +56,8 @@ properties:
+         enum:
+           - m.key.verification.request
+         type: string
++      m.bot.command:
++        $ref: components/bot_command.yaml
+     required:
+       - from_device
+       - methods
+diff --git a/data/event-schemas/schema/m.room.message$m.location.yaml b/data/event-schemas/schema/m.room.message$m.location.yaml
+index 507f6a7..526ba7a 100644
+--- a/data/event-schemas/schema/m.room.message$m.location.yaml
++++ b/data/event-schemas/schema/m.room.message$m.location.yaml
+@@ -40,6 +40,8 @@ properties:
+               - $ref: core-event-schema/msgtype_infos/thumbnail_info.yaml
+             description:  Metadata about the image referred to in `thumbnail_url`.
+         title: LocationInfo
++      m.bot.command:
++        $ref: components/bot_command.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.notice.yaml b/data/event-schemas/schema/m.room.message$m.notice.yaml
+index 5ca72d9..e9c3305 100644
+--- a/data/event-schemas/schema/m.room.message$m.notice.yaml
++++ b/data/event-schemas/schema/m.room.message$m.notice.yaml
+@@ -24,6 +24,8 @@ properties:
+           The formatted version of the `body`. This is required if `format`
+           is specified.
+         type: string
++      m.bot.command:
++        $ref: components/bot_command.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.server_notice.yaml b/data/event-schemas/schema/m.room.message$m.server_notice.yaml
+index 9dcf435..e54d3ff 100644
+--- a/data/event-schemas/schema/m.room.message$m.server_notice.yaml
++++ b/data/event-schemas/schema/m.room.message$m.server_notice.yaml
+@@ -28,6 +28,8 @@ properties:
+           The kind of usage limit the server has exceeded. Required if the notice type is
+           `m.server_notice.usage_limit_reached`.
+         type: string
++      m.bot.command:
++        $ref: components/bot_command.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.text.yaml b/data/event-schemas/schema/m.room.message$m.text.yaml
+index e0279e9..b955875 100644
+--- a/data/event-schemas/schema/m.room.message$m.text.yaml
++++ b/data/event-schemas/schema/m.room.message$m.text.yaml
+@@ -24,6 +24,8 @@ properties:
+           The formatted version of the `body`. This is required if `format`
+           is specified.
+         type: string
++      m.bot.command:
++        $ref: components/bot_command.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.video.yaml b/data/event-schemas/schema/m.room.message$m.video.yaml
+index 0f3c515..618131c 100644
+--- a/data/event-schemas/schema/m.room.message$m.video.yaml
++++ b/data/event-schemas/schema/m.room.message$m.video.yaml
+@@ -84,6 +84,8 @@ properties:
+           Required if the file is encrypted. An [EncryptedFile](/client-server-api/#definition-encryptedfile) structure.
+         title: EncryptedFile
+         type: object
++      m.bot.command:
++        $ref: components/bot_command.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message.yaml b/data/event-schemas/schema/m.room.message.yaml
+index 561286a..3438be0 100644
+--- a/data/event-schemas/schema/m.room.message.yaml
++++ b/data/event-schemas/schema/m.room.message.yaml
+@@ -13,6 +13,8 @@ properties:
+       msgtype:
+         description: 'The type of message, e.g. `m.image`, `m.text`'
+         type: string
++      m.bot.command:
++        $ref: components/bot_command.yaml
+     required:
+       - msgtype
+       - body
