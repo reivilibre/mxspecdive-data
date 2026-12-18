@@ -1,0 +1,1031 @@
+diff --git a/content/rooms/_index.md b/content/rooms/_index.md
+index 818ae3c..a242318 100644
+--- a/content/rooms/_index.md
++++ b/content/rooms/_index.md
+@@ -36,12 +36,13 @@ Alternatively, consider flipping the column/row organization to be features
+ up top and versions on the left.
+ -->
+ 
+-| Feature \ Version | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+-|-------------------|---|---|---|---|---|---|---|---|---|----|----|----|
+-| **Knocking**      | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+-| **Restricted join rules** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ |
+-| **`knock_restricted` join rule** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ |
+-| **Additional room creators** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ |
++| Feature \ Version | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
++|-------------------|---|---|---|---|---|---|---|---|---|----|----|----|----|
++| **Knocking**      | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
++| **Restricted join rules** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
++| **`knock_restricted` join rule** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ |
++| **Additional room creators** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ |
++| **State DAGs** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ |
+ 
+ ## Complete list of room versions
+ 
+@@ -80,6 +81,8 @@ The available room versions are:
+ -   [Version 12](/rooms/v12) - **Stable**. Changes room IDs to be hashes of the
+     create event, formalizes room creators with infinite power level, and iterates
+     on state resolution.
++-   [Version 13](/rooms/v13) - **Stable**. Implements state DAGs, replacing
++    `auth_events` with `prev_state_events`.
+ 
+ ## Room version grammar
+ 
+diff --git a/content/rooms/fragments/v13-event-format.md b/content/rooms/fragments/v13-event-format.md
+new file mode 100644
+index 0000000..2291018
+--- /dev/null
++++ b/content/rooms/fragments/v13-event-format.md
+@@ -0,0 +1,8 @@
++
++Events in rooms of this version have the following structure:
++
++{{% definition path="api/server-server/definitions/pdu_state_dag" %}}
++
++The `auth_events` field is not present on events in this room version. Instead,
++all events include `prev_state_events`, which forms the state DAG. The
++`auth_events` for an event are calculated from the state DAG.
+diff --git a/content/rooms/v13.md b/content/rooms/v13.md
+new file mode 100644
+index 0000000..39a0210
+--- /dev/null
++++ b/content/rooms/v13.md
+@@ -0,0 +1,501 @@
++---
++title: Room Version 13
++type: docs
++weight: 110
++version: 13
++---
++
++This room version builds on [version 12](/rooms/v12) by replacing auth events
++(`auth_events`) with state DAGs (`prev_state_events`).
++
++## Client considerations
++
++There are no client considerations introduced in this room version. Clients
++which implement the redaction algorithm locally should refer to the
++[redactions](#redactions) section below for a full overview.
++
++## Server implementation components
++
++{{% boxes/warning %}}
++The information contained in this section is strictly for server
++implementors. Applications which use the Client-Server API are generally
++unaffected by the intricacies contained here. The section above
++regarding client considerations is the resource that Client-Server API
++use cases should reference.
++{{% /boxes/warning %}}
++
++Room version 13 is based upon room version 12 with the following considerations.
++
++### Event format
++
++{{% rver-fragment name="v13-event-format" %}}
++
++### Authorisation rules
++
++Events must be signed by the server denoted by the `sender` property.
++
++The types of state events that affect authorisation are:
++
++-   [`m.room.create`](/client-server-api#mroomcreate)
++-   [`m.room.member`](/client-server-api#mroommember)
++-   [`m.room.join_rules`](/client-server-api#mroomjoin_rules)
++-   [`m.room.power_levels`](/client-server-api#mroompower_levels)
++-   [`m.room.third_party_invite`](/client-server-api#mroomthird_party_invite)
++
++{{% boxes/note %}}
++Power levels are inferred from defaults when not explicitly supplied.
++For example, mentions of the `sender`'s power level can also refer to
++the default power level for users in the room.
++{{% /boxes/note %}}
++
++{{% boxes/note %}}
++{{% added-in v=12 %}} The power level of "room creators" is infinitely high.
++
++Room creators include:
++* The user ID denoted by the `sender` of the `m.room.create` event in the room.
++* Any user IDs contained in the `additional_creators` array in `content` of the
++  `m.room.create` event in the room, if `additional_creators` is present.
++
++Room creators cannot be demoted to a lower power level, even through `m.room.power_levels`.
++This is reflected in rule 10.4 below.
++{{% /boxes/note %}}
++
++{{% boxes/note %}}
++`m.room.redaction` events are subject to auth rules in the same way as any other event.
++In practice, that means they will normally be allowed by the auth rules, unless the
++`m.room.power_levels` event sets a power level requirement for `m.room.redaction`
++events via the `events` or `events_default` properties. In particular, the _redact
++level_ is **not** considered by the auth rules.
++
++The ability to send a redaction event does not mean that the redaction itself should
++be performed. Receiving servers must perform additional checks, as described in
++the [Handling redactions](#handling-redactions) section.
++{{% /boxes/note %}}
++
++{{% boxes/note %}}
++{{% added-in v=13 %}} The `auth_events` field does not exist on events in this
++room version. Instead, the auth events for an event are calculated from the
++event's `prev_state_events`. Rule 3 therefore considers those calculated
++`auth_events`.
++{{% /boxes/note %}}
++
++The rules are as follows:
++
++1.  If type is `m.room.create`:
++    1.  If it has any `prev_events`, reject.
++    2.  If the event has a `room_id`, reject.
++
++        **Note**: The room ID is the event ID of the event with sigil `!` instead
++        of `$`.
++    3.  {{% added-in v=13 %}} If it has any `prev_state_events`, reject.
++    4.  If `content.room_version` is present and is not a recognised
++        version, reject.
++    5.  If `additional_creators` is present in `content` and
++        is not an array of strings where each string passes the same [user ID](/appendices#user-identifiers)
++        validation applied to `sender`, reject.
++    6.  Otherwise, allow.
++2. {{% added-in v=13 %}} Considering the event's `prev_state_events`:
++   1.  If there are entries which do not belong in the same room, reject.
++   2.  If there are entries which do not have a `state_key`, reject.
++   3.  If there are entries which were themselves rejected under the [checks
++       performed on receipt of a
++       PDU](/server-server-api/#checks-performed-on-receipt-of-a-pdu), reject.
++3. {{% changed-in v=13 %}} Considering the event's calculated `auth_events`:
++   1.  If there are entries which were themselves rejected under the [checks
++       performed on receipt of a
++       PDU](/server-server-api/#checks-performed-on-receipt-of-a-pdu), reject.
++4. If the `content` of the `m.room.create` event in the room state has the
++   property `m.federate` set to `false`, and the `sender` domain of the event
++   does not match the `sender` domain of the create event, reject.
++5.  If type is `m.room.member`:
++    1.  If there is no `state_key` property, or no `membership` property in
++        `content`, reject.
++    2.  If `content` has a `join_authorised_via_users_server`
++        key:
++        1.  If the event is not validly signed by the homeserver of the user ID denoted
++            by the key, reject.
++    3.  If `membership` is `join`:
++        1.  If the only previous event is an `m.room.create` and the
++            `state_key` is the sender of the `m.room.create`, allow.
++        2.  If the `sender` does not match `state_key`, reject.
++        3.  If the `sender` is banned, reject.
++        4.  If the `join_rule` is `invite` or `knock` then allow if
++            membership state is `invite` or `join`.
++        5.  If the `join_rule` is `restricted` or `knock_restricted`:
++            1.  If membership state is `join` or `invite`, allow.
++            2.  If the `join_authorised_via_users_server` key in `content`
++                is not a user with sufficient permission to invite other
++                users or is not a joined member of the room, reject.
++            3.  Otherwise, allow.
++        6.  If the `join_rule` is `public`, allow.
++        7.  Otherwise, reject.
++    4.  If `membership` is `invite`:
++        1.  If `content` has a `third_party_invite` property:
++            1.  If *target user* is banned, reject.
++            2.  If `content.third_party_invite` does not have a `signed`
++                property, reject.
++            3.  If `signed` does not have `mxid` and `token` properties,
++                reject.
++            4.  If `mxid` does not match `state_key`, reject.
++            5.  If there is no `m.room.third_party_invite` event in the
++                current room state with `state_key` matching `token`,
++                reject.
++            6.  If `sender` does not match `sender` of the
++                `m.room.third_party_invite`, reject.
++            7.  If any signature in `signed` matches any public key in
++                the `m.room.third_party_invite` event, allow. The public
++                keys are in `content` of `m.room.third_party_invite` as:
++                1.  A single public key in the `public_key` property.
++                2.  A list of public keys in the `public_keys` property.
++            8.  Otherwise, reject.
++        2.  If the `sender`'s current membership state is not `join`,
++            reject.
++        3.  If *target user*'s current membership state is `join` or
++            `ban`, reject.
++        4.  If the `sender`'s power level is greater than or equal to
++            the *invite level*, allow.
++        5.  Otherwise, reject.
++    5.  If `membership` is `leave`:
++        1.  If the `sender` matches `state_key`, allow if and only if
++            that user's current membership state is `invite`, `join`,
++            or `knock`.
++        2.  If the `sender`'s current membership state is not `join`,
++            reject.
++        3.  If the *target user*'s current membership state is `ban`,
++            and the `sender`'s power level is less than the *ban level*,
++            reject.
++        4.  If the `sender`'s power level is greater than or equal to
++            the *kick level*, and the *target user*'s power level is
++            less than the `sender`'s power level, allow.
++        5.  Otherwise, reject.
++    6.  If `membership` is `ban`:
++        1.  If the `sender`'s current membership state is not `join`,
++            reject.
++        2.  If the `sender`'s power level is greater than or equal to
++            the *ban level*, and the *target user*'s power level is less
++            than the `sender`'s power level, allow.
++        3.  Otherwise, reject.
++    7. If `membership` is `knock`:
++        1.  If the `join_rule` is anything other than `knock` or
++            `knock_restricted`, reject.
++        2.  If `sender` does not match `state_key`, reject.
++        3.  If the `sender`'s current membership is not `ban`, `invite`,
++            or `join`, allow.
++        4.  Otherwise, reject.
++    8.  Otherwise, the membership is unknown. Reject.
++6.  If the `sender`'s current membership state is not `join`, reject.
++7.  If type is `m.room.third_party_invite`:
++    1.  Allow if and only if `sender`'s current power level is greater
++        than or equal to the *invite level*.
++8.  If the event type's *required power level* is greater than the
++    `sender`'s power level, reject.
++9.  If the event has a `state_key` that starts with an `@` and does not
++    match the `sender`, reject.
++10. If type is `m.room.power_levels`:
++    1.  If any of the properties `users_default`, `events_default`, `state_default`,
++        `ban`, `redact`, `kick`, or `invite` in `content` are present and
++        not an integer, reject.
++    2.  If either of the properties `events` or `notifications` in `content`
++        are present and not an object with values that are integers,
++        reject.
++    3.  If the `users` property in `content` is not an object with keys that
++        are valid user IDs with values that are integers, reject.
++    4.  {{% added-in v=12 %}} If the `users` property in `content` contains the
++        `sender` of the `m.room.create` event or any of the `additional_creators`
++        array (if present) from the `content` of the `m.room.create` event, reject.
++    5.  If there is no previous `m.room.power_levels` event in the room,
++        allow.
++    6.  For the properties `users_default`, `events_default`, `state_default`,
++        `ban`, `redact`, `kick`, `invite` check if they were added,
++        changed or removed. For each found alteration:
++        1.  If the current value is higher than the `sender`'s current
++            power level, reject.
++        2.  If the new value is higher than the `sender`'s current power
++            level, reject.
++    7.  For each entry being changed in, or removed from, the `events` or
++        `notifications` properties:
++        1.  If the current value is greater than the `sender`'s current
++            power level, reject.
++    8.  For each entry being added to, or changed in, the `events` or
++        `notifications` properties:
++        1.  If the new value is greater than the `sender`'s current power
++            level, reject.
++    9.  For each entry being changed in, or removed from, the `users` property,
++        other than the `sender`'s own entry:
++        1.  If the current value is greater than or equal to the `sender`'s
++            current power level, reject.
++    10. For each entry being added to, or changed in, the `users` property:
++        1.  If the new value is greater than the `sender`'s current power
++            level, reject.
++    10. Otherwise, allow.
++11. Otherwise, allow.
++
++{{% boxes/note %}}
++Some consequences of these rules:
++
++-   Unless you are a member of the room, the only permitted operations
++    (apart from the initial create/join) are: joining a public room;
++    accepting or rejecting an invitation to a room.
++-   To unban somebody, you must have power level greater than or equal
++    to both the kick *and* ban levels, *and* greater than the target
++    user's power level.
++{{% /boxes/note %}}
++
++### State resolution
++
++{{% boxes/note %}}
++{{% added-in v=13 %}} Room state is derived from the DAG induced by
++`prev_state_events`, NOT `prev_events`. Servers MUST NOT derive room state from
++the `prev_events` key, and should instead use `prev_state_events`.
++
++The room state calculated by the `prev_events` ordering is not trustworthy due
++to it relying on untrusted responses to `/state` and `/state_ids`.
++
++The `auth_events` for each event are calculated from the state DAG: for an
++incoming event *E* with `prev_state_events` *A*, perform state resolution on
++*A* to get the auth state *S* before the event *E*, then find the relevant auth
++events in *S* which would be placed in `auth_events`, and store them in a
++calculated `auth_events` field. This calculated field is then used for state
++resolution and the auth rules.
++{{% /boxes/note %}}
++
++{{% boxes/note %}}
++{{% added-in v=12 %}} This state resolution algorithm is largely the same as the
++algorithm found in [room version 2](/rooms/v2) with the following modifications:
++
++1. The *iterative auth checks algorithm* in the [Algorithm](#algorithm) subsection
++   now starts with an *empty* state map instead of the unconflicted state map.
++
++2. A new [definition](#definitions) for *conflicted state subgraph* has been added
++   which describes events that are required to authorise events during iterative
++   auth checks.
++
++3. To ensure the new conflicted state subgraph is actually referenced, the definition
++   for *full conflicted set* additionally includes the subgraph.
++{{% /boxes/note %}}
++
++The room state *S′(E)* after an event *E* is defined in terms of the
++room state *S(E)* before *E*, and depends on whether *E* is a state
++event or a message event:
++
++-   If *E* is a message event, then *S′(E)* = *S(E)*.
++-   If *E* is a state event, then *S′(E)* is *S(E)*, except that its
++    entry corresponding to the `event_type` and `state_key` of *E* is
++    replaced by the `event_id` of *E*.
++
++The room state *S(E)* before *E* is the *resolution* of the set of
++states {*S′(E*<sub>1</sub>*)*, *S′(E*<sub>2</sub>*)*, …}
++after the `prev_state_events` {*E*<sub>1</sub>, *E*<sub>2</sub>, …} of *E*.
++The resolution of a set of states is given in the algorithm below.
++
++#### Definitions
++
++The state resolution algorithm for version 2 rooms uses the following
++definitions, given the set of room states
++{*S*<sub>1</sub>, *S*<sub>2</sub>, …}:
++
++**Power events.**
++A *power event* is a state event with type `m.room.power_levels` or
++`m.room.join_rules`, or a state event with type `m.room.member` where
++the `membership` is `leave` or `ban` and the `sender` does not match the
++`state_key`. The idea behind this is that power events are events that
++might remove someone's ability to do something in the room.
++
++**Unconflicted state map and conflicted state set.**
++The keys of the state maps *S<sub>i</sub>* are 2-tuples of strings of the form
++*K* = `(event_type, state_key)`. The values *V* are state events.
++The key-value pairs (*K*, *V*) across all state maps *S<sub>i</sub>* can be
++divided into two collections.
++If a given key *K* is present in every *S<sub>i</sub>* with the same value *V*
++in each state map, then the pair (*K*, *V*) belongs to the *unconflicted state map*.
++Otherwise, *V* belongs to the *conflicted state set*.
++
++Note that the unconflicted state map only has one event for each key *K*,
++whereas the conflicted state set may contain multiple events with the same key.
++
++**Auth chain.**
++The *auth chain* of an event *E* is the set containing all of *E*'s auth events,
++all of *their* auth events, and so on recursively, stretching back to the
++start of the room. Put differently, these are the events reachable by walking
++the graph induced by an event's `auth_events` links.
++
++**Auth difference.**
++The *auth difference* is calculated by first calculating the full auth
++chain for each state *S*<sub>*i*</sub>, that is the union of the auth
++chains for each event in *S*<sub>*i*</sub>, and then taking every event
++that doesn't appear in every auth chain. If *C*<sub>*i*</sub> is the
++full auth chain of *S*<sub>*i*</sub>, then the auth difference is
++∪ *C*<sub>*i*</sub> − ∩ *C*<sub>*i*</sub>.
++
++{{% added-in v=12 %}} **Conflicted state subgraph.**
++Starting from an event in the *conflicted state set* and following `auth_events`
++edges may lead to another event in the conflicted state set. The union of all
++such paths between any pair of events in the conflicted state set (including
++endpoints) forms a subgraph of the original `auth_event` graph, called the
++*conflicted state subgraph*.
++
++{{% changed-in v=12 %}} **Full conflicted set.**
++The *full conflicted set* is the union of the conflicted state set, the conflicted
++state subgraph, and the auth difference.
++
++**Reverse topological power ordering.**
++The *reverse topological power ordering* of a set of events is the
++lexicographically smallest topological ordering based on the DAG formed
++by auth events. The reverse topological power ordering is ordered from
++earliest event to latest. For comparing two topological orderings to
++determine which is the lexicographically smallest, the following
++comparison relation on events is used: for events *x* and *y*,
++*x* &lt; *y* if
++
++1.  *x*'s sender has *greater* power level than *y*'s sender, when
++    looking at their respective `auth_event`s; or
++2.  the senders have the same power level, but *x*'s `origin_server_ts`
++    is *less* than *y*'s `origin_server_ts`; or
++3.  the senders have the same power level and the events have the same
++    `origin_server_ts`, but *x*'s `event_id` is *less* than *y*'s
++    `event_id`.
++
++The reverse topological power ordering can be found by sorting the
++events using Kahn's algorithm for topological sorting, and at each step
++selecting, among all the candidate vertices, the smallest vertex using
++the above comparison relation.
++
++**Mainline ordering.**
++Let *P* = *P*<sub>0</sub> be an `m.room.power_levels` event.
++Starting with *i* = 0, repeatedly fetch *P*<sub>*i*+1</sub>, the
++`m.room.power_levels` event in the `auth_events` of *P<sub>i</sub>*.
++Increment *i* and repeat until *P<sub>i</sub>* has no `m.room.power_levels`
++event in its `auth_events`.
++The *mainline of P*<sub>0</sub> is the list of events
++    [*P*<sub>0</sub> , *P*<sub>1</sub>, ... , *P<sub>n</sub>*],
++fetched in this way.
++
++Let *e* = *e<sub>0</sub>* be another event (possibly another
++`m.room.power_levels` event). We can compute a similar list of events
++    [*e*<sub>1</sub>, ..., *e<sub>m</sub>*],
++where *e*<sub>*j*+1</sub> is the `m.room.power_levels` event in the
++`auth_events` of *e<sub>j</sub>* and where *e<sub>m</sub>* has no
++`m.room.power_levels` event in its `auth_events`. (Note that the event we
++started with, *e<sub>0</sub>*, is not included in this list. Also note that it
++may be empty, because *e* may not cite an `m.room.power_levels` event in its
++`auth_events` at all.)
++
++Now compare these two lists as follows.
++* Find the smallest index *j* ≥ 1 for which *e<sub>j</sub>* belongs to the
++   mainline of *P*.
++* If such a *j* exists, then *e<sub>j</sub>* = *P<sub>i</sub>* for some unique
++  index *i* ≥ 0. Otherwise set *i* = ∞, where ∞ is a sentinel value greater
++  than any integer.
++* In both cases, the *mainline position* of *e* is *i*.
++
++Given mainline positions calculated from *P*, the *mainline ordering based on* *P* of a set of events is the ordering,
++from smallest to largest, using the following comparison relation on
++events: for events *x* and *y*, *x* &lt; *y* if
++
++1.  the mainline position of *x* is **greater** than
++    the mainline position of *y* (i.e. the auth chain of
++    *x* is based on an earlier event in the mainline than *y*); or
++2.  the mainline positions of the events are the same, but *x*'s
++    `origin_server_ts` is *less* than *y*'s `origin_server_ts`; or
++3.  the mainline positions of the events are the same and the events have the
++    same `origin_server_ts`, but *x*'s `event_id` is *less* than *y*'s
++    `event_id`.
++
++**Iterative auth checks.**
++The *iterative auth checks algorithm* takes as input an initial room
++state and a sorted list of state events, and constructs a new room state
++by iterating through the event list and applying the state event to the
++room state if the state event is allowed by the [authorisation
++rules](/server-server-api#authorisation-rules).
++If the state event is not allowed by the authorisation rules, then the
++event is ignored. If a `(event_type, state_key)` key that is required
++for checking the authorisation rules is not present in the state, then
++the appropriate state event from the event's `auth_events` is used if
++the auth event is not rejected.
++
++#### Algorithm
++
++The *resolution* of a set of states is obtained as follows:
++
++1.  Select the set *X* of all *power events* that appear in the *full
++    conflicted set*. For each such power event *P*, enlarge *X* by adding
++    the events in the auth chain of *P* which also belong to the full
++    conflicted set. Sort *X* into a list using the *reverse topological
++    power ordering*.
++2.  {{% changed-in v=12 %}} Apply the *iterative auth checks algorithm*,
++    starting from an *empty* state map, to the list of events from the previous
++    step to get a partially resolved state.
++3.  Take all remaining events that weren't picked in step 1 and order
++    them by the mainline ordering based on the power level in the
++    partially resolved state obtained in step 2.
++4.  Apply the *iterative auth checks algorithm* on the partial resolved
++    state and the list of events from the previous step.
++5.  Update the result by replacing any event with the event with the
++    same key from the *unconflicted state map*, if such an event exists,
++    to get the final resolved state.
++
++#### Rejected events
++
++Events that have been rejected due to failing auth based on the state at
++the event (rather than based on their auth chain) are handled as usual
++by the algorithm, unless otherwise specified.
++
++Note that no events rejected due to failure to auth against their auth
++chain should appear in the process, as they should not appear in state
++(the algorithm only uses events that appear in either the state sets or
++in the auth chain of the events in the state sets).
++
++{{% boxes/rationale %}}
++This helps ensure that different servers' view of state is more likely
++to converge, since rejection state of an event may be different. This
++can happen if a third server gives an incorrect version of the state
++when a server joins a room via it (either due to being faulty or
++malicious). Convergence of state is a desirable property as it ensures
++that all users in the room have a (mostly) consistent view of the state
++of the room. If the view of the state on different servers diverges it
++can lead to bifurcation of the room due to e.g. servers disagreeing on
++who is in the room.
++
++Intuitively, using rejected events feels dangerous, however:
++
++1.  Servers cannot arbitrarily make up state, since they still need to
++    pass the auth checks based on the event's auth chain (e.g. they
++    can't grant themselves power levels if they didn't have them
++    before).
++2.  For a previously rejected event to pass auth there must be a set of
++    state that allows said event. A malicious server could therefore
++    produce a fork where it claims the state is that particular set of
++    state, duplicate the rejected event to point to that fork, and send
++    the event. The duplicated event would then pass the auth checks.
++    Ignoring rejected events would therefore not eliminate any potential
++    attack vectors.
++{{% /boxes/rationale %}}
++
++Rejected auth events are deliberately excluded from use in the iterative
++auth checks, as auth events aren't re-authed (although non-auth events
++are) during the iterative auth checks.
++
++## Unchanged from v12
++
++The following sections have not been modified since v12, but are included for
++completeness.
++
++### Redactions
++
++{{% rver-fragment name="v11-redactions" %}}
++
++### Handling redactions
++
++{{% rver-fragment name="v3-handling-redactions" %}}
++
++### Event IDs
++
++{{% rver-fragment name="v4-event-ids" %}}
++
++### Canonical JSON
++
++{{% rver-fragment name="v6-canonical-json" %}}
++
++### Signing key validity period
++
++{{% rver-fragment name="v5-signing-requirements" %}}
+diff --git a/content/server-server-api.md b/content/server-server-api.md
+index 85da017..757d9f6 100644
+--- a/content/server-server-api.md
++++ b/content/server-server-api.md
+@@ -453,6 +453,33 @@ a child:
+ For a full schema of what a PDU looks like, see the [room version
+ specification](/rooms).
+ 
++### State DAGs
++
++Some [room versions](/rooms) replace the `auth_events` field with a
++`prev_state_events` field, forming a "state DAG": a partial ordering on the
++state events in the room, parallel to the room DAG formed by `prev_events`.
++Every event includes `prev_state_events`, even non-state events, in which case
++they serve to continually broadcast the sending server's current forward
++extremities of the state events in the room.
++
++`prev_state_events` functions in the same way as `prev_events`: it is a list of
++event IDs of the current forward extremities of the set of state events in the
++room. Servers MUST NOT reference an event in `prev_state_events` which is not
++in fact a state event, and events which do so are rejected.
++
++Room state is derived from the DAG induced by `prev_state_events`, NOT
++`prev_events`. Servers MUST NOT derive room state from the `prev_events` key.
++The `auth_events` for an event are calculated from its `prev_state_events`: the
++state resolution of `prev_state_events` gives the auth state before the event,
++and the relevant auth events in that state are stored in a calculated
++`auth_events` field which is used for state resolution and the auth rules.
++
++Servers MUST be able to walk from any given state event back via
++`prev_state_events` to the `m.room.create` event of the room. For any event
++received over federation via `/send`, the sending server MUST be able to provide
++the complete paths via `/get_missing_events`. If a server cannot provide a path
++to the create event, the receiving server SHOULD reject the `/send` transaction.
++
+ ### Checks performed on receipt of a PDU
+ 
+ Whenever a server receives an event from a remote server, the receiving
+@@ -477,6 +504,10 @@ server must ensure that the event:
+    by the Policy Server, if the room is [using a Policy Server](#determining-if-a-policy-server-is-enabled-in-a-room),
+    otherwise it is "soft failed".
+ 
++In room versions which implement [state DAGs](#state-dags), steps 4 and 5 are
++unified: the `auth_events` for an event are calculated from its
++`prev_state_events`, and those calculated auth events are used for both checks.
++
+ Further details of these checks, and how to handle failures, are
+ described below.
+ 
+@@ -532,6 +563,11 @@ the sender permission to send the event. The `auth_events` for the
+ `m.room.create` event in a room is empty; for other events, it should be
+ the following subset of the room state:
+ 
++In room versions which implement [state DAGs](#state-dags), the `auth_events`
++field is not present on events. Instead, the `auth_events` are *calculated* from
++the event's `prev_state_events` using the same selection rules below, and that
++calculated field is used for state resolution and the auth rules.
++
+ - {{% changed-in v="1.16" %}} Depending on the [room version](/rooms), the
+   `m.room.create` event.
+ 
+@@ -613,6 +649,10 @@ nor be referenced by new events created by the homeserver (i.e. they
+ should not be added to the server's list of forward extremities of the
+ room). Soft failed events are otherwise handled as usual.
+ 
++In room versions which implement [state DAGs](#state-dags), events in the state
++DAG should be part of the forward extremities of the room. This means that only
++non-state message events are subject to soft failure.
++
+ {{% boxes/note %}}
+ Soft failed events participate in state resolution as normal if further
+ events are received which reference it. It is the job of the state
+@@ -713,6 +753,55 @@ information it needs.
+ 
+ {{% http-api spec="server-server" api="event_auth" %}}
+ 
++## Faster remote room joins
++
++Room versions which implement state DAGs use a different approach to
++["faster remote room joins"](/rooms) than room versions without state DAGs.
++If `?omit_members=true`:
++
++- The `/send_join` response still includes the entire state DAG. The same amount
++  of data is transferred with and without faster room joins.
++- The `/send_join` response includes a new array, `timeline`, which represents
++  the most recent events in the room, suitable for presenting in the timeline.
++  How many events are returned is configurable via a new query parameter,
++  `?timeline_limit=`, which is a non-zero integer with a hard cap of 64. This is
++  subject to history visibility rules.
++- The `/send_join` response includes a new field, `partial_state_event_ids`,
++  which is a list of event IDs which contain what the join-helper server claims
++  to be the current state, omitting all members _except_ the `sender`s of the
++  `timeline` events and non-member state events (e.g. the `sender` of the
++  `m.room.create` event). This is sent alongside the entire state DAG. The join
++  event induced by `/send_join` is also omitted from `partial_state_event_ids` as
++  it is implied.
++- The `/send_join` response includes another new field, `partial_auth_chain_ids`,
++  which is a map of event ID to calculated auth event IDs. The join event and
++  every event in `partial_state_event_ids` MUST be present as a key in this map,
++  with the exception of the `m.room.create` event which MAY be absent. In
++  addition, the auth event IDs for the partial state events MUST be present as
++  keys in this map. Their auth events MUST similarly be present. This enables the
++  entire auth chain for events in partial state events to be retrieved.
++
++The joining server should then perform the following:
++
++- Verify that the state DAG is connected.
++- Calculate the current state as that given by `partial_state_event_ids`, with the
++  state DAG forward extremity being your join event. Do not verify all events in
++  the state DAG yet. Only verify the partial state event IDs and the timeline
++  events with steps 1, 2, 3 and 4 of the PDU checks (valid event, hashed and
++  signed correctly, with correct `auth_events`).
++- Persist the state and timeline and unblock the Client-Server API `/join`
++  endpoint.
++- In the background, verify the entire state DAG with all steps of the PDU checks
++  as usual. Ensure the claimed auth chain is deleted and replaced with its
++  calculated counterpart.
++- If the state DAG is valid:
++  - destroy the state associated with the room and replace it with the verified
++    state. Invalidate client caches.
++  - reverify all events in the `timeline`, as well as any live events which
++    arrived in the interim.
++- If the state DAG is not valid:
++  - destroy the state associated with the room. Invalidate client caches.
++
+ ## EDUs
+ 
+ EDUs, by comparison to PDUs, do not have an ID, a room ID, or a list of
+@@ -775,6 +864,12 @@ Similar to backfilling a room's history, a server may not have all the
+ events in the graph. That server may use the `/get_missing_events` API
+ to acquire the events it is missing.
+ 
++In room versions which implement [state DAGs](#state-dags), `/get_missing_events`
++has an optional `state_dag` flag. If `true`, the walk follows `prev_state_events`
++instead of `prev_events`, and the generation of the `auth_events` for the
++events returned is based on the state DAG. See the endpoint definition for the
++behaviour when `state_dag` is set.
++
+ {{% http-api spec="server-server" api="backfill" %}}
+ 
+ ## Retrieving events
+@@ -902,6 +997,15 @@ to other servers participating in the room.
+ 
+ {{% http-api spec="server-server" api="joins-v2" %}}
+ 
++In room versions which implement [state DAGs](#state-dags), the `/send_join`
++response carries the entire state DAG in a `state_dag` field rather than
++`auth_chain` and `state`. The joining server MUST verify that it has ALL paths
++from the `prev_state_events` of the join event to the create event for the room.
++If it does not, then it did not join the room successfully and the resident
++server is faulty; it should join via a different server. See
++[Faster remote room joins](#faster-remote-room-joins) for the additional fields
++returned when `omit_members` is set.
++
+ ### Restricted rooms
+ 
+ Restricted rooms are described in detail in the
+@@ -998,6 +1102,16 @@ the event to other servers in the room.
+ 
+ {{% http-api spec="server-server" api="leaving-v2" %}}
+ 
++In room versions which implement [state DAGs](#state-dags), a `leave` membership
++event for a user whose server is not in the room (e.g. rescinding an invite) MUST
++include the target user's current membership event in `prev_state_events`. That
++server cannot calculate the `auth_events` for the event as it does not have the
++state DAG, so this reference is the only way it can tell that the event
++supersedes the membership it currently holds.
++
++Other membership events MUST NOT include it unless it is already a state forward
++extremity, else it would be a redundant edge.
++
+ ## Third-party invites
+ 
+ {{% boxes/note %}}
+diff --git a/data/api/server-server/backfill.yaml b/data/api/server-server/backfill.yaml
+index ddcc6ab..93ae772 100644
+--- a/data/api/server-server/backfill.yaml
++++ b/data/api/server-server/backfill.yaml
+@@ -75,6 +75,30 @@ paths:
+         Retrieves previous events that the sender is missing. This is done by doing a breadth-first
+         walk of the `prev_events` for the `latest_events`, ignoring any events in `earliest_events`
+         and stopping at the `limit`.
++
++        If `state_dag` is `true`, the walk is performed over the `prev_state_events` of the
++        `latest_events` (the state DAG) instead of the `prev_events`, ignoring any events in
++        `earliest_events` and stopping at the `limit`. If the `limit` is reached, the sending
++        server should continue to walk back until it has discovered *all* `prev_state_events`.
++        Care must be taken to ensure *all* paths to the `m.room.create` event are walked. This
++        may result in additional `/get_missing_events` requests. Servers MAY cap the number of
++        events they return in order to ensure that the HTTP response size remains within the
++        maximum limits set by their reverse proxy.
++
++        If `state_dag` is `true` and `latest_events` contains a message event (an event without
++        a `state_key`, i.e. not a state event), then the response MUST include the
++        `prev_state_events` for that message event. This ensures that a server can perform a
++        single `/get_missing_events` request to optimistically fill in the state DAG.
++
++        If `state_dag` is `true`, both `earliest_events` and `latest_events` have an independent
++        size limit of 100 elements. An HTTP 400 error is returned if a server attempts to set
++        more elements than this.
++
++        In addition, `/get_missing_events` returns events deterministically: events are first
++        sorted by the minimum number of hops they are from `latest_events`, then tie-broken by
++        sorting lexicographically by event ID (for example, `$bar` before `$foo`). This means
++        that every compliant homeserver will return the exact same response when used with the
++        same request parameters.
+       operationId: getMissingPreviousEvents
+       security:
+         - signedRequest: []
+@@ -116,6 +140,15 @@ paths:
+                     type: string
+                   example:
+                     - $event_that_has_the_missing_event_as_a_previous_event:example.org
++                state_dag:
++                  type: boolean
++                  description: |-
++                    If `true`, indicates that the state DAG should be walked via
++                    `prev_state_events` instead of the room DAG via `prev_events`. Defaults
++                    to `false`.
++
++                    Only applicable to room versions which implement state DAGs.
++                  example: true
+               required:
+                 - earliest_events
+                 - latest_events
+@@ -148,6 +181,22 @@ paths:
+                       }
+                     ]
+                   }
++        "400":
++          description: |-
++            The request is invalid in some way.
++
++            If `state_dag` is `true` and either `earliest_events` or `latest_events` contains
++            more than 100 elements, the server MUST return a 400 error.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_INVALID_PARAM",
++                    "error": "latest_events must not contain more than 100 elements when state_dag is true"
++                  }
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+diff --git a/data/api/server-server/definitions/components/prev_events_state_events_v12.yaml b/data/api/server-server/definitions/components/prev_events_state_events_v12.yaml
+new file mode 100644
+index 0000000..c784c45
+--- /dev/null
++++ b/data/api/server-server/definitions/components/prev_events_state_events_v12.yaml
+@@ -0,0 +1,50 @@
++# Copyright 2025 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++type: object
++description: |-
++  The prev_events and prev_state_events fields of PDUs for room versions which
++  implement state DAGs.
++properties:
++  prev_events:
++    type: array
++    items:
++      type: string
++      description: Event ID.
++    description: |-
++      Event IDs for the most recent events in the room
++      that the homeserver was aware of when it made this event.
++
++      Must contain less than or equal to 20 events.
++    example: ["$URLsafe-base64EncodedHash", "$Another_Event"]
++  prev_state_events:
++    type: array
++    items:
++      type: string
++      description: Event ID.
++    description: |-
++      Event IDs for the current forward extremities of the set of state events
++      in the room that the homeserver was aware of when it made this event.
++      Every event includes this field, even non-state events, in order to
++      continually broadcast the sending server's current forward extremities of
++      the state events in the room.
++
++      The events referenced MUST be state events in the same room, and servers
++      MUST NOT reference an event which is not in fact a state event, or which
++      has been rejected. This forms the "state DAG".
++
++      Must contain less than or equal to 20 events.
++    example: ["$URLsafe-base64EncodedHash", "$Another_Event"]
++required:
++  - prev_events
++  - prev_state_events
+diff --git a/data/api/server-server/definitions/pdu_state_dag.yaml b/data/api/server-server/definitions/pdu_state_dag.yaml
+new file mode 100644
+index 0000000..8637cd9
+--- /dev/null
++++ b/data/api/server-server/definitions/pdu_state_dag.yaml
+@@ -0,0 +1,28 @@
++# Copyright 2025 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++type: object
++title: Persistent Data Unit
++description: |-
++  A persistent data unit (event) for room versions which implement state DAGs.
++
++  In these room versions, the `auth_events` field is not present on events:
++  the auth events are calculated from the event's `prev_state_events` instead.
++example:
++  $ref: "../examples/pdu_state_dag.json"
++allOf:
++  # State DAG rooms have the room ID requirements of room version 12.
++  - $ref: "components/pdu_base.yaml"
++  - $ref: "components/prev_events_state_events_v12.yaml"
++  - $ref: "components/depth_v6.yaml"
++  - $ref: "components/room_id_v12.yaml"
+diff --git a/data/api/server-server/examples/components/prev_events_state_events_v12.json b/data/api/server-server/examples/components/prev_events_state_events_v12.json
+new file mode 100644
+index 0000000..276992e
+--- /dev/null
++++ b/data/api/server-server/examples/components/prev_events_state_events_v12.json
+@@ -0,0 +1,10 @@
++{
++    "prev_events": [
++        "$urlsafe_base64_encoded_eventid",
++        "$a-different-event-id"
++    ],
++    "prev_state_events": [
++        "$urlsafe_base64_encoded_state_eventid",
++        "$a-different-state-event-id"
++    ]
++}
+diff --git a/data/api/server-server/examples/pdu_state_dag.json b/data/api/server-server/examples/pdu_state_dag.json
+new file mode 100644
+index 0000000..8c4dfbc
+--- /dev/null
++++ b/data/api/server-server/examples/pdu_state_dag.json
+@@ -0,0 +1,9 @@
++{
++    "allOf": [
++        { "$ref": "components/pdu_base.json" },
++        { "$ref": "components/prev_events_state_events_v12.json" },
++        {
++            "room_id": "!Nhcu5BS-UMnFX7hBVfVSoXiD7OgH6iRT-xyIuqDnpYQ"
++        }
++    ]
++}
+diff --git a/data/api/server-server/joins-v2.yaml b/data/api/server-server/joins-v2.yaml
+index 264cbed..2c00ff8 100644
+--- a/data/api/server-server/joins-v2.yaml
++++ b/data/api/server-server/joins-v2.yaml
+@@ -38,6 +38,20 @@ paths:
+         * The `membership` field inside the event content is not `join`.
+         * The event sender is not a user ID on the origin server.
+         * The `state_key` is not equal to the `sender`.
++
++        For room versions which implement state DAGs:
++
++        * The resident server does not return `auth_chain`, `state` or
++          `servers_in_room` by default. Instead it returns `state_dag` which
++          contains the entire state DAG.
++        * The joining server MUST verify that it has ALL paths from the
++          `prev_state_events` of the join event to the create event for the
++          room. If it does not, then it did not join the room successfully and
++          the resident server is faulty; the joining server should join via a
++          different server.
++        * If `omit_members` is set, the response includes `partial_state_event_ids`.
++          See the "Faster remote room joins" section of the server-server API
++          specification for more information.
+       operationId: sendJoinV2
+       security:
+         - signedRequest: []
+@@ -75,6 +89,16 @@ paths:
+           x-addedInMatrixVersion: "1.6"
+           schema:
+             type: boolean
++        - in: query
++          name: timeline_limit
++          description: |-
++            Only applicable to room versions which implement state DAGs, and when
++            `omit_members` is `true`.
++
++            The maximum number of recent events to return in the `timeline` field of
++            the response. Must be a non-zero integer, with a hard cap of 64.
++          schema:
++            type: integer
+       requestBody:
+         content:
+           application/json:
+@@ -215,6 +239,65 @@ paths:
+                       A list of the servers active in the room (ie, those with joined members) before the join.
+                     items:
+                       type: string
++                  state_dag:
++                    type: array
++                    description: |-
++                      Only applicable to room versions which implement state DAGs.
++
++                      The entire state DAG: all state events ever in the room. Note that
++                      events have a different format depending on the room version - check the
++                      [room version specification](/rooms) for precise event formats.
++
++                      When this is returned, the resident server does not return
++                      `auth_chain`, `state` or `servers_in_room` by default.
++                    items:
++                      type: object
++                      title: PDU
++                  timeline:
++                    type: array
++                    description: |-
++                      Only applicable to room versions which implement state DAGs, and when
++                      `omit_members` is `true`.
++
++                      The most recent events in the room, suitable for presenting in the
++                      timeline. How many events are returned is configurable via the
++                      `timeline_limit` query parameter, and is subject to history
++                      visibility rules.
++                    items:
++                      type: object
++                      title: PDU
++                  partial_state_event_ids:
++                    type: array
++                    description: |-
++                      Only applicable to room versions which implement state DAGs, and when
++                      `omit_members` is `true`.
++
++                      A list of event IDs which contain what the join-helper server claims
++                      to be the current state, omitting all members _except_ the `sender`s
++                      of the `timeline` events and non-member state events (e.g. the `sender`
++                      of the `m.room.create` event). This is sent alongside the entire state
++                      DAG. The join event induced by `/send_join` is also omitted from
++                      `partial_state_event_ids` as it is implied.
++                    items:
++                      type: string
++                  partial_auth_chain_ids:
++                    type: object
++                    description: |-
++                      Only applicable to room versions which implement state DAGs, and when
++                      `omit_members` is `true`.
++
++                      A map of event ID to calculated auth event IDs.
++
++                      The join event and every event in `partial_state_event_ids` MUST be
++                      present as a key in this map, with the exception of the `m.room.create`
++                      event which MAY be absent. In addition, the auth event IDs for the partial
++                      state events MUST be present as keys in this map. Their auth events MUST
++                      similarly be present. This enables the entire auth chain for events in
++                      partial state events to be retrieved.
++                    additionalProperties:
++                      type: array
++                      items:
++                        type: string
+                 required:
+                   - auth_chain
+                   - state

@@ -1,0 +1,1650 @@
+msc = 4242
+base_commit = "b82e21a5e4984b8bbda23fba0abc6bfa4884315a"
+patch_hash = "sha256:6f8ca1f922a910a3b040094286b6505e5395c76d6dc328f5ed1ee55456352448"
+
+[[change]]
+change = "schema-changed"
+old_json = '"Retrieves previous events that the sender is missing. This is done by doing a breadth-first\nwalk of the `prev_events` for the `latest_events`, ignoring any events in `earliest_events`\nand stopping at the `limit`."'
+new_json = '"Retrieves previous events that the sender is missing. This is done by doing a breadth-first\nwalk of the `prev_events` for the `latest_events`, ignoring any events in `earliest_events`\nand stopping at the `limit`.\n\nIf `state_dag` is `true`, the walk is performed over the `prev_state_events` of the\n`latest_events` (the state DAG) instead of the `prev_events`, ignoring any events in\n`earliest_events` and stopping at the `limit`. If the `limit` is reached, the sending\nserver should continue to walk back until it has discovered *all* `prev_state_events`.\nCare must be taken to ensure *all* paths to the `m.room.create` event are walked. This\nmay result in additional `/get_missing_events` requests. Servers MAY cap the number of\nevents they return in order to ensure that the HTTP response size remains within the\nmaximum limits set by their reverse proxy.\n\nIf `state_dag` is `true` and `latest_events` contains a message event (an event without\na `state_key`, i.e. not a state event), then the response MUST include the\n`prev_state_events` for that message event. This ensures that a server can perform a\nsingle `/get_missing_events` request to optimistically fill in the state DAG.\n\nIf `state_dag` is `true`, both `earliest_events` and `latest_events` have an independent\nsize limit of 100 elements. An HTTP 400 error is returned if a server attempts to set\nmore elements than this.\n\nIn addition, `/get_missing_events` returns events deterministically: events are first\nsorted by the minimum number of hops they are from `latest_events`, then tie-broken by\nsorting lexicographically by event ID (for example, `$bar` before `$foo`). This means\nthat every compliant homeserver will return the exact same response when used with the\nsame request parameters."'
+
+[change.anchor]
+api = "server-server"
+operation_id = "getMissingPreviousEvents"
+pointer = "/description"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "description": "If `true`, indicates that the state DAG should be walked via\n`prev_state_events` instead of the room DAG via `prev_events`. Defaults\nto `false`.\n\nOnly applicable to room versions which implement state DAGs.",
+  "example": true,
+  "type": "boolean"
+}'''
+
+[change.anchor]
+api = "server-server"
+operation_id = "getMissingPreviousEvents"
+pointer = "/requestBody/content/application~1json/schema/properties/state_dag"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "content": {
+    "application/json": {
+      "examples": {
+        "response": {
+          "value": {
+            "errcode": "M_INVALID_PARAM",
+            "error": "latest_events must not contain more than 100 elements when state_dag is true"
+          }
+        }
+      },
+      "schema": {
+        "description": "A Matrix-level Error",
+        "properties": {
+          "errcode": {
+            "description": "An error code.",
+            "example": "M_UNKNOWN",
+            "type": "string"
+          },
+          "error": {
+            "description": "A human-readable error message.",
+            "example": "An unknown error occurred",
+            "type": "string"
+          }
+        },
+        "required": [
+          "errcode"
+        ],
+        "title": "Error",
+        "type": "object"
+      }
+    }
+  },
+  "description": "The request is invalid in some way.\n\nIf `state_dag` is `true` and either `earliest_events` or `latest_events` contains\nmore than 100 elements, the server MUST return a 400 error."
+}'''
+
+[change.anchor]
+api = "server-server"
+operation_id = "getMissingPreviousEvents"
+pointer = "/responses/400"
+
+[[change]]
+change = "schema-changed"
+old_json = '''"Submits a signed join event to the resident server for it\nto accept it into the room's graph. Note that events have\na different format depending on the room version - check\nthe [room version specification](/rooms) for precise event formats.\n**The request and response body here describe the common\nevent fields in more detail and may be missing other required\nfields for a PDU.**\n\nThe receiving server MUST apply certain validation before accepting the event.\nA specific error code is not mandated, but servers SHOULD return `M_INVALID_PARAM` if:\n\n* The join event fails a [signature check](/server-server-api/#validating-hashes-and-signatures-on-received-events).\n* The event type is not `m.room.member`.\n* The `membership` field inside the event content is not `join`.\n* The event sender is not a user ID on the origin server.\n* The `state_key` is not equal to the `sender`."'''
+new_json = '''"Submits a signed join event to the resident server for it\nto accept it into the room's graph. Note that events have\na different format depending on the room version - check\nthe [room version specification](/rooms) for precise event formats.\n**The request and response body here describe the common\nevent fields in more detail and may be missing other required\nfields for a PDU.**\n\nThe receiving server MUST apply certain validation before accepting the event.\nA specific error code is not mandated, but servers SHOULD return `M_INVALID_PARAM` if:\n\n* The join event fails a [signature check](/server-server-api/#validating-hashes-and-signatures-on-received-events).\n* The event type is not `m.room.member`.\n* The `membership` field inside the event content is not `join`.\n* The event sender is not a user ID on the origin server.\n* The `state_key` is not equal to the `sender`.\n\nFor room versions which implement state DAGs:\n\n* The resident server does not return `auth_chain`, `state` or\n  `servers_in_room` by default. Instead it returns `state_dag` which\n  contains the entire state DAG.\n* The joining server MUST verify that it has ALL paths from the\n  `prev_state_events` of the join event to the create event for the\n  room. If it does not, then it did not join the room successfully and\n  the resident server is faulty; the joining server should join via a\n  different server.\n* If `omit_members` is set, the response includes `partial_state_event_ids`.\n  See the \"Faster remote room joins\" section of the server-server API\n  specification for more information."'''
+
+[change.anchor]
+api = "server-server"
+operation_id = "sendJoinV2"
+pointer = "/description"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "description": "Only applicable to room versions which implement state DAGs, and when\n`omit_members` is `true`.\n\nThe maximum number of recent events to return in the `timeline` field of\nthe response. Must be a non-zero integer, with a hard cap of 64.",
+  "in": "query",
+  "name": "timeline_limit",
+  "schema": {
+    "type": "integer"
+  }
+}'''
+
+[change.anchor]
+api = "server-server"
+operation_id = "sendJoinV2"
+pointer = "/parameters/3"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "additionalProperties": {
+    "items": {
+      "type": "string"
+    },
+    "type": "array"
+  },
+  "description": "Only applicable to room versions which implement state DAGs, and when\n`omit_members` is `true`.\n\nA map of event ID to calculated auth event IDs.\n\nThe join event and every event in `partial_state_event_ids` MUST be\npresent as a key in this map, with the exception of the `m.room.create`\nevent which MAY be absent. In addition, the auth event IDs for the partial\nstate events MUST be present as keys in this map. Their auth events MUST\nsimilarly be present. This enables the entire auth chain for events in\npartial state events to be retrieved.",
+  "type": "object"
+}'''
+
+[change.anchor]
+api = "server-server"
+operation_id = "sendJoinV2"
+pointer = "/responses/200/content/application~1json/schema/properties/partial_auth_chain_ids"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "description": "Only applicable to room versions which implement state DAGs, and when\n`omit_members` is `true`.\n\nA list of event IDs which contain what the join-helper server claims\nto be the current state, omitting all members _except_ the `sender`s\nof the `timeline` events and non-member state events (e.g. the `sender`\nof the `m.room.create` event). This is sent alongside the entire state\nDAG. The join event induced by `/send_join` is also omitted from\n`partial_state_event_ids` as it is implied.",
+  "items": {
+    "type": "string"
+  },
+  "type": "array"
+}'''
+
+[change.anchor]
+api = "server-server"
+operation_id = "sendJoinV2"
+pointer = "/responses/200/content/application~1json/schema/properties/partial_state_event_ids"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "description": "Only applicable to room versions which implement state DAGs.\n\nThe entire state DAG: all state events ever in the room. Note that\nevents have a different format depending on the room version - check the\n[room version specification](/rooms) for precise event formats.\n\nWhen this is returned, the resident server does not return\n`auth_chain`, `state` or `servers_in_room` by default.",
+  "items": {
+    "title": "PDU",
+    "type": "object"
+  },
+  "type": "array"
+}'''
+
+[change.anchor]
+api = "server-server"
+operation_id = "sendJoinV2"
+pointer = "/responses/200/content/application~1json/schema/properties/state_dag"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "description": "Only applicable to room versions which implement state DAGs, and when\n`omit_members` is `true`.\n\nThe most recent events in the room, suitable for presenting in the\ntimeline. How many events are returned is configurable via the\n`timeline_limit` query parameter, and is subject to history\nvisibility rules.",
+  "items": {
+    "title": "PDU",
+    "type": "object"
+  },
+  "type": "array"
+}'''
+
+[change.anchor]
+api = "server-server"
+operation_id = "sendJoinV2"
+pointer = "/responses/200/content/application~1json/schema/properties/timeline"
+
+[[change]]
+change = "text-changed"
+text = '''
+| Feature \ Version | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+|-------------------|---|---|---|---|---|---|---|---|---|----|----|----|----|
+| **Knocking**      | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| **Restricted join rules** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| **`knock_restricted` join rule** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ |
+| **Additional room creators** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ |
+| **State DAGs** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ |'''
+
+[change.anchor]
+document = "spec:content/rooms/_index.md"
+heading = "feature-matrix"
+prefix = """
+ and versions on the left.
+-->
+
+"""
+exact = '''
+| Feature \ Version | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+|-------------------|---|---|---|---|---|---|---|---|---|----|----|----|
+| **Knocking**      | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| **Restricted join rules** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| **`knock_restricted` join rule** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ |
+| **Additional room creators** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ |'''
+suffix = """
+
+
+## Complete list of room versi"""
+start = 1564
+
+[[change]]
+change = "text-changed"
+text = """
+-   [Version 1](/rooms/v1) - **Stable**. The initial room version.
+-   [Version 2](/rooms/v2) - **Stable**. Implements State Resolution
+    Version 2.
+-   [Version 3](/rooms/v3) - **Stable**. Introduces events whose IDs
+    are the event's hash.
+-   [Version 4](/rooms/v4) - **Stable**. Builds on v3 by using
+    URL-safe base64 for event IDs.
+-   [Version 5](/rooms/v5) - **Stable**. Introduces enforcement of
+    signing key validity periods.
+-   [Version 6](/rooms/v6) - **Stable**. Alters several
+    authorisation rules for events.
+-   [Version 7](/rooms/v7) - **Stable**. Introduces knocking.
+-   [Version 8](/rooms/v8) - **Stable**. Adds a join rule to allow members
+    of another room to join without invite.
+-   [Version 9](/rooms/v9) - **Stable**. Builds on v8 to fix issues when
+    redacting some membership events.
+-   [Version 10](/rooms/v10) - **Stable**. Enforces integer-only power levels
+    and adds `knock_restricted` join rule.
+-   [Version 11](/rooms/v11) - **Stable**. Clarifies the redaction algorithm.
+-   [Version 12](/rooms/v12) - **Stable**. Changes room IDs to be hashes of the
+    create event, formalizes room creators with infinite power level, and iterates
+    on state resolution.
+-   [Version 13](/rooms/v13) - **Stable**. Implements state DAGs, replacing
+    `auth_events` with `prev_state_events`."""
+
+[change.anchor]
+document = "spec:content/rooms/_index.md"
+heading = "complete-list-of-room-versions"
+prefix = """
+e available room versions are:
+
+"""
+exact = """
+-   [Version 1](/rooms/v1) - **Stable**. The initial room version.
+-   [Version 2](/rooms/v2) - **Stable**. Implements State Resolution
+    Version 2.
+-   [Version 3](/rooms/v3) - **Stable**. Introduces events whose IDs
+    are the event's hash.
+-   [Version 4](/rooms/v4) - **Stable**. Builds on v3 by using
+    URL-safe base64 for event IDs.
+-   [Version 5](/rooms/v5) - **Stable**. Introduces enforcement of
+    signing key validity periods.
+-   [Version 6](/rooms/v6) - **Stable**. Alters several
+    authorisation rules for events.
+-   [Version 7](/rooms/v7) - **Stable**. Introduces knocking.
+-   [Version 8](/rooms/v8) - **Stable**. Adds a join rule to allow members
+    of another room to join without invite.
+-   [Version 9](/rooms/v9) - **Stable**. Builds on v8 to fix issues when
+    redacting some membership events.
+-   [Version 10](/rooms/v10) - **Stable**. Enforces integer-only power levels
+    and adds `knock_restricted` join rule.
+-   [Version 11](/rooms/v11) - **Stable**. Clarifies the redaction algorithm.
+-   [Version 12](/rooms/v12) - **Stable**. Changes room IDs to be hashes of the
+    create event, formalizes room creators with infinite power level, and iterates
+    on state resolution."""
+suffix = """
+
+
+## Room version grammar
+
+Room """
+start = 2793
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/fragments/v13-event-format.md"
+text = "Events in rooms of this version have the following structure:"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/fragments/v13-event-format.md"
+text = '{{% definition path="api/server-server/definitions/pdu_state_dag" %}}'
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/fragments/v13-event-format.md"
+text = """
+The `auth_events` field is not present on events in this room version. Instead,
+all events include `prev_state_events`, which forms the state DAG. The
+`auth_events` for an event are calculated from the state DAG."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+text = """
+---
+title: Room Version 13
+type: docs
+weight: 110
+version: 13
+---"""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+text = """
+This room version builds on [version 12](/rooms/v12) by replacing auth events
+(`auth_events`) with state DAGs (`prev_state_events`)."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "client-considerations"
+text = "## Client considerations"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "client-considerations"
+text = """
+There are no client considerations introduced in this room version. Clients
+which implement the redaction algorithm locally should refer to the
+[redactions](#redactions) section below for a full overview."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "server-implementation-components"
+text = "## Server implementation components"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "server-implementation-components"
+text = """
+{{% boxes/warning %}}
+The information contained in this section is strictly for server
+implementors. Applications which use the Client-Server API are generally
+unaffected by the intricacies contained here. The section above
+regarding client considerations is the resource that Client-Server API
+use cases should reference.
+{{% /boxes/warning %}}"""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "server-implementation-components"
+text = "Room version 13 is based upon room version 12 with the following considerations."
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "event-format"
+text = "### Event format"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "event-format"
+text = '{{% rver-fragment name="v13-event-format" %}}'
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "authorisation-rules"
+text = "### Authorisation rules"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "authorisation-rules"
+text = "Events must be signed by the server denoted by the `sender` property."
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "authorisation-rules"
+text = "The types of state events that affect authorisation are:"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "authorisation-rules"
+text = """
+-   [`m.room.create`](/client-server-api#mroomcreate)
+-   [`m.room.member`](/client-server-api#mroommember)
+-   [`m.room.join_rules`](/client-server-api#mroomjoin_rules)
+-   [`m.room.power_levels`](/client-server-api#mroompower_levels)
+-   [`m.room.third_party_invite`](/client-server-api#mroomthird_party_invite)"""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "authorisation-rules"
+text = """
+{{% boxes/note %}}
+Power levels are inferred from defaults when not explicitly supplied.
+For example, mentions of the `sender`'s power level can also refer to
+the default power level for users in the room.
+{{% /boxes/note %}}"""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "authorisation-rules"
+text = """
+{{% boxes/note %}}
+{{% added-in v=12 %}} The power level of "room creators" is infinitely high."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "authorisation-rules"
+text = """
+Room creators include:
+* The user ID denoted by the `sender` of the `m.room.create` event in the room.
+* Any user IDs contained in the `additional_creators` array in `content` of the
+  `m.room.create` event in the room, if `additional_creators` is present."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "authorisation-rules"
+text = """
+Room creators cannot be demoted to a lower power level, even through `m.room.power_levels`.
+This is reflected in rule 10.4 below.
+{{% /boxes/note %}}"""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "authorisation-rules"
+text = """
+{{% boxes/note %}}
+`m.room.redaction` events are subject to auth rules in the same way as any other event.
+In practice, that means they will normally be allowed by the auth rules, unless the
+`m.room.power_levels` event sets a power level requirement for `m.room.redaction`
+events via the `events` or `events_default` properties. In particular, the _redact
+level_ is **not** considered by the auth rules."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "authorisation-rules"
+text = """
+The ability to send a redaction event does not mean that the redaction itself should
+be performed. Receiving servers must perform additional checks, as described in
+the [Handling redactions](#handling-redactions) section.
+{{% /boxes/note %}}"""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "authorisation-rules"
+text = """
+{{% boxes/note %}}
+{{% added-in v=13 %}} The `auth_events` field does not exist on events in this
+room version. Instead, the auth events for an event are calculated from the
+event's `prev_state_events`. Rule 3 therefore considers those calculated
+`auth_events`.
+{{% /boxes/note %}}"""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "authorisation-rules"
+text = "The rules are as follows:"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "authorisation-rules"
+text = """
+1.  If type is `m.room.create`:
+    1.  If it has any `prev_events`, reject.
+    2.  If the event has a `room_id`, reject."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "authorisation-rules"
+text = """
+        **Note**: The room ID is the event ID of the event with sigil `!` instead
+        of `$`.
+    3.  {{% added-in v=13 %}} If it has any `prev_state_events`, reject.
+    4.  If `content.room_version` is present and is not a recognised
+        version, reject.
+    5.  If `additional_creators` is present in `content` and
+        is not an array of strings where each string passes the same [user ID](/appendices#user-identifiers)
+        validation applied to `sender`, reject.
+    6.  Otherwise, allow.
+2. {{% added-in v=13 %}} Considering the event's `prev_state_events`:
+   1.  If there are entries which do not belong in the same room, reject.
+   2.  If there are entries which do not have a `state_key`, reject.
+   3.  If there are entries which were themselves rejected under the [checks
+       performed on receipt of a
+       PDU](/server-server-api/#checks-performed-on-receipt-of-a-pdu), reject.
+3. {{% changed-in v=13 %}} Considering the event's calculated `auth_events`:
+   1.  If there are entries which were themselves rejected under the [checks
+       performed on receipt of a
+       PDU](/server-server-api/#checks-performed-on-receipt-of-a-pdu), reject.
+4. If the `content` of the `m.room.create` event in the room state has the
+   property `m.federate` set to `false`, and the `sender` domain of the event
+   does not match the `sender` domain of the create event, reject.
+5.  If type is `m.room.member`:
+    1.  If there is no `state_key` property, or no `membership` property in
+        `content`, reject.
+    2.  If `content` has a `join_authorised_via_users_server`
+        key:
+        1.  If the event is not validly signed by the homeserver of the user ID denoted
+            by the key, reject.
+    3.  If `membership` is `join`:
+        1.  If the only previous event is an `m.room.create` and the
+            `state_key` is the sender of the `m.room.create`, allow.
+        2.  If the `sender` does not match `state_key`, reject.
+        3.  If the `sender` is banned, reject.
+        4.  If the `join_rule` is `invite` or `knock` then allow if
+            membership state is `invite` or `join`.
+        5.  If the `join_rule` is `restricted` or `knock_restricted`:
+            1.  If membership state is `join` or `invite`, allow.
+            2.  If the `join_authorised_via_users_server` key in `content`
+                is not a user with sufficient permission to invite other
+                users or is not a joined member of the room, reject.
+            3.  Otherwise, allow.
+        6.  If the `join_rule` is `public`, allow.
+        7.  Otherwise, reject.
+    4.  If `membership` is `invite`:
+        1.  If `content` has a `third_party_invite` property:
+            1.  If *target user* is banned, reject.
+            2.  If `content.third_party_invite` does not have a `signed`
+                property, reject.
+            3.  If `signed` does not have `mxid` and `token` properties,
+                reject.
+            4.  If `mxid` does not match `state_key`, reject.
+            5.  If there is no `m.room.third_party_invite` event in the
+                current room state with `state_key` matching `token`,
+                reject.
+            6.  If `sender` does not match `sender` of the
+                `m.room.third_party_invite`, reject.
+            7.  If any signature in `signed` matches any public key in
+                the `m.room.third_party_invite` event, allow. The public
+                keys are in `content` of `m.room.third_party_invite` as:
+                1.  A single public key in the `public_key` property.
+                2.  A list of public keys in the `public_keys` property.
+            8.  Otherwise, reject.
+        2.  If the `sender`'s current membership state is not `join`,
+            reject.
+        3.  If *target user*'s current membership state is `join` or
+            `ban`, reject.
+        4.  If the `sender`'s power level is greater than or equal to
+            the *invite level*, allow.
+        5.  Otherwise, reject.
+    5.  If `membership` is `leave`:
+        1.  If the `sender` matches `state_key`, allow if and only if
+            that user's current membership state is `invite`, `join`,
+            or `knock`.
+        2.  If the `sender`'s current membership state is not `join`,
+            reject.
+        3.  If the *target user*'s current membership state is `ban`,
+            and the `sender`'s power level is less than the *ban level*,
+            reject.
+        4.  If the `sender`'s power level is greater than or equal to
+            the *kick level*, and the *target user*'s power level is
+            less than the `sender`'s power level, allow.
+        5.  Otherwise, reject.
+    6.  If `membership` is `ban`:
+        1.  If the `sender`'s current membership state is not `join`,
+            reject.
+        2.  If the `sender`'s power level is greater than or equal to
+            the *ban level*, and the *target user*'s power level is less
+            than the `sender`'s power level, allow.
+        3.  Otherwise, reject.
+    7. If `membership` is `knock`:
+        1.  If the `join_rule` is anything other than `knock` or
+            `knock_restricted`, reject.
+        2.  If `sender` does not match `state_key`, reject.
+        3.  If the `sender`'s current membership is not `ban`, `invite`,
+            or `join`, allow.
+        4.  Otherwise, reject.
+    8.  Otherwise, the membership is unknown. Reject.
+6.  If the `sender`'s current membership state is not `join`, reject.
+7.  If type is `m.room.third_party_invite`:
+    1.  Allow if and only if `sender`'s current power level is greater
+        than or equal to the *invite level*.
+8.  If the event type's *required power level* is greater than the
+    `sender`'s power level, reject.
+9.  If the event has a `state_key` that starts with an `@` and does not
+    match the `sender`, reject.
+10. If type is `m.room.power_levels`:
+    1.  If any of the properties `users_default`, `events_default`, `state_default`,
+        `ban`, `redact`, `kick`, or `invite` in `content` are present and
+        not an integer, reject.
+    2.  If either of the properties `events` or `notifications` in `content`
+        are present and not an object with values that are integers,
+        reject.
+    3.  If the `users` property in `content` is not an object with keys that
+        are valid user IDs with values that are integers, reject.
+    4.  {{% added-in v=12 %}} If the `users` property in `content` contains the
+        `sender` of the `m.room.create` event or any of the `additional_creators`
+        array (if present) from the `content` of the `m.room.create` event, reject.
+    5.  If there is no previous `m.room.power_levels` event in the room,
+        allow.
+    6.  For the properties `users_default`, `events_default`, `state_default`,
+        `ban`, `redact`, `kick`, `invite` check if they were added,
+        changed or removed. For each found alteration:
+        1.  If the current value is higher than the `sender`'s current
+            power level, reject.
+        2.  If the new value is higher than the `sender`'s current power
+            level, reject.
+    7.  For each entry being changed in, or removed from, the `events` or
+        `notifications` properties:
+        1.  If the current value is greater than the `sender`'s current
+            power level, reject.
+    8.  For each entry being added to, or changed in, the `events` or
+        `notifications` properties:
+        1.  If the new value is greater than the `sender`'s current power
+            level, reject.
+    9.  For each entry being changed in, or removed from, the `users` property,
+        other than the `sender`'s own entry:
+        1.  If the current value is greater than or equal to the `sender`'s
+            current power level, reject.
+    10. For each entry being added to, or changed in, the `users` property:
+        1.  If the new value is greater than the `sender`'s current power
+            level, reject.
+    10. Otherwise, allow.
+11. Otherwise, allow."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "authorisation-rules"
+text = """
+{{% boxes/note %}}
+Some consequences of these rules:"""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "authorisation-rules"
+text = """
+-   Unless you are a member of the room, the only permitted operations
+    (apart from the initial create/join) are: joining a public room;
+    accepting or rejecting an invitation to a room.
+-   To unban somebody, you must have power level greater than or equal
+    to both the kick *and* ban levels, *and* greater than the target
+    user's power level.
+{{% /boxes/note %}}"""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "state-resolution"
+text = "### State resolution"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "state-resolution"
+text = """
+{{% boxes/note %}}
+{{% added-in v=13 %}} Room state is derived from the DAG induced by
+`prev_state_events`, NOT `prev_events`. Servers MUST NOT derive room state from
+the `prev_events` key, and should instead use `prev_state_events`."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "state-resolution"
+text = """
+The room state calculated by the `prev_events` ordering is not trustworthy due
+to it relying on untrusted responses to `/state` and `/state_ids`."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "state-resolution"
+text = """
+The `auth_events` for each event are calculated from the state DAG: for an
+incoming event *E* with `prev_state_events` *A*, perform state resolution on
+*A* to get the auth state *S* before the event *E*, then find the relevant auth
+events in *S* which would be placed in `auth_events`, and store them in a
+calculated `auth_events` field. This calculated field is then used for state
+resolution and the auth rules.
+{{% /boxes/note %}}"""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "state-resolution"
+text = """
+{{% boxes/note %}}
+{{% added-in v=12 %}} This state resolution algorithm is largely the same as the
+algorithm found in [room version 2](/rooms/v2) with the following modifications:"""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "state-resolution"
+text = """
+1. The *iterative auth checks algorithm* in the [Algorithm](#algorithm) subsection
+   now starts with an *empty* state map instead of the unconflicted state map."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "state-resolution"
+text = """
+2. A new [definition](#definitions) for *conflicted state subgraph* has been added
+   which describes events that are required to authorise events during iterative
+   auth checks."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "state-resolution"
+text = """
+3. To ensure the new conflicted state subgraph is actually referenced, the definition
+   for *full conflicted set* additionally includes the subgraph.
+{{% /boxes/note %}}"""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "state-resolution"
+text = """
+The room state *S′(E)* after an event *E* is defined in terms of the
+room state *S(E)* before *E*, and depends on whether *E* is a state
+event or a message event:"""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "state-resolution"
+text = """
+-   If *E* is a message event, then *S′(E)* = *S(E)*.
+-   If *E* is a state event, then *S′(E)* is *S(E)*, except that its
+    entry corresponding to the `event_type` and `state_key` of *E* is
+    replaced by the `event_id` of *E*."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "state-resolution"
+text = """
+The room state *S(E)* before *E* is the *resolution* of the set of
+states {*S′(E*<sub>1</sub>*)*, *S′(E*<sub>2</sub>*)*, …}
+after the `prev_state_events` {*E*<sub>1</sub>, *E*<sub>2</sub>, …} of *E*.
+The resolution of a set of states is given in the algorithm below."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "definitions"
+text = "#### Definitions"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "definitions"
+text = """
+The state resolution algorithm for version 2 rooms uses the following
+definitions, given the set of room states
+{*S*<sub>1</sub>, *S*<sub>2</sub>, …}:"""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "definitions"
+text = """
+**Power events.**
+A *power event* is a state event with type `m.room.power_levels` or
+`m.room.join_rules`, or a state event with type `m.room.member` where
+the `membership` is `leave` or `ban` and the `sender` does not match the
+`state_key`. The idea behind this is that power events are events that
+might remove someone's ability to do something in the room."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "definitions"
+text = """
+**Unconflicted state map and conflicted state set.**
+The keys of the state maps *S<sub>i</sub>* are 2-tuples of strings of the form
+*K* = `(event_type, state_key)`. The values *V* are state events.
+The key-value pairs (*K*, *V*) across all state maps *S<sub>i</sub>* can be
+divided into two collections.
+If a given key *K* is present in every *S<sub>i</sub>* with the same value *V*
+in each state map, then the pair (*K*, *V*) belongs to the *unconflicted state map*.
+Otherwise, *V* belongs to the *conflicted state set*."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "definitions"
+text = """
+Note that the unconflicted state map only has one event for each key *K*,
+whereas the conflicted state set may contain multiple events with the same key."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "definitions"
+text = """
+**Auth chain.**
+The *auth chain* of an event *E* is the set containing all of *E*'s auth events,
+all of *their* auth events, and so on recursively, stretching back to the
+start of the room. Put differently, these are the events reachable by walking
+the graph induced by an event's `auth_events` links."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "definitions"
+text = """
+**Auth difference.**
+The *auth difference* is calculated by first calculating the full auth
+chain for each state *S*<sub>*i*</sub>, that is the union of the auth
+chains for each event in *S*<sub>*i*</sub>, and then taking every event
+that doesn't appear in every auth chain. If *C*<sub>*i*</sub> is the
+full auth chain of *S*<sub>*i*</sub>, then the auth difference is
+∪ *C*<sub>*i*</sub> − ∩ *C*<sub>*i*</sub>."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "definitions"
+text = """
+{{% added-in v=12 %}} **Conflicted state subgraph.**
+Starting from an event in the *conflicted state set* and following `auth_events`
+edges may lead to another event in the conflicted state set. The union of all
+such paths between any pair of events in the conflicted state set (including
+endpoints) forms a subgraph of the original `auth_event` graph, called the
+*conflicted state subgraph*."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "definitions"
+text = """
+{{% changed-in v=12 %}} **Full conflicted set.**
+The *full conflicted set* is the union of the conflicted state set, the conflicted
+state subgraph, and the auth difference."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "definitions"
+text = """
+**Reverse topological power ordering.**
+The *reverse topological power ordering* of a set of events is the
+lexicographically smallest topological ordering based on the DAG formed
+by auth events. The reverse topological power ordering is ordered from
+earliest event to latest. For comparing two topological orderings to
+determine which is the lexicographically smallest, the following
+comparison relation on events is used: for events *x* and *y*,
+*x* &lt; *y* if"""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "definitions"
+text = """
+1.  *x*'s sender has *greater* power level than *y*'s sender, when
+    looking at their respective `auth_event`s; or
+2.  the senders have the same power level, but *x*'s `origin_server_ts`
+    is *less* than *y*'s `origin_server_ts`; or
+3.  the senders have the same power level and the events have the same
+    `origin_server_ts`, but *x*'s `event_id` is *less* than *y*'s
+    `event_id`."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "definitions"
+text = """
+The reverse topological power ordering can be found by sorting the
+events using Kahn's algorithm for topological sorting, and at each step
+selecting, among all the candidate vertices, the smallest vertex using
+the above comparison relation."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "definitions"
+text = """
+**Mainline ordering.**
+Let *P* = *P*<sub>0</sub> be an `m.room.power_levels` event.
+Starting with *i* = 0, repeatedly fetch *P*<sub>*i*+1</sub>, the
+`m.room.power_levels` event in the `auth_events` of *P<sub>i</sub>*.
+Increment *i* and repeat until *P<sub>i</sub>* has no `m.room.power_levels`
+event in its `auth_events`.
+The *mainline of P*<sub>0</sub> is the list of events
+    [*P*<sub>0</sub> , *P*<sub>1</sub>, ... , *P<sub>n</sub>*],
+fetched in this way."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "definitions"
+text = """
+Let *e* = *e<sub>0</sub>* be another event (possibly another
+`m.room.power_levels` event). We can compute a similar list of events
+    [*e*<sub>1</sub>, ..., *e<sub>m</sub>*],
+where *e*<sub>*j*+1</sub> is the `m.room.power_levels` event in the
+`auth_events` of *e<sub>j</sub>* and where *e<sub>m</sub>* has no
+`m.room.power_levels` event in its `auth_events`. (Note that the event we
+started with, *e<sub>0</sub>*, is not included in this list. Also note that it
+may be empty, because *e* may not cite an `m.room.power_levels` event in its
+`auth_events` at all.)"""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "definitions"
+text = """
+Now compare these two lists as follows.
+* Find the smallest index *j* ≥ 1 for which *e<sub>j</sub>* belongs to the
+   mainline of *P*.
+* If such a *j* exists, then *e<sub>j</sub>* = *P<sub>i</sub>* for some unique
+  index *i* ≥ 0. Otherwise set *i* = ∞, where ∞ is a sentinel value greater
+  than any integer.
+* In both cases, the *mainline position* of *e* is *i*."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "definitions"
+text = """
+Given mainline positions calculated from *P*, the *mainline ordering based on* *P* of a set of events is the ordering,
+from smallest to largest, using the following comparison relation on
+events: for events *x* and *y*, *x* &lt; *y* if"""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "definitions"
+text = """
+1.  the mainline position of *x* is **greater** than
+    the mainline position of *y* (i.e. the auth chain of
+    *x* is based on an earlier event in the mainline than *y*); or
+2.  the mainline positions of the events are the same, but *x*'s
+    `origin_server_ts` is *less* than *y*'s `origin_server_ts`; or
+3.  the mainline positions of the events are the same and the events have the
+    same `origin_server_ts`, but *x*'s `event_id` is *less* than *y*'s
+    `event_id`."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "definitions"
+text = """
+**Iterative auth checks.**
+The *iterative auth checks algorithm* takes as input an initial room
+state and a sorted list of state events, and constructs a new room state
+by iterating through the event list and applying the state event to the
+room state if the state event is allowed by the [authorisation
+rules](/server-server-api#authorisation-rules).
+If the state event is not allowed by the authorisation rules, then the
+event is ignored. If a `(event_type, state_key)` key that is required
+for checking the authorisation rules is not present in the state, then
+the appropriate state event from the event's `auth_events` is used if
+the auth event is not rejected."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "algorithm"
+text = "#### Algorithm"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "algorithm"
+text = "The *resolution* of a set of states is obtained as follows:"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "algorithm"
+text = """
+1.  Select the set *X* of all *power events* that appear in the *full
+    conflicted set*. For each such power event *P*, enlarge *X* by adding
+    the events in the auth chain of *P* which also belong to the full
+    conflicted set. Sort *X* into a list using the *reverse topological
+    power ordering*.
+2.  {{% changed-in v=12 %}} Apply the *iterative auth checks algorithm*,
+    starting from an *empty* state map, to the list of events from the previous
+    step to get a partially resolved state.
+3.  Take all remaining events that weren't picked in step 1 and order
+    them by the mainline ordering based on the power level in the
+    partially resolved state obtained in step 2.
+4.  Apply the *iterative auth checks algorithm* on the partial resolved
+    state and the list of events from the previous step.
+5.  Update the result by replacing any event with the event with the
+    same key from the *unconflicted state map*, if such an event exists,
+    to get the final resolved state."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "rejected-events"
+text = "#### Rejected events"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "rejected-events"
+text = """
+Events that have been rejected due to failing auth based on the state at
+the event (rather than based on their auth chain) are handled as usual
+by the algorithm, unless otherwise specified."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "rejected-events"
+text = """
+Note that no events rejected due to failure to auth against their auth
+chain should appear in the process, as they should not appear in state
+(the algorithm only uses events that appear in either the state sets or
+in the auth chain of the events in the state sets)."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "rejected-events"
+text = """
+{{% boxes/rationale %}}
+This helps ensure that different servers' view of state is more likely
+to converge, since rejection state of an event may be different. This
+can happen if a third server gives an incorrect version of the state
+when a server joins a room via it (either due to being faulty or
+malicious). Convergence of state is a desirable property as it ensures
+that all users in the room have a (mostly) consistent view of the state
+of the room. If the view of the state on different servers diverges it
+can lead to bifurcation of the room due to e.g. servers disagreeing on
+who is in the room."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "rejected-events"
+text = "Intuitively, using rejected events feels dangerous, however:"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "rejected-events"
+text = """
+1.  Servers cannot arbitrarily make up state, since they still need to
+    pass the auth checks based on the event's auth chain (e.g. they
+    can't grant themselves power levels if they didn't have them
+    before).
+2.  For a previously rejected event to pass auth there must be a set of
+    state that allows said event. A malicious server could therefore
+    produce a fork where it claims the state is that particular set of
+    state, duplicate the rejected event to point to that fork, and send
+    the event. The duplicated event would then pass the auth checks.
+    Ignoring rejected events would therefore not eliminate any potential
+    attack vectors.
+{{% /boxes/rationale %}}"""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "rejected-events"
+text = """
+Rejected auth events are deliberately excluded from use in the iterative
+auth checks, as auth events aren't re-authed (although non-auth events
+are) during the iterative auth checks."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "unchanged-from-v12"
+text = "## Unchanged from v12"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "unchanged-from-v12"
+text = """
+The following sections have not been modified since v12, but are included for
+completeness."""
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "redactions"
+text = "### Redactions"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "redactions"
+text = '{{% rver-fragment name="v11-redactions" %}}'
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "handling-redactions"
+text = "### Handling redactions"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "handling-redactions"
+text = '{{% rver-fragment name="v3-handling-redactions" %}}'
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "event-ids"
+text = "### Event IDs"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "event-ids"
+text = '{{% rver-fragment name="v4-event-ids" %}}'
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "canonical-json"
+text = "### Canonical JSON"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "canonical-json"
+text = '{{% rver-fragment name="v6-canonical-json" %}}'
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "signing-key-validity-period"
+text = "### Signing key validity period"
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/rooms/v13.md"
+heading = "signing-key-validity-period"
+text = '{{% rver-fragment name="v5-signing-requirements" %}}'
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "state-dags"
+text = "### State DAGs"
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "pdus"
+prefix = """
+ E3      E6
+    ^
+    |
+    E4
+
+"""
+exact = """
+For a full schema of what a PDU looks like, see the [room version
+specification](/rooms)."""
+suffix = """
+
+
+### Checks performed on receip"""
+start = 20379
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "state-dags"
+text = """
+Some [room versions](/rooms) replace the `auth_events` field with a
+`prev_state_events` field, forming a "state DAG": a partial ordering on the
+state events in the room, parallel to the room DAG formed by `prev_events`.
+Every event includes `prev_state_events`, even non-state events, in which case
+they serve to continually broadcast the sending server's current forward
+extremities of the state events in the room."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "pdus"
+prefix = """
+ E3      E6
+    ^
+    |
+    E4
+
+"""
+exact = """
+For a full schema of what a PDU looks like, see the [room version
+specification](/rooms)."""
+suffix = """
+
+
+### Checks performed on receip"""
+start = 20379
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "state-dags"
+text = """
+`prev_state_events` functions in the same way as `prev_events`: it is a list of
+event IDs of the current forward extremities of the set of state events in the
+room. Servers MUST NOT reference an event in `prev_state_events` which is not
+in fact a state event, and events which do so are rejected."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "pdus"
+prefix = """
+ E3      E6
+    ^
+    |
+    E4
+
+"""
+exact = """
+For a full schema of what a PDU looks like, see the [room version
+specification](/rooms)."""
+suffix = """
+
+
+### Checks performed on receip"""
+start = 20379
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "state-dags"
+text = """
+Room state is derived from the DAG induced by `prev_state_events`, NOT
+`prev_events`. Servers MUST NOT derive room state from the `prev_events` key.
+The `auth_events` for an event are calculated from its `prev_state_events`: the
+state resolution of `prev_state_events` gives the auth state before the event,
+and the relevant auth events in that state are stored in a calculated
+`auth_events` field which is used for state resolution and the auth rules."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "pdus"
+prefix = """
+ E3      E6
+    ^
+    |
+    E4
+
+"""
+exact = """
+For a full schema of what a PDU looks like, see the [room version
+specification](/rooms)."""
+suffix = """
+
+
+### Checks performed on receip"""
+start = 20379
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "state-dags"
+text = """
+Servers MUST be able to walk from any given state event back via
+`prev_state_events` to the `m.room.create` event of the room. For any event
+received over federation via `/send`, the sending server MUST be able to provide
+the complete paths via `/get_missing_events`. If a server cannot provide a path
+to the create event, the receiving server SHOULD reject the `/send` transaction."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "pdus"
+prefix = """
+ E3      E6
+    ^
+    |
+    E4
+
+"""
+exact = """
+For a full schema of what a PDU looks like, see the [room version
+specification](/rooms)."""
+suffix = """
+
+
+### Checks performed on receip"""
+start = 20379
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "checks-performed-on-receipt-of-a-pdu"
+text = """
+In room versions which implement [state DAGs](#state-dags), steps 4 and 5 are
+unified: the `auth_events` for an event are calculated from its
+`prev_state_events`, and those calculated auth events are used for both checks."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "checks-performed-on-receipt-of-a-pdu"
+prefix = """
+er must ensure that the event:
+
+"""
+exact = """
+1.  {{% changed-in v="1.16" %}} Is a valid event, otherwise it is dropped. For
+    an event to be valid, it must comply with the event format of that [room version](/rooms).
+    For some room versions, a `room_id` may also be required on the event in order
+    to determine the room version to check the event against. See the event format
+    section of the [room version specifications](/rooms) for details on when it
+    is required.
+2.  Passes signature checks, otherwise it is dropped.
+3.  Passes hash checks, otherwise it is redacted before being processed
+    further.
+4.  Passes authorisation rules based on the event's auth events,
+    otherwise it is rejected.
+5.  Passes authorisation rules based on the state before the event,
+    otherwise it is rejected.
+6.  Passes authorisation rules based on the current state of the room,
+    otherwise it is "soft failed".
+7. {{% added-in v="1.18" %}} Is [validated](#validating-policy-server-signatures)
+   by the Policy Server, if the room is [using a Policy Server](#determining-if-a-policy-server-is-enabled-in-a-room),
+   otherwise it is "soft failed"."""
+suffix = """
+
+
+Further details of these check"""
+start = 20620
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "auth-events-selection"
+text = """
+In room versions which implement [state DAGs](#state-dags), the `auth_events`
+field is not present on events. Instead, the `auth_events` are *calculated* from
+the event's `prev_state_events` using the same selection rules below, and that
+calculated field is used for state resolution and the auth rules."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "auth-events-selection"
+prefix = """
+.
+
+##### Auth events selection
+
+"""
+exact = """
+The `auth_events` field of a PDU identifies the set of events which give
+the sender permission to send the event. The `auth_events` for the
+`m.room.create` event in a room is empty; for other events, it should be
+the following subset of the room state:"""
+suffix = """
+
+
+- {{% changed-in v="1.16" %}} """
+start = 23740
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "soft-failure"
+text = """
+In room versions which implement [state DAGs](#state-dags), events in the state
+DAG should be part of the forward extremities of the room. This means that only
+non-state message events are subject to soft failure."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "soft-failure"
+prefix = """
+t) it should be
+"soft failed".
+
+"""
+exact = """
+When an event is "soft failed" it should not be relayed to the client
+nor be referenced by new events created by the homeserver (i.e. they
+should not be added to the server's list of forward extremities of the
+room). Soft failed events are otherwise handled as usual."""
+suffix = """
+
+
+{{% boxes/note %}}
+Soft failed"""
+start = 27402
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "faster-remote-room-joins"
+text = "## Faster remote room joins"
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "retrieving-event-authorisation-information"
+prefix = """
+ting the
+information it needs.
+
+"""
+exact = '{{% http-api spec="server-server" api="event_auth" %}}'
+suffix = """
+
+
+## EDUs
+
+EDUs, by comparison t"""
+start = 30829
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "faster-remote-room-joins"
+text = """
+Room versions which implement state DAGs use a different approach to
+["faster remote room joins"](/rooms) than room versions without state DAGs.
+If `?omit_members=true`:"""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "retrieving-event-authorisation-information"
+prefix = """
+ting the
+information it needs.
+
+"""
+exact = '{{% http-api spec="server-server" api="event_auth" %}}'
+suffix = """
+
+
+## EDUs
+
+EDUs, by comparison t"""
+start = 30829
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "faster-remote-room-joins"
+text = """
+- The `/send_join` response still includes the entire state DAG. The same amount
+  of data is transferred with and without faster room joins.
+- The `/send_join` response includes a new array, `timeline`, which represents
+  the most recent events in the room, suitable for presenting in the timeline.
+  How many events are returned is configurable via a new query parameter,
+  `?timeline_limit=`, which is a non-zero integer with a hard cap of 64. This is
+  subject to history visibility rules.
+- The `/send_join` response includes a new field, `partial_state_event_ids`,
+  which is a list of event IDs which contain what the join-helper server claims
+  to be the current state, omitting all members _except_ the `sender`s of the
+  `timeline` events and non-member state events (e.g. the `sender` of the
+  `m.room.create` event). This is sent alongside the entire state DAG. The join
+  event induced by `/send_join` is also omitted from `partial_state_event_ids` as
+  it is implied.
+- The `/send_join` response includes another new field, `partial_auth_chain_ids`,
+  which is a map of event ID to calculated auth event IDs. The join event and
+  every event in `partial_state_event_ids` MUST be present as a key in this map,
+  with the exception of the `m.room.create` event which MAY be absent. In
+  addition, the auth event IDs for the partial state events MUST be present as
+  keys in this map. Their auth events MUST similarly be present. This enables the
+  entire auth chain for events in partial state events to be retrieved."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "retrieving-event-authorisation-information"
+prefix = """
+ting the
+information it needs.
+
+"""
+exact = '{{% http-api spec="server-server" api="event_auth" %}}'
+suffix = """
+
+
+## EDUs
+
+EDUs, by comparison t"""
+start = 30829
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "faster-remote-room-joins"
+text = "The joining server should then perform the following:"
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "retrieving-event-authorisation-information"
+prefix = """
+ting the
+information it needs.
+
+"""
+exact = '{{% http-api spec="server-server" api="event_auth" %}}'
+suffix = """
+
+
+## EDUs
+
+EDUs, by comparison t"""
+start = 30829
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "faster-remote-room-joins"
+text = """
+- Verify that the state DAG is connected.
+- Calculate the current state as that given by `partial_state_event_ids`, with the
+  state DAG forward extremity being your join event. Do not verify all events in
+  the state DAG yet. Only verify the partial state event IDs and the timeline
+  events with steps 1, 2, 3 and 4 of the PDU checks (valid event, hashed and
+  signed correctly, with correct `auth_events`).
+- Persist the state and timeline and unblock the Client-Server API `/join`
+  endpoint.
+- In the background, verify the entire state DAG with all steps of the PDU checks
+  as usual. Ensure the claimed auth chain is deleted and replaced with its
+  calculated counterpart.
+- If the state DAG is valid:
+  - destroy the state associated with the room and replace it with the verified
+    state. Invalidate client caches.
+  - reverify all events in the `timeline`, as well as any live events which
+    arrived in the interim.
+- If the state DAG is not valid:
+  - destroy the state associated with the room. Invalidate client caches."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "retrieving-event-authorisation-information"
+prefix = """
+ting the
+information it needs.
+
+"""
+exact = '{{% http-api spec="server-server" api="event_auth" %}}'
+suffix = """
+
+
+## EDUs
+
+EDUs, by comparison t"""
+start = 30829
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "backfilling-and-retrieving-missing-events"
+text = """
+In room versions which implement [state DAGs](#state-dags), `/get_missing_events`
+has an optional `state_dag` flag. If `true`, the walk follows `prev_state_events`
+instead of `prev_events`, and the generation of the `auth_events` for the
+events returned is based on the state DAG. See the endpoint definition for the
+behaviour when `state_dag` is set."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "backfilling-and-retrieving-missing-events"
+prefix = """
+d makes a `/backfill` request.
+
+"""
+exact = """
+Similar to backfilling a room's history, a server may not have all the
+events in the graph. That server may use the `/get_missing_events` API
+to acquire the events it is missing."""
+suffix = """
+
+
+{{% http-api spec="server-serv"""
+start = 33071
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "joining-rooms"
+text = """
+In room versions which implement [state DAGs](#state-dags), the `/send_join`
+response carries the entire state DAG in a `state_dag` field rather than
+`auth_chain` and `state`. The joining server MUST verify that it has ALL paths
+from the `prev_state_events` of the join event to the create event for the room.
+If it does not, then it did not join the room successfully and the resident
+server is faulty; it should join via a different server. See
+[Faster remote room joins](#faster-remote-room-joins) for the additional fields
+returned when `omit_members` is set."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "joining-rooms"
+prefix = """
+ver-server" api="joins-v1" %}}
+
+"""
+exact = '{{% http-api spec="server-server" api="joins-v2" %}}'
+suffix = """
+
+
+### Restricted rooms
+
+Restrict"""
+start = 40211
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "leaving-rooms-rejecting-invites"
+text = """
+In room versions which implement [state DAGs](#state-dags), a `leave` membership
+event for a user whose server is not in the room (e.g. rescinding an invite) MUST
+include the target user's current membership event in `prev_state_events`. That
+server cannot calculate the `auth_events` for the event as it does not have the
+state DAG, so this reference is the only way it can tell that the event
+supersedes the membership it currently holds."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "leaving-rooms-rejecting-invites"
+prefix = """
+r-server" api="leaving-v1" %}}
+
+"""
+exact = '{{% http-api spec="server-server" api="leaving-v2" %}}'
+suffix = """
+
+
+## Third-party invites
+
+{{% bo"""
+start = 44908
+
+[[change]]
+change = "text-inserted"
+document = "spec:content/server-server-api.md"
+heading = "leaving-rooms-rejecting-invites"
+text = """
+Other membership events MUST NOT include it unless it is already a state forward
+extremity, else it would be a redundant edge."""
+
+[change.after]
+document = "spec:content/server-server-api.md"
+heading = "leaving-rooms-rejecting-invites"
+prefix = """
+r-server" api="leaving-v1" %}}
+
+"""
+exact = '{{% http-api spec="server-server" api="leaving-v2" %}}'
+suffix = """
+
+
+## Third-party invites
+
+{{% bo"""
+start = 44908
