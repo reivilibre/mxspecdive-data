@@ -1,0 +1,120 @@
+diff --git a/data/api/client-server/receipts.yaml b/data/api/client-server/receipts.yaml
+index 3408245..c129adc 100644
+--- a/data/api/client-server/receipts.yaml
++++ b/data/api/client-server/receipts.yaml
+@@ -45,6 +45,9 @@ paths:
+             Note that `m.fully_read` does not appear under `m.receipt`: this endpoint
+             effectively calls `/read_markers` internally when presented with a receipt
+             type of `m.fully_read`.
++
++            `m.delivery` can be used to send a delivery receipt for the event,
++            acknowledging that it was received and decrypted.
+           required: true
+           x-changedInMatrixVersion:
+             "1.4": |
+@@ -56,6 +59,7 @@ paths:
+               - m.read
+               - m.read.private
+               - m.fully_read
++              - m.delivery
+         - in: path
+           name: eventId
+           description: The event ID to acknowledge up to.
+diff --git a/data/api/server-server/definitions/event-schemas/m.receipt.yaml b/data/api/server-server/definitions/event-schemas/m.receipt.yaml
+index 60bff32..6184ffa 100644
+--- a/data/api/server-server/definitions/event-schemas/m.receipt.yaml
++++ b/data/api/server-server/definitions/event-schemas/m.receipt.yaml
+@@ -84,6 +84,44 @@ allOf:
+                               example: "$threadroot"
+                         required: ['ts']
+                     required: ['event_ids', 'data']
++              "m.delivery":
++                type: object
++                description: |-
++                  Delivery receipts for users in the room, acknowledging that they
++                  have received and decrypted an event. Unlike `m.read`, these are
++                  not "up to" markers. The string key is the user ID the receipt
++                  belongs to, and the receipt only has to be routed to the server of
++                  the sender of the event being acknowledged.
++                patternProperties:
++                  "^@":
++                    x-pattern-format: mx-user-id
++                    type: object
++                    title: User Delivery Receipt
++                    properties:
++                      event_ids:
++                        type: array
++                        description: |-
++                          The event ID that the user has received and decrypted.
++                        minItems: 1
++                        maxItems: 1
++                        items:
++                          type: string
++                        example: ['$delivered_this_event:matrix.org']
++                      data:
++                        type: object
++                        description: Metadata for the delivery receipt.
++                        title: Delivery Receipt Metadata
++                        properties:
++                          ts:
++                            type: integer
++                            format: int64
++                            description: |-
++                              A POSIX timestamp in milliseconds for when the user
++                              received and decrypted the event specified in the
++                              delivery receipt.
++                            example: 1533358089009
++                        required: ['ts']
++                    required: ['event_ids', 'data']
+             required: ['m.read']
+         example: {
+           "!some_room:example.org": {
+diff --git a/data/event-schemas/examples/m.receipt.yaml b/data/event-schemas/examples/m.receipt.yaml
+index f09872b..4f728c3 100644
+--- a/data/event-schemas/examples/m.receipt.yaml
++++ b/data/event-schemas/examples/m.receipt.yaml
+@@ -12,6 +12,11 @@
+         "@self:example.org": {
+           "ts": 1661384801651
+         }
++      },
++      "m.delivery": {
++        "@eric:example.org": {
++          "ts": 1661384801651
++        }
+       }
+     }
+   }
+diff --git a/data/event-schemas/schema/m.receipt.yaml b/data/event-schemas/schema/m.receipt.yaml
+index c817e46..d6c95ff 100644
+--- a/data/event-schemas/schema/m.receipt.yaml
++++ b/data/event-schemas/schema/m.receipt.yaml
+@@ -58,6 +58,28 @@ properties:
+                             receipts, this should only ever have the current user's ID.
+                         patternProperties:
+                             "^@": *receiptUserMap
++                    "m.delivery":
++                        type: object
++                        description: |-
++                            A collection of users who have sent `m.delivery` receipts for
++                            this event, acknowledging that they have received and
++                            decrypted it. Unlike `m.read`, delivery receipts are not
++                            "up to" markers: they acknowledge only the event they are
++                            sent for. The string key is the user ID the receipt belongs
++                            to.
++                        patternProperties:
++                            "^@":
++                                type: object
++                                title: Delivery Receipt
++                                description: |-
++                                    The delivery receipt sent by the user. The user ID is
++                                    the entity who sent this receipt.
++                                x-pattern-format: "mx-user-id"
++                                properties:
++                                    ts:
++                                        type: integer
++                                        format: int64
++                                        description: The timestamp the receipt was sent at.
+         additionalProperties: false
+     type:
+         type: string
