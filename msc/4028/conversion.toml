@@ -1,0 +1,186 @@
+base_commit = "b82e21a5e4984b8bbda23fba0abc6bfa4884315a"
+patch_hash = "sha256:466857ce4e76d33a13acb4daeea11d70e4954c78c23625404af7a80a65df5577"
+alias = []
+notes = [
+    "The MSC adds the `.m.rule.encrypted_event` predefined override push rule, its push-rule evaluation, client-side notification handling, unread-count algorithm, listing-notifications behaviour, and the email-tweak interaction. These are schema-neutral or client/homeserver behaviour, so they are represented as blocks rather than new endpoints or event schemas.",
+    "The MSC refers to `org.matrix.msc4062.dont_email` in the rule's actions but does not itself define that tweak or require any other endpoint/event changes. Email notification handling is described in the block on push.md as the MSC specifies; no new email endpoint or schema is added.",
+    "The unstable feature flag `org.matrix.msc4028` in `/_matrix/client/versions` is described in the block on the push rule; no schema change was made to versions.yaml because the MSC's support check is a compatibility mechanism rather than a new versioned endpoint or field.",
+    "The MSC describes back-pagination and local unread-count recomputation as client behaviour. The exact handling of unencrypted events in the server's `unread_notifications` count depends on the user's push rules and is left as specified by the MSC (clients have the rules locally), so no additional schema fields were invented.",
+    "No new endpoints or events were added by the MSC; the rule itself is represented in the existing push-ruleset schemas/examples and in prose blocks.",
+]
+
+[provenance]
+profile = "spec-conversion"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-18T12:36:05Z"
+
+[provenance.inputs]
+base = "b82e21a5e4984b8bbda23fba0abc6bfa4884315a"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:d449ff49a9bbe32536c03c585ae9b6d2a5e3afaebde7df9a4e3eb7fb95ed181e"
+prompt = "sha256:ef74d29cb7c71f80c0b59c0c5f836a4deafc00316b37d3b387c2a55b0bd02dd1"
+
+[[block]]
+text = """
+**`.m.rule.encrypted_event`**
+
+Matches all encrypted events (`m.room.encrypted`). This rule is evaluated
+after all user-defined override rules, so encrypted events in rooms muted by
+an override rule do not match it.
+
+When this rule matches, the homeserver pushes the event to all of the user's
+registered clients so that they can wake up, decrypt the event and re-evaluate
+the push rules locally. The event is not by itself a reason to show a
+user-visible notification: clients MUST discard the push if the decrypted
+event results in no local notification, and MUST also discard it if the event
+cannot be decrypted locally.
+
+Definition:
+
+```json
+{
+    "rule_id": ".m.rule.encrypted_event",
+    "default": true,
+    "enabled": true,
+    "conditions": [
+        {
+            "kind": "event_property_is",
+            "key": "type",
+            "value": "m.room.encrypted"
+        }
+    ],
+    "actions": [
+        "notify",
+        {
+            "set_tweak": "org.matrix.msc4062.dont_email"
+        }
+    ]
+}
+```
+
+While this rule is enabled it matches encrypted events before the default
+underride rules `.m.rule.encrypted_room_one_to_one` and `.m.rule.encrypted`.
+
+Prior to adoption, servers use the unstable rule ID
+`org.matrix.msc4028.encrypted_event`, enabled by default like the stable rule.
+Clients interpret the unstable feature `org.matrix.msc4028` with value `true`
+in `GET /_matrix/client/versions` as support for this rule. Once clients
+support the stable rule they use `.m.rule.encrypted_event`, using the unstable
+rule only as a fallback when the stable rule is absent."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/push.md"
+heading = "default-override-rules"
+prefix = """
+
+
+##### Default Override Rules
+
+"""
+exact = "**`.m.rule.master`**"
+suffix = """
+
+
+Matches all events. This can b"""
+start = 16595
+
+[[block]]
+text = """
+When the `.m.rule.encrypted_event` push rule is present and enabled in the
+account's push rules, the notifications returned by this endpoint include
+encrypted events from all rooms that are not muted by a user-defined override
+rule. Clients can decrypt these events and re-evaluate the push rules locally
+to determine whether to display a notification."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/push.md"
+heading = "listing-notifications"
+prefix = """
+}
+
+##### Listing Notifications
+
+"""
+exact = "A client can retrieve a list of events that it has been notified about."
+suffix = """
+
+This may be useful so that user"""
+start = 27600
+
+[[block]]
+text = """
+When the `.m.rule.encrypted_event` push rule is present and enabled in the
+account's push rules, clients MUST compute the unread notification count for
+each encrypted room themselves during `/sync`. The server's
+`unread_notifications` count for the room is used as input, as follows. Let
+`n` be the number of new encrypted events in the room's timeline, and `k` the
+server's unread notification count for the room. Threaded counts
+(`unread_thread_notifications`) are ignored for this calculation.
+
+1.  If `k` is 0, reset the client's local unread notification count and
+    highlight count for the room.
+2.  If `k` is greater than 0 and `k <= n`, reset the local counts, then
+    decrypt and evaluate the push rules against the `k` most recent events in
+    the timeline:
+    -   if the decrypted event produces a highlight notification, increment
+        both the local highlight count and the local unread notification
+        count;
+    -   if the decrypted event produces a notification, increment only the
+        local unread notification count;
+    -   if the decrypted event produces no notification, leave the local
+        counts unchanged;
+    -   if decryption fails, increment the local unread notification count.
+3.  If `k > n` and there is no gap in the room's timeline, update the local
+    counts to take into account a possible change in the user's read receipt,
+    then decrypt and evaluate the push rules against the `n` received events as
+    described in step 2.
+4.  If `k > n` and there is a gap in the room's timeline, the client can
+    either reset its local room storage and counts and then back-paginate to
+    retrieve `k - n` more encrypted events, or update the local counts for a
+    possible read receipt change and back-paginate to close the gap or at least
+    retrieve `k - n` more encrypted events. It then decrypts and evaluates the
+    push rules against the received events as described in step 2.
+
+In case 4, back-pagination is mandatory for rooms configured in
+mentions-and-keywords-only mode so that mentions in the gap are not missed.
+Clients may choose not to back-paginate for rooms configured to notify on all
+messages; in that case the local unread notification count is unknown, so the
+client can display an unread marker but no badge count."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/push.md"
+heading = "client-behaviour"
+prefix = """
+    }'
+
+
+#### Client behaviour
+
+"""
+exact = "Clients MUST configure a Pusher before they will receive push"
+suffix = """
+
+notifications. There is a singl"""
+start = 27380
+
+[[block]]
+text = """
+Servers that support email notifications should ignore events pushed because
+of the `.m.rule.encrypted_event` rule when sending email notifications."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/push.md"
+heading = "actions"
+prefix = """
+t` is defined to be false.
+
+    """
+exact = "Tweaks are passed transparently through the homeserver so client"
+suffix = """
+
+    applications and Push Gatew"""
+start = 8002
