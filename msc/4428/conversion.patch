@@ -1,0 +1,167 @@
+diff --git a/data/api/client-server/definitions/client_event_without_room_id.yaml b/data/api/client-server/definitions/client_event_without_room_id.yaml
+index 37c7a06..2cc3983 100644
+--- a/data/api/client-server/definitions/client_event_without_room_id.yaml
++++ b/data/api/client-server/definitions/client_event_without_room_id.yaml
+@@ -203,3 +203,16 @@ properties:
+         maximum: 3600000
+         example: 258113
+         x-addedInMatrixVersion: "1.20"
++      stable_id:
++        description: |
++          The stable ID of the room member which sent this event. Clients MUST
++          treat this as an opaque identifier which uniquely identifies that
++          *room member*, and MUST use it to map the stable ID to a user ID,
++          which may not exist or may change. See `member_info` on room-scoped
++          responses.
++
++          Clients MUST use this field as the stable ID, and MUST NOT use the
++          `sender` field of the event as the stable ID. Clients MUST handle the
++          case where the `sender` field is absent.
++        type: string
++        example: '@alice:example.org'
+diff --git a/data/api/client-server/definitions/member_info.yaml b/data/api/client-server/definitions/member_info.yaml
+new file mode 100644
+index 0000000..579f608
+--- /dev/null
++++ b/data/api/client-server/definitions/member_info.yaml
+@@ -0,0 +1,38 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++title: MemberInfo
++type: object
++description: |-
++  A map from stable ID to information about the room member identified by that
++  stable ID.
++
++  Stable IDs are obtained from the `stable_id` field in the `unsigned` data of
++  events. Clients MUST treat a stable ID as an opaque identifier which uniquely
++  identifies a *room member*, and MUST use it to map a stable ID to a user ID,
++  which may not exist or may change.
++
++  If a stable ID matches the user ID of the room member, the mapping
++  information MAY be omitted from `member_info`. When the user identified by a
++  room member is erased, servers MUST set the `user_id` to `null` for all rooms
++  that user was joined to.
++additionalProperties:
++  type: object
++  title: MemberInfoEntry
++  properties:
++    user_id:
++      type: ["string", "null"]
++      description: |-
++        The user ID of the room member, or `null` if the user has been erased
++        and their user ID is no longer available. When `null`, clients SHOULD
++        display a placeholder indicating that the user ID is unknown.
+diff --git a/data/api/client-server/rooms.yaml b/data/api/client-server/rooms.yaml
+index bc6da67..857b880 100644
+--- a/data/api/client-server/rooms.yaml
++++ b/data/api/client-server/rooms.yaml
+@@ -278,6 +278,8 @@ paths:
+                     type: array
+                     items:
+                       $ref: definitions/client_event.yaml
++                  member_info:
++                    $ref: definitions/member_info.yaml
+               examples:
+                 response:
+                   value: {
+@@ -286,7 +288,12 @@ paths:
+                         "room_id": "!636q39766251:example.com",
+                         "$ref": "../../event-schemas/examples/m.room.member.yaml"
+                       }
+-                    ]
++                    ],
++                    "member_info": {
++                      "@alice:example.com": {
++                        "user_id": "@alice:example.com"
++                      }
++                    }
+                   }
+         "403":
+           description: |
+@@ -325,11 +332,14 @@ paths:
+                 properties:
+                   joined:
+                     patternProperties:
+-                      "^@":
+-                        x-pattern-format: mx-user-id
++                      "^.+$":
+                         title: RoomMember
+                         type: object
+                         properties:
++                          user_id:
++                            type: ["string", "null"]
++                            description: The user ID of the user this object is representing, or `null`
++                              if the user has been erased and their user ID is no longer available.
+                           display_name:
+                             type: string
+                             description: The display name of the user this object is representing.
+@@ -339,7 +349,7 @@ paths:
+                             pattern: "^mxc:\\/\\/"
+                             description: The avatar of the user this object is representing, as an [`mxc://`
+                               URI](/client-server-api/#matrix-content-mxc-uris).
+-                    description: A map from user ID to a RoomMember object.
++                    description: A map from stable ID to a RoomMember object.
+                     type: object
+               examples:
+                 response:
+@@ -347,7 +357,8 @@ paths:
+                     "joined": {
+                       "@bar:example.com": {
+                         "display_name": "Bar",
+-                        "avatar_url": "mxc://riot.ovh/printErCATzZijQsSDWorRaK"
++                        "avatar_url": "mxc://riot.ovh/printErCATzZijQsSDWorRaK",
++                        "user_id": "@bar:example.com"
+                       }
+                     }
+                   }
+diff --git a/data/api/client-server/sync.yaml b/data/api/client-server/sync.yaml
+index 9a38958..7be0ae9 100644
+--- a/data/api/client-server/sync.yaml
++++ b/data/api/client-server/sync.yaml
+@@ -292,6 +292,19 @@ paths:
+                                   `timeline.events` section.
+                                 allOf:
+                                   - $ref: definitions/sticky_events_batch.yaml
++                              member_info:
++                                title: MemberInfo
++                                type: object
++                                description: |-
++                                  A map from stable ID to information about the room
++                                  member identified by that stable ID. Only incremental
++                                  changes are expressed as part of a sync response; the
++                                  entire map is sent only on initial syncs.
++
++                                  Stable IDs are obtained from the `stable_id` field in
++                                  the `unsigned` data of events.
++                                allOf:
++                                  - $ref: definitions/member_info.yaml
+                               ephemeral:
+                                 title: Ephemeral
+                                 type: object
+diff --git a/data/event-schemas/schema/core-event-schema/unsigned_prop.yaml b/data/event-schemas/schema/core-event-schema/unsigned_prop.yaml
+index 1d21277..a00eb5d 100644
+--- a/data/event-schemas/schema/core-event-schema/unsigned_prop.yaml
++++ b/data/event-schemas/schema/core-event-schema/unsigned_prop.yaml
+@@ -21,3 +21,10 @@ properties:
+     description: The time in milliseconds that has elapsed since the event was
+       sent.
+     type: integer
++  stable_id:
++    description: |-
++      The stable ID of the room member which sent this event. Clients MUST
++      treat this as an opaque identifier which uniquely identifies that *room
++      member*, and MUST use it to map the stable ID to a user ID, which may
++      not exist or may change.
++    type: string
