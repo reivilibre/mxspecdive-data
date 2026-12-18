@@ -1,0 +1,221 @@
+base_commit = "42b1e7091ffdfdbb3ef26f1a9aed5c4ffca58f54"
+patch_hash = "sha256:07174715465287a409a162d30718d0bf87a916a2efb39bc955d1af3eeb653a4d"
+notes = [
+    "The MSC leaves several details unspecified and they are not invented in the schemas: whether `m.room_upgrade_capabilities` properties are required, which of `events`/`external_attributes`/`create_room_override` are required in `migration_schema`, the type of values in `conditions`, and what happens when a `migration_schema` part is omitted. The MSC also mentions that `conditions` could theoretically accept an array of rule objects '(Needs further exploration)'; only the single-object form is expressed.",
+    "The MSC spells `create_room_override` as 'an object whose schema directly aligns with the request body of the standard POST /_matrix/client/v3/createRoom API'. It is expressed as a separate `CreateRoomOverride` definition with the same fields as `/createRoom` (minus `room_version`, which it says is ignored), without changing the existing `createRoom` request schema.",
+    "The MSC's example `migration_schema.external_attributes.list` uses `m.room_directory`, which is not one of the external attributes it defines (`m.local_room_directory`, `m.local_aliases`), while the surrounding text uses `m.room_directory` too. The schema's example uses the defined identifier `m.local_room_directory` instead.",
+    "`migrated_external_attributes` items and the `external_attributes.list` items are free-form strings restricted to the Common Namespaced Identifier Grammar rather than an enum, since the MSC leaves extending the list of external attributes to future proposals. The MSC gives unstable names for the `m.room_upgrade_capabilities` capability and the two attribute identifiers (the latter on the `migrated_external_attributes` items pointer; the same identifiers may appear in `migration_schema.external_attributes.list`).",
+    "No prose was changed: new behaviour is described in the `description`s of the new endpoint, the new capability and the new `migration_schema` fields, and in the blocks below. In particular the room upgrade server behaviour and the capabilities negotiation prose in `content/client-server-api/_index.md` and `content/client-server-api/modules/room_upgrades.md` do not mention the v4 endpoint or the capability.",
+]
+
+[provenance]
+profile = "spec-conversion"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-18T19:30:33Z"
+
+[provenance.inputs]
+base = "42b1e7091ffdfdbb3ef26f1a9aed5c4ffca58f54"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:484fe29ae14959419f18258659e59db2d5d36082f68dc35d02658cf61abf1670"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[alias]]
+method = "POST"
+stable_path = "/_matrix/client/v4/rooms/{roomId}/upgrade"
+unstable_path = "/_matrix/client/unstable/rooms/{roomID}/support.feline.msc4467.v1.upgrade"
+
+[[unstable]]
+unstable = "support.feline.msc4467.v1.room_upgrade_capabilities"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "getCapabilities"
+pointer = "/responses/200/content/application~1json/schema/properties/capabilities/properties/m.room_upgrade_capabilities"
+
+[[unstable]]
+unstable = "support.feline.msc4467.v1.local_aliases"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "getCapabilities"
+pointer = "/responses/200/content/application~1json/schema/properties/capabilities/properties/m.room_upgrade_capabilities/properties/migrated_external_attributes/items"
+
+[[unstable]]
+unstable = "support.feline.msc4467.v1.local_room_directory"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "getCapabilities"
+pointer = "/responses/200/content/application~1json/schema/properties/capabilities/properties/m.room_upgrade_capabilities/properties/migrated_external_attributes/items"
+
+[[block]]
+text = """
+When the client uses `POST /_matrix/client/v4/rooms/{roomId}/upgrade`, the
+state events replicated in this step are instead determined by the `events`
+part of the request's `migration_schema`, limited to those the server
+advertises in its `m.room_upgrade_capabilities`: the `migrated_events` and
+`partially_migrated_events` rules. The `create_room_override` of the
+`migration_schema` is merged into the creation of the replacement room in
+step 2, taking precedence over the server's default or derived migration
+behaviour; its `room_version` and `creation_content.additional_creators` are
+ignored, as those are controlled by the root-level request fields. The
+room's encryption and type are not protected from being changed by the
+upgrade."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/room_upgrades.md"
+heading = "server-behaviour"
+prefix = """
+e omitted.
+{{% /boxes/note %}}
+
+"""
+exact = """
+3.  Replicates transferable state events to the new room. The exact
+    details for what is transferred is left as an implementation detail,
+    however the RECOMMENDED state events to transfer are:"""
+suffix = """
+
+
+    -   [`m.room.server_acl`]("""
+start = 2081
+
+[[block]]
+text = """
+When the client uses `POST /_matrix/client/v4/rooms/{roomId}/upgrade`, local
+aliases are only moved if this is allowed by the `external_attributes` part
+of the request's `migration_schema` and the server advertises the
+`m.local_aliases` external attribute in its `m.room_upgrade_capabilities`.
+The same applies to the migration of the local room directory listing, which
+is advertised as the `m.local_room_directory` external attribute."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/room_upgrades.md"
+heading = "server-behaviour"
+prefix = """
+der to match certain criteria.
+
+"""
+exact = "4.  Moves any local aliases to the new room."
+suffix = """
+
+
+5.  Sends a `m.room.tombstone`"""
+start = 3158
+
+[[block]]
+text = """
+### `m.room_upgrade_capabilities` capability
+
+This capability describes how the server migrates rooms on a
+[room upgrade](#post_matrixclientv4roomsroomidupgrade). Its properties are
+`migrated_events`, `partially_migrated_events`, and
+`migrated_external_attributes`.
+
+`migrated_events` lists the state event types the server will migrate to the
+replacement room with their full content preserved.
+
+`partially_migrated_events` maps state event types to a migration rule with
+the following properties:
+
+- `action`: `include` means only the keys listed in `keys` are migrated;
+  `exclude` means all content properties are migrated except those listed in
+  `keys`.
+- `keys`: the keys of the event's `content` to include in, or exclude from,
+  the migration.
+- `conditions` (optional): key-value pairs that the event's `content` must
+  match for the rule to apply. For example, `{"membership": "ban"}` restricts
+  the rule to `m.room.member` events representing banned users.
+
+`migrated_external_attributes` lists the external server-side attributes the
+server will migrate to the replacement room. The following external
+attributes are defined:
+
+- `m.local_room_directory`: the local room directory listing is migrated to
+  the replacement room.
+- `m.local_aliases`: the local aliases of the room are moved to the
+  replacement room.
+
+Only local aliases and local room directory listings are covered: servers
+cannot migrate remote room directory listings or remote aliases. If they
+gain that capability, it will be advertised separately.
+
+Clients use this capability to determine what behaviour they would rather
+apply themselves or disable through the `migration_schema` of
+`POST /_matrix/client/v4/rooms/{roomId}/upgrade`.
+
+An example of the capability API's response for this capability is:
+
+```json
+{
+  "capabilities": {
+    "m.room_upgrade_capabilities": {
+      "migrated_events": [
+        "m.room.name",
+        "m.room.topic",
+        "m.room.avatar",
+        "m.room.join_rules",
+        "m.room.history_visibility",
+        "m.room.guest_access"
+      ],
+      "partially_migrated_events": {
+        "m.room.power_levels": {
+          "action": "include",
+          "keys": [
+            "users",
+            "users_default",
+            "events",
+            "events_default",
+            "state_default",
+            "ban",
+            "kick",
+            "redact",
+            "invite"
+          ]
+        },
+        "m.room.create": {
+          "action": "exclude",
+          "keys": [
+            "predecessor",
+            "additional_creators"
+          ]
+        },
+        "m.room.member": {
+          "action": "include",
+          "conditions": {
+            "membership": "ban"
+          },
+          "keys": [
+            "membership",
+            "reason"
+          ]
+        }
+      },
+      "migrated_external_attributes": [
+        "m.local_room_directory",
+        "m.local_aliases"
+      ]
+    }
+  }
+}
+```"""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "mdelayed_events-capability"
+prefix = """
+etting either
+property to `0`.
+
+"""
+exact = """
+When the capability is not listed, clients MUST treat delayed events as disabled
+on the homeserver."""
+suffix = """
+
+
+An example of the capability A"""
+start = 125147
