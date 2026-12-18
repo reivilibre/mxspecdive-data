@@ -1,8 +1,8 @@
 implementation = "matrix-rust-sdk"
-commit = "1fc4b7b99e43eb4e97ab3ce065671eb4ad6338bb"
-version = "matrix-sdk-crypto-ffi-0.21.0-14-g1fc4b7b99"
+commit = "125c226b1419a17ab9d3b3b3c581b026becdb8a8"
+version = "matrix-sdk-crypto-ffi-0.21.0-17-g125c226b1"
 status = "partial"
-summary = "The Matrix Rust SDK implements both sides of the MSC4108 QR code login over the OAuth 2.0 Device Authorization Grant: the secure-channel message flow, device-authorization polling and secret sharing are present unconditionally. However, the MSC4108 secure channel uses an older wire format than the current MSC: the protocol identifier is missing the `m.` prefix, the grant data is nested, the existing device sends `homeserver` instead of `base_url`, the `m.login.protocols` message is skipped in the MSC4108 variant, and `m.login.secrets` uses an internal bundle rather than the MSC's `secrets` map; only the `m.unexpected_message_received` reason now matches the MSC."
+summary = "The Matrix Rust SDK implements both sides of MSC4108 QR-code login over the OAuth 2.0 Device Authorization Grant (secure channel, m.login.* messages, device checks, token polling and secret sharing) unconditionally with a legacy ECIES/org.matrix.msc4108 wire format. The current MSC uses the MSC4388 HPKE secure channel and a different message layout, which the SDK only implements behind the `unstable-msc4388` feature; even there several message-field divergences remain."
 divergences = [
     "msc4108-existing-device-skips-m-login-protocols-when-generating-qr",
     "msc4108-homeserver-field-renamed-to-base-url",
@@ -17,39 +17,34 @@ divergences = [
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T03:16:35Z"
+generated_at = "2026-12-18T14:56:03Z"
 
 [provenance.inputs]
-code = "1fc4b7b99e43eb4e97ab3ce065671eb4ad6338bb"
+code = "125c226b1419a17ab9d3b3b3c581b026becdb8a8"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:29f97879d9608ad5e58efcf4056b6d913ad9420d40823ea099ba09d1a286b852"
-overlay = "sha256:27027aac98451fe5cdc71ce946b474b108bdf4cc138cd3cc434d7525765abd06"
+overlay = "sha256:0815cc6e33692420eac5fcbfeee42cf97a714ecc53481365853ad86fa0b30569"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
-
-[[evidence]]
-path = "crates/matrix-sdk-crypto/src/store/mod.rs"
-line = 1097
-note = "export_secrets_bundle exports the cross-signing key triplet and optional backup decryption key/version that are carried in the m.login.secrets message."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/authentication/oauth/mod.rs"
 line = 1858
-note = "Default device_creation_timeout is 10 seconds, matching the MSC's retry window, and finish_login_grant retries the device check every 500 ms."
+note = "Default device_creation_timeout is 10 seconds, matching the MSC's retry window."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/authentication/oauth/qrcode/grant.rs"
 line = 106
-note = "Existing-device side (finish_login_grant): receives m.login.protocol, rejects unsupported protocols with m.unsupported_protocol, checks the device ID with GET /_matrix/client/v3/devices/<device_id>, sends m.login.protocol_accepted, retries the device check for up to 10 seconds after m.login.success and sends m.login.secrets."
+note = "Existing-device side: finish_login_grant receives m.login.protocol, rejects unsupported protocols/layouts, checks the device ID with GET /_matrix/client/v3/devices/<device_id>, sends m.login.protocol_accepted, waits for m.login.success, retries the device check for up to 10 seconds (500 ms interval) and sends m.login.secrets."
 
 [[evidence]]
-path = "crates/matrix-sdk/src/authentication/oauth/qrcode/login.rs"
-line = 67
-note = "New-device side (receive_login_protocols): receives m.login.protocols, selects m.device_authorization_grant or sends m.login.failure with m.unsupported_protocol."
+path = "crates/matrix-sdk/src/authentication/oauth/qrcode/grant.rs"
+line = 560
+note = "The MSC4388 message layout (base_url, top-level grant fields) is implemented only under `unstable-msc4388`."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/authentication/oauth/qrcode/login.rs"
 line = 124
-note = "finish_login: registers an OAuth client, sends a device authorization request, sends m.login.protocol, waits for m.login.protocol_accepted, polls the token endpoint, sends m.login.success / m.login.declined / m.authorization_expired failure, imports secrets and uploads device keys."
+note = "New-device side: registers the OAuth client, sends a device authorization request, sends m.login.protocol, waits for m.login.protocol_accepted, polls the token endpoint, sends m.login.success / m.login.declined / m.authorization_expired failure, imports secrets and uploads device keys."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/authentication/oauth/qrcode/messages.rs"
@@ -59,9 +54,19 @@ note = "QrAuthMessage defines all seven MSC4108 message types: m.login.protocols
 [[evidence]]
 path = "crates/matrix-sdk/src/authentication/oauth/qrcode/messages.rs"
 line = 376
-note = "LoginFailureReason covers m.authorization_expired, m.device_already_exists, m.device_not_found, m.unexpected_message_received, m.unsupported_protocol and m.user_cancelled (snake_case), with an extensible _Custom fallback."
+note = "LoginFailureReason covers the six reasons plus the custom fallback; UnexpectedMessageReceived is now part of the MSC."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/authentication/oauth/qrcode/messages.rs"
 line = 400
-note = "LoginProtocolType serialises with snake_case, producing `device_authorization_grant` rather than the MSC's `m.device_authorization_grant`."
+note = "LoginProtocolType serialises with snake_case, producing `device_authorization_grant` rather than `m.device_authorization_grant`."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/authentication/oauth/qrcode/mod.rs"
+line = 131
+note = "QR login is available without any unstable feature, using MSC4108 when the server does not (or cannot) offer MSC4388."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/authentication/oauth/qrcode/rendezvous_channel/msc_4108.rs"
+line = 117
+note = "The default (MSC4108) channel creates sessions with create_rendezvous_session::msc4108 (unstable/org.matrix.msc4108/rendezvous) and the ECIES channel in crypto_channel.rs."
