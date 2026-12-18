@@ -1,0 +1,879 @@
+diff --git a/content/appendices.md b/content/appendices.md
+index f6a6d9f..8e6b377 100644
+--- a/content/appendices.md
++++ b/content/appendices.md
+@@ -612,6 +612,14 @@ in various situations. For example, "\*" is used as a wildcard in some
+ APIs (notably the filter API), so it cannot be a legal user ID
+ character.
+ 
++{{% boxes/note %}}
++In some [room versions](/rooms), such as [room version 13](/rooms/v13), the
++localpart of a user ID is not an account name chosen by the user, but the
++[URL-safe](#url-safe-unpadded-base64) unpadded base64 encoded public part of
++the user's ed25519 account key. Such a localpart contains the characters `-`
++and `_` in addition to the characters above.
++{{% /boxes/note %}}
++
+ The length restriction is derived from the limit on the length of the
+ `sender` key on events; since the user ID appears in every event sent by
+ the user, it is limited to ensure that the user ID does not dominate
+@@ -620,6 +628,26 @@ over the actual content of the events.
+ 
+ Matrix user IDs are sometimes informally referred to as MXIDs.
+ 
++#### Account Keys
++
++In room versions which use account key user IDs, such as
++[room version 13](/rooms/v13), each user is identified by an ed25519 key pair
++called an *account key*. The URL-safe unpadded base64 encoded public part of
++the account key forms the localpart of the user ID, for example
++`@l8Hft5qXKn1vfHrg3p4-W8gELQVo8N13JkluMfmn2sQ:matrix.org`. The private key signs
++events sent by the user, following the same `signatures` format as other room
++versions, with the entity signing the event being the URL-safe base64 encoded
++public part of the account key and the signing key identifier being the
++constant `ed25519:1`. The `domain` part of the user ID is retained for routing
++information and is not verified by the event signature.
++
++Servers map account keys to account names using the
++[`/accounts`](/server-server-api/#post_matrixfederationv1queryaccounts)
++endpoint, with callers being able to classify an account key as *verified*
++(the domain is aware of the account key) or *unverified* (the domain is not
++aware of the account key, or could not be reached). An erased user's account
++key returns an `errcode` of `M_ERASED`.
++
+ ##### Historical User IDs
+ 
+ Older versions of this specification were more tolerant of the
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..1c984c3 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -3405,6 +3405,27 @@ Some event types have additional size restrictions which are specified
+ in the description of the event. Additional keys have no limit other
+ than that implied by the total 64 KiB limit on events.
+ 
++### Account keys
++
++In room versions which identify users by account keys, such as
++[room version 13](/rooms/v13), the localpart of a user ID is the URL-safe
++unpadded base64 encoded public part of the user's ed25519 account key rather
++than a human-readable account name. Servers SHOULD replace the account key with
++the account name in the user ID where possible in events sent to clients, and
++SHOULD omit events from users whose account key the server has not verified;
++see the [Server-Server API](/server-server-api/#account-keys) for details.
++
++Events returned by the Client-Server API include the sender's account key in
++`unsigned.sender_account.key`, and, where verified, the account name user ID in
++`unsigned.sender_account.user_id`. If the sender's account key is unverified,
++`unsigned.sender_account.user_id` MUST be omitted.
++
++{{% boxes/note %}}
++Clients can use `unsigned.sender_account.key` as an unchanging identifier for
++the sender of an event, akin to how they use `sender` today, and can render
++`unsigned.sender_account.user_id` as a human-readable identifier when present.
++{{% /boxes/note %}}
++
+ ### Room Events
+ 
+ {{% boxes/note %}}
+diff --git a/content/rooms/_index.md b/content/rooms/_index.md
+index 818ae3c..59e77d8 100644
+--- a/content/rooms/_index.md
++++ b/content/rooms/_index.md
+@@ -36,12 +36,13 @@ Alternatively, consider flipping the column/row organization to be features
+ up top and versions on the left.
+ -->
+ 
+-| Feature \ Version | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+-|-------------------|---|---|---|---|---|---|---|---|---|----|----|----|
+-| **Knocking**      | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+-| **Restricted join rules** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ |
+-| **`knock_restricted` join rule** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ |
+-| **Additional room creators** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ |
++| Feature \ Version | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
++|-------------------|---|---|---|---|---|---|---|---|---|----|----|----|----|
++| **Knocking**      | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
++| **Restricted join rules** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
++| **`knock_restricted` join rule** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ |
++| **Additional room creators** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ |
++| **Account key user IDs** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ |
+ 
+ ## Complete list of room versions
+ 
+@@ -80,6 +81,8 @@ The available room versions are:
+ -   [Version 12](/rooms/v12) - **Stable**. Changes room IDs to be hashes of the
+     create event, formalizes room creators with infinite power level, and iterates
+     on state resolution.
++-   [Version 13](/rooms/v13) - **Stable**. Replaces user ID localparts with
++    account keys and signs events with account keys rather than server keys.
+ 
+ ## Room version grammar
+ 
+diff --git a/content/rooms/fragments/v13-event-format.md b/content/rooms/fragments/v13-event-format.md
+new file mode 100644
+index 0000000..b46e29c
+--- /dev/null
++++ b/content/rooms/fragments/v13-event-format.md
+@@ -0,0 +1,39 @@
++Events in rooms of this version have the following structure:
++
++{{% definition path="api/server-server/definitions/pdu_v13" %}}
++
++The `sender` is the account key user ID of the user sending the event: the
++URL-safe unpadded base64 encoded public part of the sender's ed25519 account
++key, followed by the domain.
++
++The private key of the account key signs the event JSON (over federation),
++following the same `signatures` format as other room versions with the
++following differences:
++
++- the entity signing the event is the URL-safe unpadded base64 encoded
++  public part of the account key, and
++- the signing key identifier is the constant `ed25519:1`.
++
++Servers no longer sign events with their server signing key. Co-signed
++events, such as invites, are still co-signed, but with account keys rather
++than server signing keys.
++
++Example event:
++
++```json
++{
++  "type": "m.room.member",
++  "state_key": "@l8Hft5qXKn1vfHrg3p4-W8gELQVo8N13JkluMfmn2sQ:matrix.org",
++  "content": {
++    "membership": "join",
++    "displayname": "Alice"
++  },
++  "room_id": "!K3DOWWLmkHLl52yJ-vT8J5jX5wuYZati_KvC6PliIPE",
++  "sender": "@l8Hft5qXKn1vfHrg3p4-W8gELQVo8N13JkluMfmn2sQ:matrix.org",
++  "signatures": {
++    "l8Hft5qXKn1vfHrg3p4-W8gELQVo8N13JkluMfmn2sQ": {
++      "ed25519:1": "these86bytesofbase64signaturecoveressentialfieldsincludinghashessocancheckredactedpdus"
++    }
++  }
++}
++```
+diff --git a/content/rooms/v13.md b/content/rooms/v13.md
+new file mode 100644
+index 0000000..b9c2fa0
+--- /dev/null
++++ b/content/rooms/v13.md
+@@ -0,0 +1,91 @@
++---
++title: Room Version 13
++type: docs
++weight: 110
++version: 13
++---
++
++This room version builds on [version 12](/rooms/v12). Each user is
++identified using an "account key": an ed25519 key pair. The localpart of user
++IDs is the URL-safe unpadded base64 encoded public part of the account key,
++and events are signed with the account key rather than the server signing
++key.
++
++## Client considerations
++
++### Event format
++
++Clients SHOULD observe the following changes to events in this room version:
++
++* Each user is identified by an "account key": an ed25519 key pair. The
++  `sender` of an event, the localpart of user IDs in `state_key`, and the
++  `localpart` of user IDs in general are the URL-safe unpadded base64 encoded
++  public part of that user's account key. An example user ID is
++  `@l8Hft5qXKn1vfHrg3p4-W8gELQVo8N13JkluMfmn2sQ:matrix.org`.
++
++* The domain part of the user ID is kept to provide routing information, but
++  is not verified by the event signature. Events sent to clients include the
++  sender's account key and, where the domain has verified it, the account
++  name in the `unsigned.sender_account` property.
++
++## Server implementation components
++
++{{% boxes/warning %}}
++The information contained in this section is strictly for server
++implementors. Applications which use the Client-Server API are generally
++unaffected by the intricacies contained here. The section above
++regarding client considerations is the resource that Client-Server API
++use cases should reference.
++{{% /boxes/warning %}}
++
++Room version 13 is based upon room version 12 with the following considerations.
++
++### Event format
++
++{{% rver-fragment name="v13-event-format" %}}
++
++### Authorisation rules
++
++This room version uses the [authorisation rules of room version 12](/rooms/v12#authorisation-rules),
++with the following modification to rule 5.2:
++
++> If type is `m.room.member`:
++> 1.  If there is no `state_key` property, or no `membership` property in
++>     `content`, reject.
++> 2.  If `content` has a `join_authorised_via_users_server` key:
++>     1.  If the event is not validly signed by the account key denoted by the
++>         user ID in the key, reject.
++
++That is, rule 5.2 of room version 12, "If the event is not validly signed by the
++homeserver of the user ID denoted by the key, reject", is replaced by the
++requirement that the event is validly signed by the account key denoted by the
++user ID in the key.
++
++### Signing key validity period
++
++{{% boxes/note %}}
++The consequences of a compromised signing key are addressed by the server
++generating a new account key for the user and moving the user to that key
++across their rooms, rather than by setting an expiry time for the key.
++{{% /boxes/note %}}
++
++## Unchanged from v12
++
++The following sections have not been modified since v12, but are included for
++completeness.
++
++### Redactions
++
++{{% rver-fragment name="v11-redactions" %}}
++
++### Handling redactions
++
++{{% rver-fragment name="v3-handling-redactions" %}}
++
++### Event IDs
++
++{{% rver-fragment name="v4-event-ids" %}}
++
++### Canonical JSON
++
++{{% rver-fragment name="v6-canonical-json" %}}
+diff --git a/content/server-server-api.md b/content/server-server-api.md
+index 85da017..69870a0 100644
+--- a/content/server-server-api.md
++++ b/content/server-server-api.md
+@@ -975,6 +975,20 @@ January 2026, though servers may extend this as required to support their users.
+ 
+ {{% http-api spec="server-server" api="invites-v2" %}}
+ 
++### Pre-emptive bans
++
++In room versions which use account key user IDs (room version 13 and later),
++the sender of an invite sets the `state_key` of the invite event to the
++account name user ID, which the receiving server replaces with an account
++key user ID when signing the invite event, before the sender signs the
++double-signed event.
++
++The following endpoint is identical to `/invite` (v2) but for pre-emptive bans,
++when the account key of the target user is not yet known. It omits the
++`invite_room_state` field.
++
++{{% http-api spec="server-server" api="ban" %}}
++
+ ## Leaving Rooms (Rejecting Invites)
+ 
+ Normally homeservers can send appropriate `m.room.member` events to have
+@@ -1202,6 +1216,88 @@ more specific queries that can be made.
+ 
+ {{% http-api spec="server-server" api="query" %}}
+ 
++### Account keys
++
++{{% boxes/note %}}
++The contents of this sub-section apply to room versions which use account key
++user IDs, such as [room version 13](/rooms/v13).
++{{% /boxes/note %}}
++
++In those room versions, users are identified using an ed25519 key, called an
++*account key*, and the localparts of user IDs are the URL-safe unpadded base64
++encoded public part of that key. To map an account key to a user, servers ask
++the domain part of the user ID for information about the account key via the
++following bulk federation endpoint.
++
++{{% http-api spec="server-server" api="accounts" %}}
++
++Unknown account keys are explicitly marked as unknown. If an account key is
++missing from the response, the sending server SHOULD try again later with that
++key to resolve it.
++
++The server receiving this response SHOULD persist the mapping in persistent
++storage. The `account_name` MUST NOT change upon subsequent requests for the
++same account key. When a user is created on a server, the account key SHOULD
++be created, and SHOULD be kept immutable for the lifetime of that user.
++
++When a server joins a room, it will receive a list of account keys joined to
++the room. Servers SHOULD group each key according to its claimed domain and
++perform a single `/accounts` query to fetch the account name for each account
++key, batching keys for the same domain into groups of at most 2048 keys.
++Based on the result of the query, servers group account keys into two
++categories:
++
++- **Verified**: the domain is aware of the account key because it was contained
++  in the response, and the JSON in the response has been correctly signed by
++  the account key.
++- **Unverified**: the domain is unaware of the account key because it was not
++  contained in the response, or the domain is unreachable, returned a non-2xx
++  status, or the server cannot decode the response body.
++
++Servers SHOULD replace the account key with the account name in the user ID
++for verified keys when sending events to clients (for example `@kegan:matrix.org`).
++Servers SHOULD filter out both state and message events from unverified users
++from being sent down the Client-Server API.
++
++Once a mapping has been verified, it can be permanently cached. Servers MAY
++retry unverified mappings in the future, prioritising servers which have never
++responded over servers which have responded with the absence of the key, and
++SHOULD apply a backoff timer per domain to avoid amplification attacks. Servers
++SHOULD time out requests after a reasonable amount of time to ensure they do
++not delay new rooms appearing on clients.
++
++#### Handling GDPR erasure
++
++Account keys for erased users MUST return an `errcode` of `M_ERASED`. In
++addition, the JSON object MUST include the `domain` and `signatures` keys to
++confirm the erasure. The signatures force any server erasing a user to have
++access to the private key for the account key, preventing DNS takeover
++attacks from erasing users; the `domain` ensures the signature cannot be
++reused for different unauthorised domains.
++
++The `/accounts` API includes a server-scoped "erasure ID" to track erased
++users. Requesting servers SHOULD persist the erasure ID per-server and include
++it in their `/accounts` requests along with a limit of how many erased users
++to return. Servers processing `/accounts` requests MUST:
++
++- check for the presence of an `erasure` section; if omitted, no erasure
++  handling is performed,
++- compare the `erasure.id` with their latest erasure ID, and
++- send all erased users between the two IDs, even if those keys were not
++  requested, along with the latest erasure ID and whether there are more
++  results beyond the requested limit.
++
++Servers MAY make `/accounts` requests only for erased users. Servers MAY
++combine this request with specific account keys, in which case the maximum
++number of keys in the `account_keys` response MUST NOT be larger than the
++request's `len(account_keys) + erasure.limit`.
++
++Upon receiving an erased account key with a valid signature, the receiving
++server MUST delete the account name mapping for that account key, effectively
++making the account key unverified again. Unlike unverified account keys, an
++erased account key cannot become verified again, and events for an erased
++account key MUST NOT be sent down sync streams.
++
+ ## OpenID
+ 
+ Third-party services can exchange an access token previously generated
+@@ -1274,6 +1370,11 @@ The APIs defined here are designed to be able to proxy much of the
+ client's request through to federation, and have the response also be
+ proxied through to the client.
+ 
++Device lists are fetched based on the user ID over federation via
++`GET /_matrix/federation/v1/user/devices/{userId}`. In rooms which use account
++key user IDs, this MUST continue to use the human-readable account name form
++of the user ID, since cross-signing keys sign the account name user ID.
++
+ {{% http-api spec="server-server" api="user_keys" %}}
+ 
+ {{% definition path="api/server-server/definitions/event-schemas/m.signing_key_update" %}}
+@@ -1333,6 +1434,7 @@ The following endpoint prefixes MUST be protected:
+ -   `/_matrix/federation/v2/send_leave`
+ -   `/_matrix/federation/v1/invite`
+ -   `/_matrix/federation/v2/invite`
++-   `/_matrix/federation/v1/ban`
+ -   `/_matrix/federation/v1/make_knock`
+ -   `/_matrix/federation/v1/send_knock`
+ -   `/_matrix/federation/v1/state`
+@@ -1545,6 +1647,15 @@ The signature is then copied back to the original event object.
+ For an example of a signed event, see the [room version
+ specification](/rooms).
+ 
++{{% boxes/note %}}
++In rooms which use account key user IDs, such as [room version 13](/rooms/v13),
++events are signed with the private key of the sender's account key rather than
++with the server's signing key. The entity signing the event is the URL-safe
++unpadded base64 encoded public part of the account key, and the signing key
++identifier is the constant `ed25519:1`. Co-signed events (such as invites) are
++still co-signed, but with account keys rather than server signing keys.
++{{% /boxes/note %}}
++
+ {{% boxes/note %}}
+ {{% added-in v="1.18" %}}
+ Events sent in rooms with [Policy Servers](#policy-servers) MUST [ask](#asking-for-a-policy-server-signature-on-an-event)
+@@ -1566,7 +1677,10 @@ redacted copy.
+ 
+ For room versions 3 and later, unless the event is a 3rd party invite, only the
+ signature(s) from the originating server (the server the `sender` belongs to)
+-are required for verification. Room versions 1 and 2 also require that a
++are required for verification. In room versions which sign events with account
++keys, such as [room version 13](/rooms/v13), the signature is instead required
++to be from the account key of the `sender` and is validated against the public
++part of that account key. Room versions 1 and 2 also require that a
+ signature is present from the domain in the `event_id`, if it differs from the
+ originating server. If a signature is from an unknown or expired key, it is
+ skipped.
+diff --git a/data/api/server-server/accounts.yaml b/data/api/server-server/accounts.yaml
+new file mode 100644
+index 0000000..37f2775
+--- /dev/null
++++ b/data/api/server-server/accounts.yaml
+@@ -0,0 +1,182 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Federation Account Query API
++  version: 1.0.0
++paths:
++  /query/accounts:
++    post:
++      summary: Query for account names of account keys
++      description: |-
++        Performs a query to map account keys (as found in the localpart of user IDs
++        in room version 13 and later, and as the entity signing events in those rooms)
++        to account names: the human-readable user ID localpart.
++
++        Responding servers SHOULD persist the mapping and the `account_name` MUST NOT
++        change upon subsequent requests for the same account key.
++
++        Unknown account keys are explicitly marked with an error response in the
++        `account_keys` object. If an account key is missing from the response, the
++        sending server SHOULD try again later with that key to resolve it.
++
++        The `erasure` object allows servers to paginate through the list of account
++        keys for erased users, described in the
++        [erasure handling](/server-server-api/#handling-gdpr-erasure) section.
++      operationId: queryAccounts
++      security:
++        - signedRequest: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                account_keys:
++                  type: array
++                  description: |-
++                    The account keys (URL-safe unpadded base64 encoded public parts of
++                    ed25519 account keys) to query.
++                  items:
++                    type: string
++                    example: "l8Hft5qXKn1vfHrg3p4-W8gELQVo8N13JkluMfmn2sQ"
++                erasure:
++                  type: object
++                  title: Erasure
++                  description: |-
++                    Requests the list of account keys erased since the given erasure ID,
++                    in order to communicate GDPR erasure to other servers. If omitted, no
++                    erasure handling is performed by the server.
++                  properties:
++                    id:
++                      type: integer
++                      format: int64
++                      description: |-
++                        The last erasure ID the requesting server has seen. The responding
++                        server compares this to its latest erasure ID.
++                      example: 5
++                    limit:
++                      type: integer
++                      format: int64
++                      description: |-
++                        The maximum number of erased keys to return.
++                      example: 3
++                  required:
++                    - id
++                    - limit
++        required: true
++      responses:
++        "200":
++          description: |-
++            The mapping of each requested account key, plus any erased keys since the
++            requested erasure ID. Unknown account keys are included with an `errcode`.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  account_keys:
++                    type: object
++                    description: |-
++                      A map of account key to an object describing that key. Unknown
++                      account keys are included with an `errcode` property (for example
++                      `M_UNKNOWN`), or an `errcode` of `M_ERASED` for keys whose users
++                      have been erased.
++                    additionalProperties:
++                      type: object
++                      title: Account Key
++                      properties:
++                        account_name:
++                          type: string
++                          description: |-
++                            The account name: the human-readable localpart of a user ID.
++                          example: "kegan"
++                        domain:
++                          type: string
++                          description: |-
++                            The domain of the user ID the account key belongs to.
++                          example: "matrix.org"
++                        signatures:
++                          type: object
++                          description: |-
++                            The JSON object signed with the account key, to allow changes
++                            in the account name and domain to be detected, and to prevent
++                            DNS takeover attacks from erasing users.
++                          additionalProperties:
++                            type: object
++                            additionalProperties:
++                              type: string
++                        errcode:
++                          type: string
++                          description: |-
++                            If the account key is unknown or has been erased, an error code
++                            indicating why. `M_ERASED` indicates the key was valid but the
++                            user has been erased. When `errcode` is `M_ERASED`, the object
++                            also includes the `domain` and `signatures` keys to confirm the
++                            erasure.
++                          example: "M_UNKNOWN"
++                      required:
++                        - domain
++                        - signatures
++                      anyOf:
++                        - required:
++                            - account_name
++                        - required:
++                            - errcode
++                  erasure:
++                    type: object
++                    title: Erasure
++                    description: |-
++                      Present if the request included an `erasure` section. Describes the
++                      page of the list of erased account keys returned.
++                    properties:
++                      id:
++                        type: integer
++                        format: int64
++                        description: |-
++                          The latest erasure ID included in this response.
++                        example: 8
++                      has_more:
++                        type: boolean
++                        description: |-
++                          Whether there are more erased results beyond the requested limit.
++                        example: true
++                    required:
++                      - id
++                      - has_more
++              examples:
++                response:
++                  $ref: examples/query_accounts_response.json
++        "400":
++          description: The request is invalid.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8448
++      basePath:
++        default: /_matrix/federation/v1
++components:
++  securitySchemes:
++    signedRequest:
++      $ref: definitions/security.yaml#/signedRequest
+diff --git a/data/api/server-server/ban.yaml b/data/api/server-server/ban.yaml
+new file mode 100644
+index 0000000..aec7fcb
+--- /dev/null
++++ b/data/api/server-server/ban.yaml
+@@ -0,0 +1,104 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Federation Ban User From Room API
++  version: 1.0.0
++paths:
++  "/ban/{roomId}/{eventId}":
++    put:
++      summary: Bans a remote user from a room
++      description: |-
++        This API is identical to the [invite v2 API](/server-server-api/#put_matrixfederationv2inviteroomideventid)
++        but for pre-emptive bans in rooms whose version uses account key user IDs,
++        such as [room version 13](/rooms/v13). It is identical to `/invite` but for
++        pre-emptive bans when the account key is not known, and omits the
++        `invite_room_state` field.
++
++        The sender sets the `state_key` of the event to the account name user ID,
++        which the receiver then replaces with an account key user ID when signing
++        the event. The sender then signs this JSON, creating the double-signed
++        event.
++      operationId: sendBanV1
++      security:
++        - signedRequest: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room ID that the user is being banned from.
++          required: true
++          example: "!abc123:matrix.org"
++          schema:
++            type: string
++        - in: path
++          name: eventId
++          description: The event ID for the ban event, generated by the banning server.
++          required: true
++          example: $abc123:example.org
++          schema:
++            type: string
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                room_version:
++                  type: string
++                  description: The version of the room where the user is being banned.
++                  example: "13"
++                event:
++                  $ref: definitions/invite_event.yaml
++              required:
++                - room_version
++                - event
++        required: true
++      responses:
++        "200":
++          description: |-
++            The event with the banned server's signature added. All other fields of the
++            events should remain untouched.
++          content:
++            application/json:
++              schema:
++                type: object
++                description: An object containing the signed ban event.
++                title: Event Container
++                properties:
++                  event:
++                    $ref: definitions/invite_event.yaml
++                required:
++                  - event
++        "400":
++          description: The request is invalid.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8448
++      basePath:
++        default: /_matrix/federation/v1
++components:
++  securitySchemes:
++    signedRequest:
++      $ref: definitions/security.yaml#/signedRequest
+diff --git a/data/api/server-server/definitions/pdu_v13.yaml b/data/api/server-server/definitions/pdu_v13.yaml
+new file mode 100644
+index 0000000..61d2dd5
+--- /dev/null
++++ b/data/api/server-server/definitions/pdu_v13.yaml
+@@ -0,0 +1,83 @@
++# Copyright 2025 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++type: object
++title: Persistent Data Unit
++description: |-
++  A persistent data unit (event) for room version 13 and beyond. Events in this
++  room version are signed by the sender's account key rather than the server
++  signing key.
++example:
++  $ref: "../examples/pdu_v13.json"
++allOf:
++  # v13 is the v12 event, but signed by the sender's account key.
++  - $ref: "components/pdu_base.yaml"
++  - $ref: "components/auth_events_prev_events_v4.yaml"
++  - $ref: "components/depth_v6.yaml"
++  - $ref: "components/room_id_v12.yaml"
++  - type: object
++    properties:
++      sender:
++        type: string
++        format: mx-user-id
++        pattern: "^@"
++        description: |-
++          The account key user ID of the user sending the event: the sender's
++          account key, URL-safe unpadded Base64-encoded, followed by the domain.
++        example: "@l8Hft5qXKn1vfHrg3p4-W8gELQVo8N13JkluMfmn2sQ:matrix.org"
++      signatures:
++        type: object
++        description: |-
++          Signatures for the PDU, following the algorithm specified in
++          [Signing Events](/server-server-api/#signing-events). The entity signing
++          the event is the account key of the sender, and the signing key
++          identifier is the constant `ed25519:1`.
++        example: {
++          "l8Hft5qXKn1vfHrg3p4-W8gELQVo8N13JkluMfmn2sQ": {
++            "ed25519:1": "these86bytesofbase64signaturecoveressentialfieldsincludinghashessocancheckredactedpdus"
++          }
++        }
++        additionalProperties:
++          type: object
++          title: Account Signatures
++          additionalProperties:
++            type: string
++      unsigned:
++        type: object
++        title: UnsignedData
++        description: |-
++          Additional data added by the origin server but not covered by the `signatures`.
++        properties:
++          sender_account:
++            title: Sender Account
++            type: object
++            description: |-
++              Information about the sender's account key and, where the account key
++              has been verified by the `sender`'s domain, the sender's account name.
++            properties:
++              key:
++                type: string
++                description: |-
++                  The Account Key of the sender: the URL-safe unpadded Base64-encoded
++                  public part of the sender's ed25519 account key.
++                example: "l8Hft5qXKn1vfHrg3p4-W8gELQVo8N13JkluMfmn2sQ"
++              user_id:
++                type: string
++                format: mx-user-id
++                pattern: "^@"
++                description: |-
++                  The account name user ID of the sender. If the sender's account key
++                  is unverified, this field MUST be omitted.
++                example: "@kegan:matrix.org"
++            required:
++              - key
+diff --git a/data/api/server-server/examples/pdu_v13.json b/data/api/server-server/examples/pdu_v13.json
+new file mode 100644
+index 0000000..c464dc8
+--- /dev/null
++++ b/data/api/server-server/examples/pdu_v13.json
+@@ -0,0 +1,7 @@
++{
++    "allOf": [
++        { "$ref": "components/pdu_base.json" },
++        { "$ref": "components/auth_events_prev_events_v4.json" },
++        { "room_id": "!Nhcu5BS-UMnFX7hBVfVSoXiD7OgH6iRT-xyIuqDnpYQ" }
++    ]
++}
+diff --git a/data/api/server-server/examples/query_accounts_response.json b/data/api/server-server/examples/query_accounts_response.json
+new file mode 100644
+index 0000000..283a1fd
+--- /dev/null
++++ b/data/api/server-server/examples/query_accounts_response.json
+@@ -0,0 +1,25 @@
++{
++    "account_keys": {
++        "l8Hft5qXKn1vfHrg3p4-W8gELQVo8N13JkluMfmn2sQ": {
++            "account_name": "kegan",
++            "domain": "matrix.org",
++            "signatures": {
++                "l8Hft5qXKn1vfHrg3p4-W8gELQVo8N13JkluMfmn2sQ": {
++                    "ed25519:1": "these86bytesofbase64signaturecoveressentialfieldsincludinghashessocancheckredactedpdus"
++                }
++            }
++        },
++        "EgdGx+0oy/9IX5k7tCobr0JoiwMvmmQ8sDOVlZODh/o": {
++            "account_name": "matthew",
++            "domain": "matrix.org",
++            "signatures": {
++                "EgdGx+0oy/9IX5k7tCobr0JoiwMvmmQ8sDOVlZODh/o": {
++                    "ed25519:1": "these86bytesofbase64signaturecoveressentialfieldsincludinghashessocancheckredactedpdus"
++                }
++            }
++        },
++        "cWm64pdXOGz1DbIXTuH+24szY/+9HjPP7jZwbDjn12s": {
++            "errcode": "M_UNKNOWN"
++        }
++    }
++}
+diff --git a/data/event-schemas/schema/core-event-schema/unsigned_prop.yaml b/data/event-schemas/schema/core-event-schema/unsigned_prop.yaml
+index 1d21277..0d41db7 100644
+--- a/data/event-schemas/schema/core-event-schema/unsigned_prop.yaml
++++ b/data/event-schemas/schema/core-event-schema/unsigned_prop.yaml
+@@ -21,3 +21,28 @@ properties:
+     description: The time in milliseconds that has elapsed since the event was
+       sent.
+     type: integer
++  sender_account:
++    title: Sender Account
++    type: object
++    description: |-
++      Information about the sender's account key, and where the sender's account
++      key has been verified by the domain, the sender's account name.
++    properties:
++      key:
++        type: string
++        description: |-
++          The Account Key of the sender: the URL-safe unpadded base64 encoded
++          public part of the sender's ed25519 account key.
++        example: "l8Hft5qXKn1vfHrg3p4-W8gELQVo8N13JkluMfmn2sQ"
++      user_id:
++        type: string
++        format: mx-user-id
++        pattern: "^@"
++        description: |-
++          The account name user ID of the sender, formed of the verified domain
++          and the account name returned by that domain when the account key was
++          verified. If the sender's account key is unverified, this field MUST be
++          omitted.
++        example: "@kegan:matrix.org"
++    required:
++      - key
