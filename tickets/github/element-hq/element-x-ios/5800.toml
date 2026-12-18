@@ -1,0 +1,77 @@
+repository = "element-hq/element-x-ios"
+number = 5800
+title = "mobile.element.io serves HTML instead of JSON for /.well-known/apple-app-site-association → Universal Link broken on iOS for QR sign-in"
+url = "https://github.com/element-hq/element-x-ios/issues/5800"
+state = "closed"
+labels = []
+author = "victorcohenfr"
+created_at = "2026-06-28T18:21:55Z"
+updated_at = "2026-06-29T09:49:24Z"
+body = '''
+## Summary
+
+The Apple Universal Link manifest at `https://mobile.element.io/.well-known/apple-app-site-association` returns **HTML** instead of the JSON expected by Apple, so iOS does not register `mobile.element.io` as an associated domain and never dispatches the URL pattern to Element X iOS. The result: scanning the QR sign-in code (encoded as `https://mobile.element.io/element/?account_provider=…&login_hint=…`) opens Safari instead of Element X.
+
+This breaks the v3 QR sign-in flow for self-hosted Synapse + MAS deployments on iPhone, even when Element X is already installed on the device.
+
+## Reproduce
+
+```bash
+curl -sI "https://mobile.element.io/.well-known/apple-app-site-association"
+# HTTP/2 200
+# content-type: text/html; charset=utf-8     ← HTML, not application/json
+
+curl -s "https://mobile.element.io/.well-known/apple-app-site-association" | head -3
+# <!doctype html>
+# <!--
+#     This page is loosely based on Element Web's mobile_guide/index.html
+```
+
+The server is serving the fallback `mobile_guide/index.html` for the AASA path. Apple silently ignores any non-JSON response on that path, so the entire `applinks:mobile.element.io` entitlement is inert on iOS.
+
+On a freshly installed Element X iOS (App Store build, latest as of 2026-06-28), tapping a `https://mobile.element.io/element/?account_provider=matrix.example.org&login_hint=mxid:@alice:example.org` URL — whether via QR code scanned with the Camera app or via mail/messages — opens Safari and shows the \"Element mobile app not found\" page (which then promotes the *old* `Element Messenger`, id `id1083446067`, rather than Element X `id1631335820`).
+
+## Expected
+
+`/.well-known/apple-app-site-association` should return `application/json` with the appropriate `applinks` block for both Element X (`id1631335820`) and Element Messenger app IDs, e.g.:
+
+```json
+{
+  \"applinks\": {
+    \"apps\": [],
+    \"details\": [
+      {
+        \"appIDs\": [\"<team-id>.io.element.elementx\"],
+        \"components\": [
+          { \"/\": \"/element/*\" },
+          { \"/\": \"/element\" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+(Android side is already working correctly — `https://mobile.element.io/.well-known/assetlinks.json` returns proper JSON and `autoVerify=\"true\"` intent-filters dispatch the URL to Element X Android.)
+
+## Element X iOS code is OK — verified on `develop`
+
+I checked `element-hq/element-x-ios` (current `develop` head) and the iOS side is wired up correctly:
+
+- `applinks:mobile.element.io` is in `ElementX.entitlements` ✓
+- `AccountProvisioningURLParser` parses `account_provider` + `login_hint` ✓
+- `AppRouteURLParser.init()` is fed `appSettings.accountProvisioningHost = \"mobile.element.io\"` ✓
+
+So the moment `mobile.element.io` ships a valid AASA JSON, the existing iOS code should handle the deeplink correctly without any client change.
+
+## Impact
+
+Any deployment relying on the documented QR pattern `mobile.element.io/element/?account_provider=…&login_hint=mxid:@user:server` cannot use it on iPhone. Workaround for users today: manually copy/paste server + Matrix ID from a credentials block. This is a non-trivial UX cost for self-hosted Synapse rollouts onboarding non-technical users.
+
+## Suggested fix
+
+Either (a) serve the AASA JSON from `mobile.element.io` at `/.well-known/apple-app-site-association` (preferred — also lets the existing fallback HTML stay at `/` for browser visitors), or (b) document that the QR/deeplink flow is currently Android-only and update Element X iOS docs/landing accordingly.
+
+Happy to test a fix on iOS 18 with a build of Element X if useful.'''
+
+[mentions]

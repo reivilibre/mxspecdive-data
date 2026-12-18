@@ -1,0 +1,70 @@
+repository = "element-hq/element-x-ios"
+number = 6178
+title = "App icon badge never appears; push payloads contain no unread_count"
+url = "https://github.com/element-hq/element-x-ios/issues/6178"
+state = "closed"
+labels = [
+    "A-Notifications",
+    "O-Occasional",
+    "S-Major",
+    "T-Defect",
+    "X-Needs-Backend",
+]
+author = "libinghui55"
+created_at = "2026-09-22T13:54:58Z"
+updated_at = "2026-09-23T10:16:14Z"
+body = """
+**Symptom:** the Element X iOS app icon stopped showing a badge on 2026-09-22, even with unread messages. Notification banners and their content work normally, room list unread indicators work, and messages sync as soon as the app is opened.
+
+**Environment**
+
+- Element X iOS 26.09.1 (App Store), iOS 27.0.0, iPhone 16 Pro Max
+- A second account on a separate device behaves the same way
+- Self-hosted Synapse 1.146.0
+- Pusher: `app_id = io.element.elementx.ios.prod`, kind `http`, format `event_id_only`, url `https://matrix.org/_matrix/push/v1/notify`
+- Badges stopped working on 2026-09-22 (UTC+8); they were working normally before that. Nothing changed on my side that day: no homeserver configuration change, no Synapse upgrade, same app version and same iOS version
+
+**What the phone receives**
+
+NSE log via `Settings -> Report a problem -> View logs`, for every incoming push:
+
+```
+... New badge value: nil | NotificationHandler.swift:47
+... Delivering notification | NotificationHandler.swift:82
+```
+
+The `userInfo` of those pushes contains `room_id`, `event_id`, `pusher_notification_client_identifier` and `aps`, but no `unread_count`. Note that `New badge value: nil` means the notification does not set a badge at all, so the icon keeps whatever value it had - it is not clearing an existing badge.
+
+**A/B test to isolate where the count is lost**
+
+Two notifications sent directly through the same gateway with the registered pusher, for a room and event the account had already received:
+
+- **A** - `"counts": {"unread": 7}`, which is what Synapse sends: the delivered payload had no `unread_count`, the NSE logged `New badge value: nil`, and no badge appeared.
+- **B** - identical, plus `"unread_count": 7` in `devices[0].data.default_payload`: the delivered payload contained `unread_count: 7`, the NSE logged `New badge value: 7`, and the badge showed 7.
+
+Both requests returned HTTP 200 with no rejected push keys.
+
+So the client applies whatever `unread_count` it receives. The count is being lost before the payload reaches APNs, for this `app_id`.
+
+**Homeserver side checked**
+
+- Synapse 1.146.0 posts `counts: {"unread": N}`, and the pusher record does not contain `org.matrix.msc4076.disable_badge_count`.
+- Diffing `synapse/push/httppusher.py`, `synapse/push/push_tools.py` and `synapse/config/push.py` between 1.146.0 and 1.161.0 shows nothing relevant to badges.
+
+**Context I am aware of, which may or may not explain this**
+
+- element-meta#3014 lists an SRE item to disable `send_badge_counts` on the sygnal instance used by EXI, "after EXI can compute the badge locally".
+- element-meta#3338 says the count will be computed client side and that each push will bump it by one.
+- element-x-ios#6135 adds that local mechanism in `develop`, but `release/26.09.1`'s NSE still only copies `unread_count` from the payload.
+- Related older issue: #3151 (badge count is wrong - wrong/stuck values rather than a missing badge).
+
+I cannot tell from the outside whether the count is missing because of that planned change or because of a regression in the gateway, so I would rather ask than assume.
+
+**Questions**
+
+1. Is `send_badge_counts` currently disabled for `io.element.elementx.ios.prod` on the matrix.org / element.io sygnal instances?
+2. If this is a regression rather than the planned change, is there anything else I should capture to help narrow it down?
+3. If it is the planned change: users on the released 26.09.1 build have no local replacement for the removed count. Is a release containing #6135 imminent?"""
+
+[mentions]
+mscs = [4076]

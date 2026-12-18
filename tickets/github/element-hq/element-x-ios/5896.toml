@@ -1,0 +1,59 @@
+repository = "element-hq/element-x-ios"
+number = 5896
+title = "Short thread loops forward pagination and shows Failed loading messages"
+url = "https://github.com/element-hq/element-x-ios/issues/5896"
+state = "closed"
+labels = []
+author = "JordanRushing"
+created_at = "2026-07-17T04:49:24Z"
+updated_at = "2026-07-17T04:52:25Z"
+body = """
+### Steps to reproduce
+
+1. Open a thread whose root plus replies do not fill the viewport.
+2. Wait on the thread timeline.
+
+### What happened
+
+The messages render, but the bottom loading indicator repeatedly appears/disappears and a `Failed loading messages` toast is shown. The timeline can visibly jump as this repeats.
+
+Reproduced in Element X iOS 26.07.3. The relevant code is unchanged in 26.07.4 and current `develop`.
+
+### What I expected
+
+The thread renders without attempting unsupported forward pagination. New replies should continue arriving through the thread timeline subscription, while older replies remain available through backward pagination.
+
+### Root cause
+
+`TimelineProxy.subscribeToPagination()` initializes both directions to `.idle` for `.thread` timelines:
+
+https://github.com/element-hq/element-x-ios/blob/release/26.07.4/ElementX/Sources/Services/Timeline/TimelineProxy.swift#L619-L622
+
+Because a thread is not live, a short timeline immediately satisfies the forward-pagination condition in `TimelineTableViewController.paginateIfNeeded()`:
+
+https://github.com/element-hq/element-x-ios/blob/release/26.07.4/ElementX/Sources/Screens/Timeline/TimelineTableViewController.swift#L449-L463
+
+The pinned Matrix Rust SDK explicitly returns `PaginationError::NotSupported` for forward pagination on thread timelines:
+
+https://github.com/matrix-org/matrix-rust-sdk/blob/761911fc5d06c29dbf7513230cc323b4c32cec54/crates/matrix-sdk-ui/src/timeline/pagination.rs#L71-L81
+
+`focussedPaginate` then resets the forward state to `.idle`, and `TimelineViewModel` displays the toast. That makes the UI eligible to try the same unsupported operation again, producing the loading-wheel loop.
+
+I also verified the homeserver's exact unfiltered `/relations?...dir=b&recurse=true` response and root-event fetch both succeed; all root/reply events are rendered before this UI error appears.
+
+### Suggested fix
+
+Treat thread forward pagination as already complete while leaving backward pagination enabled:
+
+```swift
+case .detached:
+    backPaginationStateSubject.send(.idle)
+    forwardPaginationStateSubject.send(.idle)
+case .thread:
+    backPaginationStateSubject.send(.idle)
+    forwardPaginationStateSubject.send(.endReached)
+```
+
+This matches the SDK contract: thread timelines support backward pagination and receive new events through their subscription, but do not support forward pagination."""
+
+[mentions]

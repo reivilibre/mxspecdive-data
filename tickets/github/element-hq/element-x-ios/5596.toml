@@ -1,0 +1,178 @@
+repository = "element-hq/element-x-ios"
+number = 5596
+title = "Element X iOS cannot decrypt historical E2EE messages after ESS/MAS migration, while Web/Desktop/classic Element can"
+url = "https://github.com/element-hq/element-x-ios/issues/5596"
+state = "open"
+labels = [
+    "A-E2EE",
+    "O-Occasional",
+    "S-Major",
+    "T-Defect",
+    "X-Needs-Rust",
+]
+author = "Taracraft"
+created_at = "2026-05-15T16:34:24Z"
+updated_at = "2026-06-08T13:46:12Z"
+body = """
+## Summary
+
+After migrating a self-hosted Synapse deployment to Element Server Suite / ESS with MAS enabled, Element X iOS can decrypt new encrypted messages, but cannot decrypt older historical encrypted messages.
+
+The same account and rooms decrypt correctly in:
+
+- Element Web
+- Element Desktop on Windows
+- Classic Element iOS app
+
+In Element X iOS, the affected historical messages remain stuck indefinitely as:
+
+> Waiting for this message  
+> German UI: Warte auf diese Nachricht
+
+The issue affects multiple iPhones / iPhone generations, so it does not appear to be limited to a single device.
+
+Before the ESS/MAS migration, Element X was used with Sliding Sync against the previous Synapse deployment. In that setup, the affected historical encrypted messages were readable in Element X. The issue appeared after the migration to ESS/MAS.
+
+## Environment
+
+Homeserver / backend:
+
+- OS: Debian 13
+- Deployment: Element Server Suite / ESS
+- ESS version: 26.5.0
+- Synapse version: 1.145.0+ess.1
+- Authentication: Matrix Authentication Service / MAS enabled after syn2mas migration
+- Database: PostgreSQL
+- Platform: Kubernetes / k3s based ESS deployment
+- Server type: self-hosted Matrix homeserver
+
+Affected client:
+
+- Client: Element X iOS
+- Devices: multiple iPhones / iPhone generations
+- One confirmed affected device: iPhone 13 Pro
+- Symptom: historical E2EE messages stay stuck as “Waiting for this message”
+
+Not affected:
+
+- Element Web
+- Element Desktop on Windows
+- Classic Element iOS app
+
+## Migration context
+
+The deployment was migrated from a standalone Synapse homeserver to Element Server Suite / ESS.
+
+The migration path included:
+
+- SQLite to PostgreSQL migration
+- ESS deployment
+- MAS migration using syn2mas
+- migration of users, devices, access tokens and MAS compatibility data
+- migration of Synapse PostgreSQL data
+- migration of Synapse media
+- verification that historical events and media are available after migration
+
+The syn2mas migration completed successfully. Users, devices, access tokens, sessions, historical room data and historical media are present after migration.
+
+The important point is that the same historical encrypted room history is readable in Element Web, Element Desktop and classic Element iOS, but not in Element X iOS.
+
+## E2EE / Secure Backup state
+
+Server-side key backup exists for the affected user.
+
+Redacted database summary:
+
+- e2e_room_keys_versions: 2 rows for the affected user
+- e2e_room_keys: 4280 rows for the affected user
+- e2e_cross_signing_keys: 9 rows for the affected user
+- e2e_cross_signing_signatures: 23 rows for the affected user
+- active key backup version: version 2
+- key backup algorithm: m.megolm_backup.v1.curve25519-aes-sha2
+- room-key sessions in active backup version: 4280
+
+A valid Recovery Key was entered in Element X iOS and accepted, but the historical messages still did not decrypt.
+
+## Manual room-key import comparison
+
+A manual E2EE room-key export was imported successfully into Element Desktop using its export passphrase.
+
+After importing this room-key export:
+
+- Element Desktop can decrypt the historical encrypted messages
+- Element Web can decrypt the historical encrypted messages
+- Classic Element iOS can decrypt the historical encrypted messages
+- Element X iOS still cannot decrypt the same historical messages
+
+Element X iOS does not appear to provide a file-based import option for manually exported E2EE room keys. It only offers Recovery / Recovery Key restore.
+
+## Steps already attempted
+
+The following steps were tested without resolving the issue:
+
+- verified the Element X iOS session
+- entered a valid Recovery Key in Element X
+- rebuilt Secure Backup / Recovery from Element Desktop
+- generated and used a new Recovery Key
+- imported manually exported E2EE room keys into Element Desktop
+- confirmed that Element Desktop, Element Web and classic Element iOS decrypt the same messages
+- logged out of Element X and logged back in
+- deleted and reinstalled Element X
+- verified the new Element X session again
+- opened Matrix links to affected historical messages in Element X
+- left affected rooms open in Element X to wait for key requests / key sharing
+- confirmed that other verified sessions were online
+- repeated the test on multiple iPhones / iPhone generations
+
+Despite this, Element X iOS still shows the affected historical encrypted messages as “Waiting for this message”.
+
+New encrypted messages decrypt normally.
+
+## Expected behavior
+
+If the same account can decrypt the same historical encrypted messages in Element Web, Element Desktop and classic Element iOS, Element X iOS should also be able to restore or receive the required historical Megolm room keys and decrypt those messages.
+
+After entering a valid Recovery Key and verifying the session, Element X should restore the backed-up room keys from Secure Backup / Recovery and decrypt the historical messages.
+
+This is especially expected because Element X did not show this behavior in the previous Synapse + Sliding Sync setup.
+
+## Why this appears specific to Element X iOS
+
+The following has been confirmed:
+
+- historical room events are present
+- historical media is available
+- the account is migrated and usable
+- room state is available
+- E2EE key backup exists
+- other Element clients decrypt the same historical messages successfully
+- Element X decrypts new messages correctly
+- the issue occurs on multiple iPhones
+- the issue did not occur with the previous Synapse + Sliding Sync setup
+
+Therefore, the issue appears specific to Element X iOS restoring, importing, requesting, or matching historical Megolm room keys after migration and recovery.
+
+## Impact
+
+This prevents us from recommending Element X iOS as the primary client for users who need access to historical encrypted chat history after migration.
+
+For now, affected users need to use Element Web, Element Desktop or the classic Element iOS app for complete access to historical encrypted messages.
+
+## Questions
+
+Could you clarify whether Element X iOS currently supports restoring historical Megolm room keys in this scenario?
+
+Specific questions:
+
+1. Should Element X iOS be able to restore old Megolm room keys from Secure Backup if Element Web/Desktop/classic Element can decrypt the same messages?
+2. Is manual room-key file import currently unsupported in Element X iOS?
+3. Are there known limitations around historical key restore after ESS migration, MAS migration, SQLite-to-PostgreSQL migration history, or Secure Backup rebuild?
+4. Are there known differences between the previous Element X + Sliding Sync setup and the current ESS/MAS setup that could affect historical E2EE key restore?
+5. Are there known cases where Element X accepts the Recovery Key but does not restore all historical room-key sessions?
+6. Are there client-side diagnostics that can confirm whether Element X is not downloading the key backup, not importing some sessions, ignoring restored sessions, failing to request keys from verified sessions, failing to match Megolm session IDs to historical events, or silently failing during key backup restore?
+
+We can provide redacted server-side verification output and Element X iOS rageshake logs if useful.
+
+We prefer not to post raw room IDs, user IDs, event IDs, server names, or encrypted key material publicly, but can share redacted diagnostics."""
+
+[mentions]
