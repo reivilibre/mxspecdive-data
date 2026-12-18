@@ -1,0 +1,206 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..33af6bb 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -4304,6 +4304,96 @@ When the requested user does not exist, homeservers MAY choose whether to
+ respond with 403 or 404. If the server denies profile look-up in all but the
+ required cases, 403 is RECOMMENDED.
+ 
++#### User status profile fields
++
++This specification defines two custom profile fields for users to communicate
++their current status: `m.status` and `m.call`. Clients SHOULD display the status
++from one of these fields, with `m.status` taking precedence if both are set.
++Clients that receive both fields may choose their own logic to display one over
++the other in various parts of the UI, or both.
++
++These fields are set, retrieved and deleted using the standard profile field
++endpoints, with `keyName` set to `m.status` or `m.call`.
++
++The `m.status` field is a text-only field describing the user's current state,
++along with an emoji. The emoji can be useful as a compact summary, or just for
++fun. It is an object with the following properties:
++
++| Field | Type | Required | Description | Example |
++| :---- | :---- | :---- | :---- | :---- |
++| `text` | `string` | Yes | The user's chosen status text. Does not support HTML. Clients SHOULD NOT linkify links to deter users from accidentally visiting malicious content. | "On holiday in …" |
++| `emoji` | `string` | Yes | The user's chosen status emoji. | 🌴 |
++
++The `text` field is encoded as UTF-8 and limited to 256 bytes, though the
++intention of the status text is to be around 30 characters. Clients SHOULD
++expect to display status strings of around this length and design UI to
++indicate to the user that this is the approximate length expected. The `emoji`
++field is limited to 32 bytes.
++
++The `emoji` field is technically able to accept multiple emoji. Client UI is
++expected to encourage setting only a single emoji, and clients SHOULD validate
++that the emoji field in incoming profiles is a single grapheme in the set of
++emoji characters. Homeservers SHOULD NOT reject `m.status` entries containing
++an `emoji` field with more than one grapheme, as Unicode byte to grapheme
++definitions are continuously added over time.
++
++Homeservers SHOULD reject statuses that contain fields exceeding these limits
++with a status code of `400` and an error code of `M_TOO_LARGE` when set via the
++Client-Server API.
++
++The `m.status` field is intended to be controlled by the user rather than set
++automatically, although this does not rule out the field being set, for example,
++by the homeserver to automatically clear the status after some time.
++Applications should prefer to use other profile fields, such as `m.call`.
++
++The `m.call` field is an indicator that the user is currently in a call, and
++optionally how long they have been in the call. It is an object with an optional
++`call_joined_ts` number field, containing the time that the user joined the call
++as a Unix timestamp in seconds. This allows users to see how long someone has
++been in a call.
++
++A user or application removes a status field using the profile field `DELETE`
++endpoint. There is currently no mechanism to remove multiple fields in a single
++request, just as there is no mechanism to set multiple fields at once.
++
++#### Moderation
++
++A free-form, user-controlled text field that can be displayed in clients to
++other users is a prime opportunity for spammers and malicious actors. Attacks
++include displaying hate speech, linking to malware or phishing content, or,
++should custom emoji support be added, displaying explicit or illegal imagery by
++their display name across the app.
++
++Because user status is tied to a user rather than a room, simply kicking a user
++from a room may not immediately solve the issue.
++
++- Clients should take care not to display associated status emoji or text in
++  membership change messages (that is, "User 🌴 was kicked from the room").
++- The emoji in question may appear in the results of a user search. Clients
++  SHOULD NOT display these by default; instead, they should require the user to
++  perform some explicit action first, such as inviting the user to a room or DM.
++- To remove offensive material from the room timeline and member list, a
++  moderator should kick or ban the user. A client that displays the status
++  information in the timeline should stop doing so if the user has left or been
++  kicked from the room.
++
++#### Impersonation
++
++Clients should be aware that a malicious user could set their status emoji to
++match the emoji that another user has at the end of their display name in order
++to make their profiles display similarly or the same in the client and avoid
++display name disambiguation. For example, "Bill" could impersonate "Bill 🎧" by
++setting their status emoji to "🎧" if the client displayed the two in similar
++ways. Clients SHOULD additionally validate that the emoji field in incoming
++profiles is a single grapheme in the set of emoji characters in order to
++minimise the risk of a user setting their status emoji to a target's surname.
++
++#### Security and privacy
++
++Users should not put security sensitive information in `m.status`. Clients MAY
++wish to remind them of this. A user's status is not encrypted and is intended to
++be public. Clients MAY wish to remind them of this.
++
+ ##### Events on Change of Profile Information
+ 
+ Because the profile display name and avatar information are likely to be
+diff --git a/data/api/client-server/profile.yaml b/data/api/client-server/profile.yaml
+index 61b2720..c6e9446 100644
+--- a/data/api/client-server/profile.yaml
++++ b/data/api/client-server/profile.yaml
+@@ -50,13 +50,14 @@ paths:
+         - in: path
+           name: keyName
+           description: The name of the profile field to set. This MUST be either
+-            `avatar_url`, `displayname`, `m.tz`, or a custom field following the
++            `avatar_url`, `displayname`, `m.tz`, `m.status`, `m.call`, or a
++            custom field following the
+             [Common Namespaced Identifier Grammar](/appendices/#common-namespaced-identifier-grammar).
+           required: true
+           example: "displayname"
+           schema:
+             type: string
+-            pattern: '^(avatar_url|displayname|m\.tz|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
++            pattern: '^(avatar_url|displayname|m\.tz|m\.status|m\.call|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
+       requestBody:
+         description: A JSON object containing the property whose name matches
+           the `keyName` specified in the URL. See `additionalProperties` for
+@@ -79,6 +80,14 @@ paths:
+                 Servers MAY choose to validate the value. Clients MUST expect unknown or invalid
+                 values.
+ 
++                For `m.status`, the value MUST be an object with `text` and `emoji`
++                string fields. The `text` field is limited to 256 bytes of UTF-8, and
++                the `emoji` field is limited to 32 bytes. It does not support HTML.
++
++                For `m.call`, the value MUST be an object with an optional
++                `call_joined_ts` number field, containing the Unix timestamp in
++                seconds at which the user joined the call.
++
+                 For custom keys, any JSON type is allowed. Servers MAY not validate
+                 these values, but clients SHOULD follow the format defined for that key.
+               additionalProperties: true
+@@ -105,6 +114,8 @@ paths:
+               make the profile exceed its maximum allowed size of 64 KiB.
+             - `M_KEY_TOO_LARGE`: The supplied profile key exceeds the
+               maximum allowed key length of 255 bytes.
++            - `M_TOO_LARGE`: The supplied value for the `m.status` profile
++              field exceeds its maximum allowed size.
+           content:
+             application/json:
+               schema:
+@@ -168,7 +179,7 @@ paths:
+           example: "displayname"
+           schema:
+             type: string
+-            pattern: '^(avatar_url|displayname|m\.tz|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
++            pattern: '^(avatar_url|displayname|m\.tz|m\.status|m\.call|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
+       responses:
+         "200":
+           description: The profile field value was retrieved.
+@@ -227,7 +238,7 @@ paths:
+           example: "displayname"
+           schema:
+             type: string
+-            pattern: '^(avatar_url|displayname|m\.tz|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
++            pattern: '^(avatar_url|displayname|m\.tz|m\.status|m\.call|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
+       responses:
+         "200":
+           description: The profile field was deleted or it doesn't exist.
+@@ -312,6 +323,41 @@ paths:
+                     x-addedInMatrixVersion: "1.16"
+                     type: string
+                     description: The user's time zone.
++                  m.status:
++                    type: object
++                    description: |
++                      The user's status message. A text-only field describing the
++                      user's current state, along with an emoji which can be used as
++                      a compact summary of that state.
++                    properties:
++                      text:
++                        type: string
++                        maxLength: 256
++                        description: |
++                          The user's chosen status text. Does not support HTML.
++                          Clients SHOULD NOT linkify links to deter users from
++                          accidentally visiting malicious content.
++                          Limited to 256 bytes of UTF-8.
++                      emoji:
++                        type: string
++                        maxLength: 32
++                        description: The user's chosen status emoji. Limited to 32 bytes.
++                    required:
++                      - text
++                      - emoji
++                  m.call:
++                    type: object
++                    description: |
++                      An indicator that the user is currently in a call, and
++                      optionally how long they have been in the call.
++                    properties:
++                      call_joined_ts:
++                        type: number
++                        description: |
++                          The time that the user joined the call, as a Unix
++                          timestamp in seconds. This allows users to see how long
++                          someone has been in a call.
++                    additionalProperties: true
+                 additionalProperties:
+                   x-addedInMatrixVersion: "1.16"
+                   description: Additional profile fields.
