@@ -1,0 +1,389 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..2cfbf61 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -4498,3 +4498,4 @@ systems.
+ {{% cs-module name="Delayed Events" filename="delayed_events" %}}
+ {{% cs-module name="Sticky Events" filename="sticky_events" %}}
+ {{% cs-module name="Real-Time Communication (MatrixRTC)" filename="matrixrtc" %}}
++{{% cs-module name="Per-message profiles" filename="per_message_profiles" %}}
+diff --git a/content/client-server-api/modules/instant_messaging.md b/content/client-server-api/modules/instant_messaging.md
+index 832658d..ffc8a97 100644
+--- a/content/client-server-api/modules/instant_messaging.md
++++ b/content/client-server-api/modules/instant_messaging.md
+@@ -79,6 +79,7 @@ the tag.
+ | `ol`   | `start`                                                                                                                                    |
+ | `code` | `class` (only classes which start with `language-` for syntax highlighting)                                                                |
+ | `div` | `data-mx-maths` (see [mathematical messages](#mathematical-messages))                                                                      |
++| `strong` | `data-mx-profile-fallback` (see [per-message profile fallbacks](#html-fallback))                                                        |
+ 
+ Additionally, web clients should ensure that *all* `a` tags get a
+ `rel="noopener"` to prevent the target page from referencing the
+diff --git a/content/client-server-api/modules/per_message_profiles.md b/content/client-server-api/modules/per_message_profiles.md
+new file mode 100644
+index 0000000..c32ac8d
+--- /dev/null
++++ b/content/client-server-api/modules/per_message_profiles.md
+@@ -0,0 +1,182 @@
++
++### Per-message profiles
++
++Profiles in Matrix are defined by `m.room.member` state events, which means
++there is no easy way to have a different profile for each message. Per-message
++profiles allow a message to override the sender's profile for that message.
++
++#### `m.per_message_profile`
++
++Per-message profiles are set using the `m.per_message_profile` content property
++of a message event. The field is allowed in all message events, which currently
++means [`m.room.message`](#mroommessage) and [`m.sticker`](#msticker). A future
++specification change may allow the field in other events, such as reactions.
++
++`m.per_message_profile` is defined as follows:
++
++{{% definition path="api/client-server/definitions/m.per_message_profile" %}}
++
++The `id` field is required and is an opaque string. Clients may use it to group
++messages with the same ID like they would group messages from the same sender.
++For example, bridges would likely set it to the immutable remote user ID.
++
++The `id` is scoped to the Matrix ID used to send the event, but is otherwise
++global. In other words, the same ID in different rooms from the same account
++can be considered to be the same user, but the same ID in the same room from
++different accounts are considered to be different users.
++
++Per-message profiles have multiple distinct use cases, so they cannot be used
++to infer any particular relationship between profiles or with the host user.
++For example, it is not safe to assume that every profile is a distinct human,
++nor that every profile is a different persona of the same human.
++
++#### Field limits
++
++After JSON decoding, `id` and `displayname` MUST be at most 255 bytes of UTF-8
++and every code point MUST be a Unicode scalar value. Null bytes (`\u0000`) are
++not allowed.
++
++Like with other images and avatars, clients should ignore any avatar URL that
++is not an `mxc://` URI.
++
++#### Behaviour of omitted and empty fields
++
++If the `displayname` field is omitted, `null`, or an empty string, the
++displayname from the member event should be used instead. Setting an empty
++displayname using a per-message profile is not supported.
++
++However, there are use cases for setting an empty avatar, so `avatar_url` being
++an empty string should be treated as clearing the avatar and falling back to the
++client's default blank avatar behaviour (e.g. generating one based on the
++displayname). If both `avatar_url` and `avatar_file` are omitted or `null`, the
++avatar from the member event should be used instead. If the member event does
++not have an avatar defined either, and the client uses the displayname to
++generate fallback avatars, it should use the per-message displayname for the
++fallback avatar rather than the global one.
++
++#### Encrypted avatars
++
++Because the profile is inside the ciphertext in encrypted events, the entire
++profile can be hidden from the server, as long as the avatar is also encrypted.
++Encrypted avatars are placed under `avatar_file` instead of `avatar_url`. The
++`avatar_file` field has the same schema as the `file` field in
++`m.room.message` events.
++
++An example of a message with an encrypted avatar is:
++
++```json
++{
++  "msgtype": "m.text",
++  "body": "Hello, World!",
++  "m.per_message_profile": {
++    "id": "meow",
++    "displayname": "cat",
++    "avatar_file": {
++      "v": "v2",
++      "key": {
++        "alg": "A256CTR",
++        "ext": true,
++        "k": "8dXeBMBMthuXGY5zmUh9Mi0aqC1kndMZ4NCa-0RhELc",
++        "key_ops": [
++          "encrypt",
++          "decrypt"
++        ],
++        "kty": "oct"
++      },
++      "iv": "L6zup2cR570AAAAAAAAAAA",
++      "hashes": {
++        "sha256": "/cTs+PajUcznbV3h1w5gh1AHnLjrKQVl2jU3xLCqoBI"
++      },
++      "url": "mxc://example.org/eKLhozQduElYSgBkWjtwSXoi"
++    }
++  }
++}
++```
++
++#### Editing per-message profiles
++
++Modifying per-message profiles using [edits](#event-replacements) is allowed.
++Clients SHOULD include the per-message profile object in `m.new_content` when
++sending edits, and SHOULD read it from `m.new_content` when receiving edits.
++Including the per-message profile object in the edit fallback at the top level
++is not necessary, as all clients that support per-message profiles can be
++assumed to support edits.
++
++#### Fallbacks for old clients
++
++In order for users on old clients to see the per-message profile data, sending
++clients SHOULD include a fallback containing the per-message displayname. When
++a fallback is used, the per-message profile object MUST include
++`"has_fallback": true`.
++
++Fallbacks are intentionally optional. Clients MUST NOT assume the message has a
++fallback unless `has_fallback` is set to `true`.
++
++Fallbacks MUST only be used when the `displayname` property is a non-empty
++string, i.e. they are not used when falling back to the member event name.
++
++##### Plaintext fallback
++
++The fallback MUST be at the beginning of the plaintext `body` and consist of
++the exact value of the `displayname` property, followed by a colon (`:`) and a
++space (`\x20`), e.g. `cat: original message`.
++
++To remove the plaintext fallback, trim the prefix `{displayname}: ` from the
++body.
++
++##### HTML fallback
++
++If a `formatted_body` of type `org.matrix.custom.html` is present, it SHOULD
++include the same fallback text inside a `strong` tag with the
++`data-mx-profile-fallback` attribute, e.g. `<strong data-mx-profile-fallback>cat: </strong>original message`.
++
++The displayname MUST be HTML-escaped and there MUST NOT be any HTML tags inside
++the fallback. The tag MUST NOT have any other attributes. The attribute MAY
++have an empty string as its value (`=""`) for compatibility with all HTML
++generators, but MUST NOT have any other value. The HTML fallback is not
++mandated to be at the beginning of the string, as there may be valid reasons to
++put it inside another tag, such as a `<p>` tag.
++
++To remove the HTML fallback, either use a HTML parser to drop the entire
++`strong` tag with a `data-mx-profile-fallback` attribute, or replace matches of
++the following regex with an empty string:
++`<strong\s+data-mx-profile-fallback(?:="")?\s*>([^<]+): </strong\s*>`
++
++##### Other details
++
++If a fallback is used in a media message, the `filename` property MUST be set
++to ensure the `body` is treated as a caption rather than a file name.
++
++An example of a message with a fallback is:
++
++```json
++{
++  "msgtype": "m.text",
++  "body": "cat: Hello, World!",
++  "format": "org.matrix.custom.html",
++  "formatted_body": "<p><strong data-mx-profile-fallback>cat: </strong>Hello, World!</p>",
++  "m.per_message_profile": {
++    "id": "meow",
++    "displayname": "cat",
++    "avatar_url": "mxc://example.org/hgXsKqlmRfpKvCZdUoWDkFQo",
++    "has_fallback": true
++  }
++}
++```
++
++#### Preventing impersonation
++
++To prevent impersonation using per-message profiles, clients MUST somehow
++indicate to the user that the message has a per-message profile with an easy
++way to see the user's Matrix ID or default profile. For example, a client could
++have a small `via @user:example.com` text next to the per-message displayname.
++
++To improve user experience, clients MAY omit the indicator when the sender
++account has a sufficiently high power level and the displayname is unique among
++members of the room (i.e. it does not require disambiguation in the
++[Calculating the display name for a user](#calculating-the-display-name-for-a-user)
++algorithm).
++
++The recommended power level to check is the level for a `m.per_message_profile`
++state event (i.e. check `events` -> `m.per_message_profile` and fall back to
++`state_default` if not set).
+diff --git a/data/api/client-server/definitions/m.per_message_profile.yaml b/data/api/client-server/definitions/m.per_message_profile.yaml
+new file mode 100644
+index 0000000..59b7548
+--- /dev/null
++++ b/data/api/client-server/definitions/m.per_message_profile.yaml
+@@ -0,0 +1,80 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++type: object
++title: m.per_message_profile
++description: |-
++  Describes a per-message profile which overrides the sender's profile for the
++  message it is attached to. This is contained within the event's `content`
++  alongside other fields for the relevant event type.
++properties:
++  id:
++    type: string
++    description: |-
++      An opaque identifier for the profile. The identifier is scoped to the
++      Matrix ID which sent the event, and is otherwise global: the same `id` in
++      different rooms from the same account refers to the same profile, while
++      the same `id` from different accounts refers to different profiles.
++
++      After JSON decoding, `id` MUST be at most 255 bytes of UTF-8 and every
++      code point MUST be a Unicode scalar value. Null bytes (`\u0000`) are not
++      allowed.
++  displayname:
++    type: ["string", "null"]
++    description: |-
++      The display name to show for the sender of this message.
++
++      After JSON decoding, `displayname` MUST be at most 255 bytes of UTF-8 and
++      every code point MUST be a Unicode scalar value. Null bytes (`\u0000`)
++      are not allowed.
++
++      If omitted, `null`, or the empty string, the display name from the
++      sender's `m.room.member` event is used instead. An empty display name
++      cannot be set using a per-message profile.
++  avatar_url:
++    type: ["string", "null"]
++    description: |-
++      The URL of an avatar to show for the sender of this message. Should be an
++      `mxc://` URI; clients ignore any avatar URL which is not an `mxc://` URI.
++
++      An empty string clears the avatar, falling back to the client's default
++      blank avatar behaviour (for example, generating one from the display
++      name).
++
++      If omitted or `null`, the avatar from the sender's `m.room.member` event
++      is used instead.
++  avatar_file:
++    description: |-
++      The encrypted avatar to show for the sender of this message, with the
++      same schema as the `file` field of `m.room.message` events: an
++      [EncryptedFile](/client-server-api/#definition-encryptedfile) structure.
++      This is used in place of `avatar_url` when the avatar is encrypted.
++
++      If omitted or `null`, the avatar from the sender's `m.room.member` event
++      is used instead.
++    title: EncryptedFile
++    type: object
++  has_fallback:
++    type: boolean
++    description: |-
++      Set to `true` when the message contains a fallback for clients which do
++      not support per-message profiles. Clients MUST NOT assume a fallback is
++      present unless this is `true`.
++required:
++  - id
++example: {
++  "id": "meow",
++  "displayname": "cat",
++  "avatar_url": "mxc://example.org/hgXsKqlmRfpKvCzdUoWDkFqo"
++}
+diff --git a/data/event-schemas/examples/m.room.message$per_message_profile.yaml b/data/event-schemas/examples/m.room.message$per_message_profile.yaml
+new file mode 100644
+index 0000000..33eca1a
+--- /dev/null
++++ b/data/event-schemas/examples/m.room.message$per_message_profile.yaml
+@@ -0,0 +1,16 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.room.message",
++  "content": {
++    "body": "cat: Hello, World!",
++    "msgtype": "m.text",
++    "format": "org.matrix.custom.html",
++    "formatted_body": "<p><strong data-mx-profile-fallback>cat: </strong>Hello, World!</p>",
++    "m.per_message_profile": {
++      "id": "meow",
++      "displayname": "cat",
++      "avatar_url": "mxc://example.org/hgXsKqlmRfpKvCzdUoWDkFqo",
++      "has_fallback": true
++    }
++  }
++}
+diff --git a/data/event-schemas/examples/m.room.message$per_message_profile_encrypted.yaml b/data/event-schemas/examples/m.room.message$per_message_profile_encrypted.yaml
+new file mode 100644
+index 0000000..7325726
+--- /dev/null
++++ b/data/event-schemas/examples/m.room.message$per_message_profile_encrypted.yaml
+@@ -0,0 +1,30 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.room.message",
++  "content": {
++    "body": "Hello, World!",
++    "msgtype": "m.text",
++    "m.per_message_profile": {
++      "id": "meow",
++      "displayname": "cat",
++      "avatar_file": {
++        "v": "v2",
++        "key": {
++          "alg": "A256CTR",
++          "ext": true,
++          "k": "8dXeBMBMthuXGY5zmUh9Mi0aqC1kndMZ4NCa-0RhELc",
++          "key_ops": [
++            "encrypt",
++            "decrypt"
++          ],
++          "kty": "oct"
++        },
++        "iv": "L6zup2cR570AAAAAAAAAAA",
++        "hashes": {
++          "sha256": "/cTs+PajUcznbV3h1w5gh1AHnLjrKQVl2jU3xLCqoBI"
++        },
++        "url": "mxc://example.org/eKLhozQduElYSgBkWjtwSXoi"
++      }
++    }
++  }
++}
+diff --git a/data/event-schemas/schema/m.room.message.yaml b/data/event-schemas/schema/m.room.message.yaml
+index 561286a..1537154 100644
+--- a/data/event-schemas/schema/m.room.message.yaml
++++ b/data/event-schemas/schema/m.room.message.yaml
+@@ -13,6 +13,13 @@ properties:
+       msgtype:
+         description: 'The type of message, e.g. `m.image`, `m.text`'
+         type: string
++      m.per_message_profile:
++        description: |-
++          An optional per-message profile which overrides the sender's profile
++          for this message. See [Per-message profiles](/client-server-api/#per-message-profiles).
++        title: m.per_message_profile
++        allOf:
++          - $ref: ../../api/client-server/definitions/m.per_message_profile.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.sticker.yaml b/data/event-schemas/schema/m.sticker.yaml
+index 48571cf..dd9d556 100644
+--- a/data/event-schemas/schema/m.sticker.yaml
++++ b/data/event-schemas/schema/m.sticker.yaml
+@@ -23,6 +23,13 @@ properties:
+         description: |-
+           The URL to the sticker image. This must be a valid `mxc://` URI.
+         type: string
++      m.per_message_profile:
++        description: |-
++          An optional per-message profile which overrides the sender's profile
++          for this message. See [Per-message profiles](/client-server-api/#per-message-profiles).
++        title: m.per_message_profile
++        allOf:
++          - $ref: ../../api/client-server/definitions/m.per_message_profile.yaml
+     required:
+       - body
+       - info
