@@ -1,0 +1,288 @@
+diff --git a/data/api/client-server/users.yaml b/data/api/client-server/users.yaml
+index 34026a1..2eb7595 100644
+--- a/data/api/client-server/users.yaml
++++ b/data/api/client-server/users.yaml
+@@ -54,6 +54,33 @@ paths:
+                   type: integer
+                   description: The maximum number of results to return. Defaults to 10.
+                   example: 10
++                search_token:
++                  type: string
++                  description: |-
++                    A token from a previous search response, used to continue
++                    that search. When provided, the request stalls until new
++                    results are available to the homeserver.
++                  example: a1d29g4f73
++                search_scope:
++                  type: string
++                  enum:
++                    - local
++                    - restricted
++                    - remote
++                  default: remote
++                  description: |-
++                    Limits the scope of the search:
++
++                    - `local`: only searches users local to the homeserver; MUST
++                      NOT trigger a federated search.
++                    - `restricted`: searches users known to this homeserver; MUST
++                      NOT trigger a federated search.
++                    - `remote`: searches users known to this homeserver as well as
++                      users on other homeservers, via the federated user directory
++                      search endpoint.
++
++                    Defaults to `remote`.
++                  example: remote
+               required:
+                 - search_term
+         required: true
+@@ -98,6 +125,14 @@ paths:
+                   limited:
+                     type: boolean
+                     description: Indicates if the result list has been truncated by the limit.
++                  search_token:
++                    type: string
++                    description: |-
++                      A unique identifier that indicates that more results can
++                      be retrieved by querying again with this `search_token`.
++                      `limited` should be `true` when `search_token` is
++                      returned.
++                    example: a1d29g4f73
+               examples:
+                 response:
+                   value: {
+diff --git a/data/api/server-server/user_directory.yaml b/data/api/server-server/user_directory.yaml
+new file mode 100644
+index 0000000..0a5de1a
+--- /dev/null
++++ b/data/api/server-server/user_directory.yaml
+@@ -0,0 +1,167 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Federation User Directory API
++  version: 1.0.0
++paths:
++  /user_directory/search:
++    post:
++      summary: Searches the user directory of the receiving homeserver.
++      description: |-
++        Searches the user directory of the receiving homeserver for users
++        matching a search term, as a federation counterpart to the
++        [Client-Server user directory search](/client-server-api/#post_matrixclientv3user_directorysearch)
++        endpoint.
++
++        The search is performed on all of the users' profile fields, and all
++        of their profile fields are returned in the results.
++
++        The receiving homeserver MUST NOT forward the search to any other
++        homeserver, and MUST only return results for users known locally.
++        This avoids loops between homeservers which know each other.
++
++        The receiving homeserver MUST verify that the server name of the
++        `requester` matches the requester server which sent the request.
++
++        The `requester` is used by the receiving homeserver to filter the
++        results according to each user's visibility preference, as set through
++        their [`m.user_directory`](/client-server-api/#muser_directory)
++        account data.
++
++        The receiving homeserver SHOULD rate limit this endpoint, SHOULD NOT
++        answer for a `search_term` shorter than 3 characters unless an exact
++        match is available, and SHOULD log requests from each server to help
++        identify abusive servers.
++      operationId: searchRemoteUserDirectory
++      security:
++        - signedRequest: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                requester:
++                  type: string
++                  format: mx-user-id
++                  pattern: "^@"
++                  example: "@foo:origin.org"
++                  description: |-
++                    The user ID of the user on the requesting homeserver which
++                    initiated the search. The server name of this user ID MUST
++                    match the server which signed the request.
++                limit:
++                  type: integer
++                  description: The maximum number of results to return. Defaults to 10.
++                  example: 10
++                search_term:
++                  type: string
++                  description: The term to search for.
++                  example: foo
++              example: {
++                "requester": "@foo:origin.org",
++                "limit": 10,
++                "search_term": "foo"
++              }
++              required:
++                - requester
++                - search_term
++        required: true
++      responses:
++        "200":
++          description: The results of the search.
++          content:
++            application/json:
++              schema:
++                type: object
++                required:
++                  - results
++                  - limited
++                properties:
++                  limited:
++                    type: boolean
++                    description: Indicates if the result list has been truncated by the limit.
++                  results:
++                    type: array
++                    description: Ordered by rank and then whether or not profile info is available.
++                    items:
++                      title: User
++                      type: object
++                      required:
++                        - user_id
++                      properties:
++                        user_id:
++                          type: string
++                          example: "@foo:bar.com"
++                          description: The user's matrix user ID.
++                          format: mx-user-id
++                          pattern: "^@"
++                        display_name:
++                          type: string
++                          example: Foo
++                          description: The display name of the user, if one exists.
++                        avatar_url:
++                          type: string
++                          format: mx-mxc-uri
++                          pattern: "^mxc:\\/\\/"
++                          example: mxc://bar.com/foo
++                          description: The avatar url, as an [`mxc://`
++                            URI](/client-server-api/#matrix-content-mxc-uris),
++                            if one exists.
++                        m.tz:
++                          type: string
++                          description: The name of the user's time zone, if one exists.
++                            The name SHOULD be registered in the
++                            [IANA Time Zone Database](https://www.iana.org/time-zones).
++                          example: America/New_York
++                      additionalProperties:
++                        description: Additional profile fields of the user.
++              examples:
++                response:
++                  value: {
++                    "limited": false,
++                    "results": [
++                      {
++                        "user_id": "@foo:bar.com",
++                        "display_name": "Foo",
++                        "avatar_url": "mxc://bar.com/foo",
++                        "m.tz": "America/New_York"
++                      }
++                    ]
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/rate_limited.yaml
++      tags:
++        - User directory
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8448
++      basePath:
++        default: /_matrix/federation/v3
++components:
++  securitySchemes:
++    signedRequest:
++      $ref: definitions/security.yaml#/signedRequest
+diff --git a/data/event-schemas/examples/m.user_directory.yaml b/data/event-schemas/examples/m.user_directory.yaml
+new file mode 100644
+index 0000000..245c437
+--- /dev/null
++++ b/data/event-schemas/examples/m.user_directory.yaml
+@@ -0,0 +1,7 @@
++{
++  "$ref": "core/event.json",
++  "type": "m.user_directory",
++  "content": {
++    "visibility": "local"
++  }
++}
+diff --git a/data/event-schemas/schema/m.user_directory.yaml b/data/event-schemas/schema/m.user_directory.yaml
+new file mode 100644
+index 0000000..527cc8b
+--- /dev/null
++++ b/data/event-schemas/schema/m.user_directory.yaml
+@@ -0,0 +1,43 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++description: |-
++  Controls a user's visibility in the user directory. Kept in `account_data`
++  in an event of type `m.user_directory`.
++
++  If the `visibility` property is omitted or `null`, the user has not set a
++  preference and the homeserver should apply its default behaviour, where the
++  user is visible to users who share a room with them or who are joined to a
++  room with a `public` join rule or `world_readable` history visibility.
++properties:
++  content:
++    type: object
++    properties:
++      visibility:
++        anyOf:
++          - type: string
++            enum:
++              - hidden
++              - local
++              - restricted
++              - remote
++          - type: "null"
++        description: |-
++          The visibility of the user in the user directory:
++
++          - `hidden`: the user is not visible to anyone.
++          - `local`: the user is visible only to users on their own homeserver.
++          - `restricted`: the user is visible to users sharing a room with them.
++          - `remote`: the user is visible to users on the local homeserver and
++            on remote homeservers.
++
++          A value of `null`, or omitting the property, means the user has not
++          set a preference.
++  type:
++    enum:
++      - m.user_directory
++    type: string
++title: User Directory Visibility
++type: object
