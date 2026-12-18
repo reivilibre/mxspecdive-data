@@ -1,0 +1,141 @@
+diff --git a/data/api/server-server/definitions/event-schemas/m.presence.yaml b/data/api/server-server/definitions/event-schemas/m.presence.yaml
+index c79729e..6cee099 100644
+--- a/data/api/server-server/definitions/event-schemas/m.presence.yaml
++++ b/data/api/server-server/definitions/event-schemas/m.presence.yaml
+@@ -67,5 +67,32 @@ allOf:
+                     `last_active_ago` within the last few minutes. Defaults
+                     to false.
+                   example: true
++                allowed_recipients:
++                  type: array
++                  description: |-
++                    A list of user IDs and user ID globs of the local users of
++                    the receiving homeserver that may receive this presence
++                    update. The receiving homeserver MUST only distribute the
++                    update to its local users whose user IDs match this list.
++                    The sending server SHOULD NOT include user IDs or globs
++                    which do not match any user on the receiving homeserver,
++                    and SHOULD NOT include more than 256 entries; any remaining
++                    entries can be sent in further `m.presence` EDUs.
++
++                    If this field is absent, empty, or null, the update is to
++                    be treated as if this field were not specified: the
++                    receiving server distributes it as it would any other
++                    presence update (typically to users who share a room with
++                    the user).
++
++                    The sending server resolves room IDs to their joined
++                    members before sending the event, so this list never
++                    contains room IDs.
++                  items:
++                    type: string
++                    description: A user ID or user ID glob.
++                  example:
++                    - "@alice:example.org"
++                    - "@b*:example.org"
+               required: ['user_id', 'presence', 'last_active_ago']
+         required: ['push']
+diff --git a/data/event-schemas/examples/m.presence_sharing_config.yaml b/data/event-schemas/examples/m.presence_sharing_config.yaml
+new file mode 100644
+index 0000000..e64b464
+--- /dev/null
++++ b/data/event-schemas/examples/m.presence_sharing_config.yaml
+@@ -0,0 +1,15 @@
++{
++  "$ref": "core/event.json",
++  "type": "m.presence_sharing_config",
++  "content": {
++    "allowed_users": [
++      "@alice:example.org",
++      "@b*:example.org",
++      "@*:matrix.org",
++      "!co1dcoffee"
++    ],
++    "denied_users": [
++      "@bob:example.org"
++    ]
++  }
++}
+diff --git a/data/event-schemas/schema/m.presence_sharing_config.yaml b/data/event-schemas/schema/m.presence_sharing_config.yaml
+new file mode 100644
+index 0000000..5fbe9cc
+--- /dev/null
++++ b/data/event-schemas/schema/m.presence_sharing_config.yaml
+@@ -0,0 +1,77 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++description: |-
++  A user's presence sharing configuration is kept in `account_data` in an event
++  of type `m.presence_sharing_config`. It determines to which users the user's
++  homeserver sends presence updates for that user.
++properties:
++  content:
++    type: object
++    properties:
++      allowed_users:
++        type: array
++        description: |-
++          A list of user IDs which are allowed to receive the user's presence
++          updates. Entries may be user IDs, user ID globs (e.g. `@b*:example.org`
++          or `@*:matrix.org`), or room IDs. Globs are matched against user IDs;
++          a room ID entry grants presence to all users in membership state `join`
++          in that room. Globs MUST NOT be used for room IDs.
++        items:
++          type: string
++          description: A user ID, user ID glob, or room ID.
++        examples:
++          - - "@alice:example.org"
++            - "@b*:example.org"
++            - "@*:matrix.org"
++            - "!co1dcoffee"
++      denied_users:
++        type: array
++        description: |-
++          A list of user IDs and room IDs which are denied the user's presence
++          updates. Entries may be user IDs, user ID globs (e.g. `@b*:example.org`),
++          or room IDs. A listed user ID is denied even if it matches an entry in
++          `allowed_users`; a listed room ID denies presence to users who share
++          only rooms listed here with the user.
++        items:
++          type: string
++          description: A user ID, user ID glob, or room ID.
++        examples:
++          - - "@bob:example.org"
++            - "!co1dcoffee"
++    description: |-
++      The user's presence sharing configuration. The user's homeserver sends
++      presence updates according to the following algorithm:
++
++      1. Presence is sent to all users whose user ID is listed in
++         `allowed_users`, either explicitly or by matching a glob.
++      2. Presence is sent to all joined members of every room whose ID is listed
++         in `allowed_users`, unless the user is ignored by the sending user or
++         the receiving user is listed in `denied_users`, explicitly or by
++         matching a glob.
++      3. Presence is sent to all users who share a room with the sending user,
++         unless the user is ignored by the sending user, the receiving user is
++         listed in `denied_users`, explicitly or by matching a glob, or the
++         room's ID is listed in `denied_users`.
++
++      Servers MUST NOT send presence to any user that the sending user does not
++      share a room with and that is not listed in `allowed_users`.
++
++      A user who shares several rooms with the sending user still receives
++      presence if at least one of those rooms is not listed in `denied_users`,
++      even if others are. If all of the shared rooms are listed in
++      `denied_users`, the user does not receive presence.
++
++      Servers SHOULD ignore rooms listed in either list which the user is not a
++      member of, and remove rooms from either list when the user leaves the
++      room.
++
++      Servers MAY pre-configure arbitrary values for this event.
++  type:
++    enum:
++      - m.presence_sharing_config
++    type: string
++title: Presence Sharing Configuration
++type: object
