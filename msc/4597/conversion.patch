@@ -1,0 +1,855 @@
+diff --git a/content/appendices.md b/content/appendices.md
+index f6a6d9f..084a01f 100644
+--- a/content/appendices.md
++++ b/content/appendices.md
+@@ -344,11 +344,19 @@ it which is added back to the original JSON object along with the
+ 
+ The *signing key identifier* is the concatenation of the *signing
+ algorithm* and a *key identifier*. The *signing algorithm* identifies
+-the algorithm used to sign the JSON. The currently supported value for
+-*signing algorithm* is `ed25519` as implemented by NACL
+-(<http://nacl.cr.yp.to/>). The *key identifier* is used to distinguish
++the algorithm used to sign the JSON. The currently supported values for
++*signing algorithm* are `ed25519`, as implemented by NACL
++(<http://nacl.cr.yp.to/>), and `mldsa65`, as implemented by ML-DSA-65
++(<https://csrc.nist.gov/pubs/fips/204/final>). The *key identifier* is used to distinguish
+ between different signing keys used by the same entity.
+ 
++The [required algorithms](/server-server-api/#validating-hashes-and-signatures-on-received-events)
++of a room version define which signing algorithms MUST have a valid signature
++for events in that room. When signing an event, the ML-DSA-65 context string
++for room version 13 is `matrix.pdu.v1`. When signing a server key response, the
++ML-DSA-65 context string is `matrix.keys.v1`. When signing a federation request,
++the ML-DSA-65 context string is `matrix.request.v1`.
++
+ The `unsigned` object and the `signatures` object are not covered by the
+ signature. Therefore intermediate entities can add unsigned data such as
+ timestamps and additional signatures.
+diff --git a/content/rooms/_index.md b/content/rooms/_index.md
+index 818ae3c..9d1f4aa 100644
+--- a/content/rooms/_index.md
++++ b/content/rooms/_index.md
+@@ -36,12 +36,13 @@ Alternatively, consider flipping the column/row organization to be features
+ up top and versions on the left.
+ -->
+ 
+-| Feature \ Version | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+-|-------------------|---|---|---|---|---|---|---|---|---|----|----|----|
+-| **Knocking**      | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+-| **Restricted join rules** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ |
+-| **`knock_restricted` join rule** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ |
+-| **Additional room creators** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ |
++| Feature \ Version | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
++|-------------------|---|---|---|---|---|---|---|---|---|----|----|----|----|
++| **Knocking**      | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ❌ |
++| **Restricted join rules** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ | ❌ |
++| **`knock_restricted` join rule** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ❌ |
++| **Additional room creators** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ❌ |
++| **Hybrid PQ event signing** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ |
+ 
+ ## Complete list of room versions
+ 
+@@ -80,6 +81,8 @@ The available room versions are:
+ -   [Version 12](/rooms/v12) - **Stable**. Changes room IDs to be hashes of the
+     create event, formalizes room creators with infinite power level, and iterates
+     on state resolution.
++-   [Version 13](/rooms/v13) - **Stable**. Requires events to be signed with
++    both the `ed25519` and `mldsa65` signing algorithms.
+ 
+ ## Room version grammar
+ 
+diff --git a/content/rooms/fragments/v13-event-format.md b/content/rooms/fragments/v13-event-format.md
+new file mode 100644
+index 0000000..ec0a6d5
+--- /dev/null
++++ b/content/rooms/fragments/v13-event-format.md
+@@ -0,0 +1,3 @@
++Events in rooms of this version have the following structure:
++
++{{% definition path="api/server-server/definitions/pdu_v13" %}}
+diff --git a/content/rooms/v13.md b/content/rooms/v13.md
+new file mode 100644
+index 0000000..49bc2d7
+--- /dev/null
++++ b/content/rooms/v13.md
+@@ -0,0 +1,473 @@
++---
++title: Room Version 13
++type: docs
++weight: 100
++version: 13
++---
++
++This room version builds on [version 12](/rooms/v12) by requiring events to be
++signed with both the `ed25519` and `mldsa65` signing algorithms.
++
++## Client considerations
++
++There are no client considerations introduced in this room version. Clients
++which implement the redaction algorithm locally should refer to the
++[redactions](#redactions) section below for a full overview of the algorithm.
++
++## Server implementation components
++
++{{% boxes/warning %}}
++The information contained in this section is strictly for server
++implementors. Applications which use the Client-Server API are generally
++unaffected by the intricacies contained here. The section above
++regarding client considerations is the resource that Client-Server API
++use cases should reference.
++{{% /boxes/warning %}}
++
++Room version 13 is based upon room version 12 with the following considerations.
++
++### Event format
++
++{{% rver-fragment name="v13-event-format" %}}
++
++### Signing
++
++The *required algorithms* for this room version are `["ed25519", "mldsa65"]`.
++To pass the signature check described in the
++[server-server API](/server-server-api#validating-hashes-and-signatures-on-received-events),
++an event MUST have a valid signature for ALL of the *required algorithms*.
++Signatures using algorithms not in this list MUST be ignored.
++
++The ML-DSA-65 context string used when signing PDUs in this room version is
++`matrix.pdu.v1`.
++
++### Authorisation rules
++
++Events must be signed by the server denoted by the `sender` property.
++
++The types of state events that affect authorisation are:
++
++-   [`m.room.create`](/client-server-api#mroomcreate)
++-   [`m.room.member`](/client-server-api#mroommember)
++-   [`m.room.join_rules`](/client-server-api#mroomjoin_rules)
++-   [`m.room.power_levels`](/client-server-api#mroompower_levels)
++-   [`m.room.third_party_invite`](/client-server-api#mroomthird_party_invite)
++
++{{% boxes/note %}}
++Power levels are inferred from defaults when not explicitly supplied.
++For example, mentions of the `sender`'s power level can also refer to
++the default power level for users in the room.
++{{% /boxes/note %}}
++
++{{% boxes/note %}}
++The power level of "room creators" is infinitely high.
++
++Room creators include:
++* The user ID denoted by the `sender` of the `m.room.create` event in the room.
++* Any user IDs contained in the `additional_creators` array in `content` of the
++  `m.room.create` event in the room, if `additional_creators` is present.
++
++Room creators cannot be demoted to a lower power level, even through `m.room.power_levels`.
++This is reflected in rule 10.4 below.
++{{% /boxes/note %}}
++
++{{% boxes/note %}}
++`m.room.redaction` events are subject to auth rules in the same way as any other event.
++In practice, that means they will normally be allowed by the auth rules, unless the
++`m.room.power_levels` event sets a power level requirement for `m.room.redaction`
++events via the `events` or `events_default` properties. In particular, the _redact
++level_ is **not** considered by the auth rules.
++
++The ability to send a redaction event does not mean that the redaction itself should
++be performed. Receiving servers must perform additional checks, as described in
++the [Handling redactions](#handling-redactions) section.
++{{% /boxes/note %}}
++
++{{% boxes/note %}}
++The `m.room.create` event MUST NOT be selected for `auth_events` on events. The
++`room_id` (being the `m.room.create` event's ID) implies this instead. This is
++reflected in a change to rule 3.2 below.
++{{% /boxes/note %}}
++
++The rules are as follows:
++
++1.  If type is `m.room.create`:
++    1.  If it has any `prev_events`, reject.
++    2.  If the event has a `room_id`, reject.
++
++        **Note**: The room ID is the event ID of the event with sigil `!` instead
++        of `$`.
++    3.  If `content.room_version` is present and is not a recognised
++        version, reject.
++    4.  If `additional_creators` is present in `content` and
++        is not an array of strings where each string passes the same [user ID](/appendices#user-identifiers)
++        validation applied to `sender`, reject.
++    5.  Otherwise, allow.
++2. If the event's `room_id` is not an event ID for an accepted
++   (not rejected) `m.room.create` event, with the sigil `!` instead of `$`, reject.
++3.  Considering the event's `auth_events`:
++    1.  If there are duplicate entries for a given `type` and `state_key` pair,
++        reject.
++    2.  If there are entries whose `type` and `state_key`
++        don't match those specified by the [auth events selection](/server-server-api#auth-events-selection)
++        algorithm described in the server specification, reject.
++
++        **Note**: In this room version, `m.room.create` MUST NOT be selected.
++    3.  If there are entries which were themselves rejected under the [checks
++        performed on receipt of a
++        PDU](/server-server-api/#checks-performed-on-receipt-of-a-pdu), reject.
++    5.  If any event in `auth_events` has a `room_id` which does not match that of
++        the event being authorised, reject.
++4. If the `content` of the `m.room.create` event in the room state has the
++   property `m.federate` set to `false`, and the `sender` domain of the event
++   does not match the `sender` domain of the create event, reject.
++5.  If type is `m.room.member`:
++    1.  If there is no `state_key` property, or no `membership` property in
++        `content`, reject.
++    2.  If `content` has a `join_authorised_via_users_server`
++        key:
++        1.  If the event is not validly signed with ALL the *required algorithms*
++            (`ed25519` and `mldsa65`) by the homeserver of the user ID denoted
++            by the key, reject.
++    3.  If `membership` is `join`:
++        1.  If the only previous event is an `m.room.create` and the
++            `state_key` is the sender of the `m.room.create`, allow.
++        2.  If the `sender` does not match `state_key`, reject.
++        3.  If the `sender` is banned, reject.
++        4.  If the `join_rule` is `invite` or `knock` then allow if
++            membership state is `invite` or `join`.
++        5.  If the `join_rule` is `restricted` or `knock_restricted`:
++            1.  If membership state is `join` or `invite`, allow.
++            2.  If the `join_authorised_via_users_server` key in `content`
++                is not a user with sufficient permission to invite other
++                users or is not a joined member of the room, reject.
++            3.  Otherwise, allow.
++        6.  If the `join_rule` is `public`, allow.
++        7.  Otherwise, reject.
++    4.  If `membership` is `invite`:
++        1.  If `content` has a `third_party_invite` property:
++            1.  If *target user* is banned, reject.
++            2.  If `content.third_party_invite` does not have a `signed`
++                property, reject.
++            3.  If `signed` does not have `mxid` and `token` properties,
++                reject.
++            4.  If `mxid` does not match `state_key`, reject.
++            5.  If there is no `m.room.third_party_invite` event in the
++                current room state with `state_key` matching `token`,
++                reject.
++            6.  If `sender` does not match `sender` of the
++                `m.room.third_party_invite`, reject.
++            7.  If any signature in `signed` matches any public key in
++                the `m.room.third_party_invite` event, allow. The public
++                keys are in `content` of `m.room.third_party_invite` as:
++                1.  A single public key in the `public_key` property.
++                2.  A list of public keys in the `public_keys` property.
++            8.  Otherwise, reject.
++        2.  If the `sender`'s current membership state is not `join`,
++            reject.
++        3.  If *target user*'s current membership state is `join` or
++            `ban`, reject.
++        4.  If the `sender`'s power level is greater than or equal to
++            the *invite level*, allow.
++        5.  Otherwise, reject.
++    5.  If `membership` is `leave`:
++        1.  If the `sender` matches `state_key`, allow if and only if
++            that user's current membership state is `invite`, `join`,
++            or `knock`.
++        2.  If the `sender`'s current membership state is not `join`,
++            reject.
++        3.  If the *target user*'s current membership state is `ban`,
++            and the `sender`'s power level is less than the *ban level*,
++            reject.
++        4.  If the `sender`'s power level is greater than or equal to
++            the *kick level*, and the *target user*'s power level is
++            less than the `sender`'s power level, allow.
++        5.  Otherwise, reject.
++    6.  If `membership` is `ban`:
++        1.  If the `sender`'s current membership state is not `join`,
++            reject.
++        2.  If the `sender`'s power level is greater than or equal to
++            the *ban level*, and the *target user*'s power level is less
++            than the `sender`'s power level, allow.
++        3.  Otherwise, reject.
++    7. If `membership` is `knock`:
++        1.  If the `join_rule` is anything other than `knock` or
++            `knock_restricted`, reject.
++        2.  If `sender` does not match `state_key`, reject.
++        3.  If the `sender`'s current membership is not `ban`, `invite`,
++            or `join`, allow.
++        4.  Otherwise, reject.
++    8.  Otherwise, the membership is unknown. Reject.
++6.  If the `sender`'s current membership state is not `join`, reject.
++7.  If type is `m.room.third_party_invite`:
++    1.  Allow if and only if `sender`'s current power level is greater
++        than or equal to the *invite level*.
++8.  If the event type's *required power level* is greater than the
++    `sender`'s power level, reject.
++9.  If the event has a `state_key` that starts with an `@` and does not
++    match the `sender`, reject.
++10. If type is `m.room.power_levels`:
++    1.  If any of the properties `users_default`, `events_default`, `state_default`,
++        `ban`, `redact`, `kick`, or `invite` in `content` are present and
++        not an integer, reject.
++    2.  If either of the properties `events` or `notifications` in `content`
++        are present and not an object with values that are integers,
++        reject.
++    3.  If the `users` property in `content` is not an object with keys that
++        are valid user IDs with values that are integers, reject.
++    4.  If the `users` property in `content` contains the
++        `sender` of the `m.room.create` event or any of the `additional_creators`
++        array (if present) from the `content` of the `m.room.create` event, reject.
++    5.  If there is no previous `m.room.power_levels` event in the room,
++        allow.
++    6.  For the properties `users_default`, `events_default`, `state_default`,
++        `ban`, `redact`, `kick`, `invite` check if they were added,
++        changed or removed. For each found alteration:
++        1.  If the current value is higher than the `sender`'s current
++            power level, reject.
++        2.  If the new value is higher than the `sender`'s current power
++            level, reject.
++    7.  For each entry being changed in, or removed from, the `events` or
++        `notifications` properties:
++        1.  If the current value is greater than the `sender`'s current
++            power level, reject.
++    8.  For each entry being added to, or changed in, the `events` or
++        `notifications` properties:
++        1.  If the new value is greater than the `sender`'s current power
++            level, reject.
++    9.  For each entry being changed in, or removed from, the `users` property,
++        other than the `sender`'s own entry:
++        1.  If the current value is greater than or equal to the `sender`'s
++            current power level, reject.
++    10. For each entry being added to, or changed in, the `users` property:
++        1.  If the new value is greater than the `sender`'s current power
++            level, reject.
++    10. Otherwise, allow.
++11. Otherwise, allow.
++
++{{% boxes/note %}}
++Some consequences of these rules:
++
++-   Unless you are a member of the room, the only permitted operations
++    (apart from the initial create/join) are: joining a public room;
++    accepting or rejecting an invitation to a room.
++-   To unban somebody, you must have power level greater than or equal
++    to both the kick *and* ban levels, *and* greater than the target
++    user's power level.
++{{% /boxes/note %}}
++
++### State resolution
++
++The state resolution algorithm is unchanged from [room version 12](/rooms/v12).
++
++#### Definitions
++
++The state resolution algorithm for version 2 rooms uses the following
++definitions, given the set of room states
++{*S*<sub>1</sub>, *S*<sub>2</sub>, …}:
++
++**Power events.**
++A *power event* is a state event with type `m.room.power_levels` or
++`m.room.join_rules`, or a state event with type `m.room.member` where
++the `membership` is `leave` or `ban` and the `sender` does not match the
++`state_key`. The idea behind this is that power events are events that
++might remove someone's ability to do something in the room.
++
++**Unconflicted state map and conflicted state set.**
++The keys of the state maps *S<sub>i</sub>* are 2-tuples of strings of the form
++*K* = `(event_type, state_key)`. The values *V* are state events.
++The key-value pairs (*K*, *V*) across all state maps *S<sub>i</sub>* can be
++divided into two collections.
++If a given key *K* is present in every *S<sub>i</sub>* with the same value *V*
++in each state map, then the pair (*K*, *V*) belongs to the *unconflicted state map*.
++Otherwise, *V* belongs to the *conflicted state set*.
++
++Note that the unconflicted state map only has one event for each key *K*,
++whereas the conflicted state set may contain multiple events with the same key.
++
++**Auth chain.**
++The *auth chain* of an event *E* is the set containing all of *E*'s auth events,
++all of *their* auth events, and so on recursively, stretching back to the
++start of the room. Put differently, these are the events reachable by walking
++the graph induced by an event's `auth_events` links.
++
++**Auth difference.**
++The *auth difference* is calculated by first calculating the full auth
++chain for each state *S*<sub>*i*</sub>, that is the union of the auth
++chains for each event in *S*<sub>*i*</sub>, and then taking every event
++that doesn't appear in every auth chain. If *C*<sub>*i*</sub> is the
++full auth chain of *S*<sub>*i*</sub>, then the auth difference is
++∪ *C*<sub>*i*</sub> − ∩ *C*<sub>*i*</sub>.
++
++**Conflicted state subgraph.**
++Starting from an event in the *conflicted state set* and following `auth_events`
++edges may lead to another event in the conflicted state set. The union of all
++such paths between any pair of events in the conflicted state set (including
++endpoints) forms a subgraph of the original `auth_event` graph, called the
++*conflicted state subgraph*.
++
++**Full conflicted set.**
++The *full conflicted set* is the union of the conflicted state set, the conflicted
++state subgraph, and the auth difference.
++
++**Reverse topological power ordering.**
++The *reverse topological power ordering* of a set of events is the
++lexicographically smallest topological ordering based on the DAG formed
++by auth events. The reverse topological power ordering is ordered from
++earliest event to latest. For comparing two topological orderings to
++determine which is the lexicographically smallest, the following
++comparison relation on events is used: for events *x* and *y*,
++*x* &lt; *y* if
++
++1.  *x*'s sender has *greater* power level than *y*'s sender, when
++    looking at their respective `auth_event`s; or
++2.  the senders have the same power level, but *x*'s `origin_server_ts`
++    is *less* than *y*'s `origin_server_ts`; or
++3.  the senders have the same power level and the events have the same
++    `origin_server_ts`, but *x*'s `event_id` is *less* than *y*'s
++    `event_id`.
++
++The reverse topological power ordering can be found by sorting the
++events using Kahn's algorithm for topological sorting, and at each step
++selecting, among all the candidate vertices, the smallest vertex using
++the above comparison relation.
++
++**Mainline ordering.**
++Let *P* = *P*<sub>0</sub> be an `m.room.power_levels` event.
++Starting with *i* = 0, repeatedly fetch *P*<sub>*i*+1</sub>, the
++`m.room.power_levels` event in the `auth_events` of *P<sub>i</sub>*.
++Increment *i* and repeat until *P<sub>i</sub>* has no `m.room.power_levels`
++event in its `auth_events`.
++The *mainline of P*<sub>0</sub> is the list of events
++    [*P*<sub>0</sub> , *P*<sub>1</sub>, ... , *P<sub>n</sub>*],
++fetched in this way.
++
++Let *e* = *e<sub>0</sub>* be another event (possibly another
++`m.room.power_levels` event). We can compute a similar list of events
++    [*e*<sub>1</sub>, ..., *e<sub>m</sub>*],
++where *e*<sub>*j*+1</sub> is the `m.room.power_levels` event in the
++`auth_events` of *e<sub>j</sub>* and where *e<sub>m</sub>* has no
++`m.room.power_levels` event in its `auth_events`. (Note that the event we
++started with, *e<sub>0</sub>*, is not included in this list. Also note that it
++may be empty, because *e* may not cite an `m.room.power_levels` event in its
++`auth_events` at all.)
++
++Now compare these two lists as follows.
++* Find the smallest index *j* ≥ 1 for which *e<sub>j</sub>* belongs to the
++   mainline of *P*.
++* If such a *j* exists, then *e<sub>j</sub>* = *P<sub>i</sub>* for some unique
++  index *i* ≥ 0. Otherwise set *i* = ∞, where ∞ is a sentinel value greater
++  than any integer.
++* In both cases, the *mainline position* of *e* is *i*.
++
++Given mainline positions calculated from *P*, the *mainline ordering based on* *P* of a set of events is the ordering,
++from smallest to largest, using the following comparison relation on
++events: for events *x* and *y*, *x* &lt; *y* if
++
++1.  the mainline position of *x* is **greater** than
++    the mainline position of *y* (i.e. the auth chain of
++    *x* is based on an earlier event in the mainline than *y*); or
++2.  the mainline positions of the events are the same, but *x*'s
++    `origin_server_ts` is *less* than *y*'s `origin_server_ts`; or
++3.  the mainline positions of the events are the same and the events have the
++    same `origin_server_ts`, but *x*'s `event_id` is *less* than *y*'s
++    `event_id`.
++
++**Iterative auth checks.**
++The *iterative auth checks algorithm* takes as input an initial room
++state and a sorted list of state events, and constructs a new room state
++by iterating through the event list and applying the state event to the
++room state if the state event is allowed by the [authorisation
++rules](/server-server-api#authorisation-rules).
++If the state event is not allowed by the authorisation rules, then the
++event is ignored. If a `(event_type, state_key)` key that is required
++for checking the authorisation rules is not present in the state, then
++the appropriate state event from the event's `auth_events` is used if
++the auth event is not rejected.
++
++#### Algorithm
++
++The *resolution* of a set of states is obtained as follows:
++
++1.  Select the set *X* of all *power events* that appear in the *full
++    conflicted set*. For each such power event *P*, enlarge *X* by adding
++    the events in the auth chain of *P* which also belong to the full
++    conflicted set. Sort *X* into a list using the *reverse topological
++    power ordering*.
++2.  Apply the *iterative auth checks algorithm*,
++    starting from an *empty* state map, to the list of events from the previous
++    step to get a partially resolved state.
++3.  Take all remaining events that weren't picked in step 1 and order
++    them by the mainline ordering based on the power level in the
++    partially resolved state obtained in step 2.
++4.  Apply the *iterative auth checks algorithm* on the partial resolved
++    state and the list of events from the previous step.
++5.  Update the result by replacing any event with the event with the
++    same key from the *unconflicted state map*, if such an event exists,
++    to get the final resolved state.
++
++#### Rejected events
++
++Events that have been rejected due to failing auth based on the state at
++the event (rather than based on their auth chain) are handled as usual
++by the algorithm, unless otherwise specified.
++
++Note that no events rejected due to failure to auth against their auth
++chain should appear in the process, as they should not appear in state
++(the algorithm only uses events that appear in either the state sets or
++in the auth chain of the events in the state sets).
++
++{{% boxes/rationale %}}
++This helps ensure that different servers' view of state is more likely
++to converge, since rejection state of an event may be different. This
++can happen if a third server gives an incorrect version of the state
++when a server joins a room via it (either due to being faulty or
++malicious). Convergence of state is a desirable property as it ensures
++that all users in the room have a (mostly) consistent view of the state
++of the room. If the view of the state on different servers diverges it
++can lead to bifurcation of the room due to e.g. servers disagreeing on
++who is in the room.
++
++Intuitively, using rejected events feels dangerous, however:
++
++1.  Servers cannot arbitrarily make up state, since they still need to
++    pass the auth checks based on the event's auth chain (e.g. they
++    can't grant themselves power levels if they didn't have them
++    before).
++2.  For a previously rejected event to pass auth there must be a set of
++    state that allows said event. A malicious server could therefore
++    produce a fork where it claims the state is that particular set of
++    state, duplicate the rejected event to point to that fork, and send
++    the event. The duplicated event would then pass the auth checks.
++    Ignoring rejected events would therefore not eliminate any potential
++    attack vectors.
++{{% /boxes/rationale %}}
++
++Rejected auth events are deliberately excluded from use in the iterative
++auth checks, as auth events aren't re-authed (although non-auth events
++are) during the iterative auth checks.
++
++## Unchanged from v12
++
++The following sections have not been modified since v12, but are included for
++completeness.
++
++### Redactions
++
++{{% rver-fragment name="v11-redactions" %}}
++
++### Handling redactions
++
++{{% rver-fragment name="v3-handling-redactions" %}}
++
++### Event IDs
++
++{{% rver-fragment name="v4-event-ids" %}}
++
++### Canonical JSON
++
++{{% rver-fragment name="v6-canonical-json" %}}
++
++### Signing key validity period
++
++{{% rver-fragment name="v5-signing-requirements" %}}
+diff --git a/content/server-server-api.md b/content/server-server-api.md
+index 85da017..3d5f515 100644
+--- a/content/server-server-api.md
++++ b/content/server-server-api.md
+@@ -254,6 +254,24 @@ Homeservers publish their signing keys in a JSON object at
+ homeserver and for signing events. It contains a list of
+ `old_verify_keys` which are only valid for signing events.
+ 
++Homeservers MUST publish both an `ed25519` key and an `mldsa65` key in
++`verify_keys`, and MUST sign the `GET /_matrix/key/v2/server` response with
++both an `ed25519` key and an `mldsa65` key that are present in `verify_keys`
++and valid within `valid_until_ts`. The `signatures` in the response MUST
++include 1 `ed25519` signature and 1 `mldsa65` signature meeting these
++requirements.
++
++The response also contains a `request_algorithms` field listing the
++signing algorithms the homeserver supports for authenticating federation
++requests, for example `["ed25519", "mldsa65"]`. When both algorithms are
++present, incoming requests from this homeserver MUST be authenticated with
++a signature from an `ed25519` key AND a signature from an `mldsa65` key,
++both of which are present in `verify_keys` and valid within
++`valid_until_ts`.
++
++The homeserver signs the response using the ML-DSA context string
++`matrix.keys.v1`.
++
+ {{% http-api spec="server-server" api="keys_server" %}}
+ 
+ #### Querying Keys Through Another Server
+@@ -265,6 +283,11 @@ keys from the queried servers through use of the
+ additionally sign the response from the queried server before returning
+ the results.
+ 
++Notary servers are not covered by room version signing requirements, so
++notary servers MUST sign their responses with BOTH `ed25519` and `mldsa65`
++keys. The ML-DSA context string used when signing notary server and
++self-signed key responses is `matrix.keys.v1`.
++
+ Notary servers can return keys for servers that are offline or having
+ issues serving their own keys by using cached responses. Keys can be
+ queried from multiple servers to mitigate against DNS spoofing.
+@@ -383,9 +406,27 @@ The authorisation parameters to include are:
+ - `key`: the ID, including the algorithm name, of the sending server's key used
+   to sign the request.
+ - `sig`: the signature of the JSON as calculated in step 1.
++- `mldsa_key`: the ML-DSA-65 key ID, including the algorithm name, e.g.
++  `mldsa65:abc123`, of the sending server's key used to sign the request with
++  ML-DSA-65.
++- `mldsa_sig`: the ML-DSA-65 signature of the JSON as calculated in step 1.
+ 
+ Unknown parameters are ignored.
+ 
++Starting at some point in the future, servers will begin signing federation
++requests with both their `ed25519` and `mldsa65` keys. The ML-DSA context
++string used when signing federation requests is `matrix.request.v1`.
++
++When the sending server's
++[`GET /_matrix/key/v2/server`](#get_matrixkeyv2server) response contains both
++`ed25519` and `mldsa65` in its `request_algorithms`, incoming requests from
++that server MUST be authenticated with a valid signature from an `ed25519`
++key AND a valid signature from an `mldsa65` key that are present in its
++`verify_keys` and valid within `valid_until_ts`. The `ed25519` signature is
++carried by the `key` and `sig` parameters, and the `mldsa65` signature by the
++`mldsa_key` and `mldsa_sig` parameters. This remains backwards compatible
++because `key` and `sig` are still present for the `ed25519` key.
++
+ {{% boxes/note %}}
+ {{% changed-in v="1.11" %}}
+ This section used to reference [RFC 7235](https://datatracker.ietf.org/doc/html/rfc7235#section-2.1)
+@@ -1551,6 +1592,12 @@ Events sent in rooms with [Policy Servers](#policy-servers) MUST [ask](#asking-f
+ the Policy Server for a signature too.
+ {{% /boxes/note %}}
+ 
++Each room version defines *required algorithms*: a list of
++[signing algorithms](/appendices#signing-details) which MUST all sign every
++event in the room. For room versions 1–12, the *required algorithms* are
++`["ed25519"]`. For room version 13, they are `["ed25519", "mldsa65"]`. This
++creates a non-composite hybrid signing scheme.
++
+ ### Validating hashes and signatures on received events
+ 
+ When a server receives an event over federation from another server, the
+@@ -1560,9 +1607,19 @@ First the signatures are checked. The event is redacted following the
+ [redaction algorithm](/client-server-api#redactions), and
+ the resultant object is checked for signatures from the originating
+ server, following the algorithm described in [Checking for a
+-signature](/appendices#checking-for-a-signature). Note that this
+-step should succeed whether we have been sent the full event or a
+-redacted copy.
++signature](/appendices#checking-for-a-signature). For the signature check to
++succeed, there MUST be a valid signature for ALL of the room version's
++*required algorithms*. Signatures using algorithms not in the room version's
++*required algorithms* MUST be ignored. Note that this step should succeed
++whether we have been sent the full event or a redacted copy.
++
++This assumes that each signing algorithm maps to exactly one key and hence
++one signature. In the unlikely event that there are multiple signatures for
++the same algorithm by the same entity, ALL signatures must be valid for the
++check to pass.
++
++For room version 13, the ML-DSA context string used when signing PDUs is
++`matrix.pdu.v1`.
+ 
+ For room versions 3 and later, unless the event is a 3rd party invite, only the
+ signature(s) from the originating server (the server the `sender` belongs to)
+diff --git a/data/api/server-server/definitions/components/pdu_signatures_v13.yaml b/data/api/server-server/definitions/components/pdu_signatures_v13.yaml
+new file mode 100644
+index 0000000..0f2ceb9
+--- /dev/null
++++ b/data/api/server-server/definitions/components/pdu_signatures_v13.yaml
+@@ -0,0 +1,39 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++type: object
++description: |-
++  The signatures field of PDUs for room version 13 and beyond.
++
++  Events in room version 13 MUST be signed with both the `ed25519` and
++  `mldsa65` signing algorithms. The ML-DSA context string used when signing
++  PDUs is `matrix.pdu.v1`.
++properties:
++  signatures:
++    type: object
++    description: |-
++      Signatures for the PDU, following the algorithm specified in [Signing Events](/server-server-api/#signing-events).
++
++      In this room version, signatures MUST be present for both the `ed25519`
++      and `mldsa65` signing algorithms.
++    example: {
++      "example.com": {
++        "ed25519:key_version": "86BytesOfSignatureOfTheRedactedEvent",
++        "mldsa65:key_version": "3309BytesOfMLDSA65SignatureOfTheRedactedEvent"
++      }
++    }
++    additionalProperties:
++      type: object
++      title: Server Signatures
++      additionalProperties:
++        type: string
+diff --git a/data/api/server-server/definitions/keys.yaml b/data/api/server-server/definitions/keys.yaml
+index c3f7108..43fb1d5 100644
+--- a/data/api/server-server/definitions/keys.yaml
++++ b/data/api/server-server/definitions/keys.yaml
+@@ -30,6 +30,10 @@ properties:
+       algorithm and `abc123` being the version in the example below). Together,
+       this forms the Key ID. The version must have characters matching the regular
+       expression `[a-zA-Z0-9_]`.
++
++      The signing algorithms are `ed25519` and `mldsa65`. Public keys using those
++      algorithms are given with key IDs prefixed by `ed25519:` and `mldsa65:`
++      respectively.
+     additionalProperties:
+       type: object
+       title: Verify Key
+@@ -79,11 +83,34 @@ properties:
+       Digital signatures for this object signed using the `verify_keys`.
+ 
+       The signature is calculated using the process described at [Signing JSON](/appendices/#signing-json).
++
++      The signatures MUST include a signature using an `ed25519` key and a signature
++      using an `mldsa65` key, both of which are present in `verify_keys` and are valid
++      within `valid_until_ts`.
+     title: Signatures
+     additionalProperties:
+       type: object
+       additionalProperties:
+         type: string
++  request_algorithms:
++    type: array
++    description: |-
++      The signing algorithms the homeserver supports for authenticating
++      [federation requests](/server-server-api/#request-authentication).
++
++      For example, `["ed25519", "mldsa65"]`. The supported signing algorithms are
++      `ed25519` and `mldsa65`.
++
++      When both `ed25519` and `mldsa65` are present, incoming federation requests
++      from this homeserver MUST be authenticated with a valid signature from an
++      `ed25519` key and a valid signature from an `mldsa65` key, both of which are
++      present in `verify_keys` and are valid within `valid_until_ts`.
++    items:
++      type: string
++      enum:
++        - ed25519
++        - mldsa65
++    example: ["ed25519", "mldsa65"]
+   valid_until_ts:
+     type: integer
+     format: int64
+diff --git a/data/api/server-server/definitions/pdu_v13.yaml b/data/api/server-server/definitions/pdu_v13.yaml
+new file mode 100644
+index 0000000..285db53
+--- /dev/null
++++ b/data/api/server-server/definitions/pdu_v13.yaml
+@@ -0,0 +1,25 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++type: object
++title: Persistent Data Unit
++description: A persistent data unit (event) for room version 13 and beyond.
++example:
++  $ref: "../examples/pdu_v13.json"
++allOf:
++  # v13 is the v12 event, but also requires mldsa65 signatures.
++  - $ref: "components/pdu_base.yaml"
++  - $ref: "components/auth_events_prev_events_v4.yaml"
++  - $ref: "components/depth_v6.yaml"
++  - $ref: "components/room_id_v12.yaml"
++  - $ref: "components/pdu_signatures_v13.yaml"
+diff --git a/data/api/server-server/examples/pdu_v13.json b/data/api/server-server/examples/pdu_v13.json
+new file mode 100644
+index 0000000..6e36d43
+--- /dev/null
++++ b/data/api/server-server/examples/pdu_v13.json
+@@ -0,0 +1,15 @@
++{
++    "allOf": [
++        { "$ref": "components/pdu_base.json" },
++        { "$ref": "components/auth_events_prev_events_v4.json" },
++        {
++            "room_id": "!Nhcu5BS-UMnFX7hBVfVSoXiD7OgH6iRT-xyIuqDnpYQ",
++            "signatures": {
++                "example.com": {
++                    "ed25519:key_version": "86BytesOfSignatureOfTheRedactedEvent",
++                    "mldsa65:key_version": "3309BytesOfMLDSA65SignatureOfTheRedactedEvent"
++                }
++            }
++        }
++    ]
++}
+diff --git a/data/api/server-server/examples/server_key.json b/data/api/server-server/examples/server_key.json
+index ffdfcb5..ad985a7 100644
+--- a/data/api/server-server/examples/server_key.json
++++ b/data/api/server-server/examples/server_key.json
+@@ -3,18 +3,26 @@
+     "verify_keys": {
+         "ed25519:abc123": {
+             "key": "VGhpcyBzaG91bGQgYmUgYSByZWFsIGVkMjU1MTkgcGF5bG9hZA"
++        },
++        "mldsa65:abc123": {
++            "key": "VGhpcyBzaG91bGQgYmUgYSByZWFsIG1sLWRzYS02NSBwYXlsb2Fk"
+         }
+     },
+     "old_verify_keys": {
+         "ed25519:0ldk3y": {
+-        "expired_ts": 1532645052628,
++            "expired_ts": 1532645052628,
+             "key": "VGhpcyBzaG91bGQgYmUgeW91ciBvbGQga2V5J3MgZWQyNTUxOSBwYXlsb2FkLg"
+         }
+     },
+     "signatures": {
+         "example.org": {
+-            "ed25519:auto2": "VGhpcyBzaG91bGQgYWN0dWFsbHkgYmUgYSBzaWduYXR1cmU"
++            "ed25519:auto2": "VGhpcyBzaG91bGQgYWN0dWFsbHkgYmUgYSBzaWduYXR1cmU",
++            "mldsa65:auto2": "VGhpcyBzaG91bGQgYmVlbiBhbiBtbC1kc2E2NSBzaWduYXR1cmU"
+         }
+     },
+-    "valid_until_ts": 1652262000000
++    "valid_until_ts": 1652262000000,
++    "request_algorithms": [
++        "ed25519",
++        "mldsa65"
++    ]
+ }
+diff --git a/data/api/server-server/examples/server_key_notary_signed.json b/data/api/server-server/examples/server_key_notary_signed.json
+index d3a461b..dc9c13c 100644
+--- a/data/api/server-server/examples/server_key_notary_signed.json
++++ b/data/api/server-server/examples/server_key_notary_signed.json
+@@ -2,10 +2,12 @@
+     "$ref": "server_key.json",
+     "signatures": {
+         "example.org": {
+-            "ed25519:abc123": "VGhpcyBzaG91bGQgYWN0dWFsbHkgYmUgYSBzaWduYXR1cmU"
++            "ed25519:abc123": "VGhpcyBzaG91bGQgYWN0dWFsbHkgYmUgYSBzaWduYXR1cmU",
++            "mldsa65:abc123": "VGhpcyBzaG91bGQgYmVlbiBhbiBtbC1kc2E2NSBzaWduYXR1cmU"
+         },
+         "notary.server.com": {
+-            "ed25519:010203": "VGhpcyBpcyBhbm90aGVyIHNpZ25hdHVyZQ"
++            "ed25519:010203": "VGhpcyBpcyBhbm90aGVyIHNpZ25hdHVyZQ",
++            "mldsa65:010203": "VGhpcyBpcyBhbm90aGVyIG1sLWRzYS02NSBzaWduYXR1cmU"
+         }
+     }
+-}
+\ No newline at end of file
++}
