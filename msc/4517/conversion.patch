@@ -1,0 +1,293 @@
+diff --git a/data/api/client-server/third_party_lookup.yaml b/data/api/client-server/third_party_lookup.yaml
+index 139333c..719a451 100644
+--- a/data/api/client-server/third_party_lookup.yaml
++++ b/data/api/client-server/third_party_lookup.yaml
+@@ -26,6 +26,15 @@ paths:
+       operationId: getProtocols
+       security:
+         - accessTokenBearer: []
++      parameters:
++        - in: query
++          name: server
++          description: |-
++            The server to fetch the protocols from. Defaults to the local
++            server. Case sensitive.
++          schema:
++            type: string
++            format: mx-server-name
+       responses:
+         "200":
+           description: The protocols supported by the homeserver.
+@@ -109,6 +118,14 @@ paths:
+           example: irc
+           schema:
+             type: string
++        - in: query
++          name: server
++          description: |-
++            The server to fetch the protocol metadata from. Defaults to the
++            local server. Case sensitive.
++          schema:
++            type: string
++            format: mx-server-name
+       responses:
+         "200":
+           description: The protocol was found and metadata returned.
+@@ -161,6 +178,14 @@ paths:
+             type: object
+             additionalProperties:
+               type: string
++        - in: query
++          name: server
++          description: |-
++            The server to query for the third-party location. Defaults to
++            the local server. Case sensitive.
++          schema:
++            type: string
++            format: mx-server-name
+       responses:
+         "200":
+           description: At least one portal room was found.
+@@ -206,6 +231,14 @@ paths:
+             type: object
+             additionalProperties:
+               type: string
++        - in: query
++          name: server
++          description: |-
++            The server to query for the third-party user. Defaults to the
++            local server. Case sensitive.
++          schema:
++            type: string
++            format: mx-server-name
+       responses:
+         "200":
+           description: The Matrix User IDs found with the given parameters.
+diff --git a/data/api/server-server/third_party_lookup.yaml b/data/api/server-server/third_party_lookup.yaml
+new file mode 100644
+index 0000000..f58fb71
+--- /dev/null
++++ b/data/api/server-server/third_party_lookup.yaml
+@@ -0,0 +1,222 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Federation Third-party Lookup API
++  version: 1.0.0
++paths:
++  /thirdparty/protocols:
++    get:
++      summary: Retrieve metadata about all protocols that a server supports.
++      description: |-
++        Federation version of the Client-Server
++        [`GET /_matrix/client/v3/thirdparty/protocols`](/client-server-api/#get_matrixclientv3thirdpartyprotocols)
++        endpoint.
++
++        Returns the protocol metadata of the application services on the
++        receiving server, including each protocol's `instances` with the
++        `instance_id`s assigned by that server.
++
++        The receiving server consults only its own application services: it
++        MUST NOT delegate the query onwards to a third server, so that the
++        answering server is always authoritative for the ghosts and portals
++        it returns.
++
++        This endpoint should be rate limited, so that bulk enumeration of
++        bridged networks is impractical.
++      operationId: getThirdPartyProtocols
++      security:
++        - signedRequest: []
++      responses:
++        "200":
++          description: The protocols supported by the receiving server.
++          content:
++            application/json:
++              schema:
++                type: object
++                description: Dictionary of supported third-party protocols.
++                additionalProperties:
++                  $ref: ../client-server/definitions/protocol.yaml
++              examples:
++                response:
++                  value: {
++                    "irc": {
++                      "user_fields": ["network", "nickname"],
++                      "location_fields": ["network", "channel"],
++                      "icon": "mxc://example.org/aBcDeFgH",
++                      "field_types": {
++                        "network": {
++                          "regexp": "([a-z0-9]+\\.)*[a-z0-9]+",
++                          "placeholder": "irc.example.org"
++                        },
++                        "nickname": {
++                          "regexp": "[^\\s]+",
++                          "placeholder": "username"
++                        }
++                      },
++                      "instances": [
++                        {
++                          "network_id": "freenode",
++                          "desc": "Freenode",
++                          "icon": "mxc://example.org/JkLmNoPq",
++                          "instance_id": "irc-freenode",
++                          "fields": {
++                            "network": "freenode.net"
++                          }
++                        }
++                      ]
++                    }
++                  }
++      tags:
++        - Third-party Lookup
++  "/thirdparty/user/{protocol}":
++    get:
++      summary: Retrieve the Matrix User ID of a corresponding third-party user.
++      description: |-
++        Federation version of the Client-Server
++        [`GET /_matrix/client/v3/thirdparty/user/{protocol}`](/client-server-api/#get_matrixclientv3thirdpartyuserprotocol)
++        endpoint. Retrieves the Matrix User IDs linked to a user on the
++        third-party network, given a set of user parameters.
++
++        The receiving server consults only its own application services: it
++        MUST NOT delegate the query onwards to a third server.
++
++        This endpoint should be rate limited, so that bulk enumeration of
++        bridged networks is impractical.
++      operationId: queryThirdPartyUserByProtocol
++      security:
++        - signedRequest: []
++      parameters:
++        - in: path
++          name: protocol
++          description: The name of the protocol.
++          required: true
++          example: xmpp
++          schema:
++            type: string
++        - in: query
++          name: fields
++          description: |-
++            One or more custom fields that are passed to the application services
++            to help identify the user.
++          schema:
++            type: object
++            additionalProperties:
++              type: string
++      responses:
++        "200":
++          description: The Matrix User IDs found with the given parameters.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  results:
++                    $ref: ../application-service/definitions/user_batch.yaml
++                required:
++                  - results
++              examples:
++                response:
++                  value: {
++                    "results": [
++                      {
++                        "userid": "@_xmpp_juliet=40capulet.example:montague.example",
++                        "protocol": "xmpp",
++                        "fields": {
++                          "username": "juliet",
++                          "domain": "capulet.example"
++                        }
++                      }
++                    ]
++                  }
++      tags:
++        - Third-party Lookup
++  "/thirdparty/location/{protocol}":
++    get:
++      summary: Retrieve Matrix-side portal rooms leading to a third-party location.
++      description: |-
++        Federation version of the Client-Server
++        [`GET /_matrix/client/v3/thirdparty/location/{protocol}`](/client-server-api/#get_matrixclientv3thirdpartylocationprotocol)
++        endpoint. Retrieves a list of Matrix portal rooms that lead to the
++        matched third-party location.
++
++        The receiving server consults only its own application services: it
++        MUST NOT delegate the query onwards to a third server.
++
++        This endpoint should be rate limited, so that bulk enumeration of
++        bridged networks is impractical.
++      operationId: queryThirdPartyLocationByProtocol
++      security:
++        - signedRequest: []
++      parameters:
++        - in: path
++          name: protocol
++          description: The name of the protocol.
++          required: true
++          example: irc
++          schema:
++            type: string
++        - in: query
++          name: fields
++          description: |-
++            One or more custom fields that are passed to the application services
++            to help identify the third-party location.
++          schema:
++            type: object
++            additionalProperties:
++              type: string
++      responses:
++        "200":
++          description: The portal rooms found with the given parameters.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  results:
++                    $ref: ../application-service/definitions/location_batch.yaml
++                required:
++                  - results
++              examples:
++                response:
++                  value: {
++                    "results": [
++                      {
++                        "alias": "#freenode_#matrix:matrix.org",
++                        "protocol": "irc",
++                        "fields": {
++                          "network": "freenode",
++                          "channel": "#matrix"
++                        }
++                      }
++                    ]
++                  }
++      tags:
++        - Third-party Lookup
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8448
++      basePath:
++        default: /_matrix/federation/v1
++components:
++  securitySchemes:
++    signedRequest:
++      $ref: definitions/security.yaml#/signedRequest
