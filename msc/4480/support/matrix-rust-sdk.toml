@@ -4,9 +4,9 @@ version = "matrix-sdk-crypto-ffi-0.21.0-14-g1fc4b7b99"
 status = "partial"
 unstable_only = true
 summary = """
-The Matrix Rust SDK implements the client side of the MSC4480 sticky events extension for Simplified Sliding Sync, but only on its unstable path. Request configuration is exposed through SlidingSyncBuilder::with_sticky_events_extension (and without_sticky_events_extension / with_all_extensions) in crates/matrix-sdk/src/sliding_sync/builder.rs, behind the unstable-msc4354 feature which enables ruma/unstable-msc4480. Response handling is in crates/matrix-sdk-base/src/response_processors/room/msc4186/extensions.rs (sticky_events), invoked from crates/matrix-sdk-base/src/sliding_sync.rs after room state is saved; it ingests sticky events from both room timelines and the extensions.sticky_events.rooms section into a per-room in-memory map (crates/matrix-sdk-base/src/sticky/), decrypts encrypted sticky events, keeps them pending until their room keys arrive, expires them in the background, and clears the map for rooms that are no longer joined. The room list service enables the extension when compiled with unstable-msc4354 (crates/matrix-sdk-ui/src/room_list_service/mod.rs), and the FFI layer exposes bindings (bindings/matrix-sdk-ffi/src/room/sticky_events.rs).
+The Matrix Rust SDK implements the client side of the MSC4480 sticky events extension for Simplified Sliding Sync, but only on its unstable path behind the unstable-msc4354 Cargo feature (which enables ruma/unstable-msc4480). SlidingSyncBuilder exposes with_sticky_events_extension / without_sticky_events_extension (and with_all_extensions turns it on), the room list service enables it on every request when compiled in, and response processing in matrix-sdk-base ingests sticky events from both room timelines and extensions.sticky_events.rooms into a per-room in-memory map, decrypts encrypted sticky events (retrying when room keys arrive), expires them in the background, and clears the map for rooms that are no longer joined. The FFI layer exposes reading, subscribing to and sending sticky events.
 
-Assumptions made while assessing: (1) the extension is treated as unstable-only because the feature is gated by unstable-msc4354; the FFI crate happens to enable that feature in its default feature list, which is noted in the evidence rather than counted as stability; (2) server-side obligations in the MSC (lazy-loaded memberships, long-polling, scope/pagination and connection semantics) are not client-side divergences, and the client does not send any per-extension pagination token, matching the MSC's request-/response-wide pos model; (3) the SDK does not filter sticky events sent by ignored users, and the MSC states such events MUST NOT be delivered to clients. No earlier support.toml existed in /work/out, so no divergences are repeated from an earlier run."""
+Assumptions made while assessing: (1) server-side obligations in the MSC (lazy-loaded memberships, scope/pagination, long-polling and connection semantics) are not client-side divergences; the SDK's per-room map and the request/response-wide pos model match what the MSC expects of clients; (2) the SDK relies on the server to feel out rooms in scope, and it never sends a per-extension pagination token, as the MSC requires; (3) the extension is treated as unstable-only because every SDK integration point is gated by the unstable-msc4354 feature, even though the FFI crate enables that feature in its default feature set."""
 divergences = [
     "msc4480-ignored-users-not-filtered",
     "msc4480-unstable-only",
@@ -15,13 +15,12 @@ divergences = [
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T02:00:29Z"
+generated_at = "2026-12-18T03:30:03Z"
 
 [provenance.inputs]
 code = "1fc4b7b99e43eb4e97ab3ce065671eb4ad6338bb"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:05bd908e85bae6c3cd9655dde73fe0e6d3c72503e8fb401e8f316120f9f2342d"
-overlay = "sha256:4c875e9571c7b6541cdb1f0160367129684d54d7e08e8c22e1efe48e9e9f8910"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
 
 [[evidence]]
@@ -66,13 +65,18 @@ note = "The sticky events response processor is invoked after rooms are saved an
 
 [[evidence]]
 path = "crates/matrix-sdk-base/src/sticky/extract.rs"
-line = 129
-note = "Extracts unsigned.msc4354_sticky_duration_ttl_ms / sticky metadata and uses the server's remaining duration as authoritative where present."
+line = 137
+note = "Uses the server's unsigned.msc4354_sticky_duration_ttl_ms as the authoritative remaining duration where present, falling back to min(origin_server_ts, now) + duration_ms."
 
 [[evidence]]
 path = "crates/matrix-sdk-base/src/sticky/mod.rs"
 line = 18
-note = "The per-room sticky events map is fed from sliding sync responses and expires entries in the background."
+note = "The per-room sticky events map is fed from sliding sync responses and expires entries in the background; encrypted events without keys are parked and retried in sticky/decrypt.rs."
+
+[[evidence]]
+path = "crates/matrix-sdk-base/src/sticky/mod.rs"
+line = 76
+note = "is_tracked classifies a raw timeline event to decide whether it belongs in the sticky map."
 
 [[evidence]]
 path = "crates/matrix-sdk-ui/src/room_list_service/mod.rs"
@@ -98,3 +102,8 @@ note = "Request-side API to set the extension configuration; the type is ruma's 
 path = "crates/matrix-sdk/src/sliding_sync/builder.rs"
 line = 229
 note = "Request-side API to unset/disable the extension on the sliding sync request."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/widget/matrix.rs"
+line = 394
+note = "The widget layer forwards live sticky events from the room's sticky map rather than the raw timeline when the feature is compiled in."
