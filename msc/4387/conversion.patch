@@ -1,0 +1,283 @@
+diff --git a/data/api/client-server/authed-content-repo.yaml b/data/api/client-server/authed-content-repo.yaml
+index 4e3ede8..5252b90 100644
+--- a/data/api/client-server/authed-content-repo.yaml
++++ b/data/api/client-server/authed-content-repo.yaml
+@@ -77,6 +77,8 @@ paths:
+           $ref: '#/components/responses/downloadRedirect'
+         "308":
+           $ref: '#/components/responses/downloadRedirect'
++        "400":
++          $ref: '#/components/responses/safetyError'
+         "429":
+           $ref: '#/components/responses/rateLimited'
+         "502":
+@@ -148,6 +150,8 @@ paths:
+           $ref: '#/components/responses/downloadRedirect'
+         "308":
+           $ref: '#/components/responses/downloadRedirect'
++        "400":
++          $ref: '#/components/responses/safetyError'
+         "429":
+           $ref: '#/components/responses/rateLimited'
+         "502":
+@@ -294,6 +298,9 @@ paths:
+             The request does not make sense to the server, or the server cannot thumbnail
+             the content. For example, the client requested non-integer dimensions or asked
+             for negatively-sized images.
++
++            The server may also refuse the request with the `M_SAFETY` error code if
++            safety tooling determined that the content would cause harm.
+           content:
+             application/json:
+               schema:
+@@ -527,6 +534,25 @@ components:
+         format: int64
+         default: 20000
+   responses:
++    safetyError:
++      description: |-
++        The server refused to serve the request because safety tooling determined
++        that harm would be or is being caused. A [standard error response](/client-server-api/#standard-error-response)
++        will be returned with the `errcode` `M_SAFETY`.
++      content:
++        application/json:
++          schema:
++            $ref: definitions/errors/safety.yaml
++          examples:
++            response:
++              value: {
++                "errcode": "M_SAFETY",
++                "error": "No results are available for illegal materials",
++                "harms": [
++                  "m.child_safety.csam"
++                ],
++                "expiry": null
++              }
+     rateLimited:
+       description: This request was rate-limited.
+       content:
+diff --git a/data/api/client-server/content-repo.yaml b/data/api/client-server/content-repo.yaml
+index 82bd3c2..f3e049b 100644
+--- a/data/api/client-server/content-repo.yaml
++++ b/data/api/client-server/content-repo.yaml
+@@ -50,6 +50,8 @@ paths:
+                   value: {
+                     "content_uri": "mxc://example.com/AQwafuaFswefuhsfAFAgsw"
+                   }
++        "400":
++          $ref: '#/components/responses/safetyError'
+         "403":
+           description: |-
+             The user does not have permission to upload the content. Some reasons for this error include:
+@@ -103,6 +105,8 @@ paths:
+               examples:
+                 response:
+                   value: {}
++        "400":
++          $ref: '#/components/responses/safetyError'
+         "403":
+           description: |-
+             The user does not have permission to upload the content. Some reasons for this error include:
+@@ -296,6 +300,8 @@ paths:
+           $ref: '#/components/responses/downloadRedirect'
+         "308":
+           $ref: '#/components/responses/downloadRedirect'
++        "400":
++          $ref: '#/components/responses/safetyError'
+         "429":
+           $ref: '#/components/responses/rateLimited'
+         "502":
+@@ -369,6 +375,8 @@ paths:
+           $ref: '#/components/responses/downloadRedirect'
+         "308":
+           $ref: '#/components/responses/downloadRedirect'
++        "400":
++          $ref: '#/components/responses/safetyError'
+         "429":
+           $ref: '#/components/responses/rateLimited'
+         "502":
+@@ -517,6 +525,9 @@ paths:
+             The request does not make sense to the server, or the server cannot thumbnail
+             the content. For example, the client requested non-integer dimensions or asked
+             for negatively-sized images.
++
++            The server may also refuse the request with the `M_SAFETY` error code if
++            safety tooling determined that the content would cause harm.
+           content:
+             application/json:
+               schema:
+@@ -790,6 +801,25 @@ components:
+             example: <bytes>
+       required: true
+   responses:
++    safetyError:
++      description: |-
++        The server refused to serve the request because safety tooling determined
++        that harm would be or is being caused. A [standard error response](/client-server-api/#standard-error-response)
++        will be returned with the `errcode` `M_SAFETY`.
++      content:
++        application/json:
++          schema:
++            $ref: definitions/errors/safety.yaml
++          examples:
++            response:
++              value: {
++                "errcode": "M_SAFETY",
++                "error": "You can't send messages right now because of an anti-spam measure. Try again in 5 minutes.",
++                "harms": [
++                  "m.spam"
++                ],
++                "expiry": 1765312137979
++              }
+     uploadTooLarge:
+       description: The uploaded content is too large for the server.
+       content:
+diff --git a/data/api/client-server/definitions/errors/safety.yaml b/data/api/client-server/definitions/errors/safety.yaml
+new file mode 100644
+index 0000000..6409a03
+--- /dev/null
++++ b/data/api/client-server/definitions/errors/safety.yaml
+@@ -0,0 +1,57 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++allOf:
++  - $ref: error.yaml
++  - type: object
++    title: SafetyError
++    description: |-
++      The request was refused by safety tooling because the server has
++      determined that harm will be or is being caused.
++    properties:
++      errcode:
++        type: string
++        description: The M_SAFETY error code
++        example: M_SAFETY
++      error:
++        type: string
++        description: |-
++          A human-readable error message explaining why the request was refused.
++          MUST be present on `M_SAFETY` errors.
++        example: No results are available for illegal materials
++      harms:
++        type: array
++        description: |-
++          The harms which the server determined the request would cause or is
++          causing, taken from the harms taxonomy. MAY be empty if there is no
++          articulable harm.
++        items:
++          type: string
++          description: |-
++            A harm from the harms taxonomy, such as `m.child_safety.csam` or
++            `m.spam`.
++        example:
++          - m.child_safety.csam
++      expiry:
++        type: ["integer", "null"]
++        format: int64
++        description: |-
++          The approximate Unix timestamp, in milliseconds, at which the user can
++          retry the request and probably get a different response. Clients SHOULD
++          NOT assume that the timestamp is precise.
++
++          If the same input is unlikely to succeed in a reasonable timeframe upon
++          retry, the server should elide `expiry` or set it to `null` to indicate
++          an effectively permanent response.
++        example: 1765312137979
++    required: ["errcode", "error"]
+diff --git a/data/api/client-server/list_public_rooms.yaml b/data/api/client-server/list_public_rooms.yaml
+index dbd0e08..a87100b 100644
+--- a/data/api/client-server/list_public_rooms.yaml
++++ b/data/api/client-server/list_public_rooms.yaml
+@@ -270,6 +270,25 @@ paths:
+             application/json:
+               schema:
+                 $ref: definitions/public_rooms_response.yaml
++        "400":
++          description: |-
++            The server refused to serve the results because safety tooling determined
++            that they would cause harm. A [standard error response](/client-server-api/#standard-error-response)
++            will be returned with the `errcode` `M_SAFETY`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/safety.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_SAFETY",
++                    "error": "No results are available for illegal materials",
++                    "harms": [
++                      "m.child_safety.csam"
++                    ],
++                    "expiry": null
++                  }
+       tags:
+         - Room discovery
+ servers:
+diff --git a/data/api/client-server/room_send.yaml b/data/api/client-server/room_send.yaml
+index 40a9d4f..5e87a58 100644
+--- a/data/api/client-server/room_send.yaml
++++ b/data/api/client-server/room_send.yaml
+@@ -126,6 +126,7 @@ paths:
+             will be returned. As well as the normal common error codes, other reasons for rejection include:
+ 
+             - `M_DUPLICATE_ANNOTATION`: The request is an attempt to send a [duplicate annotation](/client-server-api/#avoiding-duplicate-annotations).
++            - `M_SAFETY`: The server refused to send the event because safety tooling determined that it would cause harm. See the [`M_SAFETY` error code](/client-server-api/#m_safety).
+           content:
+             application/json:
+               schema:
+diff --git a/data/api/client-server/room_state.yaml b/data/api/client-server/room_state.yaml
+index f2d42e9..3d16da1 100644
+--- a/data/api/client-server/room_state.yaml
++++ b/data/api/client-server/room_state.yaml
+@@ -108,6 +108,9 @@ paths:
+ 
+             * `M_BAD_ALIAS`: One or more aliases within the `m.room.canonical_alias` event
+               do not point to the room ID for which the state event is to be sent to.
++
++            * `M_SAFETY`: The server refused to send the event because safety tooling
++              determined that it would cause harm. See the [`M_SAFETY` error code](/client-server-api/#m_safety).
+           content:
+             application/json:
+               schema:
+diff --git a/data/api/server-server/public_rooms.yaml b/data/api/server-server/public_rooms.yaml
+index eb07c91..072bccb 100644
+--- a/data/api/server-server/public_rooms.yaml
++++ b/data/api/server-server/public_rooms.yaml
+@@ -161,6 +161,25 @@ paths:
+             application/json:
+               schema:
+                 $ref: ../client-server/definitions/public_rooms_response.yaml
++        "400":
++          description: |-
++            The server refused to serve the results because safety tooling determined
++            that they would cause harm. A standard error response will be returned
++            with the `errcode` `M_SAFETY`.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/safety.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_SAFETY",
++                    "error": "No results are available for illegal materials",
++                    "harms": [
++                      "m.child_safety.csam"
++                    ],
++                    "expiry": null
++                  }
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
