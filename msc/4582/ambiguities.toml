@@ -1,0 +1,204 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-18T00:55:06Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:0981215b14d8b1f575302c4c38057c4f2e8ce4a84361bf97925ab2062c700c00"
+prompt = "sha256:8e62619eb416eb61884c2f20c93660273bd771a6b78e989e4d0290d881d3aea6"
+
+[[ambiguity]]
+id = "capabilities-failure-not-just-missing-field"
+title = "/capabilities failing to respond is not distinguished from the field being missing"
+category = "unclear-wording"
+severity = "medium"
+description = "The requirement is phrased as 'If `/capabilities` fails to respond or the field is missing'. A request to `/capabilities` can fail in ways that say nothing about room versions: the server may be unreachable or rate-limited (429), the access token may be rejected (401), the endpoint may be filtered out by a proxy, or a spec-compliant server could return a different error for a reason unrelated to version support. The spec gives clients no guidance on retries that are already required for rate limiting under 'Rate limiting' and under `M_UNKNOWN_TOKEN`, and the MSC does not say whether these cases count as 'fails to respond'. Strict reading would make a transient network error block every room-creating operation."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4582/text.md"
+heading = "proposal"
+prefix = """
+/capabilities`][capabilities].
+
+"""
+exact = """
+If `/capabilities` fails to respond or the field is missing, clients MUST NOT
+try to guess the room version support"""
+suffix = " and instead fail whatever opera"
+start = 1214
+
+[ambiguity.advice]
+text = "Clients should treat only a 2xx response whose body lacks the `m.room_versions` capability as the permanent condition this MSC describes, and should handle 429, 5xx and token errors by the existing retry and re-authentication rules. Where the endpoint cannot be reached at all (network error, 404), fall back to the pre-existing default rather than refusing, unless the server advertises a specification version that post-dates this MSC. Servers should keep `/capabilities` cheap and unauthenticated-friendly (most implementations need no user context for `m.room_versions`) so that it rarely fails."
+
+[[ambiguity]]
+id = "capability-contradicts-rooms-default"
+title = "Server defaults in the capability may not match the spec's recommended default"
+category = "contradiction"
+severity = "low"
+description = "The rooms specification says servers SHOULD use room version 12 as the default when creating new rooms and that unstable versions should not be used for rooms 'safely'; the capability's `default` may be any version the server chooses, including an unstable one, and the MSC gives no constraint on it. With the capability now required and clients told to rely on and trust its `default` (and to upgrade rooms to it), a non-conformant server could advertise an unstable default with no specification-level guard. The capability prose also allows a `default` that is absent from `available`; the schema does not require it to be present."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4582/text.md"
+heading = "homeserver-survey"
+prefix = " [Synapse][synapse-src] | Yes | "
+exact = "Built unconditionally from the configured default and all known room versions."
+suffix = """
+ |
+| [Dendrite][dendrite-src] | """
+start = 1623
+
+[ambiguity.advice]
+text = "Servers should keep `default` equal to the recommended default for the specification version they implement where they can, and should include it in `available`. Clients should not refuse to use an advertised `default` merely because the specification recommends a different one, but should treat a non-stable `default` as a reason to warn the user rather than silently upgrading rooms to it."
+
+[[ambiguity]]
+id = "capability-per-user-not-per-server"
+title = "Whether the capability may vary per user or access token is undefined"
+category = "undefined-behaviour"
+severity = "low"
+description = "`GET /_matrix/client/v3/capabilities` takes an access token, and other capabilities (`m.change_password`, `m.profile_fields`, `m.account_moderation`) are explicitly per-user. `m.room_versions`, by contrast, describes server support and is presented in the MSC as a server-level fact. The MSC and the capability's prose do not say whether an implementation may return different `default` or `available` values for different users or devices (for example, an admin-only test room version or an unstable version gated to certain accounts), and clients that cache the response across sessions might be surprised."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4582/text.md"
+heading = "homeserver-survey"
+prefix = "Dendrite][dendrite-src] | Yes | "
+exact = "Built unconditionally from the roomserver's default and supported room versions."
+suffix = """
+ |
+| [Palpo][palpo-src] | Yes | """
+start = 1739
+
+[ambiguity.advice]
+text = "Servers should treat `m.room_versions` as server-wide rather than varying it by user, since clients will reasonably cache it per homeserver. Clients should cache the response at least for the lifetime of the access token and re-query after login changes (which is already required to pick up other user-dependent capabilities)."
+
+[[ambiguity]]
+id = "clients-must-not-guess-without-version-exemption"
+title = "Clients MUST NOT guess breaks compatibility with servers predating the requirement"
+category = "contradiction"
+severity = "high"
+description = """The MSC makes the `m.room_versions` capability required and then tells clients that, if the field is missing, they MUST NOT guess and must fail the operation instead. Every existing homeserver implementation of `/capabilities` before this change was allowed to omit the field, and clients have always fallen back to a default room version (the MSC itself cites the fallbacks in matrix-js-sdk and Element Web). The current specification says the capability is optional and that, when it is not listed, clients 'should use "1" as the default and only stable `available` room version'. The MSC neither removes that sentence nor adds a date or specification-version condition, so 'missing' is simultaneously a legacy server that works and a broken server that does not. The consequence is that a client following the new text literally stops working against every server that passed conformance before this MSC."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4582/text.md"
+heading = "proposal"
+prefix = """
+/capabilities`][capabilities].
+
+"""
+exact = """
+If `/capabilities` fails to respond or the field is missing, clients MUST NOT
+try to guess the room version support"""
+suffix = " and instead fail whatever opera"
+start = 1214
+
+[ambiguity.advice]
+text = """Servers should always send the capability. Clients should only apply the fail-instead-of-guess rule to servers that advertise a specification version in `/versions` at or after the version that includes this MSC; for older servers, or when `/versions` is unavailable, fall back to the pre-existing behaviour (assume "1" is the default and the only stable version) and, if needed, recover from room creation failures rather than refusing to try. Consult `/rooms` for the room versions the server's advertised specification version defines. Expect this wording to be revised before the MSC is merged."""
+
+[[ambiguity]]
+id = "missing-capability-failure-scope"
+title = "What 'fail whatever operation they are attempting' means is undefined"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC requires clients to fail 'whatever operation they are attempting' when the capability is missing, without defining the operation. A client that cannot get the capability when it logs in could refuse to sync, show no rooms or refuse to send any event (all of which depend on the room version), refuse only to create or upgrade rooms, or prompt the user. It also does not say how the failure should be presented, whether it is retried on every request or cached, or whether an operation that does not depend on the room version (for example reading account data) should fail too. Non-conformant clients and servers will differ, and users of old servers will see unexplained failures."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4582/text.md"
+heading = "proposal"
+prefix = """
+ld is missing, clients MUST NOT
+"""
+exact = """
+try to guess the room version support and instead fail whatever operation they
+are attempting."""
+suffix = """
+
+
+### Homeserver survey
+
+The cap"""
+start = 1292
+
+[ambiguity.advice]
+text = "Clients should confine the failure to the operations that the MSC is about: creating a room without an explicit version and upgrading a room to the server default. Show a clear error that names the missing capability, cache the `/capabilities` result with the rest of the client's session state, and do not block login or sync. Servers should be aware that clients may surface errors rather than falling back."
+
+[[ambiguity]]
+id = "no-room-versions-malformed-capability"
+title = "Malformed or empty `m.room_versions` objects are not covered"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The OpenAPI schema requires the `default` and `available` properties of `m.room_versions` and constrains the stability values to `stable` or `unstable`, but the MSC only says the capability must be present. It does not say what a client must do when the object is present yet unusable: `default` missing or empty, `available` missing or empty, `default` not a key of `available`, or values other than `stable`/`unstable`. It is also undefined whether a `default` marked `unstable` (allowed by the schema, and treated as unstable by the prose) should be used for new rooms. The 'MUST NOT guess' rule does not obviously cover these cases."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4582/text.md"
+heading = "proposal"
+prefix = """
+ilities response.
+
+## Proposal
+
+"""
+exact = "Homeservers MUST include the `m.room_versions` capability in the `capabilities` object returned by"
+suffix = """
+
+[`GET /_matrix/client/v3/capabi"""
+start = 1059
+
+[ambiguity.advice]
+text = "Clients should validate the object against the schema and, where `default` is a non-empty string but missing from `available`, still use it for room creation (servers commonly report the default only implicitly) while treating its stability as unstable. If `default` is absent or not a string, fall back to the pre-existing behaviour rather than refusing to operate. Servers should always send a `default` that appears in `available`, and should list only versions they actually accept in `available`."
+
+[[ambiguity]]
+id = "spec-version-for-requirement"
+title = "Which specification version introduces the requirement is not stated"
+category = "missing-schema"
+severity = "medium"
+description = """The MSC does not say how the specification change is expressed. The OpenAPI schema in `data/api/client-server/capabilities.yaml` currently lists `m.room_versions` as an optional property of a free-form object and carries no `x-addedInMatrixVersion` or equivalent marker; the prose in the `m.room_versions` capability section contains the pre-existing fallback sentence ('When this capability is not listed, clients should use "1"...'). The MSC neither says this sentence is removed nor that the schema is updated, so an implementer cannot tell which part of the specification the requirement lives in, what version number a server should advertise in `/versions`, or how a client is meant to discover older servers."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4582/text.md"
+heading = "msc4582-require-the-mroom_versions-capability"
+prefix = """
+ fail a server which omits it.
+
+"""
+exact = "This proposal makes `m.room_versions` a required part of the capabilities response."
+suffix = """
+
+
+## Proposal
+
+Homeservers MUST """
+start = 961
+
+[ambiguity.advice]
+text = "Implementers should treat the requirement for the homeserver as unconditional and the strict client rule as conditional on the server's advertised spec version (see the separate ambiguity on that). The specification editors should replace the fallback sentence in the `m.room_versions` capability section and note the change with the `added-in`/`changed-in` markup used elsewhere. Until the relevant specification version is known, servers should advertise only versions they actually implement and clients should key any strict behaviour on that list."
+
+[[ambiguity]]
+id = "unstable-version-listed-in-available"
+title = "Listed unstable versions are advertised but not clearly usable"
+category = "undefined-behaviour"
+severity = "low"
+description = "The survey says servers build the capability from all known or supported room versions, and the capability format includes an `unstable` label. The specification describes the capability as 'the room versions the server supports' and says clients should encourage upgrades away from unstable versions, but does not say whether a version listed as `unstable` is a valid value for room creation or upgrade. The current rooms specification also says clients should not ask for upgrades when a room is on a stable version, while the capability prose says clients should encourage upgrades to the `default` version when a room is on an unstable version. A client that only offers `available` entries for a new room could offer versions the server will reject on room creation, depending on how the server populates the list."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4582/text.md"
+heading = "msc4582-require-the-mroom_versions-capability"
+prefix = "[room-versions-cap] capability. "
+exact = """
+Clients use this to decide which features to
+offer when creating a room and when to prompt users to upgrade a room."""
+suffix = """
+
+
+The capability is currently op"""
+start = 270
+
+[ambiguity.advice]
+text = "Clients should use only `stable` entries of `available` (plus `default`) when offering room version choices to ordinary users, and should not steer users into unstable versions unless the user explicitly chooses one. The `default` version is the safest single value to send when creating a room. Servers should list in `available` only versions they will accept, and should return `M_UNSUPPORTED_ROOM_VERSION` for any they list but do not support."
