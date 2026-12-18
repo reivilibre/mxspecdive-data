@@ -1,9 +1,9 @@
 implementation = "synapse"
-commit = "ceb7e5b2f462a460d280b2ac509be5f89a35dfb2"
-version = "v1.167.1-35-gceb7e5b2f4"
+commit = "2c2045facfb70de89bbaf98ab8d7f46bd4e6151a"
+version = "v1.167.1-41-g2c2045facf"
 status = "partial"
 unstable_only = true
-summary = "Synapse only ships the superseded 2024 version of MSC4108: an unauthenticated unstable rendezvous session store (plus delegation). The current MSC's login-protocol messages (m.login.protocols, m.login.protocol, etc.) and its reliance on MSC4388 rendezvous and the RFC8628 device authorization grant (auth_metadata, device authorization and token polling) have no Synapse-side support; the OAuth metadata endpoint merely proxies Matrix Authentication Service."
+summary = "Synapse ships the superseded 2024 version of MSC4108: an unauthenticated, experimental rendezvous session store (plus delegation) under the unstable org.matrix.msc4108 prefix. The current MSC's MSC4388 secure channel exists as a separate, experimental implementation (msc4388_mode, default off) that is not advertised in /versions, and the RFC8628 device authorization grant, consent flow and m.login.* login-protocol messages have no Synapse-side support; the OAuth metadata endpoint merely proxies Matrix Authentication Service."
 divergences = [
     "msc4108-alternative-rendezvous-api",
     "msc4108-legacy-unstable-rendezvous-only",
@@ -15,56 +15,66 @@ divergences = [
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T14:55:27Z"
+generated_at = "2026-12-18T18:42:45Z"
 
 [provenance.inputs]
-code = "ceb7e5b2f462a460d280b2ac509be5f89a35dfb2"
+code = "2c2045facfb70de89bbaf98ab8d7f46bd4e6151a"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:29f97879d9608ad5e58efcf4056b6d913ad9420d40823ea099ba09d1a286b852"
-overlay = "sha256:0815cc6e33692420eac5fcbfeee42cf97a714ecc53481365853ad86fa0b30569"
+overlay = "sha256:375e773571088e63c9242dedd7c5cdc205471709d169a73317287e07815b2b53"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
 
 [[evidence]]
 path = "rust/src/handlers/versions.rs"
 line = 334
-note = "The unstable feature org.matrix.msc4108 is advertised in /versions when msc4108_enabled or msc4108_delegation_endpoint is configured; no stable feature is advertised."
+note = "The unstable feature org.matrix.msc4108 is advertised in /versions only when msc4108_enabled or msc4108_delegation_endpoint is configured; there is no stable feature and MSC4388 is not advertised at all."
 
 [[evidence]]
 path = "rust/src/rendezvous/mod.rs"
 line = 114
-note = "The legacy 2024 rendezvous handler defaults to max_content_length=4*1024 and requires text/plain (handled in check_input_headers); no m.login.* message type is parsed or validated anywhere in Synapse, and no schema or event type for m.login.protocols, m.login.protocol, m.login.protocol_accepted, m.login.failure, m.login.declined, m.login.success or m.login.secrets exists."
+note = "The legacy 2024 rendezvous handler defaults to max_content_length=4*1024 and requires text/plain (check_input_headers, lines 71-96); no m.login.* message type is parsed or validated anywhere in Synapse."
 
 [[evidence]]
 path = "synapse/config/experimental.py"
 line = 203
-note = "msc4108_enabled defaults to false, and line 282 requires matrix_authentication_service to be enabled; there is no stable or default-on support. msc4108_delegation_endpoint is an alternative deployment, mutually exclusive with it."
+note = "msc4108_enabled defaults to false; lines 280-288 require matrix_authentication_service to be enabled, and msc4108_delegation_endpoint is an alternative deployment, mutually exclusive with it."
+
+[[evidence]]
+path = "synapse/config/experimental.py"
+line = 297
+note = "msc4388_mode defaults to 'off'; the MSC4388 rendezvous endpoints are only registered when it is 'open' or 'authenticated' (synapse/rest/client/rendezvous.py:218)."
 
 [[evidence]]
 path = "synapse/rest/client/auth_metadata.py"
-line = 39
-note = "GET /_matrix/client/v1/auth_metadata exists in the stable v1 API (plus the unstable MSC2965 alias), but only proxies the metadata document from Matrix Authentication Service (lines 76-77); Synapse itself implements no RFC8628 device authorization request, consent page or token polling endpoint."
+line = 37
+note = "GET /_matrix/client/v1/auth_metadata exists in the stable v1 API (plus the unstable MSC2965 alias) but only proxies the metadata document from Matrix Authentication Service (lines 75-77); Synapse itself implements no RFC8628 device authorization request, consent page or token polling endpoint."
 
 [[evidence]]
 path = "synapse/rest/client/devices.py"
-line = 150
-note = "GET /_matrix/client/v3/devices/{device_id}, the check the MSC relies on for the existing device (step 4) and the liveness check before sharing secrets, exists and returns 404 for an unknown device, but has no MSC4108-specific handling."
+line = 142
+note = "GET /_matrix/client/v3/devices/{device_id} returns 404 for an unknown device (line 150), which is the check the MSC relies on for the existing device (step 4) and the liveness check before sharing secrets, but it is an ordinary client endpoint with no MSC4108-specific handling."
 
 [[evidence]]
 path = "synapse/rest/client/keys.py"
-line = 109
-note = "POST /_matrix/client/v3/keys/upload exists and stores the uploaded device_keys including any self-signing signature, but there is no MSC4108-specific support for the combined device-keys-plus-signature upload described by the MSC."
+line = 241
+note = "POST /_matrix/client/v3/keys/upload stores the uploaded device_keys including any self-signing signature; there is no MSC4108-specific support for the combined device-keys-plus-signature upload described by the MSC."
 
 [[evidence]]
 path = "synapse/rest/client/rendezvous.py"
-line = 43
-note = "MSC4108DelegationRendezvousServlet responds with a 307 redirect to msc4108_delegation_endpoint on the unstable path /_matrix/client/unstable/org.matrix.msc4108/rendezvous; the companion creation servlet is registered at line 215."
+line = 41
+note = "MSC4108DelegationRendezvousServlet responds with a 307 redirect to msc4108_delegation_endpoint on the unstable path /_matrix/client/unstable/org.matrix.msc4108/rendezvous; registered at line 215."
 
 [[evidence]]
 path = "synapse/rest/client/rendezvous.py"
-line = 64
-note = "MSC4108RendezvousServlet only serves the 2024 unstable path /_matrix/client/unstable/org.matrix.msc4108/rendezvous and only when experimental msc4108_enabled is set (line 212). Its session resource is mounted at the non-Matrix path /_synapse/client/rendezvous (synapse/rest/synapse/client/__init__.py:94)."
+line = 62
+note = "MSC4108RendezvousServlet only serves the unstable path /_matrix/client/unstable/org.matrix.msc4108/rendezvous (releases=[], v1=False) and is registered only when experimental msc4108_enabled is set (line 212). Its session resource is mounted at the non-Matrix path /_synapse/client/rendezvous (synapse/rest/synapse/client/__init__.py:93-94)."
 
 [[evidence]]
 path = "synapse/rest/client/rendezvous.py"
-line = 86
-note = "The only endpoints relevant to the current MSC are the MSC4388 rendezvous servlets (/io.element.msc4388/rendezvous, /<id> and /<id>/<txn_id> for GET/DELETE/PUT), registered only when experimental msc4388_mode != 'off' (synapse/config/experimental.py:297, default off)."
+line = 85
+note = "The MSC4388 rendezvous servlets serve /io.element.msc4388/rendezvous (create), /<rendezvous_id> (GET/DELETE) and /<rendezvous_id>/<txn_id> (PUT), all under the unstable prefix and only with msc4388_mode != 'off'."
+
+[[evidence]]
+path = "synapse/rest/client/rendezvous.py"
+line = 121
+note = "The MSC4388 create servlet's GET discovery returns 200 with create_available, and POST supports an 'authenticated' mode requiring an access token; the current MSC's discovery checks only require a POST to the create endpoint, which works in either mode."
