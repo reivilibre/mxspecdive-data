@@ -1,0 +1,177 @@
+diff --git a/content/client-server-api/modules/end_to_end_encryption.md b/content/client-server-api/modules/end_to_end_encryption.md
+index 2d3cc4e..cae8390 100644
+--- a/content/client-server-api/modules/end_to_end_encryption.md
++++ b/content/client-server-api/modules/end_to_end_encryption.md
+@@ -86,9 +86,10 @@ recommendations.
+   a different user. Clients MAY accept such messages, provided the session
+   creator's device is [cross-signed](#cross-signing). However, the client MUST
+   annotate the message with a warning, unless the client has a way to check that
+-  the bridge bot is permitted to encrypt messages on behalf of the user. Future
+-  MSCs such as [MSC4350](https://github.com/matrix-org/matrix-spec-proposals/pull/4350)
+-  may provide a secure way to allow such impersonation.
++  the bridge bot is permitted to encrypt messages on behalf of the user. One
++  such mechanism is the [`impersonator` field](#device-keys) of the user's
++  device keys, described under
++  [Encryption impersonation](#encryption-impersonation).
+ 
+ #### Key Distribution
+ 
+@@ -196,6 +197,74 @@ Details of these will vary depending on the messaging algorithm in use.
+ For Olm version 1, each device also requires a single Curve25519 identity
+ key.
+ 
++A device may also be marked as being permitted to be impersonated by another
++user's device, by including an `impersonator` field in its device keys. See
++[Encryption impersonation](#encryption-impersonation) for details.
++
++##### Encryption impersonation
++
++As described under
++[Recommended client behaviour](#recommended-client-behaviour), bridges that
++support end-to-bridge encryption may create a single encryption identity for
++the bridge bot and use it to send and receive keys on behalf of ghost users
++(appservice-controlled users) or real Matrix users ("double puppeting"), rather
++than creating a separate encryption identity for every user.
++
++To make this legitimate, the device metadata uploaded with
++[`/keys/upload`](#post_matrixclientv3keysupload) may include an `impersonator`
++field in the device keys object. This field contains the full device keys of
++another user's device, excluding `signatures`. The device whose keys carry the
++field is described as the "impersonatable" device, and the device described
++in the field is the "impersonator" device (typically the bridge bot's device).
++
++When an `impersonator` is defined:
++
++* The `algorithms` and `keys` fields of the impersonatable device MUST be an
++  empty list and an empty object respectively. The absence of keys signals that
++  the impersonatable device cannot receive keys on its own; the impersonator
++  user should be a member of the room to receive keys the standard way.
++* Because there are no keys, the impersonatable device's `signatures` will not
++  include a signature from the device itself. Instead, there MUST be a signature
++  from the user/device combination defined in the `impersonator` field.
++
++Clients evaluate messages apparently sent by an impersonatable device as
++follows. An impersonated message is considered to be from a
++[non-cross-signed](#cross-signing) device if:
++
++* the user specified in `impersonator` is not a member of the room,
++* the device specified in `impersonator` is not cross-signed itself, or
++* the user who owns the impersonatable device has cross-signing keys and the
++  impersonatable device is not signed by the user's self-signing key.
++
++If there are no cross-signing keys for the user, messages are trusted with just
++the device signature. This means ghost users owned by an appservice don't need
++to upload cross-signing keys at all.
++
++If any of the above conditions hold, clients treat the message as they do any
++other non-cross-signed message. Otherwise, the impersonated message is trusted
++and should be displayed as usual. Clients MAY still choose to display an
++indication that the message is from an impersonator device.
++
++If the impersonator's cross-signing keys become untrusted (usually due to the
++keys changing after first use), clients should treat this the same way as a
++normal device whose signatures are not trusted, including flagging such changes
++and requiring the local user to acknowledge the change before allowing sending
++messages. Clients do not need to flag each impersonatable device separately;
++acknowledging the change once on the impersonator device is enough.
++
++To help verify double-puppeting sessions, clients can offer a button to easily
++cross-sign impersonatable devices. When offering such a button, clients SHOULD
++prominently display the impersonator user ID and make it clear that the bot
++will be able to send messages as the user. Clients MAY also suggest or require
++that the impersonator device is marked as verified before the impersonatable
++device can be signed. However, interactive verification SHOULD NOT be required,
++as it does not make much sense when the other party is a bot.
++
++When `impersonator` is present in device keys, servers MUST include signatures
++from the impersonator user in [`/keys/query`](#post_matrixclientv3keysquery)
++responses, both in the Client-Server API and Server-Server API, regardless of
++who is querying the keys.
++
+ ##### One-time and fallback keys
+ 
+ In addition to the device keys, which are long-lived, some encryption
+@@ -234,6 +303,10 @@ must include the public part of the device's Ed25519 key, and must be
+ signed by that key, as described in [Signing
+ JSON](/appendices/#signing-json).
+ 
++As described under [Encryption impersonation](#encryption-impersonation), a
++device may instead be marked as impersonatable by another device, by including
++an `impersonator` field in its device keys object.
++
+ One-time and fallback keys are also uploaded to the homeserver using the
+ [`/keys/upload`](/client-server-api/#post_matrixclientv3keysupload) API. New
+ one-time and fallback keys are uploaded as needed.  Fallback keys for key
+diff --git a/data/api/client-server/definitions/device_keys.yaml b/data/api/client-server/definitions/device_keys.yaml
+index c96cc30..7782f9f 100644
+--- a/data/api/client-server/definitions/device_keys.yaml
++++ b/data/api/client-server/definitions/device_keys.yaml
+@@ -64,9 +64,62 @@ properties:
+     example:
+       "@alice:example.com":
+         "ed25519:JLAFKJWSCS": "dSO80A01XiigH3uBiDVx/EjzaoycHcjq9lfQX0uWsqxl2giMIiSPR8a4d291W1ihKJL/a+myXS367WT6NAIcBA"
+-required:
+-  - user_id
+-  - device_id
+-  - algorithms
+-  - keys
+-  - signatures
++  impersonator:
++    type: object
++    title: Impersonator
++    description: |-
++      This is an optional field that will be present if the device is
++      acting on behalf of another user/device. The field's value is a
++      device keys object (excluding `signatures`) identifying the user
++      and device which the device is permitted to impersonate.
++
++      When this field is present:
++
++      * `algorithms` MUST be an empty list.
++      * `keys` MUST be an empty object.
++      * The device keys object will not be signed by the device's own key.
++        Instead, `signatures` MUST include a signature from the
++        user/device combination defined in this field.
++    properties:
++      user_id:
++        type: string
++        description: The ID of the user the impersonator device belongs to.
++        format: mx-user-id
++        pattern: "^@"
++        example: "@bridgebot:example.com"
++      device_id:
++        type: string
++        description: The ID of the impersonator device.
++        example: "JLAFKJWSCS"
++      algorithms:
++        type: array
++        items:
++          type: string
++        description: The encryption algorithms supported by the impersonator device.
++        example: ["m.olm.v1.curve25519-aes-sha2", "m.megolm.v1.aes-sha2"]
++      keys:
++        type: object
++        description: |-
++          Public identity keys of the impersonator device. The names of the
++          properties should be in the format `<algorithm>:<device_id>`. The
++          keys themselves should be encoded as specified by the key
++          algorithm.
++        additionalProperties:
++          type: string
++        example:
++          "curve25519:JLAFKJWSCS": "3C5BFWi2Y8MaVvjM8M22DBmh24PmgR0nPvJOIArzgyI"
++          "ed25519:JLAFKJWSCS": "lEuiRJBit0IG6nUf5pUzWTUEsRVVe/HJkoKuEww9ULI"
++    required:
++      - user_id
++      - device_id
++      - algorithms
++      - keys
++    example:
++      algorithms:
++        - m.olm.v1.curve25519-aes-sha2
++        - m.megolm.v1.aes-sha2
++      device_id: JLAFKJWSCS
++      keys:
++        "curve25519:JLAFKJWSCS": 3C5BFWi2Y8MaVvjM8M22DBmh24PmgR0nPvJOIArzgyI
++        "ed25519:JLAFKJWSCS": lEuiRJBit0IG6nUf5pUzWTUEsRVVe/HJkoKuEww9ULI
++      user_id: "@bridgebot:example.com"
