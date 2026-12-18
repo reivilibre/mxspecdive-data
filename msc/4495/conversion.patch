@@ -1,0 +1,655 @@
+diff --git a/content/client-server-api/modules/presence.md b/content/client-server-api/modules/presence.md
+index 4bbd43e..47a7514 100644
+--- a/content/client-server-api/modules/presence.md
++++ b/content/client-server-api/modules/presence.md
+@@ -14,6 +14,9 @@ This information is collated from both per-device (`online`, `idle`,
+ homeserver and transmitted as an `m.presence` event. Presence events are
+ sent to interested parties where users share a room membership.
+ 
++Users can control who their presence is shared with using **Selective
++Presence** as described below.
++
+ User's presence state is represented by the `presence` key, which is an
+ enum of one of the following:
+ 
+@@ -28,6 +31,12 @@ enum of one of the following:
+ 
+ {{% event-group group_name="m.presence" %}}
+ 
++{{% event event="m.presence.sharing" %}}
++
++{{% event event="m.presence.prompted" %}}
++
++{{% event event="m.room.presence_sharing" %}}
++
+ #### Client behaviour
+ 
+ Clients can manually set/get their presence using the HTTP APIs listed
+@@ -66,9 +75,117 @@ Clients can manually set a user's presence to `unavailable`. Any
+ activity that bumps the last active time on any of the user's clients
+ will cause the server to automatically set their presence to `online`.
+ 
++#### Selective Presence
++
++Users can decide precisely who their presence is shared with. A user's
++presence sharing preferences are stored in their
++[`m.presence.sharing`](#mpresencesharing) account data event, and rooms
++can provide a hint via the
++[`m.room.presence_sharing`](#mroompresence_sharing) state event.
++
++##### User presence sharing preferences
++
++The `m.presence.sharing` account data event contains four properties:
++
++* The OPTIONAL boolean `share_locally` enables sharing presence with all
++  users with mutual rooms on the local homeserver (default `false`).
++* Three OPTIONAL **presence sharing map** objects, mapping one of
++  several entity types to presence sharing behaviour:
++  1. `users` mapping [User IDs](/appendices/#user-identifiers)
++     (default `{}`)
++  2. `rooms` mapping [Room IDs](/appendices/#room-ids) (default `{}`)
++  3. `servers` mapping [Server Names](/appendices/#server-name)
++     (default `{}`)
++
++If the homeserver requires different defaults, for example setting
++`share_locally` to true in an organisation environment, the server MAY
++create a pre-populated `m.presence.sharing` event for a user when the
++user is created or if the user exists already but does not have an
++`m.presence.sharing` event. Otherwise, a missing property MUST be
++assumed to use its above default.
++
++No glob resolution is supported for any key in a presence sharing map.
++
++The string values of these presence sharing maps may be any of the
++following:
++
++* `"deny"`: Explicitly forbid sending presence to the entity. Server
++  names under the `"servers"` object MUST **only** use the `"deny"`
++  state.
++* `"allow"`: Permit sharing presence with the entity. Room IDs under the
++  `"rooms"` object MUST **only** use the `"allow"` state.
++
++##### Room presence sharing hints
++
++A room can provide a hint about whether its members should share their
++presence through the `m.room.presence_sharing` state event. This state
++event contains one OPTIONAL field, `presence_sharing`, which is a string
++with two possible values: `"suggest"` and `"forbid"`. If the event is
++not present, or the field is missing, the room is treated as though its
++value is `"forbid"` by default.
++
++Servers MUST NOT include rooms with a `presence_sharing` value of
++`"forbid"` when they calculate a user's recipient user set, even if the
++user `"allow"`s presence to be shared with the room.
++
++The `m.room.presence_sharing` hint SHOULD be transferred upon
++[room upgrade](#room-upgrades).
++
++###### Room defaults
++
++[`POST /_matrix/client/v3/createRoom`](#post_matrixclientv3createroom)
++SHOULD use the `preset` parameter to set the `m.room.presence_sharing`
++state event in created rooms to the following template values:
++
++| room creation `preset` | `m.room.presence_sharing`           |
++| ---------------------- | ----------------------------------- |
++| `private_chat`         | `{ "presence_sharing": "suggest" }` |
++| `trusted_private_chat` | `{ "presence_sharing": "suggest" }` |
++| `public_chat`          | `{ "presence_sharing": "forbid" }`  |
++
++##### Presence sharing prompts
++
++The OPTIONAL `m.presence.prompted` account data event is used to record
++presence sharing prompt responses so that a prompt dismissed on one
++client is registered across all of the user's clients. It contains the
++following standard properties:
++
++* `users`: An OPTIONAL array of [User IDs](/appendices/#user-identifiers)
++  (default `[]`)
++* `rooms`: An OPTIONAL array of [Room IDs](/appendices/#room-ids)
++  (default `[]`)
++
++Clients implementing presence sharing prompts SHOULD show a prompt
++resembling "Would you like to share your presence with this room?" for a
++relevant entity, which is the user in an `m.direct` room with **exactly
++one** other joined user or the room itself otherwise, in the following
++circumstances:
++
++* The room's `presence_sharing` is set to `"suggest"`
++* The relevant entity is not in the user's corresponding
++  `m.presence.prompted` array or `m.presence.sharing` map
++
++Clients MAY wish to check room predecessor chains to avoid showing
++previously dismissed prompts in upgraded rooms. They SHOULD carry
++settings over when starting and following a room upgrade. They MUST NOT
++prompt the user to share presence in a room with a `presence_sharing`
++value of `"forbid"`.
++
++##### Server behaviour
++
++Servers MUST distribute presence updates only to the users in the
++sender's **recipient user set**, as described in the
++[Presence section of the Server-Server API](/server-server-api/#presence).
++
++If a user's account data is missing the `m.presence.sharing`
++configuration, the server MUST NOT send presence for that user.
++
+ #### Security considerations
+ 
+ Presence information is published to all users who share a room with the
+ target user. If the target user is a member of a room with a `public`
+ [join rule](#mroomjoin_rules), any other user in the federation is
+-able to gain access to the target user's presence. This could be undesirable.
++able to gain access to the target user's presence. With Selective
++Presence, a user's presence is only shared with the recipients
++determined by their `m.presence.sharing` configuration and the room
++presence sharing hints.
+diff --git a/content/client-server-api/modules/room_upgrades.md b/content/client-server-api/modules/room_upgrades.md
+index d2bd0b3..fb99234 100644
+--- a/content/client-server-api/modules/room_upgrades.md
++++ b/content/client-server-api/modules/room_upgrades.md
+@@ -64,6 +64,7 @@ They must be explicitly set during the `/upgrade` call.
+     -   [`m.room.history_visibility`](#mroomhistory_visibility)
+     -   [`m.room.join_rules`](#mroomjoin_rules)
+     -   [`m.room.power_levels`](#mroompower_levels)
++    -   [`m.room.presence_sharing`](#mroompresence_sharing)
+     -   {{% added-in v="1.20" %}} [`m.rtc.slot`](#mrtcslot)
+ 
+     Membership events should not be transferred to the new room due to
+diff --git a/content/server-server-api.md b/content/server-server-api.md
+index 85da017..368eb57 100644
+--- a/content/server-server-api.md
++++ b/content/server-server-api.md
+@@ -1105,8 +1105,12 @@ room, and is a user belonging to the sending server.
+ 
+ ## Presence
+ 
+-The server API for presence is based entirely on exchange of the
+-following EDUs. There are no PDUs or Federation Queries involved.
++The server API for presence is based on the exchange of `m.presence` EDUs.
++When a server does not recognise a `stream_id` or `prev_id` in an incoming
++`m.presence` EDU, it can query the origin server for the user's latest
++`stream_id` and a snapshot of its recipient user set using the
++[`GET /_matrix/federation/v1/query/presence_recipients`](#get_matrixfederationv1querypresence_recipients)
++endpoint.
+ 
+ Servers should only send presence updates for users that the receiving
+ server would be interested in. Such as the receiving server sharing a
+@@ -1114,6 +1118,103 @@ room with a given user.
+ 
+ {{% definition path="api/server-server/definitions/event-schemas/m.presence" %}}
+ 
++### Recipient user sets
++
++Each user's presence is shared with a set of users known as their
++**recipient user set**, determined from the user's `m.presence.sharing`
++account data configuration and the `m.room.presence_sharing` state events
++of rooms.
++
++#### Dispatch algorithm
++
++The recipient user set of a user's presence transition MUST be determined
++as follows:
++
++1. Include all members of rooms both **listed as `"allow"`** in the
++   user's `m.presence.sharing` configuration and with an
++   `m.room.presence_sharing` state event with `presence_sharing` set to
++   `"suggest"`. Servers MUST NOT include rooms that do not satisfy this
++   criteria.
++2. Exclude any user IDs with a server name corresponding to **any server
++   listed as `"deny"`** in the user's `m.presence.sharing` configuration.
++3. Include all local users if the user's `m.presence.sharing`
++   configuration has `share_locally` set to `true`. Servers SHOULD only
++   include local users that the sender shares at least one room with.
++4. Include all **users listed as `"allow"`** in the user's
++   `m.presence.sharing` configuration. Servers SHOULD only include users
++   from this list that the sender shares at least one room with.
++5. Exclude any **users listed as `"deny"`** in the user's
++   `m.presence.sharing` configuration.
++
++In addition to current presence update triggers, when a recipient user
++set changes to include new recipients, an update containing the user's
++presence state SHOULD be sent to those recipients' servers within a
++reasonable time frame. This is to prevent poor user experience with not
++receiving presence until the next transition when you join a room, so
++this proposal recommends using 30 minutes.
++
++Determine the delta from the previous recipient user set. If there is no
++previous state, the entire set is an addition. If the recipient user set
++is left unchanged, emit a presence EDU using only the prior `stream_id` -
++no `recipients`, no `prev_id`. Otherwise, generate a `stream_id` for the
++new state. Emit a presence EDU for each destination of the recipients in
++these updates, with `prev_id` set to the last `stream_id` sent to the
++destination if applicable, `stream_id` set according to the new state,
++and `recipients` populated with the updates for the destination.
++
++The `recipients` object of an `m.presence` EDU contains `add` and `delete`
++arrays of user IDs belonging to the destination server, representing an
++incremental update to the user's recipient user set for that destination
++server. A server MUST NOT send updates lacking a populated `add` to a
++destination homeserver after their last user is updated out of the
++recipient set.
++
++The `stream_id` and `prev_id` fields form a sequence representing the
++state of the user's recipient user set, similar to the behaviour of the
++`m.device_list_update` EDU. `prev_id` MUST be present if `recipients` is
++present. If a user's `stream_id` is replaced but no changes are relevant
++to the receiving homeserver, the sending server uses empty `add` and
++`delete` lists.
++
++#### Inbound processing
++
++When a server receives an `m.presence` EDU over federation, it MUST
++distribute the presence change over both `/sync` and
++`/_matrix/client/v3/presence/{userId}/status` according to the following
++rules:
++
++* **`stream_id` missing:** Servers SHOULD distribute the presence
++  transition to every local user that shares a room with the `user_id` of
++  the EDU, following current presence behaviour.
++* **`recipients` missing, `prev_id` missing:** If `stream_id` matches the
++  server's latest known ID, it MUST reuse its current view of the
++  recipient user set to distribute the presence change to users in the
++  set.
++* **`recipients` present, `prev_id` missing:** Servers MUST initialise
++  this as a new set using `recipients` if they have no existing state for
++  the user, and only distribute the presence change to users added by
++  `recipients`.
++* **`recipients` present, `prev_id` present:** Servers MUST apply the
++  delta to the set corresponding to `prev_id` and only distribute the
++  presence change to users in the resulting set, superseding `prev_id` in
++  the process.
++
++If `prev_id` is present but differs from the previous `stream_id`, or
++`stream_id` is present on its own but unrecognised, servers SHOULD query
++the `GET /_matrix/federation/v1/query/presence_recipients` endpoint on
++the origin server. If a server cannot determine the proper recipient user
++set, for example if this endpoint returns an error, it SHOULD assume the
++set is empty (`[]`) until it can fetch the full set.
++
++#### Presence recipients query
++
++When a server cannot apply an `m.presence` EDU because it does not
++recognise the `stream_id` or `prev_id`, it needs the user's latest
++`stream_id` and a snapshot of its recipient user set. Servers can obtain
++these from the origin server using the `GET /_matrix/federation/v1/query/presence_recipients`
++endpoint, defined in the [Querying for information](#querying-for-information)
++section below.
++
+ ## Receipts
+ 
+ Receipts are EDUs used to communicate a marker for a given event.
+diff --git a/data/api/client-server/create_room.yaml b/data/api/client-server/create_room.yaml
+index 394cd11..4cb9ef8 100644
+--- a/data/api/client-server/create_room.yaml
++++ b/data/api/client-server/create_room.yaml
+@@ -54,7 +54,8 @@ paths:
+         4. An `m.room.canonical_alias` event if `room_alias_name` is given.
+ 
+         5. Events set by the `preset`. Currently these are the `m.room.join_rules`,
+-           `m.room.history_visibility`, and `m.room.guest_access` state events.
++           `m.room.history_visibility`, `m.room.guest_access`, and
++           `m.room.presence_sharing` state events.
+ 
+         6. Events listed in `initial_state`, in the order that they are
+            listed.
+@@ -69,9 +70,9 @@ paths:
+ 
+         | Preset                 | `join_rules` | `history_visibility` | `guest_access` | Other |
+         |------------------------|--------------|----------------------|----------------|-------|
+-        | `private_chat`         | `invite`     | `shared`             | `can_join`     |       |
+-        | `trusted_private_chat` | `invite`     | `shared`             | `can_join`     | All invitees are given the same power level as the room creator. |
+-        | `public_chat`          | `public`     | `shared`             | `forbidden`    |       |
++        | `private_chat`         | `invite`     | `shared`             | `can_join`     | `m.room.presence_sharing` SHOULD be `{ "presence_sharing": "suggest" }` |
++        | `trusted_private_chat` | `invite`     | `shared`             | `can_join`     | All invitees are given the same power level as the room creator. `m.room.presence_sharing` SHOULD be `{ "presence_sharing": "suggest" }` |
++        | `public_chat`          | `public`     | `shared`             | `forbidden`    | `m.room.presence_sharing` SHOULD be `{ "presence_sharing": "forbid" }` |
+ 
+         The server will create a `m.room.create` event in the room with the
+         requesting user as the creator, alongside other keys provided in the
+diff --git a/data/api/server-server/definitions/event-schemas/m.presence.yaml b/data/api/server-server/definitions/event-schemas/m.presence.yaml
+index c79729e..06ba6b1 100644
+--- a/data/api/server-server/definitions/event-schemas/m.presence.yaml
++++ b/data/api/server-server/definitions/event-schemas/m.presence.yaml
+@@ -67,5 +67,47 @@ allOf:
+                     `last_active_ago` within the last few minutes. Defaults
+                     to false.
+                   example: true
++                recipients:
++                  type: object
++                  title: Recipient User Set Update
++                  description: |-
++                    An incremental update to the user's recipient user set for this
++                    destination server, containing two arrays of
++                    [User IDs](/appendices/#user-identifiers) belonging to the
++                    destination server.
++                  properties:
++                    add:
++                      type: array
++                      description: |-
++                        The user IDs to add to the recipient user set.
++                      items:
++                        type: string
++                        format: mx-user-id
++                        pattern: "^@"
++                      example: ["@alice:example.com"]
++                    delete:
++                      type: array
++                      description: |-
++                        The user IDs to remove from the recipient user set.
++                      items:
++                        type: string
++                        format: mx-user-id
++                        pattern: "^@"
++                      example: ["@geoff:example.com"]
++                stream_id:
++                  type: integer
++                  format: int64
++                  description: |-
++                    A unique identifier, per `user_id`, for the user's recipient
++                    user set that this update represents.
++                  example: 1
++                prev_id:
++                  type: integer
++                  format: int64
++                  description: |-
++                    The `stream_id` of the previous state of the user's recipient
++                    user set sent to the destination server. MUST be present if
++                    `recipients` is present.
++                  example: 0
+               required: ['user_id', 'presence', 'last_active_ago']
+         required: ['push']
+diff --git a/data/api/server-server/query.yaml b/data/api/server-server/query.yaml
+index 4176373..c229082 100644
+--- a/data/api/server-server/query.yaml
++++ b/data/api/server-server/query.yaml
+@@ -218,6 +218,78 @@ paths:
+                     "errcode": "M_NOT_FOUND",
+                     "error": "User does not exist."
+                   }
++  /query/presence_recipients:
++    get:
++      summary: Query for a user's presence recipients
++      description: |-
++        Performs a query to get the latest `stream_id` and a snapshot of the
++        recipient user set for a user's presence, for use by a server that does
++        not recognise a `stream_id` or `prev_id` in an incoming `m.presence` EDU.
++
++        The `user_id` MUST belong to the queried server (identified by the
++        [server name](/appendices/#server-name) in the user ID).
++      operationId: queryPresenceRecipients
++      security:
++        - signedRequest: []
++      parameters:
++        - in: query
++          name: user_id
++          description: The user ID to query. MUST be a user local to the receiving homeserver.
++          required: true
++          example: "@john:example.com"
++          schema:
++            type: string
++      responses:
++        "200":
++          description: |-
++            The corresponding user's latest `stream_id` and recipient user set
++            for the sending server.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  stream_id:
++                    type: integer
++                    description: |-
++                      A unique identifier for the user's current recipient user set.
++                    example: 1
++                  recipients:
++                    type: array
++                    description: |-
++                      An array of local recipients the user intends to push
++                      presence to.
++                    items:
++                      type: string
++                      format: mx-user-id
++                      pattern: "^@"
++                    example: ["@jesse:example.com", "@jane:example.com"]
++                required:
++                  - stream_id
++                  - recipients
++              examples:
++                response:
++                  value: {
++                    "stream_id": 1,
++                    "recipients": [
++                      "@jesse:example.com",
++                      "@jane:example.com"
++                    ]
++                  }
++        "404":
++          description: |-
++            The user does not have a recipient set available for the sending
++            server.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "User does not have a recipient set."
++                  }
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+diff --git a/data/event-schemas/examples/m.presence.prompted.yaml b/data/event-schemas/examples/m.presence.prompted.yaml
+new file mode 100644
+index 0000000..88f90d4
+--- /dev/null
++++ b/data/event-schemas/examples/m.presence.prompted.yaml
+@@ -0,0 +1,13 @@
++{
++  "$ref": "core/event.json",
++  "type": "m.presence.prompted",
++  "content": {
++    "users": [
++      "@joey:example.com",
++      "@chandler:example.com"
++    ],
++    "rooms": [
++      "!apartment-group-chat:example.com"
++    ]
++  }
++}
+diff --git a/data/event-schemas/examples/m.presence.sharing.yaml b/data/event-schemas/examples/m.presence.sharing.yaml
+new file mode 100644
+index 0000000..10bea61
+--- /dev/null
++++ b/data/event-schemas/examples/m.presence.sharing.yaml
+@@ -0,0 +1,17 @@
++{
++  "$ref": "core/event.json",
++  "type": "m.presence.sharing",
++  "content": {
++    "share_locally": true,
++    "users": {
++      "@alice:example.com": "allow",
++      "@mallory:example.com": "deny"
++    },
++    "rooms": {
++      "!family-group-chat:example.com": "allow"
++    },
++    "servers": {
++      "matrix.org": "deny"
++    }
++  }
++}
+diff --git a/data/event-schemas/examples/m.room.presence_sharing.yaml b/data/event-schemas/examples/m.room.presence_sharing.yaml
+new file mode 100644
+index 0000000..9609aae
+--- /dev/null
++++ b/data/event-schemas/examples/m.room.presence_sharing.yaml
+@@ -0,0 +1,8 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.room.presence_sharing",
++  "state_key": "",
++  "content": {
++    "presence_sharing": "suggest"
++  }
++}
+diff --git a/data/event-schemas/schema/m.presence.prompted.yaml b/data/event-schemas/schema/m.presence.prompted.yaml
+new file mode 100644
+index 0000000..ef76077
+--- /dev/null
++++ b/data/event-schemas/schema/m.presence.prompted.yaml
+@@ -0,0 +1,39 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++description: |-
++  A record of presence sharing prompt responses the user has already given or
++  dismissed. This is kept in the user's global `account_data` in an event of
++  type `m.presence.prompted`.
++properties:
++  content:
++    type: object
++    properties:
++      users:
++        type: array
++        default: []
++        description: |-
++          A list of [User IDs](/appendices/#user-identifiers) the user has been
++          prompted about. Defaults to `[]`.
++        items:
++          type: string
++          format: mx-user-id
++          pattern: "^@"
++      rooms:
++        type: array
++        default: []
++        description: |-
++          A list of [Room IDs](/appendices/#room-ids) the user has been prompted
++          about. Defaults to `[]`.
++        items:
++          type: string
++          format: mx-room-id
++          pattern: "^!"
++  type:
++    enum:
++      - m.presence.prompted
++    type: string
++title: Presence Sharing Prompts
++type: object
+diff --git a/data/event-schemas/schema/m.presence.sharing.yaml b/data/event-schemas/schema/m.presence.sharing.yaml
+new file mode 100644
+index 0000000..1eca0f6
+--- /dev/null
++++ b/data/event-schemas/schema/m.presence.sharing.yaml
+@@ -0,0 +1,66 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++description: |-
++  The user's preferences for who their presence is shared with. This is kept in
++  the user's global `account_data` in an event of type `m.presence.sharing`.
++
++  A missing property MUST be assumed to use its default value.
++properties:
++  content:
++    type: object
++    properties:
++      share_locally:
++        type: boolean
++        default: false
++        description: |-
++          Whether presence is shared with all users with mutual rooms on the local
++          homeserver. Defaults to `false`.
++      users:
++        type: object
++        title: Presence Sharing Map
++        default: {}
++        description: |-
++          A map of [User IDs](/appendices/#user-identifiers) to presence sharing
++          behaviour. The values may be `"allow"` or `"deny"`.
++        patternProperties:
++          "^@":
++            x-pattern-format: mx-user-id
++            type: string
++            enum:
++              - allow
++              - deny
++      rooms:
++        type: object
++        title: Presence Sharing Map
++        default: {}
++        description: |-
++          A map of [Room IDs](/appendices/#room-ids) to presence sharing behaviour.
++          The values MUST ONLY be `"allow"`.
++        patternProperties:
++          "^!":
++            x-pattern-format: mx-room-id
++            type: string
++            enum:
++              - allow
++      servers:
++        type: object
++        title: Presence Sharing Map
++        default: {}
++        description: |-
++          A map of [Server Names](/appendices/#server-name) to presence sharing
++          behaviour. The values MUST ONLY be `"deny"`.
++        patternProperties:
++          "^[^:]+(:[0-9]+)?$":
++            x-pattern-format: mx-server-name
++            type: string
++            enum:
++              - deny
++  type:
++    enum:
++      - m.presence.sharing
++    type: string
++title: Presence Sharing
++type: object
+diff --git a/data/event-schemas/schema/m.room.presence_sharing.yaml b/data/event-schemas/schema/m.room.presence_sharing.yaml
+new file mode 100644
+index 0000000..039831f
+--- /dev/null
++++ b/data/event-schemas/schema/m.room.presence_sharing.yaml
+@@ -0,0 +1,33 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  A room hint indicating whether members of the room should be prompted to share
++  their presence with the room.
++
++  If the event is not present, or the `presence_sharing` field is missing, the
++  room is treated as though its value is `"forbid"`.
++properties:
++  content:
++    properties:
++      presence_sharing:
++        type: string
++        enum:
++          - suggest
++          - forbid
++        description: |-
++          The room's presence sharing hint. If the field is missing, the room is
++          treated as though its value is `"forbid"`.
++    type: object
++  state_key:
++    description: A zero-length string.
++    pattern: '^$'
++    type: string
++  type:
++    enum:
++      - m.room.presence_sharing
++    type: string
++title: Room presence sharing hint
++type: object
