@@ -1,0 +1,213 @@
+diff --git a/data/api/client-server/definitions/wellknown/featured.yaml b/data/api/client-server/definitions/wellknown/featured.yaml
+new file mode 100644
+index 0000000..06b1faf
+--- /dev/null
++++ b/data/api/client-server/definitions/wellknown/featured.yaml
+@@ -0,0 +1,138 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++title: Featured Homeserver Information
++description: |-
++  Controls whether a homeserver should be shown in a featured homeserver list,
++  and to which users.
++
++  Implementations featuring a homeserver in a list SHOULD fetch this information
++  and follow the rules to decide whether the homeserver should be shown to
++  users. Implementations SHOULD honour the `Cache-Control` headers specified in
++  the response, or otherwise MUST NOT cache it for longer than an hour, as
++  homeservers MAY dynamically generate the response to their current load.
++
++  To decide whether to show the homeserver, the following algorithm MUST be
++  evaluated for each unique user that views the list:
++
++  - If fetching this endpoint fails (for example, because it is missing), the
++    implementation SHOULD NOT display the homeserver. Old lists MAY ignore this
++    if they contain many homeservers that do not have this endpoint, but should
++    move towards following this rule over time.
++  - The implementation MUST generate a number in the range `(0, 1]` with an
++    approximately uniform distribution. If the result is greater than the
++    value of the `display` property, it MUST NOT display the homeserver.
++  - If the `languages` property is present:
++    - The implementation SHOULD fetch the user's configured or spoken
++      languages. If this is not possible, skip this section.
++    - If the user's primary language is present in the `deny` property, it
++      SHOULD NOT display the homeserver.
++    - If the `allow` property is present, and none of the user's spoken
++      languages are present in it, it SHOULD NOT display the homeserver.
++  - If the `geos` property is present:
++    - The implementation SHOULD fetch the user's geolocation, or otherwise
++      their geographic jurisdiction. If this is not possible, skip this
++      section.
++    - If the user's geolocation is present in the `deny` property, it MUST NOT
++      display the homeserver.
++    - If the `allow` property is present, and the user's geolocation is not
++      present in it, it SHOULD NOT display the homeserver.
++  - Otherwise, the implementation SHOULD display the homeserver.
++
++  Implementations should seed their random number generation appropriately so
++  that the list remains reasonably stable across page loads.
++type: object
++properties:
++  display:
++    type: number
++    minimum: 0
++    maximum: 1
++    description: |-
++      The probability that this homeserver should be shown in a list, with `0`
++      being never and `1` being always.
++    example: 0.5
++  languages:
++    type: object
++    title: Featured Languages
++    description: |-
++      Language codes that the homeserver should or should not be featured in.
++    properties:
++      allow:
++        type: array
++        description: |-
++          Language codes that the homeserver should be featured in. If present,
++          the homeserver should not be shown for other languages.
++        items:
++          type: string
++          description: |-
++            A [BCP 47](https://www.rfc-editor.org/info/bcp47) language tag
++            (such as `en`, `en-US` or `fr-FR`).
++          example: en-US
++      deny:
++        type: array
++        description: |-
++          Language codes that the homeserver should not be featured in.
++        items:
++          type: string
++          description: |-
++            A [BCP 47](https://www.rfc-editor.org/info/bcp47) language tag
++            (such as `en`, `en-US` or `fr-FR`).
++          example: es
++    example: {
++      "allow": ["en", "en-US", "fr-FR"],
++      "deny": ["es"]
++    }
++  geos:
++    type: object
++    title: Featured Countries
++    description: |-
++      Country codes that the homeserver should or should not be featured in.
++    properties:
++      allow:
++        type: array
++        description: |-
++          Country codes that the homeserver should be featured in. If present,
++          the homeserver should not be shown for other countries.
++        items:
++          type: string
++          description: |-
++            An [ISO 3166-1 alpha-2](https://www.iso.org/iso-3166-country-codes.html)
++            country code, such as `GB`.
++          example: GB
++      deny:
++        type: array
++        description: |-
++          Country codes that the homeserver should not be featured in.
++        items:
++          type: string
++          description: |-
++            An [ISO 3166-1 alpha-2](https://www.iso.org/iso-3166-country-codes.html)
++            country code, such as `GB`.
++          example: CN
++    example: {
++      "allow": ["GB"],
++      "deny": ["CN"]
++    }
++required:
++  - display
++example: {
++  "display": 0.5,
++  "languages": {
++    "allow": ["en", "en-US", "fr-FR"],
++    "deny": ["es"]
++  },
++  "geos": {
++    "allow": ["GB"],
++    "deny": ["CN"]
++  }
++}
+diff --git a/data/api/client-server/wellknown_featured.yaml b/data/api/client-server/wellknown_featured.yaml
+new file mode 100644
+index 0000000..20bb803
+--- /dev/null
++++ b/data/api/client-server/wellknown_featured.yaml
+@@ -0,0 +1,63 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Client-Server Featured Homeserver Discovery API
++  version: 1.0.0
++paths:
++  /matrix/featured:
++    get:
++      summary: Gets homeserver feature controls for featured homeserver lists.
++      description: |-
++        Gets the feature controls a homeserver wishes to apply when it is
++        considered for inclusion in a featured homeserver list.
++
++        {{% boxes/note %}}
++        Like the [well-known discovery URI](/client-server-api/#well-known-uris),
++        this endpoint should be accessed with the hostname of the homeserver's
++        [server name](/appendices/#server-name) by making a
++        GET request to `https://hostname/.well-known/matrix/featured`.
++        {{% /boxes/note %}}
++
++        Note that this endpoint is not necessarily handled by the homeserver,
++        but by another webserver.
++
++        Because clients or aggregators fetching these rules directly leak
++        technical data, such as IP addresses, to a potentially large number of
++        third-party homeservers, implementations SHOULD proxy these rules,
++        potentially bundling them with the list of homeservers itself.
++      operationId: getWellknownFeatured
++      responses:
++        "200":
++          description: Homeserver feature controls.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/wellknown/featured.yaml
++        "404":
++          description: No homeserver feature controls available.
++      tags:
++        - Server administration
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8008
++      basePath:
++        default: /.well-known
