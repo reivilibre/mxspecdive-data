@@ -1,0 +1,104 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..9065897 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -3711,10 +3711,13 @@ exclusively recorded in the encrypted payload as the server cannot decrypt the e
+ for processing.
+ 
+ {{% boxes/warning %}}
+-If an encrypted event contains an `m.relates_to` in its payload, it should be
+-ignored and instead favour the cleartext `m.relates_to` copy (including when there
+-is no cleartext copy). This is to ensure the client's behaviour matches the server's
+-capability to handle relationships.
++Clients SHOULD include the entire `m.relates_to` object in the encrypted payload
++of all events that include it, in addition to the cleartext copy described above.
++When an encrypted event contains an `m.relates_to` in both its encrypted and
++cleartext payloads, clients SHOULD prefer the encrypted one. See
++[Rich replies](#rich-replies) and
++[Event annotations and reactions](#event-annotations-and-reactions) for the
++rules covering replies and reactions in encrypted rooms.
+ {{% /boxes/warning %}}
+ 
+ Relationships which don't match the schema, or which break the rules of a relationship,
+diff --git a/content/client-server-api/modules/event_annotations.md b/content/client-server-api/modules/event_annotations.md
+index 6bcfb95..b8fb584 100644
+--- a/content/client-server-api/modules/event_annotations.md
++++ b/content/client-server-api/modules/event_annotations.md
+@@ -77,6 +77,14 @@ render long reactions in a sensible manner. For example, clients can elide
+ overly-long reactions.
+ {{% /boxes/note %}}
+ 
++##### Encrypted reactions
++
++In [encrypted](#end-to-end-encryption) rooms, clients SHOULD encrypt `m.reaction`
++events, including the entire `m.relates_to` object in the encrypted payload. The
++unencrypted (cleartext) payload SHOULD NOT include `m.relates_to` at all. If both
++payloads in a reaction event include the `m.relates_to` object, clients SHOULD
++prefer the encrypted one.
++
+ #### Server behaviour
+ 
+ ##### Avoiding duplicate annotations
+diff --git a/content/client-server-api/modules/event_replacements.md b/content/client-server-api/modules/event_replacements.md
+index f0c7fc2..43971c1 100644
+--- a/content/client-server-api/modules/event_replacements.md
++++ b/content/client-server-api/modules/event_replacements.md
+@@ -116,7 +116,7 @@ For example, a replacement for an encrypted event might look like this:
+ 
+ Note that:
+ 
+- * There is no `m.relates_to` property in the encrypted payload. If there was, it would be ignored.
++ * There is no `m.relates_to` property in the encrypted payload in this example; servers cannot decrypt the event, so the cleartext `m.relates_to` is the copy used for aggregating the replacement.
+  * There is no `m.new_content` property in the cleartext content of the `m.room.encrypted` event. As above, if there was then it would be ignored.
+ 
+ {{% boxes/note %}}
+diff --git a/content/client-server-api/modules/rich_replies.md b/content/client-server-api/modules/rich_replies.md
+index 4e1c67b..c8c109c 100644
+--- a/content/client-server-api/modules/rich_replies.md
++++ b/content/client-server-api/modules/rich_replies.md
+@@ -62,6 +62,28 @@ An example reply would be:
+ Note that the `event_id` of the `m.in_reply_to` object has the same requirements
+ as if it were to be under `m.relates_to` directly instead.
+ 
++#### Encrypted replies
++
++In [encrypted](#end-to-end-encryption) rooms, clients SHOULD include the entire
++`m.relates_to` object in the encrypted payload of the event. The
++`m.in_reply_to` and `is_falling_back` fields of `m.relates_to` SHOULD NOT be
++copied to the unencrypted (cleartext) payload. If both payloads include either
++of these fields, clients SHOULD prefer the encrypted one.
++
++For non-threaded messages where `m.in_reply_to` is the only field in
++`m.relates_to`, the `m.relates_to` field SHOULD be omitted from the unencrypted
++payload entirely. For [thread](#threading) messages, the rest of the
++`m.relates_to` object (i.e. `rel_type` and `event_id`) MUST still be present in
++the unencrypted payload.
++
++{{% boxes/note %}}
++For backwards compatibility with clients that do not support encrypted reply
++metadata, a migration period is recommended where clients initially send the
++entire `m.relates_to` object in both the encrypted and unencrypted payloads,
++and eventually start omitting the unencrypted copy when sufficient support for
++encrypted reply metadata has been reached.
++{{% /boxes/note %}}
++
+ #### Mentioning the replied to user
+ 
+ {{% boxes/note %}}
+diff --git a/data/event-schemas/schema/m.reaction.yaml b/data/event-schemas/schema/m.reaction.yaml
+index f04a9d2..af06ca3 100644
+--- a/data/event-schemas/schema/m.reaction.yaml
++++ b/data/event-schemas/schema/m.reaction.yaml
+@@ -8,8 +8,10 @@ description: |-
+   Has no defined `content` properties of its own. Its only purpose is to hold an
+   [`m.relates_to`](/client-server-api/#definition-mrelates_to) property.
+ 
+-  Since they contain no content other than `m.relates_to`, `m.reaction` events
+-  are normally not encrypted, as there would be no benefit in doing so.
++  In encrypted rooms, clients SHOULD encrypt `m.reaction` events, including the
++  entire `m.relates_to` object in the encrypted payload. The unencrypted payload
++  SHOULD NOT include `m.relates_to` at all. If both payloads include
++  `m.relates_to`, clients SHOULD prefer the encrypted one.
+ type: object
+ properties:
+   content:
