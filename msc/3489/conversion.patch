@@ -1,0 +1,235 @@
+diff --git a/data/event-schemas/examples/m.beacon.yaml b/data/event-schemas/examples/m.beacon.yaml
+new file mode 100644
+index 0000000..5595437
+--- /dev/null
++++ b/data/event-schemas/examples/m.beacon.yaml
+@@ -0,0 +1,16 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.beacon",
++  "sender": "@matthew:matrix.org",
++  "content": {
++    "m.relates_to": {
++      "rel_type": "m.reference",
++      "event_id": "$beacon_info_event_id"
++    },
++    "m.location": {
++      "uri": "geo:51.5008,0.1247;u=35",
++      "description": "Arbitrary beacon information"
++    },
++    "m.ts": 1636829458432
++  }
++}
+diff --git a/data/event-schemas/examples/m.beacon_info.yaml b/data/event-schemas/examples/m.beacon_info.yaml
+new file mode 100644
+index 0000000..10797bb
+--- /dev/null
++++ b/data/event-schemas/examples/m.beacon_info.yaml
+@@ -0,0 +1,15 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.beacon_info",
++  "state_key": "@matthew:matrix.org",
++  "sender": "@matthew:matrix.org",
++  "content": {
++    "description": "The Matthew Tracker",
++    "live": true,
++    "m.ts": 1436829458432,
++    "timeout": 86400000,
++    "m.asset": {
++      "type": "m.self"
++    }
++  }
++}
+diff --git a/data/event-schemas/schema/m.beacon.yaml b/data/event-schemas/schema/m.beacon.yaml
+new file mode 100644
+index 0000000..9b97fb9
+--- /dev/null
++++ b/data/event-schemas/schema/m.beacon.yaml
+@@ -0,0 +1,86 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++description: |-
++  Reports a location measurement for a live location share started by an
++  `m.beacon_info` event. The `m.relates_to` property is a reference
++  relationship (`rel_type` of `m.reference`) to the original
++  `m.beacon_info` event.
++
++  `m.beacon` events SHOULD be sent at a variable rate which is meaningful
++  for the use case of the asset being tracked, and not more frequently than
++  one event every 2 seconds. If the asset is not moving, the location SHOULD
++  still be refreshed on a regular basis, for example every 30 seconds, to
++  convey that information.
++
++  Clients SHOULD provide a single UI element to redact all events of a live
++  sharing session: the original `m.beacon_info` event, all related `m.beacon`
++  events, and any additional `m.beacon_info` event sent to stop sharing.
++  Redaction is done in the normal way using the redact API.
++properties:
++  content:
++    properties:
++      m.relates_to:
++        description: |-
++          A reference relationship to the `m.beacon_info` event this location
++          belongs to.
++        type: object
++        title: BeaconRelatesTo
++        properties:
++          rel_type:
++            description: |-
++              The relationship type. Must be `m.reference`.
++            type: string
++            enum:
++              - m.reference
++          event_id:
++            description: |-
++              The event ID of the `m.beacon_info` event emitted when the user
++              started this live share.
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++        required:
++          - rel_type
++          - event_id
++      m.location:
++        description: |-
++          The location measurement, with the same structure as the
++          `m.location` object: a `uri` property containing an RFC 5870 `geo:`
++          URI and an optional `description`.
++        type: object
++        title: Location
++        properties:
++          uri:
++            description: |-
++              A [geo URI (RFC 5870)](https://datatracker.ietf.org/doc/html/rfc5870)
++              representing the location.
++            type: string
++            format: uri
++            pattern: "^geo:"
++          description:
++            description: |-
++              A user-facing description of the location, for example the
++              current address.
++            type: string
++        required:
++          - uri
++      m.ts:
++        description: |-
++          The time at which the location was measured, in milliseconds since
++          the Unix epoch.
++        type: integer
++        format: int64
++    required:
++      - m.relates_to
++      - m.location
++      - m.ts
++    type: object
++  type:
++    enum:
++      - m.beacon
++    type: string
++title: Beacon
++type: object
+diff --git a/data/event-schemas/schema/m.beacon_info.yaml b/data/event-schemas/schema/m.beacon_info.yaml
+new file mode 100644
+index 0000000..7b52995
+--- /dev/null
++++ b/data/event-schemas/schema/m.beacon_info.yaml
+@@ -0,0 +1,94 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  Describes a live location share. The `state_key` identifies the beacon:
++  it MUST start with the Matrix ID of the sender, and if it contains further
++  characters, the first character after the Matrix ID MUST be an underscore
++  (for example, `@matthew:matrix.org_46583241`). Clients SHOULD use the
++  sender's Matrix ID alone as the `state_key` until a mechanism for
++  restricting who can overwrite a state event exists, so that a user shares
++  a single beacon per room. With an underscore and an identifier, one user
++  can create multiple beacons (for example, one per device).
++
++  A location share is live if `live` is `true` and the timeout has not
++  expired. To determine who is currently sharing their location in a room,
++  clients SHOULD examine the room state for `m.beacon_info` events and apply
++  this rule to each. To determine whether a map displayed for an
++  `m.beacon_info` event in a timeline is live, clients SHOULD look in the
++  room state for an `m.beacon_info` event with the same `state_key` and
++  apply the same rule.
++
++  To stop sharing, the client SHOULD send an additional `m.beacon_info`
++  event that is identical to the first, except with `live` set to `false`.
++  The client that initiated a share SHOULD stop sharing if the timeout on
++  the share has expired, the user requested to stop sharing, or the user
++  revoked permission on their device to share location.
++
++  Sending an `m.beacon_info` event requires permission to send state events.
++  To allow all users to share their location, a room can set the power level
++  for `m.beacon_info` to `0` in its `m.room.power_levels` event, either
++  during room creation or later.
++
++  The individual locations are sent as `m.beacon` events which reference
++  this event with an `m.reference` relationship.
++properties:
++  content:
++    properties:
++      description:
++        description: |-
++          A description for the location share, with the same meaning as the
++          `description` of an `m.location` event.
++        type: string
++      live:
++        description: |-
++          Whether the sender is currently sharing this location. SHOULD be
++          `true` when the user starts sharing, and `false` to stop sharing.
++        type: boolean
++      m.ts:
++        description: |-
++          The time when location sharing started, in milliseconds since the
++          Unix epoch.
++        type: integer
++        format: int64
++      timeout:
++        description: |-
++          The length of time in milliseconds that the location will be live.
++          The location stops being shared at `m.ts` + `timeout` milliseconds
++          since the Unix epoch.
++        type: integer
++        format: int64
++      m.asset:
++        description: |-
++          Identifies the type of asset being tracked, as per the `m.asset`
++          property of `m.location`. The only defined type is `m.self` for the
++          sender's own location.
++        type: object
++        title: Asset
++        properties:
++          type:
++            description: |-
++              The type of asset being tracked. `m.self` denotes the sender's
++              own location.
++            type: string
++    required:
++      - live
++      - m.ts
++      - timeout
++    type: object
++  state_key:
++    description: |-
++      Identifies the beacon. MUST start with the Matrix ID of the sender; if
++      it contains further characters, the first character after the Matrix
++      ID MUST be an underscore.
++    type: string
++    format: mx-user-id
++    pattern: "^@[^:]+:.+"
++  type:
++    enum:
++      - m.beacon_info
++    type: string
++title: BeaconInfo
++type: object
