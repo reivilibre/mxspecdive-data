@@ -6,5 +6,6 @@ tags:
 ---
 - Spec checkout at /spec: prose content/, MatrixRTC module at content/client-server-api/modules/matrixrtc.md; no canPublish/LiveKit defined there, no changelogs entry for MSC4195/4595.
 - Write ambiguity outputs to /work/out/ambiguities.toml; every entry needs resolved = false; quotes must be exact substrings of /work/msc.md (may span wrapped lines).
-- MSC4108 reviewed 2026-12-18 (28 entries; no earlier review IDs, slugs invented fresh). Spec now has OAuth 2.0 API, device authorisation grant (v1.18) and GET /_matrix/client/v1/auth_metadata in content/client-server-api/_index.md (~l.1770-2600); it mandates dynamic client registration per flow, contradicting MSC4108's "either dynamic or static client_id".
+- MSC4480 (Sliding Sync sticky events) reviewed 2026-12-18: 27 entries, slugs invented fresh (no earlier review IDs in workspace). Sticky events are stable in spec v1.20 (content/client-server-api/modules/sticky_events.md, /sync `sticky` section); Simplified Sliding Sync/MSC4186/4508/4538 are NOT in /spec.
+- TOML gotcha: `resolved = false` must be the LAST key (after `advice`) inside each `[[ambiguity]]` block; stray top-level keys before the first block fail the schema ("unknown field"). Validate with tomllib + exact key set after editing.
 - Validation tip: python3 tomllib + regex with whitespace-collapsed quotes (long msc.md lines are 1-3 KB wide; use sed -n to see them unfiltered).
