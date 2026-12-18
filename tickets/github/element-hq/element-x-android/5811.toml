@@ -1,0 +1,206 @@
+repository = "element-hq/element-x-android"
+number = 5811
+title = "Device E2E keys not uploaded after MSC3861/OIDC authentication"
+url = "https://github.com/element-hq/element-x-android/issues/5811"
+state = "closed"
+labels = [
+    "A-Authentication",
+    "A-OIDC",
+    "O-Occasional",
+    "S-Critical",
+    "T-Defect",
+    "X-Needs-Rust",
+]
+author = "maxinflection"
+created_at = "2025-11-25T19:27:32Z"
+updated_at = "2025-11-29T20:02:31Z"
+body = """
+# Device E2E keys not uploaded after MSC3861/OIDC authentication
+
+## Environment
+
+- **Element X:** v25.11.2
+- **Platform:** Android 16 Beta (Build BP3A.251105.015)
+- **Device:** Google Pixel 9 Pro
+- **Homeserver:** Synapse v1.139.2 with MSC3861 delegated authentication
+- **Auth Service:** Matrix Authentication Service (MAS) v1.6.0
+- **OIDC Provider:** Authentik
+
+## Summary
+
+After successful MSC3861/OIDC authentication (both QR code and manual flows), Element X fails to upload device E2E encryption keys via `/keys/upload`. The device is registered in Synapse but has no entry in the `e2e_device_keys_json` table. Other Matrix clients see the Element X device as "doesn't support encryption" and device verification fails.
+
+## Reproduction
+
+### Setup
+
+Homeserver uses MSC3861 delegated authentication:
+
+```yaml
+# homeserver.yaml
+matrix_authentication_service:
+  enabled: true
+  endpoint: "http://host.docker.internal:8080/"
+  secret: "<shared-secret>"
+
+experimental_features:
+  msc3266_enabled: true
+  msc4222_enabled: true
+  msc4108_enabled: true
+```
+
+`.well-known/matrix/client`:
+```json
+{
+  "m.homeserver": {"base_url": "https://matrix.example.com/"},
+  "org.matrix.msc2965.authentication": {
+    "issuer": "https://mas.matrix.example.com/",
+    "account": "https://mas.matrix.example.com/account/"
+  }
+}
+```
+
+### Test 1: QR Code Sign-In (MSC4108)
+
+1. Element Web generates QR code (MSC4108 rendezvous created)
+2. Element X scans QR code
+3. Verify 2-digit secure channel code
+4. Complete OAuth device authorization via MAS
+5. **Result:** OAuth succeeds, device registered, but `/keys/upload` never called
+
+### Test 2: Manual OIDC Sign-In
+
+1. Element X manual sign-in → Browser OAuth flow → MAS → Authentik
+2. Complete authentication
+3. **Result:** OAuth succeeds, device registered, but `/keys/upload` never called
+
+### Test 3: Comparison with matrix.org
+
+1. Element X sign-in to matrix.org using Gmail OAuth
+2. **Result:** Works correctly, full E2E encryption available
+
+## Expected Behavior
+
+After OIDC authentication, Element X should call `POST /_matrix/client/v3/keys/upload` to register device E2E keys.
+
+## Actual Behavior
+
+Element X successfully:
+- Authenticates via OIDC/MSC3861
+- Registers device (device appears in `devices` table)
+- Calls `POST /keys/query` (downloads other devices' keys)
+- Calls `POST /keys/signatures/upload` (uploads cross-signing signatures)
+- Sends `PUT /sendToDevice/m.key.verification.request`
+
+Element X never calls:
+- `POST /keys/upload` (device E2E key registration)
+
+Result: Device has no entry in `e2e_device_keys_json` table, other clients show "doesn't support encryption".
+
+## Technical Evidence
+
+### Database
+
+```sql
+-- Device exists
+SELECT device_id, display_name FROM devices
+WHERE device_id = 'D2O5uLRvsu' AND user_id = '@user:example.com';
+-- Result: D2O5uLRvsu | Element X on Google Pixel 9 Pro
+
+-- But no E2E keys
+SELECT * FROM e2e_device_keys_json
+WHERE device_id = 'D2O5uLRvsu' AND user_id = '@user:example.com';
+-- Result: 0 rows
+```
+
+Across 11+ login attempts: 0 Element X devices have E2E keys.
+
+### Synapse Logs
+
+Authentication sequence:
+```
+POST /_synapse/mas/upsert_device → 201 (device created)
+GET /account/whoami → 200
+POST /keys/query → 200 (multiple calls)
+GET /room_keys/version → 200
+[No /keys/upload call observed]
+```
+
+Searched all Element X requests over 2-hour test window: zero `/keys/upload` calls.
+
+### MAS Logs
+
+OAuth device code grant sequence:
+```
+POST /oauth2/device → 200 (device code flow initiated)
+GET /device/{id} → 200 (user views confirmation page)
+POST /oauth2/token → 403 (polling while grant pending)
+POST /device/{id} → 200 (user confirms authorization)
+POST /oauth2/token → 200 (token issued)
+POST /oauth2/introspect → 200 (Synapse validates token)
+```
+
+OAuth flow completes successfully.
+
+### Element Web Console (MSC4108 QR Flow)
+
+```
+POST .../rendezvous → 201
+PUT .../rendezvous → 202 (sent encrypted credentials, 515 bytes)
+GET /devices/{deviceId} → 404 (then 200 after device registered)
+Rendezvous failed: expired
+```
+
+MSC4108 rendezvous completes data exchange, but session expires before Element X initializes E2E.
+
+## Tests Performed
+
+| Test | Authentication | Result |
+|------|----------------|--------|
+| QR code (MSC4108) | MSC3861/MAS | Device registered, no E2E keys |
+| Manual OIDC | MSC3861/MAS | Device registered, no E2E keys |
+| Recovery key restore | MSC3861/MAS | Device registered, no E2E keys |
+| QR code (clean browser) | MSC3861/MAS | Device registered, no E2E keys |
+| matrix.org | Gmail OAuth (traditional OIDC) | ✅ Full E2E encryption works |
+
+## Analysis
+
+Element X works correctly with traditional OIDC providers (matrix.org Gmail OAuth test). The issue is specific to MSC3861 delegated authentication via MAS.
+
+When using MSC3861, Element X:
+- Completes OAuth device authorization grant
+- Receives valid access token
+- Authenticates with Synapse
+- Downloads other devices' keys (`/keys/query`)
+- Uploads cross-signing signatures (`/keys/signatures/upload`)
+- But skips device key upload (`/keys/upload`)
+
+This appears to be a matrix-rust-sdk issue where the crypto layer initialization differs between traditional OIDC (`oidc_providers` config) and MSC3861 delegated auth (`matrix_authentication_service` config).
+
+## Impact
+
+- Element X unusable on homeservers using MSC3861 delegated authentication
+- Workaround: Use Element Web or Element Desktop (both work correctly with MSC3861)
+- Affects production deployment for organizations using MAS
+
+## Additional Information
+
+- Tested with both MSC4108 QR code flow and manual OIDC flow
+- Issue reproduces consistently across 11+ login attempts
+- Clean browser test (no extensions) shows identical behavior
+- Element Web v1.12.4 and Element Desktop v1.12.4 work correctly with same MSC3861 setup
+
+---
+
+**Logs available if needed for debugging.**"""
+
+[mentions]
+mscs = [
+    2965,
+    3266,
+    3861,
+    4108,
+    4222,
+]
+endpoints = ["client-server/uploadKeys"]
+events = ["m.key.verification.request"]
