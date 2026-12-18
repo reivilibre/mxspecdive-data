@@ -1,0 +1,198 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 4360
+title = "Failing to read encrypted messages when integrating with Beeper Homeserver 🥲"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/4360"
+state = "closed"
+labels = ["T-Other"]
+author = "satpugnet"
+created_at = "2024-08-21T12:42:19Z"
+updated_at = "2026-11-03T10:33:11Z"
+body = """
+I am trying to integrate with Beeper Homeserver for my Electron app and I have not been able to get it to work for encrypted messages. I could not find a working snippet of code on the internet. That would be immensly useful if someone could provide a working snippet of code to send and read messages through the beeper homeserver to whatsapp or another encrypted messaging app.
+
+I have not been able to verify my client with Beeper as the "can't scan" button for verifying new apps does not seem to do anything after you enter the KEY. And I am not sure what code to put on my side to make it work with the QR code displayed by the Beeper app. This could be why I am unable to decrypt the messages but I am unsure if this is the cause.
+
+Here is a screenshot of what my app displays. I can read messages from myself but cannot read messages from others as the key is not shared:
+
+<img width="1699" alt="Captura de pantalla 2024-08-21 a la(s) 2 36 57 p m" src="https://github.com/user-attachments/assets/9b003d5a-876f-4da3-957b-02c5046abe9e">
+
+Here is what I see on my Beeper app as I am unable to verify the device (Not sure if that is the cause):
+<img width="717" alt="Captura de pantalla 2024-08-21 a la(s) 2 38 16 p m" src="https://github.com/user-attachments/assets/d88eafb2-7c52-4124-ba4c-71ff2cff615d">
+<img width="578" alt="359897831-becd2462-f6cf-41d6-aa3b-2adc4df2155e" src="https://github.com/user-attachments/assets/c37e0a80-0b92-4c94-b822-5795d878a5ff">
+
+
+Thanks in advance for the help. It would be wonderful if anyone could provide. Working snippet of code. And it would probably be a huge help for the community to have a working snippet of code for this 🙂
+
+I am using `matrix-js-sdk` withe version `32.4.0` and `olm` with version `3.2.12`.
+
+Here is the code that I have so far, this is my `renderer.js`:
+```
+const sdk = require('matrix-js-sdk');
+
+global.Olm = require('@matrix-org/olm');
+
+// Not sure if needed
+Olm.init().then(() => {
+    console.log('Olm initialized successfully');
+}).catch((err) => {
+    console.error('Failed to initialize Olm:', err);
+});
+
+// Replace these with your Beeper credentials
+const matrixServerUrl = 'https://matrix.beeper.com';
+const matrixUserId = 'REDACTED'; // Your user ID in Beeper
+const matrixPassword = 'REDACTED'; // Your password
+
+document.getElementById('connect').addEventListener('click', async () => {
+    // Initialize the client without an access token for now
+    const client = sdk.createClient({
+        baseUrl: matrixServerUrl,
+        store: new sdk.MemoryStore(), // Store for caching
+        cryptoStore: new sdk.MemoryCryptoStore(), // Store for encryption keys
+    });
+
+    client.stopClient(); // Not sure if needed
+    await client.clearStores(); // Not sure if needed
+
+    // Login with username and password
+    client.loginWithPassword(matrixUserId, matrixPassword)
+        .then(async (response) => {
+            console.log('Logged in successfully:', response);
+
+            // Set the accessToken, userId, and deviceId in the client after login
+            client.setAccessToken(response.access_token);
+            client.credentials.userId = response.user_id;
+            client.deviceId = response.device_id;
+
+            // Initialize crypto and start the client
+            await client.initCrypto();
+        })
+        .then(async () => {
+            await client.startClient({ initialSyncLimit: 10 });
+
+            client.crypto.setDeviceVerification(client.getUserId(), client.getDeviceId(), true); // Not sure if needed
+            // client.crypto.enableKeyBackup(); // Not sure if needed
+
+            client.on('sync', (state, prevState, res) => {
+                console.log('Syncing...', state);
+
+                if (state === 'PREPARED') {
+                    client.setGlobalErrorOnUnknownDevices(false);
+                    console.log('Logged in and synced successfully.');
+                    listenForMessages(client);
+                }
+            });
+
+            client.on('error', (err) => {
+                console.error('Error:', err);
+            });
+
+            // Handle device verification or auto-verify unknown devices
+            client.on('crypto.devicesUpdated', (users) => {
+                users.forEach(user => {
+                    const devices = client.getStoredDevicesForUser(user);
+                    devices.forEach(device => {
+                        if (!device.verified) {
+                            console.warn(`Device ${device.deviceId} for user ${user} is not verified`);
+                            // Optionally, auto-verify or handle it as needed:
+                            client.setDeviceVerified(user, device.deviceId);
+                        }
+                    });
+                });
+            });
+
+            client.on("crypto.verification.request", (request) => {
+                console.log("Received verification request: ", request);
+                // Handle the request, e.g., show UI to accept/reject
+                handleVerificationRequest(request);
+            });
+        })
+        .catch((err) => {
+            console.error('Login failed or error initializing crypto:', err);
+        });
+});
+
+// This function is not really working and I have not been able to verify the client.
+async function handleVerificationRequest(request) {
+    try {
+        console.log("Received verification request:", request);
+
+        // Accept the request
+        await request.accept();
+
+        console.log("Request accepted. Waiting for QR code scan...");
+
+        // Capture QR code data (implement your own function to capture or upload QR code image)
+        const qrCodeData = "";
+
+        if (qrCodeData) {
+            console.log("QR code data captured:", qrCodeData);
+            const verifier = request.beginKeyVerification('m.qr_code.scan.v1', qrCodeData);
+            verifier.on('done', () => {
+                console.log("QR code verification completed successfully!");
+            });
+
+            verifier.on('cancel', (e) => {
+                console.error("Verification canceled: ", e);
+            });
+        } else {
+            console.error("Failed to capture QR code data.");
+        }
+
+    } catch (e) {
+        console.error("Error during verification:", e);
+    }
+}
+
+function listenForMessages(client) {
+    client.on('Room.timeline', async (event, room, toStartOfTimeline) => {
+        if (toStartOfTimeline) {
+            return; // Don't print paginated results
+        }
+
+        if (event.getType() !== 'm.room.message' && event.getType() !== 'm.room.encrypted') {
+            return; // Only handle messages or encrypted messages
+        }
+
+        // Decrypt the message if it's encrypted
+        if (event.isEncrypted()) {
+            try {
+                console.log('Decrypting event:', event);
+                await client.crypto.requestRoomKey({
+                    room_id: event.getRoomId(),
+                    session_id: event.getWireContent().session_id,
+                    sender_key: event.getSenderKey(),
+                    algorithm: event.getWireContent().algorithm
+                });
+                await client.decryptEventIfNeeded(event);
+                console.info('Decrypted event:', event.getContent());
+                // event = await client.decryptEvent(message);
+            } catch (err) {
+                console.error('Failed to decrypt event:', err);
+                await client.requestRoomKey(event);
+                return;
+            }
+        } else {
+            console.log('Event is not encrypted:', event);
+        }
+
+        const sender = event.getSender();
+        const content = event.getContent().body;
+
+        if (content) {
+            document.getElementById('messages').innerHTML += `<p><strong>${sender}:</strong> ${content}</p>`;
+        }
+    });
+
+    // Handle key requests from other devices
+    client.on('crypto.roomKeyRequest', (req) => {
+        console.log('Received room key request', req);
+
+        if (req.action === "request") {
+            co…"""
+
+[mentions]
+events = [
+    "m.room.encrypted",
+    "m.room.message",
+]

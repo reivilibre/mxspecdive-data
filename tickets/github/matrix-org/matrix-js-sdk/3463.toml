@@ -1,0 +1,61 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 3463
+title = "MaxListenersExceededWarning on threads; many redundant fetches of thread root event"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/3463"
+state = "open"
+labels = []
+author = "davidisaaclee"
+created_at = "2023-06-11T21:28:50Z"
+updated_at = "2026-12-14T11:30:18Z"
+body = """
+Using an account that has some threads, I get the following warning around the first sync:
+
+```
+MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 11 Thread.update listeners added. Use emitter.setMaxListeners() to increase limit
+```
+
+<details>
+
+<summary>Stack trace</summary>
+
+```
+MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 11 Thread.update listeners added. Use emitter.setMaxListeners() to increase limit
+    _addListener events.js:211
+    addListener events.js:227
+    on typed-event-emitter.ts:133
+    reEmit ReEmitter.ts:57
+    reEmit ReEmitter.ts:84
+    setThread event.ts:1618
+    mapper event-mapper.ts:74
+    fetchRootEvent thread.ts:148
+    updateThreadMetadata thread.ts:482
+    addEvents thread.ts:291
+    createThread room.ts:2277
+    addThreadedEvents room.ts:2183
+    addLiveEvents room.ts:2843
+    addLiveEvents room.ts:2842
+    injectRoomEvents sync.ts:1779
+    processSyncResponse sync.ts:1437
+    promiseMapSeries utils.ts:425
+    processSyncResponse sync.ts:1293
+    doSync sync.ts:915
+    sync sync.ts:798
+    startClient client.ts:1513
+    initializeMatrixConnection App.tsx:39
+    App App.tsx:46
+```
+</details>
+
+I haven't encountered any user-impacting issues around this, ~but it sounds like this could cause `MatrixEvent`s to fail to emit `Thread.update` to certain listeners.~ It looks like this is simply a warning and does not prevent listeners from being added: https://github.com/browserify/events/blob/48e3d18659caf72d94d319871106f089bb40002d/events.js#L211 . This is still noise that could mask a real, easily-identifiable memory leak.
+
+**More importantly,** I believe this is caused by a bug in `Thread#fetchRootEvent` where the remote root event is fetched on every call to `updateThreadMetadata` (e.g. when adding an event to the thread, as will be done for each thread event received during a sync):
+
+https://github.com/matrix-org/matrix-js-sdk/blob/dfb079a76fcdf2c218e8b6ba08d4d8f5f85fa10c/src/models/thread.ts#L142-L153
+
+Note that this code both checks the cache for an event, then seems to indiscriminately fetch the root event from remote. According to the stack trace, this remote fetch is what leads to the redundant event subscriptions. (If I look at the network tab, I can see that there are many calls to `/rooms/{roomId}/event/{eventId}` for the same event, which I think is the thread root.)
+
+I can't say for sure that this is the cause, but it at least seems like a bug in itself. If these are not related issues, I'd be happy to split this issue.
+
+If this is a correct diagnostic, you should be able to reproduce the issue using [this repo](https://bitbucket.org/davidisaaclee/matrix-js-sdk-minimal-example/src/thread-fetch-root-event/) on an account that has a thread with at least 11 replies (11 = EventEmitter max listeners)."""
+
+[mentions]

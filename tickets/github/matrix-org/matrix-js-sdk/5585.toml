@@ -1,0 +1,116 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 5585
+title = "CapabilityPoller keeps polling after `stopClient()` when a fetch was in flight"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/5585"
+state = "closed"
+labels = []
+author = "mythofmeat"
+created_at = "2026-09-30T11:09:49Z"
+updated_at = "2026-10-07T09:37:04Z"
+body = """
+## Problem
+
+`CapabilityPoller.stop()` only clears the timers that exist when it is called. If a fetch is in flight at that moment, `poll()` schedules the next run when the fetch settles, without checking whether the poller was stopped meanwhile:
+
+https://github.com/matrix-org/matrix-js-sdk/blob/cf475fe09228855c61f81a272b56a53cb925ba3a/src/capabilityPoller.ts#L59-L90
+
+So a `MatrixClient` that is stopped while `/capabilities` is pending keeps requesting it for the rest of the process's life: every 30–35s while the request fails, or six hours after one succeeds.
+
+`startClient()` starts the poller, so the window is open right after every start. A start that fails because the homeserver is down is the easy way to hit it: the application sees the sync error and calls `stopClient()` while the capability fetch is still on its way to failing. In one bot that restarts its client after a failed start, this left a poller behind on 12 of 12 attempts against a closed port.
+
+Seen in 42.4.0 and 43.0.0. `develop` (cf475fe) has the same code.
+
+## Impact
+
+- The client keeps sending requests to the homeserver after it was stopped. An application that retries a failed start with a fresh client adds another poller each time.
+- In Node and Bun the retry timer also keeps the process from exiting. (The other thing that does is the timer in `timeoutSignal`, which came up in #2472.)
+
+## Minimal reproduction
+
+A homeserver that answers the startup requests, except that `/capabilities` takes two seconds and then fails. The client is stopped after one second.
+
+```js
+import { createServer } from "node:http";
+import { createClient } from "matrix-js-sdk";
+
+const began = Date.now();
+const at = () => `${((Date.now() - began) / 1000).toFixed(1)}s`;
+const withRetention = process.argv.includes("--retention");
+
+const server = createServer((req, res) => {
+  const { pathname, searchParams } = new URL(req.url, "http://localhost");
+  const answer = (status, body) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  if (pathname.endsWith("/capabilities")) {
+    console.log(`${at()} GET /capabilities`);
+    setTimeout(() => answer(500, { errcode: "M_UNKNOWN", error: "unavailable" }), 2000);
+  } else if (pathname.endsWith("/retention/configuration")) {
+    console.log(`${at()} GET /retention/configuration`);
+    answer(500, { errcode: "M_UNKNOWN", error: "unavailable" });
+  } else if (pathname.endsWith("/versions")) {
+    answer(200, { versions: ["v1.11"], unstable_features: {} });
+  } else if (pathname.includes("/pushrules")) {
+    answer(200, { global: {} });
+  } else if (pathname.endsWith("/filter")) {
+    answer(200, { filter_id: "f" });
+  } else if (pathname.endsWith("/sync")) {
+    if (!searchParams.has("since")) answer(200, { next_batch: "s1", rooms: {} });
+  } else {
+    answer(404, { errcode: "M_UNRECOGNIZED", error: "Unrecognized request" });
+  }
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+
+const quiet = { trace() {}, debug() {}, info() {}, warn() {}, error() {}, getChild: () => quiet };
+const client = createClient({
+  baseUrl: `http://127.0.0.1:${server.address().port}`,
+  accessToken: "token",
+  userId: "@user:example.org",
+  logger: quiet,
+  ...(withRetention ? { unstableMSC1763Retention: true } : {}),
+});
+
+await client.startClient();
+setTimeout(() => {
+  client.stopClient();
+  console.log(`${at()} stopClient()`);
+}, 1000);
+
+setTimeout(() => process.exit(0), 75_000);
+```
+
+**Actual**, with 43.0.0 on Node 26.10 (Bun 1.4.2 gives the same picture):
+
+```
+0.0s GET /capabilities
+1.0s stopClient()
+32.1s GET /capabilities
+66.7s GET /capabilities
+```
+
+**Expected:** no request after `stopClient()`.
+
+## Related: `RetentionPolicyService` is never stopped
+
+`RetentionPolicyService` is the other `CapabilityPoller`. `startClient()` starts it when `unstableMSC1763Retention` is set, but nothing calls its `stop()`: `stopClient()` stops only `serverCapabilitiesService`. Here nothing needs to be in flight. The same script run with `--retention`, where `/retention/configuration` fails at once:
+
+```
+0.0s GET /capabilities
+0.0s GET /retention/configuration
+1.0s stopClient()
+32.7s GET /retention/configuration
+34.0s GET /capabilities
+65.4s GET /retention/configuration
+68.8s GET /capabilities
+```
+
+## Possible fix
+
+- A `stopped` flag on `CapabilityPoller`: set in `stop()`, cleared in `start()`, and checked in `poll()` before either timeout is set.
+- `this.retentionPolicyService.stop()` in `stopClient()`.
+"""
+
+[mentions]
+mscs = [1763]

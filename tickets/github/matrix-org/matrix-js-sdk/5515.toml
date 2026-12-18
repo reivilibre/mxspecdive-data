@@ -1,0 +1,89 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 5515
+title = "Thread.hasCurrentUserParticipated stays false after the current user replies"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/5515"
+state = "closed"
+labels = []
+author = "nathanael-h"
+created_at = "2026-09-02T11:58:29Z"
+updated_at = "2026-09-14T08:42:24Z"
+body = """
+### Description
+
+`Thread.hasCurrentUserParticipated` is only ever set from the homeserver's bundled `current_user_participated` field on the thread root's aggregated `m.thread` relation. It is not updated when the current user actually sends a reply into the thread.
+
+As a result, immediately after the local user replies in a thread they had not previously participated in, `hasCurrentUserParticipated` remains `false` until the server re-sends the root event's bundled relation (which, outside of a gappy/`limited` sync, may not happen for a long time).
+
+### Where the flag is (and isn't) written
+
+All references in `src/models/thread.ts` (as of `develop` @ 28c07759e):
+
+- Set from the server bundle only — [`processRootEvent()`, L548](https://github.com/matrix-org/matrix-js-sdk/blob/28c07759e/src/models/thread.ts#L548):
+  ```ts
+  this._currentUserParticipated = !!bundledRelationship.current_user_participated;
+  ```
+- Reset to `false` on full thread redaction — [`onRedaction()`, L250](https://github.com/matrix-org/matrix-js-sdk/blob/28c07759e/src/models/thread.ts#L250):
+  ```ts
+  this._currentUserParticipated = false;
+  ```
+- The root-bundle refresh is guarded to run **once** — [`updateThreadMetadata()`, L647](https://github.com/matrix-org/matrix-js-sdk/blob/28c07759e/src/models/thread.ts#L647):
+  ```ts
+  if (!this.processRootEventPromise) {
+      this.processRootEventPromise = this.updateThreadFromRootEvent();
+  }
+  ```
+
+`onEcho()` (which fires on the user's own reply) calls `updateThreadMetadata()`, but because `processRootEventPromise` is already set no re-fetch happens, and neither `onEcho()` nor `addEvent()` writes `_currentUserParticipated`. So a just-sent reply does not flip the flag.
+
+### Steps to reproduce
+
+1. Alice starts a thread in a room (root message + one reply).
+2. Bob (the current user) opens that thread and posts a reply.
+3. Inspect `thread.hasCurrentUserParticipated` for that thread on Bob's client.
+
+**Expected:** `true` — Bob has participated (he replied).
+**Actual:** `false`, until the server later re-sends the root event's bundled relation.
+
+### Impact
+
+Any consumer that reads `hasCurrentUserParticipated` to decide "is this thread mine?" gets the wrong answer for freshly-replied threads. Two concrete cases in element-web:
+
+- **Threads Activity Centre** categorises unread threads into *My threads* / *Other threads* using this flag; a thread the user just replied in wrongly appears under *Other threads*. See this comment in PR https://github.com/element-hq/element-web/pull/32851#issuecomment-5437348090
+- **Per-room Threads panel "My threads" filter** — the incremental live update only adds a thread root to the participated timeline set when the flag is set ([`Room.updateThreadRootEvents`, room.ts L2500](https://github.com/matrix-org/matrix-js-sdk/blob/28c07759e/src/models/room.ts#L2500)):
+  ```ts
+  this.updateThreadRootEvent(this.threadsTimelineSets?.[0], thread, ...);   // All: always
+  if (thread.hasCurrentUserParticipated) {                                  // My: only if flag set
+      this.updateThreadRootEvent(this.threadsTimelineSets?.[1], thread, ...);
+  }
+  ```
+  This is usually masked because the participated set is seeded from the authoritative server endpoint (`GET /_matrix/client/v1/rooms/{roomId}/threads?include=participated`, MSC3856) on open and re-fetched on reopen — but the live path shares the same staleness.
+
+### Suggested fix
+
+When an `m.thread` reply authored by the current user is added to the thread, latch `_currentUserParticipated = true` locally (in addition to the server bundle). Concretely, in `addEvent()` right after `this.setEventMetadata(event)`:
+
+```ts
+if (event.getSender() === this.client.getUserId() && event.isRelation(THREAD_RELATION_TYPE.name)) {
+    this._currentUserParticipated = true;
+}
+```
+
+Gating on `THREAD_RELATION_TYPE` (rather than any relation) matches the server's `current_user_participated` semantics, so the user's own reactions and edits do not count as participation. `addEvent()` is the common path for both local echo and remote sync events, so this covers "I just replied" as well as "my reply arrived from another device". The existing redaction path still clears the flag, and the server bundle remains the authoritative source afterwards.
+
+A PR will follow, I hope this approach looks right.
+
+### Environment
+
+- matrix-js-sdk: `develop` (verified @ 28c07759e)
+- Server-side thread support (MSC3440 / MSC3856) enabled.
+
+### Downstream workaround
+
+element-web currently works around this locally in `useUnreadThreadRooms.ts` (`hasCurrentUserSentInThread`, which inspects the local timeline for a sent `m.thread` reply) - see [element-hq/element-web#32851](https://github.com/element-hq/element-web/pull/32851 and the commit https://github.com/element-hq/element-web/pull/32851/commits/11c06e75b16a746d20e39134b9f5b23231c342f4). Fixing the root cause here would let that be dropped.
+"""
+
+[mentions]
+mscs = [
+    3440,
+    3856,
+]

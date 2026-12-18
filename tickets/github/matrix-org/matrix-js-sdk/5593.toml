@@ -1,0 +1,58 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 5593
+title = "OAuth token refresh (v43) has no cross-tab coordination or hook; with refresh-token rotation a second tab gets logged out"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/5593"
+state = "open"
+labels = []
+author = "andrimuhyidin"
+created_at = "2026-10-04T00:19:40Z"
+updated_at = "2026-10-09T13:05:51Z"
+body = """
+### Describe the bug
+
+Since v43.0.0 (#5520, "Bring OAuth token refresh into the js-sdk"), the OAuth access-token refresh runs entirely inside the SDK, with no coordination between browser tabs and no hook through which an application can add its own.
+
+With an authorization server that **rotates refresh tokens on every use** (matrix-authentication-service does), two tabs of the same web client signed into the same account race to refresh when the access token expires. One of them ends up logged out, within the **first** access-token lifetime.
+
+Before v43, applications could serialise refreshes across tabs themselves: they wrapped `tokenRefreshFunction` in a `navigator.locks` request and re-read the stored token after acquiring the lock. That option no longer exists.
+
+### What the code does at v43.0.0
+
+- `src/http-api/refresh.ts`: `TokenManager` (line 51) serialises refreshes only with an in-memory promise, `tokenRefreshPromise` (lines 58, 89–90, 128). That covers one client instance, i.e. one tab.
+- `src/oauth/index.ts`: `performRefreshTokenGrant` (line 224) → private `fetch` (line 294) → `fetchWithLogging` (line 300).
+- `src/oauth/fetch.ts`: `fetchWithLogging` calls `globalThis.fetch` directly (line 47).
+- `opts.fetchFn` is honoured only by `FetchHttpApi.fetch` (`src/http-api/fetch.ts`, lines 70–71), never on the refresh path.
+- There are no `navigator.locks`, `BroadcastChannel` or storage-event references in `src/http-api/refresh.ts`, `src/oauth/index.ts` or `src/oauth/fetch.ts`.
+- `onTokenRefresh` fires only AFTER a successful refresh, so it cannot be used to serialise.
+
+### Steps to reproduce
+
+1. A web client created with `oauthClientId` + `refreshToken` + `onTokenRefresh` (v43 API), against MAS with its default 300 s access-token lifetime.
+2. Sign in, then open a second tab of the same origin. Both restore the same session from shared storage.
+3. Keep both tabs making authenticated requests (any normal client traffic) across the access-token expiry.
+
+### Outcome
+
+Measured on a production MAS + Synapse deployment, with one browser profile, two tabs and one account:
+
+| | v43.0.0 | v42.4.0 + app-level `navigator.locks` around `tokenRefreshFunction` |
+|---|---|---|
+| Result | One tab logged out within the first lifetime, in 2 of 2 runs | 0 logouts over 20 min (4 lifetimes) |
+| Refresh requests | Two `refresh_token` grants **223 ms apart** in one run; `TokenRefreshLogoutError` ("Failed to refresh token") from a background request at about 286 s in the other | Exactly one grant per lifetime |
+
+The same harness, account and server were used for both columns; only the SDK version differed.
+
+### Expected
+
+A way to keep a multi-tab client signed in when refresh tokens rotate. Any of these would do:
+- a hook that wraps the refresh, e.g. an async `refreshLock(fn)` option or an overridable refresher;
+- honouring `fetchFn` (or a dedicated option) for OAuth requests, so the app can coordinate;
+- or the SDK coordinating across tabs itself (e.g. `navigator.locks` where available), re-reading the latest stored tokens after acquiring the lock.
+
+### Environment
+
+matrix-js-sdk 43.0.0 (compared with 42.4.0), Chromium (Playwright), matrix-authentication-service with refresh-token rotation, Synapse with MSC3861.
+"""
+
+[mentions]
+mscs = [3861]

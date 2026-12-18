@@ -1,0 +1,71 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 5653
+title = "/sync can get stuck replaying a cached response (~250 req/s) since #5020"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/5653"
+state = "closed"
+labels = ["Z-Synapse"]
+author = "f-o-o-g-s"
+created_at = "2026-11-02T14:11:28Z"
+updated_at = "2026-12-02T20:49:53Z"
+body = """
+### Describe the bug
+
+Element Desktop sat in the tray overnight, and after a short matrix.org hiccup it started sending /sync about 250 times a second. It kept that up for 38 minutes until I quit it, using about 1.5 cores and writing ~19 MB/s to IndexedDB the whole time. The replies weren't coming from the server. Chromium's HTTP cache was answering them.
+
+Element Desktop 1.12.25 (matrix-js-sdk 42.1.0), Arch Linux package on Electron 43.8.6, account on matrix.org.
+
+### What the logs show
+
+From the rageshake log (UTC, URLs as Element logs them):
+
+```
+09:21:05.923 --> GET https://matrix-client.matrix.org/_matrix/client/v3/sync?filter=xxx&timeout=xxx&org.matrix.msc4222.use_state_after=xxx&set_presence=xxx&since=xxx
+09:21:12.081 <-- GET .../sync [6158ms 200]    (first good sync after 9 failed ones)
+09:21:12.120 --> GET .../sync
+09:22:02.826 <-- GET .../sync [50706ms 200]
+09:22:02.832 --> GET .../sync
+09:22:22.307 <-- GET .../sync [19475ms 200]
+09:22:22.312 --> GET .../sync
+09:22:22.313 <-- GET .../sync [1ms 200]
+09:22:22.317 --> GET .../sync
+09:22:22.318 <-- GET .../sync [1ms 200]
+... 1334 requests in the next 6 seconds, all under 10 ms (the log store dropped the rest)
+```
+
+The response from 09:22:02 was still in Element's HTTP cache, so I could look at it:
+
+- request: `/_matrix/client/v3/sync?filter=<id>&timeout=30000&org.matrix.msc4222.use_state_after=true&set_presence=unavailable&since=<token>`
+- body: only `next_batch`, `device_one_time_keys_count` and `device_unused_fallback_key_types`, and `next_batch` is the same token as `since`
+- `cache-control: max-age=14400, must-revalidate`
+
+### Why it loops
+
+Since #5020, `FetchHttpApi.requestOtherUrl` leaves the cache mode at the default whenever there's an Authorization header:
+
+```ts
+const cacheMode = "Authorization" in headers ? undefined : "no-cache";
+```
+
+The comment says browsers don't cache responses to requests with an Authorization header. That rule (RFC 9111 section 3.5) only covers shared caches, and even they may reuse the response when it has `must-revalidate`. A browser's own cache stores and reuses it like any other response with a max-age.
+
+So the long poll came back empty with `next_batch` equal to `since`, the next /sync URL was exactly the same, Chromium answered it from disk, and that reply pointed at the same URL again. It would have kept going until the max-age ran out, 4 hours later. Every round also re-saved the Olm account in the crypto store, probably because the reply carries one-time key counts, and that's where the disk writes came from.
+
+It's the same on develop (src/http-api/fetch.ts) and in 45.0.0, which Element 1.12.33 ships.
+
+### How often it can happen
+
+It needs a cacheable reply plus `next_batch == since`. Of the 707 cached /sync replies I could read, this was the only one with `next_batch == since`, so it's rare, but when it hits it doesn't stop by itself. Whatever headers a server or proxy sends, I don't think the client should let the HTTP cache answer /sync at all.
+
+### Possible fixes
+
+- Use `cache: "no-store"` for /sync, or for all authed requests. The preflight concern from #5019 doesn't really apply to /sync, since its URL changes with every since token and its preflight can't be reused anyway.
+- Or add a cache buster to incremental syncs too. There's already `_cacheBuster` for the initial sync, added for a stale cached sync back in vector-im/vector-web#1354.
+- A guard in `SyncApi` for "next_batch == since and the reply came back far sooner than the timeout" would also stop it.
+
+Workaround: quit Element, delete the `Cache` folder in its profile and start it again, or run Element Desktop with `--disable-http-cache`.
+
+Possibly related: element-hq/element-web#25324 (same symptom in 2023, never diagnosed) and matrix-org/synapse#15824.
+"""
+
+[mentions]
+mscs = [4222]

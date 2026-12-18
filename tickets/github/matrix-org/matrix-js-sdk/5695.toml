@@ -1,0 +1,72 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 5695
+title = 'Legacy 1:1 call drops with `create_offer` when starting screen share on Chrome/Edge >= 156 (Windows): "Duplicate payload type in codec list"'
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/5695"
+state = "open"
+labels = []
+author = "rks-apitech"
+created_at = "2026-11-13T13:59:09Z"
+updated_at = "2026-11-13T13:59:09Z"
+body = """
+### Environment
+
+- Element Web 1.12.4 (matrix-js-sdk 39.2.0) and 1.12.29 (same `getRidOfRTXCodecs` code as in 45.0.0), self-hosted deployments
+- Chrome 156.0.8078.80, 157.0.8103.39 and 157.0.8103.51, Edge 157.0.4341.46, on Windows 10/11 machines with a hardware H.264 encoder
+- Not reproducible on Linux (Chrome 156/157, Firefox 153), nor in Element Desktop 1.12.33 (Electron 44, Chromium 152)
+- Browser regression bisected to M156: on the same Windows machine, Chrome 155.0.8059.84 is OK and 156.0.8078.80 is KO with identical codec lists (reports attached). Chromium issue: https://issues.chromium.org/issues/585451900
+
+### Steps to reproduce
+
+1. Start a legacy 1:1 call (voice or video) in a DM between two Element Web users.
+2. Once the call is connected, start screen sharing from Chrome or Edge on Windows. The kind of surface (screen, window, tab) makes no difference.
+
+### Observed
+
+- On the sharer's side: the call ends and the timeline tile shows "Unknown failure: create_offer" with a "Retry" button.
+- On the peer's side: "The call is in an unknown state!"
+- No `m.call.negotiate` and no `m.call.hangup` are sent: `gotLocalOffer()` calls `terminate(CallParty.Local, CallErrorCode.CreateOffer, true)`, which does not notify the peer.
+- Console: `gotLocalOffer() failed to create offer: InvalidAccessError: Failed to execute 'createOffer' on 'RTCPeerConnection': Duplicate payload type in codec list`
+
+### Root cause (our analysis)
+
+- `getRidOfRTXCodecs()` passes `[...RTCRtpReceiver.getCapabilities("video").codecs, ...RTCRtpSender.getCapabilities("video").codecs]` (minus RTX) to `setCodecPreferences()`.
+- On these Windows machines, the sender capabilities include H.264 variants that differ from a receiver entry only by level, for example `profile-level-id=640033` (or `640032`) where the receiver has `64001f`. H.265 can have the same kind of sender-only level variant (`level-id=123` vs `180`).
+- Chromium removes exact duplicates in `setCodecPreferences` and accepts these level-only variants. Since M156, however, `createOffer()` rejects them: both variants map to the same payload type and the new `CodecList::Finalize()` check fails.
+- On Linux the sender and receiver lists only contain exact duplicates, which Chromium removes, so the bug does not show.
+
+### Minimal repro (console, any page, Windows + Chrome >= 156)
+
+```js
+(async()=>{const pc=new RTCPeerConnection();pc.addTransceiver('audio');const t=pc.addTransceiver('video');const c=[];
+for(const x of [...RTCRtpReceiver.getCapabilities('video').codecs,...RTCRtpSender.getCapabilities('video').codecs]){if(x.mimeType!=='video/rtx'){c.push(x);try{t.setCodecPreferences(c)}catch(e){c.pop()}}}
+try{await pc.createOffer();console.log('OK')}catch(e){console.error('KO',e.name,e.message)}})()
+// Windows Chrome 156/157: KO InvalidAccessError "Duplicate payload type in codec list"
+// RECV (abridged): ... H264 profile-level-id=64001f ...   SEND (abridged): ... H264 profile-level-id=640033 ...
+```
+
+Using only `RTCRtpReceiver.getCapabilities('video').codecs` on the same machine gives "OK".
+
+### Suggested fix
+
+1. In `getRidOfRTXCodecs()`, build the list from `RTCRtpReceiver.getCapabilities()` only. `setCodecPreferences` describes what we are willing to receive (JSEP and spec; see also the discuss-webrtc PSA for M124, "setCodecPreferences requires codecs from RTCRtpReceiver.getCapabilities").
+2. In `gotLocalOffer()` (and the matching `createAnswer` path), call `hangup()` instead of a local-only `terminate()` when the failure is fatal, so that the peer is not left in an unknown state.
+
+### Workaround we deploy
+
+- A small script is injected into `index.html` before the bundle. It wraps `RTCRtpTransceiver.prototype.setCodecPreferences`.
+- It keeps only codecs that exactly match an entry of `RTCRtpReceiver.getCapabilities(kind)`, and removes duplicates.
+- It logs one console line for each removed variant.
+- If the filtered list is empty, it throws `InvalidModificationError`, the same error the browser would throw.
+- Result: screen sharing works again on Windows Chrome/Edge 156/157, with no change on Linux or Firefox.
+
+We are happy to submit a PR for both points if that is welcome.
+
+[report-windows-chrome156.txt](https://github.com/user-attachments/files/34807815/report-windows-chrome156.txt)
+[report-windows-chrome155.txt](https://github.com/user-attachments/files/34807817/report-windows-chrome155.txt)
+[windows-capabilities-observed.txt](https://github.com/user-attachments/files/34807816/windows-capabilities-observed.txt)"""
+
+[mentions]
+events = [
+    "m.call.hangup",
+    "m.call.negotiate",
+]

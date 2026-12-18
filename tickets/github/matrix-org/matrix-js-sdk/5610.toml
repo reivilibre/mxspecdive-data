@@ -1,0 +1,104 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 5610
+title = "UploadContent does not refresh an expired OIDC access token, so media uploads fail with M_UNKNOWN_TOKEN right after the token expires"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/5610"
+state = "closed"
+labels = []
+author = "jannotti-glaucio"
+created_at = "2026-10-07T17:11:17Z"
+updated_at = "2026-11-04T13:02:44Z"
+body = """
+### Description
+
+When using OIDC-native auth (MAS), media uploads intermittently fail with
+`401 M_UNKNOWN_TOKEN: Token is not active`. This happens when the upload starts just after
+the access token has expired but before the client has refreshed it.
+
+All other requests recover transparently, because the fetch path catches `M_UNKNOWN_TOKEN`,
+refreshes the token and retries. The XHR-based upload path in `uploadContent` doesn't do
+either:
+
+- It sends whatever access token is currently in memory, without checking whether it has
+  expired or is about to:
+  https://github.com/matrix-org/matrix-js-sdk/blob/2a70f5130c469020e2ff5e64ea2e8a221fd3a448/src/http-api/index.ts#L125
+- On any status ≥ 400 it simply rejects, with no refresh-and-retry:
+  https://github.com/matrix-org/matrix-js-sdk/blob/2a70f5130c469020e2ff5e64ea2e8a221fd3a448/src/http-api/index.ts#L87
+- Compare with the fetch path, which handles `M_UNKNOWN_TOKEN` by refreshing via `TokenManager`
+  and retrying:
+  https://github.com/matrix-org/matrix-js-sdk/blob/2a70f5130c469020e2ff5e64ea2e8a221fd3a448/src/http-api/fetch.ts#L184
+
+The client also only refreshes lazily, on the next fetch request after expiry. While a `/sync`
+long-poll is in flight (up to ~30s), the in-memory token stays expired. With MAS's default
+access token TTL of 5 minutes, this opens a window of several seconds every 5 minutes in which
+any upload is guaranteed to fail.
+
+### Steps to reproduce
+
+1. Use Element (Web or Desktop) against Synapse with MAS (default `access_token_ttl`, 300s).
+2. Wait until the access token has just expired (watch for `token refresh complete, new token expiry: ...` in the console).
+3. Before the next refresh happens, paste or attach an image in a room.
+
+### Outcome
+
+**Expected:** the upload succeeds. The client refreshes the token, either proactively before
+the upload or after the 401, and retries, like it does for every other request.
+
+**Actual:** "Upload failed". The user has to retry manually after a few seconds.
+
+### Logs (rageshake excerpt, tokens redacted)
+
+```
+12:43:24.322Z D Attempting to refresh token
+12:43:24.930Z D ... token refresh complete, new token expiry: "2026-10-07T12:48:24.323Z"
+...
+12:48:15.985Z D FetchHttpApi: --> GET https://synapse.matrix.confia.net.br/_matrix/client/v3/sync?...   (long-poll in flight)
+12:48:32.034Z I RoomUploadViewModel initiateViaDataTransfer for !eitsohbSoApElgzYoy:matrix.confia.net.br
+12:48:34.059Z E Failed to upload file MatrixError: [401] Token is not active (https://synapse.matrix.confia.net.br/_matrix/media/v3/upload)
+M_UNKNOWN_TOKEN: MatrixError: [401] Token is not active (https://synapse.matrix.confia.net.br/_matrix/media/v3/upload)
+    at h (vector://vector/webapp/bundles/488a74c4cbf74401eabd/5195.js:2:35033)
+    at n.onreadystatechange (vector://vector/webapp/bundles/488a74c4cbf74401eabd/190.js:2:123551)
+12:48:37.109Z I RoomUploadViewModel initiateViaDataTransfer for !eitsohbSoApElgzYoy:matrix.confia.net.br
+12:48:39.051Z E Failed to upload file MatrixError: [401] Token is not active (https://synapse.matrix.confia.net.br/_matrix/media/v3/upload)
+12:48:43.281Z D FetchHttpApi: <-- GET https://synapse.matrix.confia.net.br/_matrix/client/v3/sync?... [27296ms 200]
+12:48:43.320Z D Attempting to refresh token
+12:48:44.041Z D ... token refresh complete, new token expiry: "2026-10-07T12:53:43.320Z"
+```
+
+The token expired at 12:48:24. Both uploads (12:48:34 and 12:48:39) used the expired token.
+The refresh only happened at 12:48:43, when the long-poll `/sync` returned. Server-side, Synapse
+logs `SynapseError: 401 - Token is not active` and MAS logs `access token is not valid`
+(introspection) for the same requests.
+
+Across a few days the refresh consistently happens 5–15s after expiry, for example:
+expiry 12:27:48 → refresh 12:28:03, expiry 12:33:03 → refresh 12:33:15, expiry 12:38:15 → refresh 12:38:24.
+
+### Suggested fix
+
+One or both of:
+- Before starting an upload, check the token expiry and refresh first if it has expired or
+  expires within a small margin (e.g. 30s).
+- Handle `M_UNKNOWN_TOKEN` in `uploadContent` the same way `fetch.ts` does: refresh the token
+  once, then retry the upload.
+
+As a workaround on our side we raised MAS `experimental.access_token_ttl`, which makes the
+failure less frequent but doesn't eliminate it.
+
+### Environment
+
+- Homeserver: `matrix.confia.net.br` (self-hosted)
+- Element Desktop 1.12.30 (Electron 44.3.0, Chrome 152), Linux x86_64
+- Crypto: Rust SDK 0.18.0, Vodozemac 0.10.0
+- Synapse 1.160.0
+- Matrix Authentication Service 1.24.0 (deployed via ESS `matrix-stack` Helm chart 26.9.1)
+
+### Related
+
+- element-hq/synapse#19489: upload fails with "access token is not valid", where a comment
+  points to uploads coinciding with an access token change under MAS
+- element-hq/element-web#25839: "OIDC: Attempt to refresh expired tokens" (implemented refresh
+  for the fetch path only)
+- element-hq/matrix-authentication-service#4436, matrix-org/matrix-js-sdk#4819: same error,
+  but about sync and logout
+"""
+
+[mentions]

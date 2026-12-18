@@ -1,0 +1,30 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 5731
+title = "Key backup work keeps running after client.stop() and calls the closed OlmMachine"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/5731"
+state = "closed"
+labels = []
+author = "basnijholt"
+created_at = "2026-11-25T10:33:07Z"
+updated_at = "2026-11-27T14:44:34Z"
+body = """
+`RustCrypto.stop()` closes the OlmMachine, but key backup work that is still waiting on the server carries on afterwards and calls into the closed machine. That throws `null pointer passed to rust`, usually as an unhandled promise rejection.
+
+We see this in a client that switches accounts (stop one client, start another): each switch can leave a few of these errors behind.
+
+Places where it happens:
+
+- `RustCrypto`'s constructor starts `checkKeyBackupAndEnable()` without awaiting it. If the client stops before `/room_keys/version` answers, the check then calls `isBackupEnabled()` on the closed machine.
+- `RustBackupManager.backupKeysLoop()`: an upload that the server fails after the stop goes on to use the machine, and can start another `checkKeyBackupAndEnable()`.
+- `PerSessionKeyBackupDownloader`: a download that was waiting for the backup version check fails on the closed machine, and retries.
+- `RustCrypto.checkSecrets()` / `handleBackupSecretReceived()`: after a stop they still read and empty the secret inbox through the closed machine.
+- `resetKeyBackup()` / `deleteKeyBackupVersion()`: if the client stops partway through, they can still create or delete a backup version on the server.
+
+To reproduce:
+
+1. Start a client with Rust crypto, with a key backup on the server.
+2. Call `client.stopClient()` while the first `GET /room_keys/version` is still in flight.
+3. When the response arrives: `Uncaught (in promise) Error: null pointer passed to rust`.
+"""
+
+[mentions]

@@ -1,0 +1,235 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 5736
+title = "Encrypted sticky MatrixRTC join and leave events fail to decrypt for late-joining room members"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/5736"
+state = "open"
+labels = []
+author = "Oele"
+created_at = "2026-11-28T15:40:38Z"
+updated_at = "2026-11-28T15:40:38Z"
+body = """
+<h3><span>Description</span></h3>
+<p>
+    <span
+        >When using sticky events for MatrixRTC memberships in encrypted rooms, users who join a room after a call has
+        started cannot see existing call participants until their memberships are refreshed.</span
+    >
+</p>
+<p>
+    <span
+        >Even after a membership refresh, these users cannot decrypt the delayed leave event when the participant leaves
+        the call, resulting in a stale membership.</span
+    >
+</p>
+<h3><span>Steps to reproduce</span></h3>
+<ol start="1">
+    <li>
+        <p>
+            <span>Create an encrypted room with history visibility set to </span><code><span>shared</span></code
+            ><span>.</span>
+        </p>
+    </li>
+    <li>
+        <p>
+            <span>Have user A join a MatrixRTC session with </span
+            ><code><span>unstableSendStickyEvents: true</span></code
+            ><span>.</span>
+        </p>
+    </li>
+    <li>
+        <p><span>Invite user B to the room and have B join.</span></p>
+    </li>
+    <li>
+        <p>
+            <span>Inspect the memberships in B's </span><code><span>MatrixRTCSession</span></code
+            ><span>.</span>
+        </p>
+    </li>
+    <li>
+        <p>
+            <span>Wait for A's membership to be refreshed (set </span
+            ><code><span>membershipEventExpiryMs: 20000</span></code
+            ><span> to speed this up).</span>
+        </p>
+    </li>
+    <li>
+        <p><span>Have A leave the call.</span></p>
+    </li>
+</ol>
+<h3><span>Actual behaviour</span></h3>
+<p>
+    <strong><span>Initial membership</span></strong>
+</p>
+<p><span>B receives A's encrypted sticky membership event, but cannot decrypt it:</span></p>
+<p>
+    <code><span>HISTORICAL_MESSAGE_USER_NOT_JOINED</span></code>
+</p>
+<p>
+    <span
+        >The Megolm session used to encrypt the membership is not shared with B when B joins the room. As a result, A is
+        missing from B's MatrixRTC memberships.</span
+    >
+</p>
+<p>
+    <strong><span>Membership refresh</span></strong>
+</p>
+<p>
+    <span
+        >When A periodically republishes its membership, a new Megolm session is used and shared with B. B can decrypt
+        the refreshed membership and now sees A as a participant.</span
+    >
+</p>
+<p><span>With the default refresh interval, this can take almost an hour.</span></p>
+<p>
+    <strong><span>Delayed leave</span></strong>
+</p>
+<p>
+    <span
+        >When A leaves the call, the SDK instructs the homeserver to send the delayed leave event that was created when
+        A originally joined.</span
+    >
+</p>
+<p>
+    <span
+        >This event is still encrypted using the original Megolm session, which B does not have. Decryption fails
+        with:</span
+    >
+</p>
+<p>
+    <code><span>MEGOLM_UNKNOWN_INBOUND_SESSION_ID</span></code>
+</p>
+<p>
+    <span
+        >A's membership therefore remains present in B's session, potentially until the refreshed sticky event expires
+        (up to an hour).</span
+    >
+</p>
+<h3><span>Expected behaviour</span></h3>
+<ul>
+    <li>
+        <p>
+            <span
+                >Users joining a room with an ongoing call should be able to discover existing MatrixRTC memberships
+                without waiting for a periodic refresh.</span
+            >
+        </p>
+    </li>
+    <li>
+        <p>
+            <span
+                >Subsequent leave events should be decryptable by those users, including when a membership has been
+                republished using a different Megolm session.</span
+            >
+        </p>
+    </li>
+</ul>
+<h3><span>Reproduction results</span></h3>
+<p>
+    <span>I reproduced this using two matrix-js-sdk clients with fresh devices and Rust crypto. With </span
+    ><code><span>initialSyncLimit: 1</span></code
+    ><span>, I verified that the original membership event was delivered through the </span
+    ><code><span>msc4354_sticky</span></code
+    ><span> section of </span><code><span>/sync</span></code
+    ><span>.</span>
+</p>
+Scenario | Membership visible to B | Leave processed by B -- | -- | -- B invited before A joins the call | Immediately |
+Yes B invited after A joins the call | No, during the observation period | No B invited after A joins, with a shortened
+refresh interval | After refresh | No
+
+<p>
+    <span>In the last scenario, </span><code><span>sessionA.leave()</span></code
+    ><span> returns </span><code><span>true</span></code
+    ><span>, and the homeserver delivers the leave event, but B cannot decrypt it and no </span
+    ><code><span>MembershipsChanged</span></code
+    ><span> event is emitted.</span>
+</p>
+<h3><span>Reproducer and logs</span></h3>
+<p><span>I have attached two files:</span></p>
+
+[sticky-e2ee.js](https://github.com/user-attachments/files/35551186/sticky-e2ee.js) -    the reproduction script, which uses two matrix-js-sdk clients with Rust crypto to test membership discovery, decryption and leave handling.</span
+
+[logs.zip](https://github.com/user-attachments/files/35551101/logs.zip)  - the SDK logs and structured JSON results from the three scenarios described above.
+
+<p><span>The script supports the following scenarios:</span></p>
+<p>
+    <strong><span>1. Control scenario — B is invited before A joins the call:</span></strong>
+</p>
+<pre><code><span>node sticky-e2ee.mjs --scenario invited --b-limit 1</span></code></pre>
+<p>
+    <strong><span>2. Late invitation — B is invited after A joins the call:</span></strong>
+</p>
+<pre><code><span>node sticky-e2ee.mjs --scenario late --b-limit 1</span></code></pre>
+<p>
+    <strong><span>3. Late invitation with a shortened membership refresh interval:</span></strong>
+</p>
+<pre><code><span>node sticky-e2ee.mjs --scenario late --b-limit 1 --refresh-ms 20000 --wait-ms 30000</span></code></pre>
+<p>
+    <span>The </span><code><span>--b-limit 1</span></code
+    ><span>
+        option limits B's initial sync timeline to one event, ensuring that A's original sticky membership is received
+        through </span
+    ><code><span>msc4354_sticky</span></code
+    ><span> rather than the timeline.</span>
+</p>
+<p>
+    <span
+        >The attached log archive contains the corresponding runs, identifiable by their directory name suffixes:</span
+    >
+</p>
+<ul>
+    <li>
+        <p>
+            <code><span>e2ee-invited-limit1</span></code>
+        </p>
+    </li>
+    <li>
+        <p>
+            <code><span>e2ee-late-limit1</span></code>
+        </p>
+    </li>
+    <li>
+        <p>
+            <code><span>e2ee-late-limit1-refresh20000</span></code>
+        </p>
+    </li>
+</ul>
+<p><span>Each directory contains:</span></p>
+<ul>
+    <li>
+        <p>
+            <code><span>sdk.log</span></code
+            ><span
+                >: timestamped SDK debug output, including sync responses, decryption results, membership changes and
+                outgoing requests.</span
+            >
+        </p>
+    </li>
+    <li>
+        <p>
+            <code><span>results.json</span></code
+            ><span
+                >: structured results, including the relevant event IDs, Megolm session IDs, decryption failures and
+                observed membership state.</span
+            >
+        </p>
+    </li>
+</ul>
+<p>
+    <span>In particular, steps 4 and 5 in </span><code><span>sdk.log</span></code
+    ><span> and the </span><code><span>steps.late_join</span></code
+    ><span> and </span><code><span>steps.leave</span></code
+    ><span> sections in </span><code><span>results.json</span></code
+    ><span>
+        show the two failures. Comparing the Megolm session IDs of the original join, refreshed join and delayed leave
+        events in the third scenario demonstrates why the leave event cannot be decrypted even after a successful
+        membership refresh.</span
+    >
+</p>
+<p>
+    <span
+        >The script was written against my local test environment and contains environment-specific configuration and
+        PostgreSQL queries used to inspect server-side event storage. These will need to be adapted to run it elsewhere.
+        The attached logs and JSO…"""
+
+[mentions]
+mscs = [4354]

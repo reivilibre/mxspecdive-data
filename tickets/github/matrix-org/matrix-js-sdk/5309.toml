@@ -1,0 +1,128 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 5309
+title = "`Promise.withResolvers()` usage breaks event sending in React Native / Hermes"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/5309"
+state = "closed"
+labels = ["T-Defect"]
+author = "JeanLuX"
+created_at = "2026-04-30T20:47:26Z"
+updated_at = "2026-05-01T07:50:56Z"
+body = """
+## Summary
+
+`matrix-js-sdk` 41.4.0 currently calls `Promise.withResolvers()` in several runtime paths. In a React Native / Expo application running on Hermes, this method is not available, so sending an event fails at runtime before the event can be queued.
+
+Observed error:
+
+```text
+ERROR  Error sending event [TypeError: Promise.withResolvers is not a function (it is undefined)]
+```
+
+The stack points to:
+
+```text
+MatrixScheduler#queueEvent (node_modules/matrix-js-sdk/lib/scheduler.js:198:47)
+```
+
+I found this in a React Native/Hermes application that depends on `matrix-js-sdk` 41.4.0.
+
+## Environment
+
+Application runtime:
+
+- Runtime: React Native / Expo / Hermes
+- `matrix-js-sdk`: `41.4.0`
+- `expo`: `55.0.18`
+- `react-native`: `0.83.6`
+- `react`: `19.2.0`
+- Node.js: `24.15.0` from `.nvmrc`
+- `package.json` engines: `node >=24.15.0`
+- Android configuration from Expo config:
+  - `minSdkVersion`: `24`
+  - `compileSdkVersion`: `36`
+  - `targetSdkVersion`: `36`
+  - Java version: `21`
+- iOS deployment target from Expo config: `15.1`
+
+The lockfile also resolves these package versions:
+
+- `node_modules/matrix-js-sdk`: `41.4.0`
+- `node_modules/expo`: `55.0.18`
+- `node_modules/react-native`: `0.83.6`
+- `node_modules/react`: `19.2.0`
+
+## Reproduction
+
+One way to reproduce is to run `matrix-js-sdk` 41.4.0 inside a React Native / Expo app using Hermes and send a Matrix event.
+
+Minimal scenario:
+
+1. Create or use a React Native / Expo app with Hermes enabled.
+2. Install `matrix-js-sdk` 41.4.0.
+3. Create and start a Matrix client.
+4. Send an event/message through the SDK so it is queued by `MatrixScheduler#queueEvent`.
+5. Observe the runtime error when the scheduler tries to create deferred resolvers with `Promise.withResolvers()`.
+
+The failing runtime path in my app is event sending, with the stack including:
+
+```text
+MatrixScheduler#queueEvent (node_modules/matrix-js-sdk/lib/scheduler.js:198:47)
+```
+
+## Expected behavior
+
+The SDK should queue and send the event successfully in React Native / Hermes without requiring application code to polyfill `Promise.withResolvers()`.
+
+## Actual behavior
+
+The SDK throws before the event can be queued:
+
+```text
+ERROR  Error sending event [TypeError: Promise.withResolvers is not a function (it is undefined)]
+```
+
+This prevents message/event sending in the React Native / Hermes runtime.
+
+## Affected call sites observed in 41.4.0
+
+I found `Promise.withResolvers()` in the compiled SDK output at these locations:
+
+- `lib/rust-crypto/OutgoingRequestsManager.js`
+- `lib/client.js`
+- `lib/embedded.js`
+- `lib/http-api/index.js`
+- `lib/interactive-auth.js`
+- `lib/matrixrtc/MembershipManager.js`
+- `lib/rust-crypto/verification.js`
+- `lib/scheduler.js`
+- `lib/store/indexeddb-remote-backend.js`
+- `lib/sync.js`
+
+The immediately observed failing call site is in `lib/scheduler.js`, inside `MatrixScheduler#queueEvent`.
+
+## Possible fixes
+
+There are a few possible approaches:
+
+1. Replace direct runtime calls to `Promise.withResolvers()` with a small internal helper that creates the same deferred shape using the widely supported `new Promise((resolve, reject) => { ... })` pattern.
+2. Keep `Promise.withResolvers()` when available, but fall back to the `new Promise` implementation when it is missing.
+3. Document that consumers must polyfill `Promise.withResolvers()` in runtimes where it is not available, although this is less ideal because the SDK currently fails in common React Native/Hermes environments.
+
+The local patch I used replaces runtime `Promise.withResolvers()` usages with an inline deferred object equivalent to:
+
+```js
+const deferred = (() => {
+    let resolve;
+    let reject;
+    const promise = new Promise((resolvePromise, rejectPromise) => {
+        resolve = resolvePromise;
+        reject = rejectPromise;
+    });
+    return { promise, resolve, reject };
+})();
+```
+
+That avoids the Hermes runtime error while preserving the expected `{ promise, resolve, reject }` shape.
+"""
+
+[mentions]

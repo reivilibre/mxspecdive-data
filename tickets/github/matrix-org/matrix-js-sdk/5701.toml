@@ -1,0 +1,89 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 5701
+title = "`getVersions()` resolves to `undefined` when `setAccessToken()` is called while the `/versions` request is in flight"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/5701"
+state = "closed"
+labels = []
+author = "taxor03"
+created_at = "2026-11-16T15:06:45Z"
+updated_at = "2026-12-07T09:00:56Z"
+body = """
+### Describe the bug
+
+`MatrixClient.getVersions()` is declared to return `Promise<IServerVersions>`, but it resolves to `undefined` if `setAccessToken()` runs before the `/versions` response arrives. Callers that trust the type then throw; `isVersionSupported()` fails with
+
+```
+TypeError: Cannot destructure property 'versions' of '(intermediate value)' as it is undefined.
+```
+
+### Cause
+
+`src/client.ts`:
+
+```ts
+public async getVersions(): Promise<IServerVersions> {
+    if (this.serverVersionsPromise) {
+        return this.serverVersionsPromise;
+    }
+    this.serverVersionsPromise = this.http.authedRequest<IServerVersions>(...).catch(...);
+
+    const serverVersions = await this.serverVersionsPromise;
+    this.canSupport = await buildFeatureSupportMap(serverVersions);
+
+    return this.serverVersionsPromise;   // re-reads the field after two awaits
+}
+
+public setAccessToken(token: string): void {
+    this.http.opts.accessToken = token;
+    // The /versions response can vary for different users so clear the cache
+    this.serverVersionsPromise = undefined;
+}
+```
+
+The field is assigned a promise and then read again after two `await`s. `setAccessToken()` clears it in between, so the final `return` yields `undefined`. TypeScript keeps the assignment narrowing across the `await`s, which is why this compiles.
+
+### To reproduce
+
+matrix-js-sdk 45.1.0 (run on Node.js 22.23 and 26.11):
+
+```js
+import { createClient } from "matrix-js-sdk";
+
+const body = JSON.stringify({ versions: ["v1.11"], unstable_features: {} });
+let release, sent;
+const inFlight = new Promise((r) => (sent = r));
+const fetchFn = () => new Promise((resolve) => {
+    release = () => resolve(new Response(body, { status: 200, headers: { "content-type": "application/json" } }));
+    sent();
+});
+
+const client = createClient({ baseUrl: "http://localhost:1", accessToken: "old", fetchFn });
+const p = client.getVersions();
+await inFlight;
+client.setAccessToken("new");   // e.g. a token refresh completing
+release();
+console.log(await p);           // undefined
+```
+
+Without the `setAccessToken()` call the same script prints the versions object.
+
+### Expected behavior
+
+`getVersions()` resolves to the response it fetched, or retries with the new token. It should not resolve to `undefined`.
+
+### Possible fix
+
+Return the awaited value instead of re-reading the field:
+
+```ts
+return serverVersions;
+```
+
+This leaves open whether a response fetched with the old token should be handed out after the token changed; the comment in `setAccessToken()` suggests it may differ per user.
+
+### Additional context
+
+Found with a static analysis that looks for narrowed property reads after an `await`. I have not observed this in a running client; the window is the duration of the `/versions` request plus `buildFeatureSupportMap()`.
+"""
+
+[mentions]

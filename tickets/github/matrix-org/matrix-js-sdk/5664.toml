@@ -1,0 +1,62 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 5664
+title = "Sliding sync: older events added by a larger `timeline_limit` can show their sender's user ID instead of display name"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/5664"
+state = "open"
+labels = []
+author = "bardiharborow"
+created_at = "2026-11-05T08:57:12Z"
+updated_at = "2026-11-05T09:07:31Z"
+body = """
+With (simplified) sliding sync, events added as scrollback when a room's timeline expands can have a `sender` with no membership event. That `sender` is a placeholder member ([`getSentinelMember`](https://github.com/matrix-org/matrix-js-sdk/blob/cc4ae934887a7157452dc332d5de0383197c98c8/src/models/room-state.ts#L313-L326)) whose name is the bare user ID and which has no avatar.
+
+In Element Web this shows up in reply quotes ([`ReplyTileViewModel.getSenderSnapshot`](https://github.com/element-hq/element-web/blob/a3f5be54f4bf77eee950e38aedb3251bf059dc38/apps/web/src/viewmodels/room/timeline/event-tile/ReplyTileViewModel.ts#L239-L255)). A quoted message shows `@user:server` and a letter avatar, while the same user's other messages show their display name.
+
+## Steps to reproduce
+
+In Element Web:
+
+1. Enable sliding sync, so the room list subscribes to rooms with [`timeline_limit: 1`](https://github.com/element-hq/element-web/blob/a3f5be54f4bf77eee950e38aedb3251bf059dc38/apps/web/src/SlidingSyncManager.ts#L222).
+2. Before the room is opened, have something call `getEventTimeline()` for an event just before the room's latest event (e.g. the reply chain of the latest message, or the read marker).
+3. Open the room, so the room subscription returns up to [50 events](https://github.com/element-hq/element-web/blob/a3f5be54f4bf77eee950e38aedb3251bf059dc38/apps/web/src/SlidingSyncManager.ts#L73) with `initial` / `expanded_timeline` set.
+
+Minimal sequence against the SDK (lazy loading on, room timeline `B1 C1 B2 C2`, where `B*` are from Bob and `C*` from Carol):
+
+1. Sliding sync returns `timeline: [C2]` and `required_state` containing Carol's membership.
+2. `getEventTimeline(B2)`: `/context` returns `B2` with `state` containing only Bob's membership.
+3. Sliding sync returns `timeline: [B1, C1, B2, C2]`, `expanded_timeline: true`, and `required_state` containing everyone's membership.
+
+## Expected
+
+Every event's `sender.events.member` is set and `sender.name` is the display name.
+
+## Actual
+
+`C1.sender.name` is `@carol:localhost` and `C1.sender.events.member` is unset. `B1`, `B2` and `C2` are fine.
+
+From the affected room in Element Web's browser console:
+
+- the event was in a non-live timeline of 49 events whose next neighbour was the live timeline;
+- that timeline's start and end state only had a member event for the sender of its newest event;
+- there was nothing between that timeline's newest event and the first event of the live timeline.
+
+## Cause
+
+1. [`getEventTimeline()`](https://github.com/matrix-org/matrix-js-sdk/blob/cc4ae934887a7157452dc332d5de0383197c98c8/src/client.ts#L4887) calls `/context` with [`limit: 0`](https://github.com/matrix-org/matrix-js-sdk/blob/cc4ae934887a7157452dc332d5de0383197c98c8/src/client.ts#L4849-L4854) and puts `B2` in a new timeline. With lazy loading, that timeline's state only contains Bob's membership.
+2. When the expanded timeline arrives, `SlidingSyncSdk.processRoomData()` only checks the live timeline for known events. It therefore treats `B1 C1 B2` as scrollback and [calls `room.addEventsToTimeline(oldEvents, true, …)`](https://github.com/matrix-org/matrix-js-sdk/blob/cc4ae934887a7157452dc332d5de0383197c98c8/src/sliding-sync-sdk.ts#L707-L710) on the live timeline.
+3. `EventTimelineSet.addEventsToTimeline()` reaches `B2`, which is already in the `/context` timeline. It [joins that timeline to the live one and switches to it](https://github.com/matrix-org/matrix-js-sdk/blob/cc4ae934887a7157452dc332d5de0383197c98c8/src/models/event-timeline-set.ts#L578-L581), then adds `C1` and `B1` to the `/context` timeline.
+4. `C1` takes its `sender` from that timeline's start state, which has no membership for Carol. `required_state` from the same response is only applied later, [in `injectRoomEvents()`](https://github.com/matrix-org/matrix-js-sdk/blob/cc4ae934887a7157452dc332d5de0383197c98c8/src/sliding-sync-sdk.ts#L900-L906), and only to the live timeline.
+
+`getEventTimeline()` already handles the equivalent case by [calling `getState(EventTimeline.BACKWARDS).setUnknownStateEvents(res.state)`](https://github.com/matrix-org/matrix-js-sdk/blob/cc4ae934887a7157452dc332d5de0383197c98c8/src/client.ts#L4931-L4934) on the existing timeline it lands in.
+
+### Without `getEventTimeline()`
+
+A smaller form also affects scrollback added straight to the live timeline. If the room was first seen as `timeline: [C2]` and then expanded to `timeline: [B1, C2]` with Bob's membership only in the new `required_state`, then `B1.sender.name` is `@bob:localhost`. Bob isn't in the live timeline's start state yet when `B1` is added.
+
+## Related
+
+- element-hq/element-web#31300 reports the same symptom (profiles with no `member` event, showing the user ID), including after enabling sliding sync.
+- #5614 added `expanded_timeline` to the conditions for this scrollback path, so this may have become more common since then.
+"""
+
+[mentions]

@@ -1,0 +1,96 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 5501
+title = "With crypto-wasm ≥ 18.5.0, RustCrypto asserts a one-time-key count of zero on every to-device / device-list sync, republishing 50 OTKs per sync and breaking new Olm sessions"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/5501"
+state = "closed"
+labels = [
+    "A-E2EE",
+    "A-Element-R",
+    "O-Frequent",
+    "S-Critical",
+    "T-Defect",
+]
+author = "LpZ-squall"
+created_at = "2026-08-25T16:57:24Z"
+updated_at = "2026-09-01T09:07:03Z"
+body = """
+Hello everyone. Me and my teammates are working on the development of a Matrix client, and we were experiencing a serious bug these last days. After investigating it appears to be a regression caused by the upgrade of `matrix-sdk-crypto-wasm` in version `18.5.0` (but the fix should be here). Here is a bug report generated with AI:
+
+## Bug report
+
+`RustCrypto` fans a single `/sync` response out into up to three `OlmMachine.receiveSyncChanges()` calls, and two of them pass an **empty** one-time-key count map because the caller has no count to give. Since `@matrix-org/matrix-sdk-crypto-wasm` 18.5.0, an empty map is (correctly, per the sync v2 spec) interpreted as "zero one-time keys on the server", so the account resets its uploaded-key count and generates a fresh batch of 50 keys on almost every sync. The server-side stock grows without bound (we measured 20,040 keys on one device), vodozemac evicts the private halves of older batches, and peers who claim one of those older keys can never establish an Olm session with the device.
+
+`matrix-js-sdk` 42.x declares `^18.4.0`, so a fresh install or a routine lockfile refresh resolves to 18.5.0/18.6.0 and picks this up. Element Web's lockfile currently pins 18.4.0, which is the only reason it is not affected today.
+
+Line numbers below are for v42.2.0; the code is unchanged on current `develop`.
+
+### Steps to reproduce
+
+1. `matrix-js-sdk` 42.2.0 with `@matrix-org/matrix-sdk-crypto-wasm` 18.5.0 or 18.6.0.
+2. Sign in and let the client sync, doing nothing.
+3. Watch `POST /_matrix/client/v3/keys/upload` and the server's `device_one_time_keys_count`.
+
+**Actual:** a batch of exactly 50 one-time keys is uploaded on (almost) every sync that carries `to_device` events or `device_lists` changes. Fresh key ids each time, so uploads succeed silently. Measured over 20 ordinary syncs each carrying to-device events and device-list changes, then a true count of ~130k:
+
+| crypto-wasm | `/keys/upload` calls | keys published |
+|---|---|---|
+| 18.4.0 | 0 | 0 |
+| 18.5.0 | 20 | 1000 |
+| 18.6.0 | 20 | 1000 |
+
+**Expected:** one batch at startup, then top-ups only as keys are claimed.
+
+### Root cause
+
+1. `receiveSyncChanges` defaults the count map to empty
+   ([rust-crypto.ts#L1701-L1703](https://github.com/matrix-org/matrix-js-sdk/blob/v42.2.0/src/rust-crypto/rust-crypto.ts#L1701-L1703)):
+   ```ts
+   private async receiveSyncChanges({
+       events,
+       oneTimeKeysCounts = new Map<string, number>(),
+   ```
+2. Two of its three callers rely on that default:
+   `preprocessToDeviceMessages` ([#L1725-L1728](https://github.com/matrix-org/matrix-js-sdk/blob/v42.2.0/src/rust-crypto/rust-crypto.ts#L1725-L1728) — the comment says *"We have no info on device-list changes, one-time-keys, or fallback keys, so just pass empty data"*) and `processDeviceLists` ([#L1836-L1841](https://github.com/matrix-org/matrix-js-sdk/blob/v42.2.0/src/rust-crypto/rust-crypto.ts#L1836-L1841)). Only `processKeyCounts` ([#L1816-L1825](https://github.com/matrix-org/matrix-js-sdk/blob/v42.2.0/src/rust-crypto/rust-crypto.ts#L1816-L1825)) passes the real value.
+3. Within one sync, the real value arrives last: `sync.ts` calls `preprocessToDeviceMessages` ([#L1195](https://github.com/matrix-org/matrix-js-sdk/blob/v42.2.0/src/sync.ts#L1195)), then `processDeviceLists` ([#L1574](https://github.com/matrix-org/matrix-js-sdk/blob/v42.2.0/src/sync.ts#L1574)), then `processKeyCounts` ([#L1583](https://github.com/matrix-org/matrix-js-sdk/blob/v42.2.0/src/sync.ts#L1583)). Sliding sync has the same shape via the to-device extension ([sliding-sync-sdk.ts#L157](https://github.com/matrix-org/matrix-js-sdk/blob/v42.2.0/src/sliding-sync-sdk.ts#L157)).
+4. [matrix-rust-sdk#6780](https://github.com/matrix-org/matrix-rust-sdk/pull/6780) (shipped in crypto-wasm 18.5.0, see [CHANGELOG](https://github.com/matrix-org/matrix-rust-sdk-crypto-wasm/blob/main/CHANGELOG.md)) made `receive_sync_changes()` treat a missing `signed_curve25519` count as **0** — the sync v2 semantics — and added a separate `receive_sync_changes_msc4186()` that keeps the old "missing ⇒ unchanged" behaviour. The wasm binding only exposes the strict variant, and its `one_time_keys_counts` parameter is a required `Map` ([machine.rs#L380-L384](https://github.com/matrix-org/matrix-rust-sdk-crypto-wasm/blob/v18.5.0/src/machine.rs#L380-L384)), so there is currently no way to say "I don't know".
+5. Each empty-map call therefore sets `uploaded_key_count = 0`, vodozemac generates 50 keys, and `onSyncCompleted` publishes them. The truthful count that arrives moments later does not discard the batch already generated.
+
+So the wasm change is not a bug — it fixed an under-upload case (a sync v2 response that omits `device_one_time_keys_count` genuinely means zero). The bug is that the SDK fabricates a count on paths where it does not have one.
+
+### Impact
+
+vodozemac keeps ~100 one-time keys per account and evicts the oldest as new ones are generated, so the private halves of all earlier batches are gone while the server still hands out their public halves. Any peer who claims one of those keys sends a pre-key message the device cannot open (`MissingOneTimeKey`), the Megolm session key never arrives, and the recipient sees `MEGOLM_UNKNOWN_INBOUND_SESSION_ID` (withheld code `None`) — permanently, since rust-crypto has no key-forwarding fallback and no backup holds a key nobody could decrypt. Existing Olm sessions keep working, so it surfaces as "new DMs / new rooms with this user never decrypt". Server-side, `e2e_one_time_keys_json` grows to tens of thousands of rows per device.
+
+### Suggested fix
+
+- **In the SDK (implementable today):** have `RustCrypto` remember the last `oneTimeKeysCounts` / `unusedFallbackKeys` received via `processKeyCounts` and pass them on the to-device and device-list paths instead of an empty map. Additionally, reorder `processSyncResponse` so `processKeyCounts` runs *before* `preprocessToDeviceMessages` / `processDeviceLists`, so the cache is warm even for the first sync after a restart. Note that reordering **alone** does not help — the last `receiveSyncChanges` call in a sync wins, so an empty map after the real count still resets it.
+- **In the binding (longer term):** make `one_time_keys_counts` optional in `receiveSyncChanges` so "unknown" is expressible, and/or expose `receiveSyncChangesMsc4186` for the sliding-sync path, whose `e2ee` extension is specified with "missing ⇒ unchanged" semantics.
+- A unit test spying on `olmMachine.receiveSyncChanges` and asserting the count argument on all three paths would have caught this; current tests either mock `receiveSyncChanges` or only call `preprocessToDeviceMessages([])`.
+
+### Workaround
+
+Pin the binding (no SDK downgrade needed, the crypto store survives, no re-login):
+
+```json
+"overrides": { "@matrix-org/matrix-sdk-crypto-wasm": "18.4.0" }
+```
+
+This stops the accumulation but heals nothing already published: affected devices need their server-side stock trimmed to the newest ~50 keys before peers can start sessions with them again.
+
+### Versions
+
+- `matrix-js-sdk` 42.2.0 (code path identical in 42.0.0/42.1.0 and `develop`)
+- `@matrix-org/matrix-sdk-crypto-wasm` 18.5.0 and 18.6.0 affected; 18.4.0 not
+- Synapse 1.155.0; Chrome 150 / Linux; third-party web client
+
+### Related
+
+- matrix-org/matrix-rust-sdk#6780 — the semantic change
+- matrix-org/vodozemac#318 — `MAX_ONE_TIME_KEYS` hard-coded, which is what evicts the older private halves
+- matrix-org/matrix-rust-sdk#4222, #5200, #6520 — likely downstream symptoms of a diverged OTK id space
+- SableClient/Sable#1075 / #1078 — the same count plumbing failing the opposite way in another js-sdk client (count lost rather than asserted zero); both incidents stem from the API being unable to express "unknown"
+- Separate issue to follow: when `/keys/upload` fails with a non-retryable 4xx (e.g. `M_UNKNOWN: One time key … already exists` after a store reset with a kept `device_id`), `OutgoingRequestProcessor` never calls …"""
+
+[mentions]
+mscs = [4186]
+endpoints = ["client-server/uploadKeys"]
