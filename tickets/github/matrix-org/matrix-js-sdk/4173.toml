@@ -1,0 +1,83 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 4173
+title = "Public Key Mismatch When Using `restoreKeyBackupWithRecoveryKey`"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/4173"
+state = "closed"
+labels = []
+author = "zingerlio"
+created_at = "2024-04-19T22:25:26Z"
+updated_at = "2024-08-21T16:48:47Z"
+body = """
+I'm trying to enable E2EE and verify a device for a bot account in Node.js. On the Element Web client, I can log into the bot account with password, and when there's no other verified devices/sessions, it asked me to use the account security key to verify the session.
+
+I tried to do this similarly for my Node.js bot: let it login with credentials, and assume no other device/session is verified, I want to use the security key to verify the current device and session.
+
+When I trace the source code for Element Web and matrix-react-sdk, I found that behind the security key input dialog, the MatrixClient.restoreKeyBackupWithRecoveryKey() function from matrix-js-sdk was used. So I attempted to do the same. However, I am getting a "getBackupDecryptor key mismatch" error. From the source code, it seems the recovery key was decrypted successfully, and when generating the public key it didn't match. However, the same key for this account can be used in Element Web (supposedly through the same function) without issue. I'm definitely doing something wrong here, but I don't know what. Can someone point out what I missed?
+
+```Typescript
+
+import prompts from 'prompts';
+import * as Matrix from 'matrix-js-sdk';
+
+(async () => {
+
+\tconst deviceId = "mydevice";
+\tconst userId = "example@matrix.org";
+\tlet client = Matrix.createClient({
+\t\tbaseUrl: "https://matrix.org",
+\t});
+
+\tconst password = (await prompts({
+\t\ttype: 'password',
+\t\tname: 'value',
+\t\tmessage: `Enter password for [${userId}]:`
+\t})).value;
+\tconst loginResponse = await client.login("m.login.password", {
+\t\t"user": userId,
+\t\t"device_id": deviceId,
+\t\t"password": password,
+\t\t"refresh_token": true,
+\t});
+
+\taccessToken = loginResponse.access_token;
+\trefreshToken = loginResponse.refresh_token!;
+
+\tclient = Matrix.createClient({
+\t\tbaseUrl: "https://matrix.org",
+\t\tuserId: userId,
+\t\taccessToken: accessToken,
+\t\trefreshToken: refreshToken,
+\t\tdeviceId: deviceId
+\t});
+
+\tawait client.initRustCrypto({ useIndexedDB: false });
+
+\tclient.on(Matrix.ClientEvent.Event, (event) => {
+\t\tconsole.log(event.getType());
+\t});
+
+\tclient.on(Matrix.ClientEvent.Sync, (state, prevState, data) => {
+\t\tswitch (state) {
+\t\t\tcase "PREPARED":
+\t\t\t\tconsole.log("Initial sync complete");
+\t\t\t\tbreak;
+\t\t}
+\t});
+
+\tawait client.startClient();
+\tconst crypto = client.getCrypto();
+
+\tconst isVerified = await crypto?.getDeviceVerificationStatus(userId, deviceId); // returns false, expected/intentional
+\tconst keyBackupInfo = (await crypto?.checkKeyBackupAndEnable())?.backupInfo;
+\tconsole.dir(keyBackupInfo, { depth: null }); //has auth_data with public key and other info as expected
+
+\t// NOTE: hard-coded recovery key here for demonstration purposes
+\tconst recoveryKey = "Exxx xxxx xxxx xxxx xxxx xxxx xxxx xxxx xxxx xxxx xxxx xxxx";
+\tconsole.log(client.isValidRecoveryKey(recoveryKey)); // = true
+\tconst result = await client.restoreKeyBackupWithRecoveryKey(recoveryKey, undefined, undefined, keyBackupInfo!);
+\t// ERROR: the above throws public key mismatch error
+})()
+
+"""
+
+[mentions]

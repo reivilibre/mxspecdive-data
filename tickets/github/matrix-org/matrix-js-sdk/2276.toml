@@ -1,0 +1,152 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 2276
+title = "MatrixClient throwing error upon completing verification"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/2276"
+state = "closed"
+labels = []
+author = "MangoCubes"
+created_at = "2022-04-05T15:26:56Z"
+updated_at = "2025-01-20T11:42:56Z"
+body = """
+**Describe the bug**
+I am currently trying to implement a bot that, upon encountering an unverified session, the bot sends verification request to the user immediately, and does SAS verification via console. However, upon completing the verification, Error: No getCrossSigningKey callback supplied error is thrown, and from the user's (the one who is trying to verify against a bot) point of view, the verification seems to be cancelled. However, the server sometimes considers this verification done, and sometimes, not. I cannot determine what decides the outcome. This occurs when the server sends verification. Such bug does not happen if the client sends the verification request to the server first.
+
+**To Reproduce**
+This is the code I am using to verify a user upon encountering an unverified session. The lack of implementation regarding verification makes writing code rather tricky.
+```typescript
+\tasync sendVerification(userId: string){ //Upon detecting unverified sessions, the target's user ID is called with this function
+\t\tconst req = await this.client.requestVerification(userId); //Send verification
+\t\tawait req.waitFor(() => req.started || req.cancelled); //Wait until it is cancelled or accepted
+\t\tif (req.cancelled) this.logMessage('Verification cancelled by user.');
+\t\telse await this.verificationHandler(req);
+\t}
+
+\tasync verificationHandler(req: VerificationRequest){ //This is also used upon receiving a verification request initiated by the other party
+\t\tif (!req.verifier) {
+\t\t\tif (!req.initiatedByMe) {
+\t\t\t\treq.beginKeyVerification(verificationMethods.SAS);
+\t\t\t\tawait req.accept(); //Accept if not started by us
+\t\t\t} else await req.waitFor(() => req.started || req.cancelled);
+\t\t\tif (req.cancelled) {
+\t\t\t\tawait this.logMessage('Verification cancelled.');
+\t\t\t\treturn;
+\t\t\t}
+\t\t}
+\t\t
+\t\treq.verifier.once(SasEvent.ShowSas, async (e: ISasEvent) => { //When it is time to show SAS
+\t\t\tif (e.sas.decimal) console.log(`Decimal: ${e.sas.decimal.join(', ')}`);
+\t\t\tif (e.sas.emoji){
+\t\t\t\tlet emojis = [];
+\t\t\t\tfor(const emoji of e.sas.emoji) emojis.push(`${emoji[0]} (${emoji[1]})`);
+\t\t\t\tconsole.log(`Emojis: ${emojis.join(', ')}`);
+\t\t\t}
+\t\t\tconst rl = readline.createInterface({
+\t\t\t\tinput: process.stdin,
+\t\t\t\toutput: process.stdout
+\t\t\t});
+\t\t\trl.setPrompt('Do the emojis/decimals match? (c: Cancel) [y/n/c]: '); //Ask on console whether emojis match or not
+\t\t\trl.prompt();
+\t\t\trl.on('line', async (line) => {
+\t\t\t\tswitch(line.trim().toLowerCase()) {
+\t\t\t\t\tcase 'y':
+\t\t\t\t\t\te.confirm();
+\t\t\t\t\t\tconsole.log('Verified. Please wait until the peer verifies their emoji.');
+\t\t\t\t\t\trl.close();
+\t\t\t\t\t\treturn;
+\t\t\t\t\tcase 'n':
+\t\t\t\t\t\te.mismatch();
+\t\t\t\t\t\tconsole.log('Emojis do not match; Communication may be compromised.');
+\t\t\t\t\t\trl.close();
+\t\t\t\t\t\treturn;
+\t\t\t\t\tcase 'c':
+\t\t\t\t\t\te.cancel();
+\t\t\t\t\t\tconsole.log('Verification cancelled.');
+\t\t\t\t\t\trl.close();
+\t\t\t\t\t\treturn;
+\t\t\t\t}
+\t\t\t\trl.prompt();
+\t\t\t});
+\t\t});
+\t\ttry{
+\t\t\tawait req.verifier.verify(); //Start SAS verification, this is where error is thrown
+\t\t\tthis.logMessage('Verification successful.');
+\t\t} catch(e){
+\t\t\tthis.logMessage('Verification cancelled.');
+\t\t\tthis.logMessage(e); //This is where the error gets printed
+\t\t\treturn;
+\t\t}
+\t}
+```
+
+**Expected behavior**
+I expect the verification to go through. After all, the error is thrown AFTER both clients confirm that the SAS match.
+
+**Screenshots**
+Here is the error message, and some logs around it (the logger is enabled):
+```
+# This message just below is printed upon both side confirming that the SAS match.
+SAS calculateMAC: hkdf-hmac-sha256 [
+  'ed25519:/lsb****/f***************pYr56kkIbY5xTxSusM,ed25519:IFN*****MH',
+  'MATRIX_KEY_VERIFICATION_MAC@guest:example.comIFN*****MH@bot:example.comTHS*****JXCBSQcwd**********bSZ8PrsIf3wv209KEY_IDS'
+] /9H*****ZlF/b***************bGxyVmxwa2JHeHk
+SAS calculateMAC: hkdf-hmac-sha256 [
+  '8Gn/IwpOiq0Ioo***************lCFObHWyK7n8BY',
+  'MATRIX_KEY_VERIFICATION_MAC@guest:example.comIFN*****MH@bot:example.comTHS*****JXCBSQcwd**********bSZ8PrsIf3wv209ed25519:IFN*****MH'
+] lREZWhFxRnjKbmpLYm1wTFltMXdURmx0TVhkVVJteDA
+SAS calculateMAC: hkdf-hmac-sha256 [
+  '/lsb****/f***************pYr56kkIbY5xTxSusM',
+  'MATRIX_KEY_VERIFICATION_MAC@guest:example.comIFN*****MH@bot:example.comTHS*****JXCBSQcwd**********bSZ8PrsIf3wv209ed25519:/lsb****/f***************pYr56kkIbY5xTxSusM'
+] ANw5NS9BOUJ***************dXVlpzVm5kWFZscHo
+Verification completed! Marking devices verified:  [ 'IFN*****MH', '/lsb****/f***************pYr56kkIbY5xTxSusM' ]
+Master key /lsb****/f***************pYr56kkIbY5xTxSusM for @guest:example.com marked verified. Signing...
+PUT /sendToDevice/m.key.verification.cancel/m1649171451816.6 { '@guest:example.com': [ 'IFN*****MH' ] }
+Verification cancelled.
+Error: No getCrossSigningKey callback supplied
+    at CrossSigningInfo.getCrossSigningKey (/workspace/projects/matrix-bot-ts/node_modules/matrix-js-sdk/lib/crypto/CrossSigning.js:110:13)
+    at CrossSigningInfo.signObject (/workspace/projects/matrix-bot-ts/node_modules/matrix-js-sdk/lib/crypto/CrossSigning.js:486:42)
+    at CrossSigningInfo.signUser (/workspace/projects/matrix-bot-ts/node_modules/matrix-js-sdk/lib/crypto/CrossSigning.js:503:17)
+    at Crypto.setDeviceVerification (/workspace/projects/matrix-bot-ts/node_modules/matrix-js-sdk/lib/crypto/index.js:1976:52)
+    at MatrixClient.setDeviceVerification (/workspace/projects/matrix-bot-ts/node_modules/matrix-js-sdk/lib/client.js:1160:23)
+    at MatrixClient.setDeviceVerified (/workspace/projects/matrix-bot-ts/node_modules/matrix-js-sdk/lib/client.js:1106:23)
+    at SAS.verifyKeys (/workspace/projects/matrix-bot-ts/node_modules/matrix-js-sdk/lib/crypto/verification/Base.js:374:27)
+    at processTicksAndRejections (internal/process/task_queues.js:95:5)
+    at async SAS.checkMAC (/workspace/projects/matrix-bot-ts/node_modules/matrix-js-sdk/lib/crypto/verification/SAS.js:463:5)
+    at async SAS.doRespondVerification (/workspace/projects/matrix-bot-ts/node_modules/matrix-js-sdk/lib/crypto/verification/SAS.js:428:7)
+Saving device tracking data s615_****_32_***_630_1_1359_182_1
+```
+I am willing to show the censored parts if it is necessary.
+What makes this rather odd for me is that the logger prints `Verification completed! Marking devices verified`, and it fails.
+
+On the client's side, the following message is shown:
+`bot cancelled verification. Start verification again from their profile.`
+
+The browser console prints the following:
+`Error: Other side cancelled verification because Error: No getCrossSigningKey callback supplied (m.unknown)`
+
+
+**Desktop (please complete the following information):**
+ - OS: [HamoniKR]
+ - Browser [Chromium]
+ - Version [91.0.4472.101]
+
+**Server (please complete the following information):**
+ - OS: [Ubuntu 20.04]
+ - Node.js server
+
+**Additional context**
+This happens when the server is running, and a new session of an existing account is detected. Verification seems to work well when the client sends the verification request to the server, but not the other way around.
+
+I genuinely cannot find any documentation regarding verification implementation, nor the fix for this particular error. All I get is the part of the source code that prints the error message in the title. Any help would be appreciated. Thank you.
+
+Edit 3: Apparently the error is thrown because `CrossSigningInfo`'s `callbacks.getCrossSigningKey` is missing. 
+https://github.com/matrix-org/matrix-js-sdk/blob/12e525b664ad8d1ad5d57fc322a0a9f247af52a2/src/crypto/CrossSigning.ts#L113
+However, when I decided to comment that error throwing part out, it worked just fine. It called this line successfully, and the verification went through without errors by calling `cacheCallbacks.getCrossSigningKeyCache` instead.
+https://github.com/matrix-org/matrix-js-sdk/blob/12e525b664ad8d1ad5d57fc322a0a9f247af52a2/src/crypto/CrossSigning.ts#L132
+
+As a result, changing this line
+https://github.com/matrix-org/matrix-js-sdk/blob/12e525b664ad8d1ad5d57fc322a0a9f247af52a2/src/crypto/CrossSigning.ts#L112
+to
+`if (!shoul…"""
+
+[mentions]
+events = ["m.key.verification.cancel"]

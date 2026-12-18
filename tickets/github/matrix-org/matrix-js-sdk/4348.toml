@@ -1,0 +1,233 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 4348
+title = "This room contains devices that are unverified"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/4348"
+state = "closed"
+labels = ["T-Other"]
+author = "IAlphaOmegaI"
+created_at = "2024-08-14T14:28:35Z"
+updated_at = "2024-08-16T08:29:17Z"
+body = """
+I'm new to matrix and I want to integrate to one of my existing projects for it's chat and video call functionality. While ive managed to get myself acquainted with creating users with registration tokens, creating rooms, sending messages and so on, when i actually try to communicate i always get this error:
+
+
+`** Unable to decrypt: DecryptionError: The sender's device has not sent us the keys for this message. **`
+
+on my messages and 
+
+
+`UnknownDeviceError: This room contains unknown devices which have not been verified. We strongly recommend you verify them before continuing.`
+
+When I try to send a message. 
+
+Of course I may have set up something incorrectly, here is my full setup:
+
+```typescript
+  const username = uuid();
+      const password = uuid();
+      // we do a minimal setup to initiate a session
+      const setup = await axios.post(
+        `${this.homeServerUrl}/_matrix/client/v3/register`,
+        {
+          auth: { type: 'm.login.dummy' },
+        },
+        {
+          validateStatus: function () {
+            return true; // Only treat 401 as a successful response
+          },
+        },
+      );
+      const { session } = setup.data;
+      //then we register the user using the session that we initiated above
+      const register = await axios.post<Matrix.Response.Authentication>(
+        `${this.homeServerUrl}/_matrix/client/v3/register`,
+        {
+          username,
+          password,
+          auth: { type: 'm.login.registration_token', token: this.adminToken, session },
+        },
+      );
+      const { user_id, access_token, device_id } = register.data;
+
+      // Mark the device as verified
+      // await this.verifyDeviceKeys(user_id, device_id, access_token);
+      // await this.keyManager.setupNewAccount(user_id, access_token, device_id);
+
+      const matrixAccount = new this.matrixAccountModel({
+        username,
+        password, // we can consider encrypting or not storing the password as per your security requirements
+        deviceId: device_id,
+        accessToken: access_token,
+        userId: user_id,
+        accountId,
+      });
+      await matrixAccount.save();
+```
+
+Which i use to register an account, 
+```typescript
+ const client = sdk.createClient({
+    baseUrl: "http://localhost:8008",
+    accessToken,
+    userId,
+    deviceId,
+    timelineSupport: true,
+    cryptoStore: new sdk.IndexedDBCryptoStore(
+      indexedDB,
+      "matrix-js-sdk:crypto"
+    ),
+  });
+  await client.initCrypto();
+  await client.startClient();
+  await bootstrapCrossSigning(client);
+  await client.setDeviceVerified(userId, deviceId, true);
+```
+
+Which i use to start a client in my front-end and where the bootstrapCrossSigning looks like this: 
+
+```typescript
+
+const bootstrapCrossSigning = async (client: sdk.MatrixClient) => {
+  const authData: { session?: string; type: sdk.AuthType; token: string } = {
+    type: sdk.AuthType.RegistrationToken,
+    token: "dasjhkdasio42190-051-2",
+  };
+
+  async function attemptAuth(
+    makeRequest: (
+      authData: sdk.AuthDict | null
+    ) => Promise<sdk.UIAResponse<unknown>>
+  ) {
+    try {
+      await makeRequest(authData);
+    } catch (error) {
+      console.log("Authentication failed:", error);
+      if ((error as any).httpStatus === 401 && (error as any).data?.session) {
+        console.log("Received session ID, retrying with session included");
+        authData.session = (error as any).data.session;
+        await makeRequest(authData);
+      }
+      console.error("Authentication failed:", error);
+      throw error;
+    }
+  }
+
+  try {
+    await client.getCrypto()?.bootstrapCrossSigning({
+      authUploadDeviceSigningKeys: attemptAuth,
+    });
+    console.log("Cross-signing bootstrapped successfully");
+  } catch (error) {
+    console.error("Failed to bootstrap cross-signing:", error);
+    // Handle the error appropriately
+  }
+};
+
+```
+
+Help would be really appreciated, thanks a lot! 
+
+Worth specifying that this is the network tab on the browser:
+`
+Request URL:
+http://localhost:8008/_matrix/client/v3/user/%4064049031-3d0a-49e3-8ab3-29260c6388eb%3Achat.zerapy.ai/account_data/m.cross_signing.master
+Request Method:
+GET
+Status Code:
+404 Not Found
+Remote Address:
+[::1]:8008
+Referrer Policy:
+no-referrer
+`
+Not found for that
+
+`
+Request URL:
+http://localhost:8008/_matrix/client/v3/user/%4064049031-3d0a-49e3-8ab3-29260c6388eb%3Achat.zerapy.ai/account_data/m.cross_signing.self_signing
+Request Method:
+GET
+Status Code:
+404 Not Found
+Remote Address:
+[::1]:8008
+Referrer Policy:
+no-referrer
+`
+Same goes for the self signing
+
+And I keep getting a 401 for:
+
+`
+Request URL:
+http://localhost:8008/_matrix/client/unstable/keys/device_signing/upload
+Request Method:
+POST
+Status Code:
+401 Unauthorized
+Remote Address:
+[::1]:8008
+Referrer Policy:
+no-referrer
+`
+even when the body has a valid auth:
+```json
+{
+    "master_key": {
+        "user_id": "@64049031-3d0a-49e3-8ab3-29260c6388eb:chat.zerapy.ai",
+        "usage": [
+            "master"
+        ],
+        "keys": {
+            "ed25519:DoI6u3ZWEdY1b7xyclFSYWIRvw5IBHFoGIOxLlbe928": "DoI6u3ZWEdY1b7xyclFSYWIRvw5IBHFoGIOxLlbe928"
+        },
+        "signatures": {
+            "@64049031-3d0a-49e3-8ab3-29260c6388eb:chat.zerapy.ai": {
+                "ed25519:GUWPMJMZQF": "wVVrsg21lyTwlrwaFM7bCFc2I8Iegwytyy7LvhBxuleUty/u1MloAok/eElWfFCjckYBmV9SFheti0ZHVereBg"
+            }
+        }
+    },
+    "self_signing_key": {
+        "user_id": "@64049031-3d0a-49e3-8ab3-29260c6388eb:chat.zerapy.ai",
+        "usage": [
+            "self_signing"
+        ],
+        "keys": {
+            "ed25519:Fk86L7Zj+i5d8aQPSIbfepeC5qMU+BRnOXEcRJjCYBs": "Fk86L7Zj+i5d8aQPSIbfepeC5qMU+BRnOXEcRJjCYBs"
+        },
+        "signatures": {
+            "@64049031-3d0a-49e3-8ab3-29260c6388eb:chat.zerapy.ai": {
+                "ed25519:DoI6u3ZWEdY1b7xyclFSYWIRvw5IBHFoGIOxLlbe928": "ZhrgCN3l+nJ+O9vwEXxI7aTkkPn2y2PEA9453fSo6cKAdQbAhKYRPid9lGSWJRpwUt8cNpcChxIGn87zYjtKCA"
+            }
+        }
+    },
+    "user_signing_key": {
+        "user_id": "@64049031-3d0a-49e3-8ab3-29260c6388eb:chat.zerapy.ai",
+        "usage": [
+            "user_signing"
+        ],
+        "keys": {
+            "ed25519:6wLiZI4xta7TLNw3Gvjy78YWiPlyUlg0YvV8hOTtuqo": "6wLiZI4xta7TLNw3Gvjy78YWiPlyUlg0YvV8hOTtuqo"
+        },
+        "signatures": {
+            "@64049031-3d0a-49e3-8ab3-29260c6388eb:chat.zerapy.ai": {
+                "ed25519:DoI6u3ZWEdY1b7xyclFSYWIRvw5IBHFoGIOxLlbe928": "wBPnD2sqb2kKHgmqzrHGu3DOPrwcufPAsCmdK4SjgmplHKWQKYu/I0menXbuKHKWiBk3go8ZbUeGq/cuehXDCQ"
+            }
+        }
+    },
+    "auth": {
+        "type": "m.login.registration_token",
+        "token": "dasjhkdasio42190-051-2",
+        "session": "obvuTNQCtgqASlDtZTzrIEoP"
+    }
+}
+```
+
+"""
+
+[mentions]
+endpoints = [
+    "client-server/getAccountData",
+    "client-server/setAccountData",
+    "client-server/uploadCrossSigningKeys",
+]

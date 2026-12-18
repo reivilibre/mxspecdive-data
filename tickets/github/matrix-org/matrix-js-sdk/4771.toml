@@ -1,0 +1,86 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 4771
+title = "Error during bootstrapCrossSigning after E2EE Reset: App returned unknown key from getSecretStorageKey!"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/4771"
+state = "closed"
+labels = [
+    "A-E2EE",
+    "A-Element-R",
+    "T-Defect",
+]
+author = "codeiop"
+created_at = "2025-03-30T18:55:47Z"
+updated_at = "2025-04-01T18:57:41Z"
+body = """
+**Environment:**
+
+*   **SDK Version(s):** 37.0.0, 37.1.0, 37.2.0 (Issue persists across these versions)
+*   **Platform:** Web Browser (Chrome/Brave tested, Incognito Mode)
+*   **Integration:** Custom application using:
+    *   **Next.js:** ^15.1.1
+    *   **React:** 18.2.0
+
+**Problem Description:**
+
+After performing a full E2EE reset ("Reset all") in Element Web for an account and generating a new Recovery Key, attempting to log into a custom application using `matrix-js-sdk` fails during the crypto bootstrapping phase. Specifically, the `crypto.bootstrapCrossSigning()` call fails internally with the error `Error: App returned unknown key from getSecretStorageKey!`, even though the `getSecretStorageKey` crypto callback successfully provides the correct, newly generated Recovery Key in the requested format (`Uint8Array`).
+
+Element Web works correctly with the same account and new Recovery Key after the reset.
+
+**Steps to Reproduce:**
+
+1.  On an existing Matrix account, perform a full E2EE reset using Element Web (Settings -> Security & Privacy -> Advanced -> Reset). Save the newly generated Recovery Key.
+2.  Log out of the custom application session for that user.
+3.  Clear all site data (including IndexedDB) for the custom application's origin in the browser.
+4.  Log into the custom application using username/password.
+5.  The application initializes the `MatrixClient` with crypto callbacks, including `getSecretStorageKey`.
+6.  The application calls `client.initRustCrypto()`.
+7.  The application calls `crypto.bootstrapSecretStorage({})`. (This appears to complete successfully).
+8.  The application calls `crypto.bootstrapCrossSigning({ setupNewCrossSigning: true })`. (Note: The same error occurs if called with `{}`.)
+9.  The SDK calls the application's `getSecretStorageKey` callback, requesting the default Secret Storage key ID.
+10. The callback prompts the user, receives the *new* Recovery Key, removes spaces, Base64 decodes it into a `Uint8Array`, and returns the key map successfully to the SDK.
+11. The `crypto.bootstrapCrossSigning()` call fails internally shortly after the `getSecretStorageKey` callback returns.
+
+**Actual Result:**
+
+The promise returned by `crypto.bootstrapCrossSigning()` rejects with the error `Error: App returned unknown key from getSecretStorageKey!`. The crypto initialization process halts.
+
+**Console Logs:**
+
+```
+[CryptoInit] initRustCrypto completed. matrixService.ts:362
+[CryptoInit] Calling getCrypto... matrixService.ts:364
+[CryptoInit] getCrypto returned. true matrixService.ts:370
+[CryptoInit] Re-enabling bootstrapSecretStorage... matrixService.ts:374
+[CryptoInit] bootstrapSecretStorage completed (or already exists). matrixService.ts:376
+[CryptoInit] Attempting bootstrapCrossSigning({ setupNewCrossSigning: true })... matrixService.ts:384
+INFO matrix_sdk_crypto_wasm_bg.js:10010 matrix_sdk_crypto::machine: Creating new cross signing identity ...
+[MatrixService] getSecretStorageKey called with: ▶ Object matrixService.ts:151
+SDK requesting Secret Storage Key. Full details: { "keys": { "m.secret_storage.v1.default_key": { "name":"m.secret_storage.v1.aes-hmac-sha2","algorithm":"m.secret_storage.v1.aes-hmac-sha2","passphrase":{"algorithm":"m.pbkdf2","iterations":500000,"salt":"<REDACTED>"},"iv":"<REDACTED>","mac":"<REDACTED>" } } } matrixService.ts:153
+WARN matrix_sdk_crypto_wasm_bg.js:10667 matrix_sdk_crypto::store: The user has a pending `/keys/query` request which did not finish yet, some devices might be missing. user_id='@REDACTED' at /home/runner/.cargo/git/checkouts/matrix-rust-sdk-1f4927f82a3d27bb/b1810... in matrix_sdk_crypto::machine::get_identity_with_user_id::timeout~isSome (1s)
+[MatrixService] Raw key input from prompt: **** matrixService.ts:166
+[MatrixService] Key after removing spaces: **** matrixService.ts:176
+Processing requested key ID: m.secret_storage.v1.default_key, passthrough: undefined matrixService.ts:189
+Decoding processed (no spaces) Base64 input for key ID m.secret_storage.v1.default_key (passthrough=undefined) using native atob matrixService.ts:200
+Returning key map to SDK: ▶ Map(1) {'m.secret_storage.v1.default_key' => Uint8Array(36)} matrixService.ts:222
+❌ Error during E2EE setup: Error: App returned unknown key from getSecretStorageKey! matrixService.ts:398
+    at eval (webpack-internal:///(app-pages-browser)/../../node_modules/matrix-js-sdk/lib/secret-storage.js:444:15)
+    at Generator.next (<anonymous>)
+    at asyncGeneratorStep (webpack-internal:///(app-pages-browser)/../../node_modules/@babel/runtime/helpers/esm/asyncToGenerator.js:7:17)
+    at _next (webpack-internal:///(app-pages-browser)/../../node_modules/@babel/runtime/helpers/esm/asyncToGenerator.js:21:9)
+[MatrixService] Deferred crypto initialization attempt finished. matrixService.ts:445
+```
+
+**Expected Result:**
+
+The `crypto.bootstrapCrossSigning()` call should complete successfully, using the provided Recovery Key to decrypt existing private cross-signing keys from Secret Storage or to set up new ones. The crypto initialization should proceed.
+
+**Additional Context:**
+
+*   The `getSecretStorageKey` callback has been verified to handle spaces in the input key and correctly Base64 decode it when `passthrough` is false.
+*   The issue persists whether `bootstrapCrossSigning` is called with or without the `setupNewCrossSigning: true` option.
+*   Key Backup steps (`checkKeyBackupAndEnable`, `resetKeyBackup`) were removed during testing; the error occurs before these steps.
+*   Attempting to create a Minimal Reproducible Example using CDN builds of the SDK failed due to issues loading the SDK itself in a plain HTML environment (SyntaxErrors related to `import` statements in the browser build).
+
+We seem to provide the correct SSSS key via the callback, but bootstrapCrossSigning fails internally after an E2EE reset on our self-hosted Synapse server. Could you provide guidance on whether this is likely an SDK issue, a potential server state problem specific to Synapse after a reset, or if there's a different approach needed for bootstrapping in this scenario?"""
+
+[mentions]

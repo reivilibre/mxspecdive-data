@@ -1,0 +1,223 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 4530
+title = "Trouble with answering the call"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/4530"
+state = "closed"
+labels = ["T-Defect"]
+author = "188931"
+created_at = "2024-11-14T11:45:51Z"
+updated_at = "2024-11-18T16:55:12Z"
+body = """
+Hello,
+Here is my code:
+A)javascript:
+```
+import * as sdk from 'matrix-js-sdk';
+
+const homeserverUrl = "https://matrix.org";
+const username = "@username:matrix.org";
+const password = "password";
+const roomId = "!roomID:matrix.org";
+
+const client = sdk.createClient({
+    baseUrl: homeserverUrl,
+    encryption: true
+});
+
+const originalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+navigator.mediaDevices.getUserMedia = async (constraints) => {
+    // Ensure at least one of audio or video is requested
+    if (!constraints.audio && !constraints.video) {
+        console.warn("Forcing at least one media type to true as audio and video are both false.");
+        constraints.audio = true;
+        constraints.video = true; // or set constraints.video = true depending on your requirements
+    }
+    console.log("getUserMedia called with adjusted constraints:", constraints);
+
+    try {
+        const localStream = await originalGetUserMedia(constraints);
+        console.log("getUserMedia successful:", localStream);
+        console.log("Local Stream Tracks:", localStream.getTracks());
+        return localStream;
+    } catch (error) {
+        console.error("getUserMedia failed:", error);
+        throw error; // Re-throw to ensure the original error handling works as expected
+    }
+};
+
+async function login() {
+    try {
+        const loginResponse = await client.login("m.login.password", {
+            user: username,
+            password: password
+        });
+        console.log("Login response:", loginResponse);
+        console.log("Assigned Device ID:", loginResponse.device_id);
+
+        client.deviceId = loginResponse.device_id;
+
+        await client.startClient();
+        console.log("Sync complete. Device ID:", client.getDeviceId());
+
+    } catch (error) {
+        console.error("Login failed:", error)
+    }
+}
+
+async function joinRoom() {
+    try {
+        console.log(`Joining room ${roomId}...`);
+        await client.joinRoom(roomId);
+        console.log(`Successfully joined room: ${roomId}`);
+    } catch (error) {
+        console.error("Failed to join room:", error);
+    }
+}
+
+async function checkMediaPermissions() {
+    try {
+        const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        console.log("Audio devices are accessible.");
+        const videoStream = await navigator.mediaDevices.getUserMedia({ video: true });
+        console.log("Video devices are accessible.");
+    } catch (e) {
+        console.error("Media devices access error:", e);
+    }
+}
+
+async function startVideoCall() {
+    try {
+        // Ensure media permissions
+        await checkMediaPermissions();
+
+        const configuration = {
+            iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
+        };
+        
+        const peerConnection = new RTCPeerConnection(configuration);
+
+        let iceCandidates = []; // Store ICE candidates in a batch array
+
+        const constraints = { audio: true, video: true };
+        const localStream = await navigator.mediaDevices.getUserMedia(constraints);
+        console.log("Local video id: ",localStream.id)
+        localStream.getTracks().forEach(track => peerConnection.addTrack(track, localStream));
+
+        const localVideoElement = document.getElementById("localVideo");
+        if (localVideoElement) {
+            localVideoElement.srcObject = localStream;
+           localVideoElement.muted = true;
+            await localVideoElement.play();
+        }
+
+        const call = client.createCall(roomId);
+        call.placeVideoCall(localStream);
+
+        call.on("state", (state) => {
+            console.log("Call state changed:", state);
+        });
+
+
+        // Await setting local description before handling the answer
+        const offer = await peerConnection.createOffer();
+        await peerConnection.setLocalDescription(offer);
+        console.log("Local SDP offer set successfully");
+
+        let assignedStreamId = null;
+
+
+        peerConnection.ontrack = (event) => {
+            const remoteVideoElement = document.getElementById("remoteVideo");
+            const stream = event.streams[0];
+
+            if (!stream) {
+                console.warn("No stream received in ontrack event.");
+                return;
+            }
+
+            console.log("Received track with stream ID:", stream.id);
+
+            // Check if this stream is already assigned by comparing stream IDs
+            if (assignedStreamId !== stream.id) {
+                remoteVideoElement.srcObject = stream;
+                remoteVideoElement.muted = false;
+                setTimeout(() => {
+                    remoteVideoElement.play().catch((error) => {
+                        console.error("Error auto-playing remote video:", error);
+                    });
+                }, 500);
+                assignedStreamId = stream.id;
+                console.log("Remote stream assigned based on SDP answer.");
+            } else {
+                console.log("Duplicate remote stream detected, skipping re-assignment.");
+            }
+
+            // Log track information
+            stream.getTracks().forEach(track => {
+                console.log(`Track kind: ${track.kind}, enabled: ${track.enabled}, id: ${track.id}`);
+            });
+        };
+        
+        // After setting up ontrack, proceed to process the SDP answer
+        client.on("event", async (event) => {
+            if (event.getType() === "m.call.answer") {
+                const answer = event.getContent().answer;
+                console.log("Received SDP Answer:", answer);
+        
+                try {
+                    // Set the remote description from Client Two's SDP answer
+                    await peerConnection.setRemoteDescription(new RTCSessionDescription(answer));
+                    console.log("Remote SDP answer set successfully.");
+        
+                    // Analyze the SDP answer for media types
+                    const hasAudio = answer.sdp.includes("m=audio");
+                    const hasVideo = answer.sdp.includes("m=video");
+        
+                    console.log(`Answer SDP indicates presence of - Audio: ${hasAudio}, Video: ${hasVideo}`);
+                } catch (error) {
+                    console.error("Failed to set remote SDP:", error);
+                }
+            }
+            if (event.getType() === "m.call.candidate") {
+                const candidate = event.getContent().candidate;
+                try {
+                    await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
+                    console.log("Added received ICE candidate:", candidate);
+                } catch (error) {
+                    console.error("Failed to add received ICE candidate:", error);
+                }
+            }
+        });
+        peerConnection.onicecandidate = (event) => {
+            if (event.candidate) {
+                console.log("ICE candidate:", event.candidate);
+
+                // Store the ICE candidate in the batch (for now)
+                iceCandidates.push({
+                    candidate: event.candidate.candidate,
+                    sdpMid: event.candidate.sdpMid,
+                    sdpMLineIndex: event.candidate.sdpMLineIndex
+                });
+
+                // Check the state of the call
+                if (call.state === "connecting") {
+                    console.log("Call is in connecting state. Sending ICE candidate immediately.");
+                    // Send the ICE candidates when the call is in the connecting state
+                    sendIceCandidates();
+                }
+            }
+        };
+
+        // Function to send ICE candidates to the remote peer
+        async function sendIceCandidates() {
+            if (iceCandidates.length > 0) {
+                console.log("Sending ICE candidates:", iceCandidates);
+                await client.sendEvent(roomId, "m.call.candidates", {
+                    call_id: call.callId,
+                    candidates: iceCandidates.ma…"""
+
+[mentions]
+events = [
+    "m.call.answer",
+    "m.call.candidates",
+]
