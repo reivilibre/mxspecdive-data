@@ -1,0 +1,310 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..428e899 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -4265,12 +4265,21 @@ directory, for instance, by automatically excluding rooms with `invite` join rul
+ that are not `world_readable` regardless of their visibility.
+ {{% /boxes/warning %}}
+ 
++Servers MAY additionally include the room's
++[`m.formatted_name`](#formatted-room-names) in each room's entry in
++`/publicRooms` responses. Searching the directory with
++`filter.generic_search_term` continues to match only the plain room `name`.
++
+ {{% http-api spec="client-server" api="list_public_rooms" %}}
+ 
+ ### Room Summaries
+ 
+ {{% http-api spec="client-server" api="room_summary" %}}
+ 
++Servers MAY additionally include a room's `m.formatted_name` ([formatted room names](#formatted-room-names))
++in each room's entry in the room summary API response when present on the
++room's [`m.room.name`](#mroomname) event, so that clients can display it.
++
+ ## User Data
+ 
+ ### User Directory
+diff --git a/content/client-server-api/modules/instant_messaging.md b/content/client-server-api/modules/instant_messaging.md
+index 832658d..38695bf 100644
+--- a/content/client-server-api/modules/instant_messaging.md
++++ b/content/client-server-api/modules/instant_messaging.md
+@@ -17,6 +17,79 @@ room itself such as a room name and topic.
+ 
+ {{% event event="m.room.pinned_events" %}}
+ 
++##### Formatted room names
++
++{{% added-in v="1.21" %}}
++
++Room names are set with [`m.room.name`](#mroomname) state events, whose
++`name` field holds the plain text room name. The plain `name` is the source
++of truth for everything except visual rendering: search, notifications,
++sorting, accessibility, and clients that do not support formatted room names.
++
++The content of an `m.room.name` event MAY additionally include an optional
++`m.formatted_name` field providing a formatted version of the room name.
++It has the same `format` and `formatted_body` structure as message
++formatting, with `format` required and only `org.matrix.custom.html`
++defined, and `formatted_body` required.
++
++The plain `name` remains required whenever `m.formatted_name` is present. If
++`name` is absent, null, or empty, `m.formatted_name` is ignored.
++
++The `m.formatted_name` field is set by sending an `m.room.name` event
++containing it, and therefore requires the same power level as renaming the
++room. A room MAY be created with a formatted name by passing a full
++`m.room.name` event with `m.formatted_name` in `initial_state` to
++[`/createRoom`](#post_matrixclientv3createroom).
++
++A client that does not support formatted room names renames a room by
++sending `m.room.name` with only `name`, which clears `m.formatted_name` at
++the same time.
++
++Clients MUST apply the following rules to `m.formatted_name`, with `name`
++in place of `body`:
++
++- **Consistency with the plain name.** Clients MUST compute the text content
++  of `formatted_body` (each permitted `<img>` replaced by its `alt`, all tags
++  ignored), normalize whitespace in both it and `name` (runs collapsed to a
++  single space, ends trimmed), and ignore `m.formatted_name` unless the two
++  are equal.
++- **Custom emoji in the plain name.** Each image's `alt` may be its
++  `:shortcode:` (so the emoji appears as its shortcode in the plain name) or
++  empty (so the emoji is left out of the plain name), as the room's
++  moderators choose. Clients SHOULD set `title` to the shortcode either way.
++- **Permitted HTML.** Only `b`/`strong`, `i`/`em`, `u`, `s`/`del`, and `img`
++  with `data-mx-emoticon` and an `mxc://` source. No color, no fonts, no
++  links, no block elements. Inline images are rendered at the height of the
++  surrounding text.
++- **Limits.** `formatted_body` is at most 1024 bytes and contains at most 10
++  images, with tags nested at most 10 levels deep.
++
++Clients SHOULD render the formatted name wherever they show a room's name
++from its `m.room.name` event, such as the room list, room header, and room
++settings. Clients SHOULD show the plain name instead for pending invites,
++until the user accepts them, so that invite spam cannot put arbitrary
++imagery in front of users. Invites carry `m.room.name` in their stripped
++state, so the formatted name is available once the user chooses to look at
++it.
++
++When a room has no `m.room.name` and clients compute its name from its
++members, clients MAY use those members' formatted display names.
++
++Push notifications and other plain text contexts continue to use `name`.
++
++The `m.formatted_name` field may also be included in the room entries
++returned by the room directory
++([`POST /publicRooms`](#post_matrixclientv3publicrooms),
++[`GET /publicRooms`](#get_matrixclientv3publicrooms)), the space hierarchy
++([`GET /rooms/{roomId}/hierarchy`](#get_matrixclientv1roomsroomidhierarchy))
++and the room summary
++([`GET /room_summary/{roomIdOrAlias}`](#get_matrixclientv1room_summaryroomidoralias)),
++where it is copied from the room's `m.room.name` event. Servers MAY include
++`m.formatted_name` in each room's entry in these responses.
++Searching the room directory (`filter.generic_search_term` of
++[`POST /publicRooms`](#post_matrixclientv3publicrooms)) continues to match
++only the plain `name`.
++
+ ##### m.room.message msgtypes
+ 
+ Each [m.room.message](#mroommessage) MUST have a `msgtype` key which identifies the
+@@ -267,7 +340,9 @@ are named consistently across clients, clients SHOULD use the following
+ algorithm to choose a name:
+ 
+ 1.  If the room has an [m.room.name](#mroomname) state event with a non-empty
+-    `name` field, use the name given by that field.
++    `name` field, use the name given by that field. If the event also has a
++    valid `m.formatted_name` field, see
++    [Formatted room names](#formatted-room-names).
+ 2.  If the room has an [m.room.canonical\_alias](#mroomcanonical_alias) state event with a
+     valid `alias` field, use the alias given by that field as the name.
+     Note that clients should avoid using `alt_aliases` when calculating
+@@ -463,3 +538,14 @@ Messages sent using this module MAY be encrypted, see [End-to-End Encryption](#e
+ Clients should sanitise **all displayed keys** for unsafe HTML to
+ prevent Cross-Site Scripting (XSS) attacks. This includes room names and
+ topics.
++
++Clients MUST apply the permitted tag and attribute list strictly to the
++`formatted_body` of a formatted room name, as for message HTML, to avoid
++HTML injection and cross-site scripting. The consistency rule prevents a
++formatted room name from showing different text from the plain `name`.
++Custom emoji can still contain images of text, as with formatted display
++names. With an empty `alt`, the plain name gives no indication that the
++formatted name contains images; this adds no new way to spoof text, since an
++image of text is equally possible with a shortcode `alt`.
++
++Clients MAY offer users an option to disable formatted room names.
+diff --git a/content/client-server-api/modules/spaces.md b/content/client-server-api/modules/spaces.md
+index d8c88c6..dc2e33e 100644
+--- a/content/client-server-api/modules/spaces.md
++++ b/content/client-server-api/modules/spaces.md
+@@ -219,6 +219,10 @@ this is impractical for most cases.
+ Instead, a hierarchy API is provided to walk the space tree and discover the rooms with
+ their aesthetic details.
+ 
++Servers MAY additionally include the room's [`m.formatted_name`](#formatted-room-names)
++in each room's entry in the hierarchy response, copied from the room's
++[`m.room.name`](/client-server-api/#mroomname) event.
++
+ The [`GET /hierarchy`](#get_matrixclientv1roomsroomidhierarchy) API works in a depth-first
+ manner: when it encounters another space as a child it recurses into that space before
+ returning non-space children.
+diff --git a/data/api/client-server/definitions/formatted_room_name.yaml b/data/api/client-server/definitions/formatted_room_name.yaml
+new file mode 100644
+index 0000000..44cb387
+--- /dev/null
++++ b/data/api/client-server/definitions/formatted_room_name.yaml
+@@ -0,0 +1,37 @@
++# Copyright 2025 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++type: object
++title: FormattedRoomName
++description: |-
++  The formatted version of a room name.
++
++  This has the same format as the `m.formatted_name` field of an
++  [`m.room.name`](/client-server-api/#mroomname) state event. See
++  [Formatted room names](/client-server-api/#formatted-room-names).
++properties:
++  format:
++    type: string
++    description: |-
++      The format of `formatted_body`. Only `org.matrix.custom.html` is defined.
++    example: "org.matrix.custom.html"
++  formatted_body:
++    type: string
++    description: |-
++      The formatted room name, using the restricted HTML subset defined for
++      formatted room names.
++    example: "<b>Blob Cats</b>"
++required:
++  - format
++  - formatted_body
+diff --git a/data/api/client-server/definitions/public_rooms_chunk.yaml b/data/api/client-server/definitions/public_rooms_chunk.yaml
+index 2153fc3..979bb3e 100644
+--- a/data/api/client-server/definitions/public_rooms_chunk.yaml
++++ b/data/api/client-server/definitions/public_rooms_chunk.yaml
+@@ -25,6 +25,14 @@ properties:
+     type: string
+     description: The name of the room, if any.
+     example: "General Chat"
++  m.formatted_name:
++    allOf:
++      - $ref: formatted_room_name.yaml
++    description: |-
++      The formatted room name, copied from the room's
++      [`m.room.name`](/client-server-api/#mroomname) event if present. Servers
++      MAY include this in `/publicRooms` responses; see
++      [Formatted room names](/client-server-api/#formatted-room-names).
+   num_joined_members:
+     type: integer
+     description: The number of members joined to the room.
+diff --git a/data/api/client-server/definitions/room_summary.yaml b/data/api/client-server/definitions/room_summary.yaml
+index cdcfb7c..2cc687c 100644
+--- a/data/api/client-server/definitions/room_summary.yaml
++++ b/data/api/client-server/definitions/room_summary.yaml
+@@ -18,6 +18,15 @@ allOf:
+   - $ref: public_rooms_chunk.yaml
+   - type: object
+     properties:
++      m.formatted_name:
++        allOf:
++          - $ref: formatted_room_name.yaml
++        description: |-
++          The formatted room name, copied from the room's
++          [`m.room.name`](/client-server-api/#mroomname) event if present.
++          Servers MAY include this in space hierarchy and room summary
++          responses; see
++          [Formatted room names](/client-server-api/#formatted-room-names).
+       room_type:
+         type: string
+         description: The `type` of room (from
+diff --git a/data/api/client-server/room_summary.yaml b/data/api/client-server/room_summary.yaml
+index b7e4c86..c71c677 100644
+--- a/data/api/client-server/room_summary.yaml
++++ b/data/api/client-server/room_summary.yaml
+@@ -97,6 +97,10 @@ paths:
+                     avatar_url: "mxc://bleecker.street/CHEDDARandBRIE",
+                     guest_can_join: false,
+                     name: "CHEESE",
++                    m.formatted_name: {
++                      format: "org.matrix.custom.html",
++                      formatted_body: "<b>CHEESE</b>",
++                    },
+                     num_joined_members: 37,
+                     topic: "Tasty tasty cheese",
+                     world_readable: true,
+diff --git a/data/event-schemas/examples/m.room.name.yaml b/data/event-schemas/examples/m.room.name.yaml
+index e77e2b5..e7aa27d 100644
+--- a/data/event-schemas/examples/m.room.name.yaml
++++ b/data/event-schemas/examples/m.room.name.yaml
+@@ -3,6 +3,10 @@
+   "type": "m.room.name",
+   "state_key": "",
+   "content": {
+-    "name": "The room name"
++    "name": "Blob Cats",
++    "m.formatted_name": {
++      "format": "org.matrix.custom.html",
++      "formatted_body": "<b>Blob Cats</b> <img data-mx-emoticon src=\"mxc://example.org/abc123\" alt=\"\" title=\":blobcat:\">"
++    }
+   }
+ }
+diff --git a/data/event-schemas/schema/m.room.name.yaml b/data/event-schemas/schema/m.room.name.yaml
+index e21615b..c0e6441 100644
+--- a/data/event-schemas/schema/m.room.name.yaml
++++ b/data/event-schemas/schema/m.room.name.yaml
+@@ -17,12 +17,41 @@ description: |-
+     An event of this type is automatically created when creating a room using
+     [`/createRoom`](/client-server-api/#post_matrixclientv3createroom) with the
+     `name` key.
++
++    The event content may include an optional `m.formatted_name` field, giving
++    a formatted version of the room name to display instead of `name` where
++    supported. See [Formatted room
++    names](/client-server-api/#formatted-room-names).
+ properties:
+   content:
+     properties:
+       name:
+         description: The name of the room.
+         type: string
++      m.formatted_name:
++        type: object
++        title: FormattedRoomName
++        description: |-
++          The formatted version of the room name. Only used if `name` is
++          present, non-empty, and its text content matches the text content of
++          `formatted_body`. See [Formatted room
++          names](/client-server-api/#formatted-room-names).
++        properties:
++          format:
++            type: string
++            description: |-
++              The format of `formatted_body`. Only `org.matrix.custom.html` is
++              defined.
++            enum:
++              - org.matrix.custom.html
++          formatted_body:
++            type: string
++            description: |-
++              The formatted room name, using the restricted HTML subset defined
++              for formatted room names.
++        required:
++          - format
++          - formatted_body
+     required:
+       - name
+     type: object
