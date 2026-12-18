@@ -1,0 +1,137 @@
+base_commit = "42b1e7091ffdfdbb3ef26f1a9aed5c4ffca58f54"
+patch_hash = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+alias = []
+notes = [
+    "MSC4521 defines a self-contained set reconciliation digest profile (`algebraic_v1`) and explicitly does not define frames, negotiation, scheduling, endpoints or authorization; it adds no endpoints, events, parameters, properties or capability names, so there are no schema changes under /work/spec.",
+    "The specification has no existing section about set reconciliation, so the profile's normative definition is recorded in a block appended as a new appendix section after the final paragraph of the appendices, and the per-room-version event-ID binding is attached to the 'Event IDs' appendix subsection.",
+    "The MSC says consumers advertise support through their own capability mechanism and gives only the unstable feature flag `tk.nutra.msc4521.digest.algebraic_v1` (shown in the `/versions` response `unstable_features`). It defines no stable capability name or object, so no capability schema was added; `unstable_features` is a free-form map.",
+    "The MSC's 'Possible consumers' (MSC4242, federation missed-PDU reconciliation, EDU state reconciliation) are not in the spec; this profile does not depend on them, so no `requires` is given.",
+    "The MSC's test vectors (field multiplication, event-ID derivations, wire digest and PinSketch encodings) are not reproduced in the blocks.",
+    "No aliases, event kinds or unstable names were recorded: the MSC adds no endpoints, event types or event fields.",
+]
+
+[provenance]
+profile = "spec-conversion"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-18T15:27:13Z"
+
+[provenance.inputs]
+base = "42b1e7091ffdfdbb3ef26f1a9aed5c4ffca58f54"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:d7513e95b4d1bb290733b5ba904e3a9d1e589520df142383f2cbd32f94253fc1"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[block]]
+text = """
+## Set reconciliation digest profiles
+
+A *digest profile* defines how a population of opaque identifiers is reduced to
+digests that two peers can compare to recover the exact symmetric difference of
+the two populations. Profiles are named; a profile that changes the field, hash
+derivation, coordinate ordering or capacity bounds MUST use a new name.
+
+The `algebraic_v1` profile is defined as follows:
+
+- Each element `e` MUST be mapped to a canonical 32-byte digest `D(e)`. In
+  network (big-endian) byte order, `h64(e)` is the first non-zero 8-byte chunk
+  of `D(e)` read as an unsigned 64-bit integer, or `1` if all four chunks are
+  zero, and `h128(e)` is the first 16 bytes of `D(e)` read as an unsigned
+  128-bit integer.
+- `h64(e)` is an element of the field of order `2^64` defined by the
+  polynomial `x^64 + x^4 + x^3 + x + 1`, with bit 0 the least significant bit.
+  Sketches MUST be byte-for-byte compatible with `libminisketch` at field size
+  64.
+- The level-0 accumulator holds the 128-bit `digest`, the bitwise XOR of
+  `h128(e)` over the population serialised as 16 big-endian bytes and encoded
+  as an unpadded base64url string, and its `count`. Matching digests and counts
+  are fault-detection signals, not proof that the populations are equal.
+- A capacity-`k` sketch holds the odd-power syndromes `s_1, s_3, ..., s_{2k-1}`
+  over the field, where `s_i` is the sum of `h64(e)^i`. They MUST be serialised
+  in ascending odd-power order as unsigned 64-bit little-endian integers and
+  encoded as unpadded base64url, giving exactly `8k` bytes. XORing two
+  equal-capacity sketches yields the syndrome of their symmetric difference.
+- A node at depth `d` with prefix `p` covers the elements whose `h64(e)` has its
+  most significant `d` bits equal to `p`. Depth MUST be capped at 32: an
+  overflowing node is split into depth `d + 1` requests for prefixes `2p` and
+  `2p + 1`, and a node that still overflows at depth 32 MUST NOT be split
+  further but MUST be reported as a failure. Requests in one exchange MUST form
+  an antichain and MUST be in canonical key-space range order; a receiver MUST
+  reject requests that violate either rule before performing sketch subtraction
+  or field operations.
+- A single request's `capacity` MUST NOT exceed 32, and the sum of `capacity`
+  across one exchange MUST NOT exceed 4096. A responder MUST NOT scan its whole
+  population per request: implementations MUST maintain or cache an index of
+  identifiers ordered by `h64(e)`.
+- Extraction capacity is provisioned from the count residual `c` as
+  `k = min(32, ceil(1.5c) + 4 + ceil(r_obs * RTT))`; a larger value uses dynamic
+  tree extraction rather than a single depth-0 request. Retrying at higher
+  capacity is additive only when the frame, hash mapping, field size and
+  coordinate order remain unchanged; otherwise the exchange MUST be aborted and
+  retried with a fresh frame.
+- A decode MUST either yield the difference or fail loudly; a failed decode MUST
+  NOT be reported as an empty difference, and consumers MUST distinguish
+  `decoded` from `capacity_exceeded`. A decoded difference MUST be verified
+  against the 128-bit accumulator before it is trusted and discarded on
+  mismatch. Implementations MUST NOT interpret repeated verification failure at
+  adequate capacity as evidence of peer misbehaviour without further diagnosis.
+- Implementations SHOULD maintain a 32-entry strata estimator for pre-decode
+  difference sizing: each 64-byte stratum holds the odd-power syndromes for
+  elements with exactly that many trailing zero bits in `h64(e)` (with stratum
+  31 including 31 or more). The estimate is advisory and MUST NOT replace frame
+  validation or residual verification. The resident per-population state
+  (accumulator and strata estimator, about 2 KiB) SHOULD be evictable under an
+  LRU or TTL policy and rebuilt on demand.
+- The accumulator is fault-detecting and not binding: consumers MUST verify
+  transferred objects by their own rules and MUST NOT treat accumulator
+  agreement as evidence of authenticity. `algebraic_v1` defines no salting, and
+  its fixed `h64` mapping MUST remain byte-compatible."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/appendices.md"
+heading = "pagination"
+prefix = """
+revious page of
+   results.
+
+   """
+exact = 'Avoid having a separate "direction" parameter, which is generally redundant:'
+suffix = """
+
+   the tokens returned by `next"""
+start = 52299
+
+[[block]]
+text = """
+For the `algebraic_v1` digest profile, `D(e)` for an event-ID population is
+derived from the room version:
+
+- Room versions 1 and 2: `D(e)` is the SHA-256 digest of the UTF-8 event-ID
+  string.
+- Room version 3: strip the leading `$` and decode the remainder as unpadded
+  standard Base64.
+- Room versions 4 and later: strip the leading `$` and decode the remainder as
+  unpadded URL-safe Base64.
+
+Room versions with non-hash-derived event IDs MUST use the SHA-256 digest of
+the event-ID string or exclude the event from the population."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/appendices.md"
+heading = "event-ids"
+prefix = """
+take the form:
+
+    $opaque_id
+
+"""
+exact = """
+However, the precise format depends upon the [room version
+specification](/rooms): early room versions included a `domain` component,
+whereas more recent versions omit the domain and use a base64-encoded hash instead."""
+suffix = """
+
+
+In addition to the requirement"""
+start = 25723
