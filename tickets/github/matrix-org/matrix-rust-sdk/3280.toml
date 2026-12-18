@@ -1,0 +1,142 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 3280
+title = "[meta] `EventCache` storage"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/3280"
+state = "closed"
+labels = []
+author = "Hywan"
+created_at = "2024-03-27T11:05:34Z"
+updated_at = "2025-04-01T08:13:21Z"
+body = """
+![output](https://github.com/matrix-org/matrix-rust-sdk/assets/946104/d98fedf7-5c3b-4e5c-b21b-0a2278cbb09b)
+
+---
+
+`matrix_sdk::EventCache` is a new module that has been introduced with #3058. The idea is to manage all events inside the Rust SDK in a single place. An important user of `EventCache` is the `matrix_sdk_ui::Timeline`.
+
+`EventCache` uses a new data structure to organize all events, `LinkedChunk`, since:
+
+* #3166
+* #3230
+
+This issue describes the plan to get a persistent storage for `EventCache`, along with the ability to make it reactive.
+
+# Persistent storage
+
+In order to create a persistent storage for `EventCache`, we need a mechanism that listens to `LinkedChunk` updates, and map these updates to database operations (like `INSERT`, `DELETE` and so on).
+
+We initially went to using a reactive mechanism (like `ObservableLinkedChunk`), but like any reactive mechanisms, we need to handle the _lag_.
+
+> [!NOTE]
+> What is a lag? When new updates are generated, they are usually accumulated in a buffer. This buffer is drained by subscribers of the observed value. When the buffer is full, which can happen because subscribers _lag_ to consume updates, the buffer is reset.
+
+The lag, in this case, is pretty problematic. In case of a lag, the database will be out of sync —data will be missing—, and there is no easy way to get them again. In case of a lag, we might imagine to reset the database and to rewrite everything again, but not all events are loaded in memory. Alternatively, we may want to recompute all the differences between what is in memory and what is inside the database, but again, it's not an easy problem. Anyway, it implies more guards and more complexity.
+
+Instead, we've decided to define a `LinkedChunkListener` trait, used by `LinkedChunk`, onto which methods will be called on some particular operations, like `insert_chunk`, `remove_chunk`, `insert_events` and `remove_events`, that's probably all we need.
+
+The cons:
+
+* It's a new API to manage,
+* It cannot be re-used by something else. It exists for one usage only.
+
+The pros:
+
+* It's _immediate_: it removes the problem of the lag introduced by the initial reactive approach,
+* It's easily unit-testable!
+* The API is quite small and clearly not complex at all, it's straighforward.
+
+## Tasks
+
+* [x] Create `LinkedChunkListener`: https://github.com/matrix-org/matrix-rust-sdk/pull/3281
+* [x] Create a persistent storage for `EventCache`; write mode: from memory to persistent storage:
+  * [x] https://github.com/matrix-org/matrix-rust-sdk/pull/4192
+  * [ ] https://github.com/matrix-org/matrix-rust-sdk/pull/4285
+  * [x] https://github.com/matrix-org/matrix-rust-sdk/pull/4299
+  * [x] https://github.com/matrix-org/matrix-rust-sdk/pull/4298
+  * [x] https://github.com/matrix-org/matrix-rust-sdk/pull/4340
+* [x] Create a `LinkedChunk` from the storage; read mode: from persistent storage to memory:
+  * [x] https://github.com/matrix-org/matrix-rust-sdk/pull/4318
+* [x] **Disable** the persistent storage for `EventCache`.
+
+# Reactive `EventCache`
+
+Right now, there is no satisfying way to get a stream of `EventCache` updates. The only mechanism that exists so far is `RoomEventCache::subscribe`. It returns a `tokio::sync::mpsc::Receiver<RoomEventCacheUpdate>`. `RoomEventCacheUpdate` is defined like so:
+
+https://github.com/matrix-org/matrix-rust-sdk/blob/ac0bc95c253c5d46fec31378016497f433e0067d/crates/matrix-sdk/src/event_cache/mod.rs#L816-L838
+
+## Constraint: Prepare for reconciliation
+
+This is OK-ish for the moment (at the time of writing), but it will quickly show limitations, in particular with the reconciliation.
+
+> [!NOTE]
+>  When events are received in different orders —e.g. between `/messages`, `/context` or `/sync`—, it's important to re-order them. We call that _reconciliation_. It's far, far, faaar from trivial. Actually, there is no solution to this problem, but we will try to make the best heuristics as possible.
+
+Why reconciliation is going to create a problem here? Because it's impossible to represent an update like: “remove item at position $p$, and insert item at position $q$”. The only possible updates so far are “clear” and “append”.
+
+The assiduous reader (oh, hi[^1]) will think: “How does it work with back- or front-pagination?”. Thanks for asking. Let's make a detour.
+
+## Constraint: Pagination
+
+Frontpagination isn't implemented yet (not something hard, just not here yet). Backpagination is done with `RoomEventCache::backpaginate`. It returns a `BackPaginationOutcome`, defined like so:
+
+https://github.com/matrix-org/matrix-rust-sdk/blob/ac0bc95c253c5d46fec31378016497f433e0067d/crates/matrix-sdk/src/event_cache/mod.rs#L792-L814
+
+Ah. Isn't it using `RoomEventCacheUpdate`? Well, no, because of the `Timeline`! The API from `EventCache` has been extracted from the `Timeline`. The `Timeline` had and still has 2 sources of updates: `/sync` and `/messages` for pagination.
+
+Would it be hard to switch to a single `Stream<Item = SyncTimelineEvent>`? Well. Yes and no.
+
+* For `/sync`, the `Timeline` listens to `RoomEventCache::subscribe`:
+
+https://github.com/matrix-org/matrix-rust-sdk/blob/ac0bc95c253c5d46fec31378016497f433e0067d/crates/matrix-sdk-ui/src/timeline/builder.rs#L133-L137
+
+* For `/messages`, the `Timeline` has a dedicated mechanism that calls `/messages` in a loop until $n$ `TimelineItem`s are received. This is different of $n$ `SyncTimelineItem`, because some events are state events and cannot be displayed to the user:
+
+https://github.com/matrix-org/matrix-rust-sdk/blob/ac0bc95c253c5d46fec31378016497f433e0067d/crates/matrix-sdk-ui/src/timeline/pagination.rs#L49-L51
+
+What do we want? A single source of data for `Timeline`.
+What does it require? Change the backpagination mechanism. Not a _big deal_, it's doable. The biggest difficulty is that the `Timeline` will ask for data that will be injected to another place (`Timeline::paginate_backwards` will see the results of `RoomEventCache::backpaginate` via `RoomEventCache::subscribe`). It's not easy to connect both.
+How to do it? Glad you ask.
+
+## The solution: Step 1
+
+`LinkedChunk` must expose a `Stream<Item = Vec<VectorDiff<SyncTimelineEvent>>>`-like API, something like:
+
+```rust
+impl LinkedChunk {
+    fn subscribe_as_vector(&self) -> (Vec<SyncTimelineEvent>, impl Stream<Item = Vec<VectorDiff<SyncTimelineEvent>>>) {
+        todo!()
+    }
+```
+
+Easy right? Well. No. `LinkedChunk` _is not_ a `Vector`. The algorithm is going to be fun here. `LinkedChunk::subscribe_as_vector` **should fake it's a `Vector` and should emit `VectorDiff`**, _à la_ [`eyeball_im::ObservableVector`](https://docs.rs/eyeball-im/latest/eyeball_im/struct.ObservableVector.html).
+
+Of course, `RoomEventCache::subscribe` must be rewritten to use `LinkedChunk::subscribe_as_vector`.
+
+## The solution: Step 2
+
+`Timeline` must listen to `RoomEventCache::subscribe` but for _all updates_. Then, `Timeline` will map `Stream<Item = Vec<VectorDiff<SyncTimelineItem>>>` into `TimelineItem`s that will be inserted/deleted/moved in the correct places inside its own `ObservableVector<TimelineItem>` inside `TimelineInnerState`:
+
+https://github.com/matrix-org/matrix-rust-sdk/blob/ac0bc95c253c5d46fec31378016497f433e0067d/crates/matrix-sdk-ui/src/timeline/inner/state.rs#L71-L75
+
+This is going to be delicate.
+
+## Tasks
+
+The 2 following lists can be done in parallel:
+
+Tasks on `EventCache`:
+
+- [x] Create `LinkedChunk::subscribe_as_vector`:
+   - [x] https://github.com/matrix-org/matrix-rust-sdk/pull/3384
+   - [x] https://github.com/matrix-org/matrix-rust-sdk/pull/3392
+
+Tasks on `EventCache` and `Timeline`:
+
+- [x] Improve/refactor the pagination mechanism of `Timeline` to `EventCache` so that `EventCache` is the only place to have pagination logics. `Timeline` must entirely depend on `EventCache`.
+
+The following list must be done after the 2 previous lists:
+
+- [x] Update `RoomEventCache::subscribe` to use `LinkedChunk::subscribe_as_vector`:
+  - What must actually be done is: we update `RoomEventCach…"""
+
+[mentions]

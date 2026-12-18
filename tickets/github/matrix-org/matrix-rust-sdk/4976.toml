@@ -1,0 +1,181 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 4976
+title = "When `Timeline` only contains `TimelineStart`, new events are pushed in front of `TimelineStart`"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/4976"
+state = "closed"
+labels = []
+author = "mgoldenberg"
+created_at = "2025-04-24T18:46:19Z"
+updated_at = "2025-05-13T06:56:42Z"
+body = """
+## Problem
+
+When creating a `Timeline` that is empty, due for instance to a certain kind of filtering, we can `Timeline.paginate_backwards` until we reach the start of the `Timeline`, at which point, the `Timeline` only contains a `TimelineStart`.
+
+This can be confirmed by checking that `Timeline.latest_event` returns `None` and by `Timeline.subscribe`ing and inspecting the returned `TimelineItem`s.
+
+Once new events start arriving, however, the `VectorDiff`s report that the new events are being pushed in front of the `TimelineStart` and this can be confirmed by inspecting that `Timeline.latest_event` continues returning `None`.
+
+**Note:** that when the `Timeline` has even one event aside from `TimelineStart` before calling `Timeline.subscribe`, then new events are properly push behind `TimelineStart` and `Timeline.latest_event` returns the expected event.
+
+## Reproduction
+
+### Code
+
+I have adapted the `example/timeline` crate to illustrate the problem. For the full crate, see [`mgoldenberg:example-sticky-timeline-start`](https://github.com/mgoldenberg/matrix-rust-sdk/tree/example-sticky-timeline-start/examples/sticky-timeline-start).
+
+```rust
+use anyhow::Result;
+use clap::Parser;
+use futures_util::StreamExt;
+use matrix_sdk::{
+    config::SyncSettings,
+    ruma::{
+        api::client::room::create_room::v3::Request,
+        events::{room::message::RoomMessageEventContent, AnySyncTimelineEvent},
+    },
+    Client,
+};
+use matrix_sdk_ui::timeline::{default_event_filter, RoomExt};
+use url::Url;
+
+#[derive(Parser, Debug)]
+struct Cli {
+    /// The homeserver to connect to.
+    #[clap(value_parser)]
+    homeserver: Url,
+
+    /// The user name that should be used for the login.
+    #[clap(value_parser)]
+    user_name: String,
+
+    /// The password that should be used for the login.
+    #[clap(value_parser)]
+    password: String,
+
+    /// Set the proxy that should be used for the connection.
+    #[clap(short, long)]
+    proxy: Option<Url>,
+
+    /// Enable verbose logging output.
+    #[clap(short, long, action)]
+    verbose: bool,
+
+    /// An initial message to send in the room before subscribing to timeline events
+    #[clap(short, long)]
+    initial_message: Option<String>,
+
+    /// Number of messages to send after subscribing to timeline events
+    #[clap(short, long, default_value = "3")]
+    num_messages_after_subscribing: usize,
+}
+
+async fn login(cli: Cli) -> Result<Client> {
+    // Note that when encryption is enabled, you should use a persistent store to be
+    // able to restore the session with a working encryption setup.
+    // See the `persist_session` example.
+    let mut builder = Client::builder().homeserver_url(cli.homeserver);
+
+    if let Some(proxy) = cli.proxy {
+        builder = builder.proxy(proxy);
+    }
+
+    let client = builder.build().await?;
+
+    client
+        .matrix_auth()
+        .login_username(&cli.user_name, &cli.password)
+        .initial_device_display_name("rust-sdk")
+        .await?;
+
+    Ok(client)
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt::init();
+
+    let cli = Cli::parse();
+    let initial_message = cli.initial_message.clone();
+    let num_messages_after_subscribing = cli.num_messages_after_subscribing;
+    let client = login(cli).await?;
+
+    // Create a new empty room
+    let room = client.create_room(Request::new()).await?;
+    println!("Created new room: {}", room.room_id());
+
+    // Send initial message into room, if provided
+    if let Some(initial_message) = initial_message {
+        println!("Sending message into room: {initial_message}");
+        room.send(RoomMessageEventContent::text_plain(initial_message)).await?;
+    }
+
+    let sync_settings = SyncSettings::default();
+
+    // Wait for the first sync response
+    println!("Wait for the first sync");
+    client.sync_once(sync_settings.clone()).await?;
+
+    // Get the timeline stream and filter out events we don't care about
+    let timeline = room
+        .timeline_builder()
+        .event_filter(|event, room_version| {
+            default_event_filter(event, room_version)
+                && matches!(event, AnySyncTimelineEvent::MessageLike(_))
+        })
+        .build()
+        .await?;
+
+    // Paginate back to the start of the timeline
+    while !timeline.paginate_backwards(10).await? {
+        println!("Paginating...");
+    }
+
+    let (timeline_items, mut timeline_stream) = timeline.subscribe().await;
+    println!("Initial timeline items: {timeline_items:?}");
+
+    tokio::spawn(async move {
+        while let Some(diffs) = timeline_stream.next().await {
+            println!("Received timeline diffs: {diffs:?}");
+            let latest_event = timeline.latest_event().await;
+            println!("Latest event: {latest_event:?}");
+        }
+    });
+
+    tokio::spawn(async move {
+        for _ in 0..num_messages_after_subscribing {
+            room.send(RoomMessageEventContent::text_plain("hello")).await.unwrap();
+            tokio::task::yield_now().await;
+        }
+    });
+
+    // Sync forever
+    client.sync(sync_settings).await?;
+
+    Ok(())
+}
+```
+
+### Output
+
+**Empty `Timeline`**
+
+When running the code above with an empty `Timeline`, we see the output below. Note the following:
+ 
+1. The initial events only contain a `TimelineStart`.
+2. After every new message that is added to the `Timeline`, `Timeline.latest_event` continues returning `None`.
+3. `VectorDiff`s are all `PushFront` or `Insert`.
+ 
+```bash
+> RUST_LOG=none cargo run --package example-sticky-timeline-start -- "https://matrix.org" "$USERNAME" "$PASSWORD"
+Created new room: !PaQcxbQtSlkpVlbTim:matrix.org
+Wait for the first sync
+Paginating...
+Initial timeline items: [TimelineItem { kind: Virtual(TimelineStart), internal_id: TimelineUniqueId("0") }]
+Received timeline diffs: [PushFront { value: TimelineItem { kind: Event(EventTimelineItem { sender: "<username>:matrix.org", sender_profile: Ready(Profile { display_name: Some("<username>"), display_name_ambiguous: false, avatar_url: None }), timestamp: 2025-04-24T18:12:09.015, content: MsgLike(MsgLikeContent { kind: Message(Message { edited: false, .. }), reactions: ReactionsByKeyBySender({}), in_reply_to: None, thread_root: None, thread_summary: None }), kind: Remote(RemoteEventTimelineItem { event_id: "$uENNFgsSydIhTQe6DrnnmKt-kykYEVc4g9YD-359_28", transaction_id: Some("b730fc7a94b84e3c802e1a687b27208a"), read_receipts: {}, is_own: true, is_highlighted: false, encryption_info: None, origin: Sync, .. }), is_room_encrypted: false }), internal_id: TimelineUniqueId("1") } }, PushFront { value: TimelineItem { kind: Virtual(DateDivider(2025-04-24T18:12:09.015)), internal_id: TimelineUniqueId("2") } }]
+Latest event: None
+Received timeline diffs: [Insert { index: 2, value: TimelineItem { kind: Event(EventTimelineItem { sender: "<username>:matrix.org", sender_profile: Ready(Profile { display_name: Some("<username>"), display_name_ambiguous: false, avatar_url: None }), timestamp: 2025-04-24T18:12:09.283, content: MsgLike(MsgLikeContent { kind: Message(Message { edited: false, .. }), reactions: ReactionsByKeyBySender({}), in_reply_to: None, thread_root: None, thread_summary: None }), kind: Remote(RemoteEventTimelineItem { event_id: "$2uO9AHtIxfRyXiow5OOAa_NI_7UW5UCTjfwNNTEzO3E", transaction_id: Some("a99f594b4c64450f983ba91564e4dd59"), read_receipts: {}, is_own: true, is_highlighted: false, encryption_info: None, origin: Sync, .. }), is_room_encrypted: false }), internal_id: TimelineUniqueId("3") } }]
+Latest event: None
+Received timeline diffs: [Insert { index: 3, value: TimelineItem { kind: Event(EventTimelineItem { sender: "<username>:matrix.org", sender_profile: Ready(Profile { display_name: Some("<username>"), display_name_ambiguous: false, avatar_url: None }), timestamp: 2025-04-24T18:12:09.513, content: MsgLike(MsgLikeContent { kind: Message(Message { edited: false, .. }), reactions: ReactionsByKeyBySender({}), in_reply_to: None, thread_root: None, thread_summary: None }), kind: Remote(RemoteEventTimelineItem { event_id: …"""
+
+[mentions]

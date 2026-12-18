@@ -1,0 +1,30 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 4718
+title = "ffi: refactor timeline creation and don't maintain timeline instances alive"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/4718"
+state = "closed"
+labels = []
+author = "bnjbvr"
+created_at = "2025-02-25T17:07:14Z"
+updated_at = "2025-05-27T07:35:06Z"
+body = """
+There are multiple ways to create a timeline as of now, in the SDK-UI and the FFI layer, and some of these ways even involve holding onto a live timeline instance.
+
+This is problematic, because we now have a mechanism to automatically make opening a timeline instance super fast, but for this, we need to make sure that there's no alive timeline in the background, otherwise it won't trigger.
+
+So as to avoid this, and also simplify the FFI APIs to create a timeline, we should get rid of those cached timeline instances. I've spotted a few places:
+
+- the FFI `Room` may hold onto a live timeline instance, when it's created from `RoomListItem::full_room`. This is used only to retrieve that timeline, or mark a room as read; in this case, we can plainly create a throwaway timeline and do it immediately
+  - https://github.com/matrix-org/matrix-rust-sdk/pull/4716
+- the FFI `RoomListItem` may hold onto a live time instance. In fact, if you want to get the `Room` from the `RoomListItem::full_room`, you'll need the latter's timeline to be initialized. This is a bit strange, because the room list item is likely transient, and holding a live timeline item into it doesn't quite make sense, as the timeline's refcount will decrease as soon as the room list item is gone, likely leading to the timeline being dropped. Also, you might want to get a handle to the underlying `Room` without manipulating its timeline, and the timeline MUST be initialized so as to get the room. The pattern of initializing the timeline of a `RoomListItem` is a bit contrived, involving several steps (checking if it's been initialized before, and initializing it only in that case).
+
+Instead of these two, it might be possible to only use `Room::timeline_with_configuration`, provided that it implements as much as `RoomListItem::init_timeline`. For that to happen, we need the following:
+
+- [ ] make sure that we have access to the UTD hook in `Room::timeline_with_configuration`.
+  - either by providing it as an argument (bleh), or by stashing it in one FFI structure and reusing it there, or by having a UTD hook in the SDK's client. 
+- [ ] make sure that we can filter on event type, in addition to message types, in `Room::timeline_with_configuration`.
+- [ ] Then, the `room_list_service::room::RoomInner` shouldn't make use of its inner `timeline`; it's only used in a direct getter, or to compute the latest room event, but it's not working as intended, since local echoes aren't properly displayed in the room list. This non-working feature can be removed, in favor of https://github.com/matrix-org/matrix-rust-sdk/issues/4112 instead.
+- [ ] Creating a timeline `Room::timeline_with_configuration` should fill the room's event cache with the sliding sync queue, until we enable the persistent storage for realz for everyone forever (aka do what is done in `default_room_timeline_builder()`). Unfortunately, this requires access to the underlying sliding sync, but there might be ways to make it happen some place else.
+- [ ] Once we've done those steps, we should be isofunctional, and could get rid of `RoomListItem::init_timeline`, as well as the stored timeline in the underlying SDK UI data structure, if not the entirety of `room_list_service::room::Room`."""
+
+[mentions]

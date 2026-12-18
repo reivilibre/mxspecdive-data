@@ -1,0 +1,21 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 4978
+title = "Retrieving events for notifications can get quite slow"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/4978"
+state = "closed"
+labels = []
+author = "jmartinesp"
+created_at = "2025-04-25T10:10:49Z"
+updated_at = "2025-06-05T14:09:20Z"
+body = """
+While trying to debug ringing call notifications on Element X Android I found several possible issues that can happen with notifications. Some of them have already been shared with the SDK team, so I'm just writing them down here so we keep track of them:
+
+- Only 1 event can be retrieved at a time: this is just how the `NotificationClient` was designed, but if one of the events can't be retrieved and another time-sensitive one is waiting, it might be returned way too late. i.e. this is what happened when a call was received, we received 2 events almost simultaneously, a `m.call.encryption-keys` one and a `m.call.notify` one - the encryption keys one was received first, so we tried to fetch it first, then the time-sensitive 'call notify' one was next, causing unwanted delays.
+- The flow is: try fetching the event from a `/sync`, then use `/context` as a fallback. The problem here seems to be the `/sync` request has a 1s timeout to connect and 1s timeout to retrieve the data, and 3 retries with exponential backoff. I saw a case where `matrix.org` was having some performance issues and the notification timed out and was retried several times, resulting in 12-15s lost in trying to fetch the event from the `/sync` to just go get it from `/context`,  in total elapsing close to 20s. In the meantime, other notifications were waiting for the Mutex to be unlocked so they could be processed.
+- In one log I remember seeing one event being successfully fetched, then the next one (received at almost the same time as the previous one) being fetched only after the next sync response arrived, which meant waiting for ~10s. To be honest, I wasn't able to reproduce it later, so maybe it was a fluke or some issue with the logs.
+
+Also, not related to the SDK, but also mentioned here so we can keep track of other sources of delays for notifications: when an Android device is locked, it enters 'deep sleep' mode and informs Firebase Cloud Messaging about this, which means push notifications won't be real time anymore unless they have a TTL=0. At the moment I think this value is 15s by default in `Sygnal` for all events, so the result is several notifications being batched in 'buckets' and sent at the same time after 5, 10, 15s have elapsed. It could also be the cause why we receive both notifications for ringing calls at the same time.
+
+In any case I think the plan is allowing the notification events to be fetched in batches too, but maybe we should also review the timeout/retry strategy for the `/sync` attempts, since it seems to take too much time."""
+
+[mentions]

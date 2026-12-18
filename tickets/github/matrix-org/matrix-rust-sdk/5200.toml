@@ -1,0 +1,105 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 5200
+title = "`OlmMachine` constantly tries to upload keys when restoring session"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/5200"
+state = "open"
+labels = []
+author = "MadLittleMods"
+created_at = "2025-06-09T21:01:28Z"
+updated_at = "2025-06-17T23:22:18Z"
+body = """
+### Background
+
+Here is how the code works:
+
+ 1. The `Client` [continually](https://github.com/matrix-org/matrix-rust-sdk/blob/216e878231eb230255cb4796d45e5bc0faa0d388/crates/matrix-sdk/src/encryption/mod.rs#L644-L677) asks [`OlmMachine.outgoing_requests()`](https://github.com/matrix-org/matrix-rust-sdk/blob/216e878231eb230255cb4796d45e5bc0faa0d388/crates/matrix-sdk-crypto/src/machine/mod.rs#L509-L545) for requests to send (including `OlmMachine.keys_for_upload(...)`)  and translates those `AnyOutgoingRequest` to actual outgoing requests
+ 1. When it gets a response, it should be calling `OlmMachine.mark_request_as_sent(...)` which is happening for [`Client.keys_upload(...)`](https://github.com/matrix-org/matrix-rust-sdk/blob/216e878231eb230255cb4796d45e5bc0faa0d388/crates/matrix-sdk/src/encryption/mod.rs#L526-L551)
+ 1. This trickles down as [`OlmMachine.mark_request_as_sent(...)`](https://github.com/matrix-org/matrix-rust-sdk/blob/216e878231eb230255cb4796d45e5bc0faa0d388/crates/matrix-sdk-crypto/src/machine/mod.rs#L589-L591) -> [`OlmMachine.receive_keys_upload_response(...)`](https://github.com/matrix-org/matrix-rust-sdk/blob/216e878231eb230255cb4796d45e5bc0faa0d388/crates/matrix-sdk-crypto/src/machine/mod.rs#L730-L745) -> [`Account.receive_keys_upload_response(...)`](https://github.com/matrix-org/matrix-rust-sdk/blob/216e878231eb230255cb4796d45e5bc0faa0d388/crates/matrix-sdk-crypto/src/olm/account.rs#L1245-L1262) -> which calls `Account.mark_as_shared()`, `Account.mark_keys_as_published()`, `Account.update_key_counts(...)`
+ 1. Then the next time the `OlmMachine` asks for the `OlmMachine.keys_for_upload(...)` request, it sees that the keys are already shared and returns `None` so we stop uploading more keys.
+
+For new sessions, things work properly and `Client.keys_upload(...)` gets a `200` response and everything gets called as expected.
+
+**Problem:**
+
+But for existing sessions where we `restore_session(...)`, `Client.keys_upload(...)` gets a `400` (keys already exists) error response from the homeserver because it's already uploaded those one-time-keys before (OTK) and [`mark_request_as_sent(...)`](https://github.com/matrix-org/matrix-rust-sdk/blob/216e878231eb230255cb4796d45e5bc0faa0d388/crates/matrix-sdk/src/encryption/mod.rs#L548) never gets called and the keys are never marked as shared. So then we try the exact same thing on the next cycle of outgoing requests and get the same result every time. To be clear, we try to upload `device_keys`, `one_time_keys`, and `fallback_keys` continuously because nothing is marked as shared.
+
+
+
+### Synapse logs:
+
+Shows off the `400` error response from `/_matrix/client/v3/keys/upload`: `One time key signed_curve25519:AAAAAAAAAA0 already exists`
+
+```
+2025-06-09 15:12:07,526 - synapse.rest.client.keys - 146 - INFO - POST-14 - asdf /keys/upload: user_id=@test-user-18-device-list-update2:my.synapse.linux.server, device_id=EYDNWNNLLA
+2025-06-09 15:12:07,526 - synapse.handlers.e2e_keys - 913 - INFO - POST-14 - Updating device_keys for device 'EYDNWNNLLA' for user @test-user-18-device-list-update2:my.synapse.linux.server at 1749499927526
+2025-06-09 15:12:07,531 - synapse.handlers.e2e_keys - 950 - INFO - POST-14- - Adding one_time_keys dict_keys(['signed_curve25519:AAAAAAAAAA0', 'signed_curve25519:AAAAAAAAAA4', 'signed_curve25519:AAAAAAAAAA8', 'signed_curve25519:AAAAAAAAAAA', 'signed_curve25519:AAAAAAAAAAE', 'signed_curve25519:AAAAAAAAAAI', 'signed_curve25519:AAAAAAAAAAM', 'signed_curve25519:AAAAAAAAAAQ', 'signed_curve25519:AAAAAAAAAAU', 'signed_curve25519:AAAAAAAAAAY', 'signed_curve25519:AAAAAAAAAAc', 'signed_curve25519:AAAAAAAAAAg', 'signed_curve25519:AAAAAAAAAAk', 'signed_curve25519:AAAAAAAAAAo', 'signed_curve25519:AAAAAAAAAAs', 'signed_curve25519:AAAAAAAAAAw', 'signed_curve25519:AAAAAAAAAB0', 'signed_curve25519:AAAAAAAAAB4', 'signed_curve25519:AAAAAAAAAB8', 'signed_curve25519:AAAAAAAAABA', 'signed_curve25519:AAAAAAAAABE', 'signed_curve25519:AAAAAAAAABI', 'signed_curve25519:AAAAAAAAABM', 'signed_curve25519:AAAAAAAAABQ', 'signed_curve25519:AAAAAAAAABU', 'signed_curve25519:AAAAAAAAABY', 'signed_curve25519:AAAAAAAAABc', 'signed_curve25519:AAAAAAAAABg', 'signed_curve25519:AAAAAAAAABk', 'signed_curve25519:AAAAAAAAABo', 'signed_curve25519:AAAAAAAAABs', 'signed_curve25519:AAAAAAAAABw', 'signed_curve25519:AAAAAAAAAC0', 'signed_curve25519:AAAAAAAAAC4', 'signed_curve25519:AAAAAAAAAC8', 'signed_curve25519:AAAAAAAAACA', 'signed_curve25519:AAAAAAAAACE', 'signed_curve25519:AAAAAAAAACI', 'signed_curve25519:AAAAAAAAACM', 'signed_curve25519:AAAAAAAAACQ', 'signed_curve25519:AAAAAAAAACU', 'signed_curve25519:AAAAAAAAACY', 'signed_curve25519:AAAAAAAAACc', 'signed_curve25519:AAAAAAAAACg', 'signed_curve25519:AAAAAAAAACk', 'signed_curve25519:AAAAAAAAACo', 'signed_curve25519:AAAAAAAAACs', 'signed_curve25519:AAAAAAAAACw', 'signed_curve25519:AAAAAAAAADA', 'signed_curve25519:AAAAAAAAADE']) for device 'EYDNWNNLLA' for user '@test-user-18-device-list-update2:my.synapse.linux.server' at 1749499927526
+2025-06-09 15:12:07,536 - synapse.http.server - 130 - INFO - POST-14 - <XForwardedForRequest at 0x7f62fcf53890 method='POST' uri='/_matrix/client/v3/keys/upload' clientproto='HTTP/1.1' site='8008'> SynapseError: 400 - One time key signed_curve25519:AAAAAAAAAA0 already exists. Old key: {"key":"EGcRB4WrbDaRXEpHTBLmh0oygnGuWv82dzUL+uFNTTk","signatures":{"@test-user-18-device-list-update2:my.synapse.linux.server":{"ed25519:EYDNWNNLLA":"RxxsfpZpbtMdlC4UUrmTpCSHVvOXCDxd/nnkF1uRG9LAzWDciEv2WR+IGGKpTWwTmdx9LdmVU6JTNmDwYQrPDA"}}}; new key: {'key': '9lY+QpfmqmNv5+8jfb3qbgLyEhyV7SlUtp7VNm0Nc0I', 'signatures': {'@test-user-18-device-list-update2:my.synapse.linux.server': {'ed25519:EYDNWNNLLA': 'rpY9uVdqMN9GUPS50eWDidUq9foCQFvR4eB/8GSEb/qSxVHrKv1JEdsao6M0EArh/xrkx0wUmnDEB2aKgMfrBw'}}}
+2025-06-09 15:12:07,537 - synapse.access.http.8008 - 508 - INFO - POST-14 - 127.0.0.1 - 8008 - {@test-user-18-device-list-update2:my.synapse.linux.server} Processed request: 0.011sec/0.000sec (0.001sec, 0.000sec) (0.000sec/0.008sec/4) 610B 400 "POST /_matrix/client/v3/keys/upload HTTP/1.1" "-" [0 dbevts]
+```
+
+
+### Reproduction case
+
+The example just uses the `matrix-sdk` to create a client, `matrix_client.restore_session(...)` if available (which means the first-run will just login/register the user), and setup a `/sync` loop, and keep it running until you press `Enter`.
+
+<details>
+<summary><code>main.rs</code></summary>
+
+```rust
+use std::time::Duration;
+
+use anyhow::Context;
+use matrix_sdk::reqwest;
+use matrix_sdk::{LoopCtrl, config::SyncSettings, ruma::api::client::uiaa};
+use serde::Deserialize;
+use tokio_util::sync::CancellationToken;
+use url::Url;
+
+mod register;
+
+/// Configuration for a given homeserver
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Homeserver {
+    /// Homeserver name. Must be unique.
+    ///
+    /// Users on this homeserver should have MXID's like `@user:server_name`
+    pub server_name: String,
+
+    /// URL to access the client API.
+    pub client_url: Url,
+
+    /// Method to use to register new users
+    pub user_registration: register::UserRegistration,
+
+    /// Password to use for all users.
+    pub user_password: String,
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let use_existing_sessions = true;
+
+    let homeserver = Homeserver {
+        server_name: "my.synapse.server".to_string(),
+        client_url: Url::parse("http://localhost:8008/").context("Invalid client URL")?,
+        user_registration: register::UserRegistration::RegistrationSharedSecret(
+            "xxx".to_string(),
+        ),
+        user_password: "secret_password".to_string(),
+    };
+    let user_id = format!(
+        "@test-user-matrix-rust-sdk-key-upload1:{}",
+        homeserver.server_name
+    );
+
+    let http_client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .context("Failed to build HTTP client")?;
+
+    let matrix_client = matrix_sdk::Client::builder()
+        .http_client(http_c…"""
+
+[mentions]
+endpoints = ["client-server/uploadKeys"]
