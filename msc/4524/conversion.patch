@@ -1,0 +1,504 @@
+diff --git a/content/server-server-api.md b/content/server-server-api.md
+index 85da017..5dca0d4 100644
+--- a/content/server-server-api.md
++++ b/content/server-server-api.md
+@@ -1522,6 +1522,132 @@ returns an error, the event SHOULD NOT be sent to clients and servers.
+ 
+ {{% http-api spec="server-server" api="room_policy" %}}
+ 
++## Federation Ping and Pong
++
++In order to assist in troubleshooting federation problems, a pair of endpoints is
++provided which allow two servers to test that they can each reach the other.
++Server A sends a "ping" to server B, and server B follows this up with a "pong" to
++server A. This mechanism is intended for manual, diagnostic use only and is
++optional.
++
++{{% boxes/warning %}}
++Servers MUST NOT use this endpoint to determine the "aliveness" of a remote server
++for routine operation. This means pings should NOT be used to determine if a
++destination has been resolved correctly, or if it is online before attempting to
++send it further requests. It MUST be a product of manual initiation ONLY.
++{{% /boxes/warning %}}
++
++{{% http-api spec="server-server" api="ping" %}}
++
++{{% http-api spec="server-server" api="pong" %}}
++
++### Running a ping
++
++To initiate a ping, a server first generates a nonce. This is a unique random string
++that will identify a ping request. A server SHOULD NOT re-transmit the same nonce.
++
++Server A then sends a ping to server B:
++
++```
++POST /_matrix/federation/v1/ping
++Authorization: X-Matrix ...
++Content-Type: application/json
++Host: b.example
++
++{"nonce": "f47930a1-50d1-43e4-8d63-555940988a7d"}
++```
++
++Server B then receives the ping, and verifies the authentication signature. If
++signature authentication fails, server B responds with `401 M_UNAUTHORIZED`. Server A
++SHOULD then retry the request (keeping the same nonce) without authentication. This
++enables server B to perform further diagnostics, potentially revealing why the
++signature could not be verified. There should be feedback to the user initiating the
++ping on server A that it degraded to an unauthenticated ping.
++
++If the signature check succeeds (or there is none), and this nonce is new (i.e. not a
++retransmission), server B returns the nonce to server A (potentially with `details`):
++
++```
++HTTP/1.1 200 OK
++Content-Type: application/json
++
++{"nonce": "eb473ab3-98a8-408e-a055-c6e1090e9066"}
++```
++
++Server B then follows this up with a request to server A, confirming the connection:
++
++```
++POST /_matrix/federation/v1/pong
++Authorization: X-Matrix ...
++Content-Type: application/json
++Host: a.example
++
++{
++  "nonce": "eb473ab3-98a8-408e-a055-c6e1090e9066"
++}
++```
++
++{{% boxes/note %}}
++The order of operations here is important: server A may not be ready to receive a
++pong from server B until it has received a confirmation that it should expect one
++(i.e. a `200 OK` response to `/ping`).
++{{% /boxes/note %}}
++
++Upon receipt, server A sees if it is expecting any answers with the remote's `nonce`.
++If it is not, `404 M_NOT_FOUND` is returned. Upon receiving a `M_NOT_FOUND`, the
++ponging server SHOULD retry the request at least once after a short delay, in case
++server A was not yet ready to receive the pong.
++
++If a non-200 response is received even after retries, the failed pong request(s) MAY
++be logged for manual investigation, however are ultimately discarded with no way to
++provide that feedback to the pong target.
++
++Otherwise, servers A and B are confirmed to have established functional bi-directional
++federation communication.
++
++### Fallback behaviour
++
++Servers that do not implement (or do not enable) this functionality will return
++`404 M_UNRECOGNIZED`. Servers that want to initiate pings and encounter this condition
++MAY then fall back to alternative troubleshooting methods (such as discovery of the
++remote server, requesting its signing keys, and requesting its version information).
++This ensures backwards compatibility is maintained, and the endpoints remain optional.
++
++Receiving a response that is not `M_UNRECOGNIZED` to the ping endpoint indicates that
++it is implemented and supported, and consequently behaviour should not degrade.
++
++### Security considerations for pings
++
++Servers MAY receive pings when they are not anticipating engaging in troubleshooting.
++Servers SHOULD provide deployments with the ability to disable the endpoints when not
++in use.
++
++Unauthenticated pings can be abused to make the receiving server attempt to perform
++requests to arbitrary servers. This both enables amplification attacks (an attacker
++can ask several remotes in parallel to pong a single origin) and denial of service
++(an attacker can ask the server to pong too many remotes at once, some of which may
++be invalid, leading to situations like socket exhaustion). As such, servers SHOULD
++apply stricter rate-limiting to unauthenticated requests, and SHOULD additionally
++rate-limit unauthenticated pings based on the client IP address.
++
++To combat the amplification attack, servers receiving ping requests SHOULD apply an
++arbitrary delay before issuing a pong.
++
++Servers MAY apply further validation to unauthenticated requests, by utilising reverse
++DNS. Doing so, a server receiving an unauthenticated ping MAY perform a reverse DNS
++lookup on the incoming IP address, and compare the result against the claimed `origin`.
++DNSSEC is recommended in this scenario, but is out of scope of this specification.
++Mismatched origins (or no rDNS record) MAY result in the ping request being rejected
++with a `403 M_FORBIDDEN` or otherwise, but SHOULD log a warning regardless.
++
++Servers SHOULD cache questions and answers to prevent retransmissions causing
++additional requests.
++
++Servers implementing the ping/pong mechanism will inherently reveal their public IP
++address when issuing ping/pong requests. This is a natural consequence of federation,
++but is highlighted as many deployments forget their origin IP is revealed when
++federating, even if their reverse proxy is on a different host.
++
+ ## Signing Events
+ 
+ Signing events is complicated by the fact that servers can choose to
+diff --git a/data/api/server-server/ping.yaml b/data/api/server-server/ping.yaml
+new file mode 100644
+index 0000000..7780d13
+--- /dev/null
++++ b/data/api/server-server/ping.yaml
+@@ -0,0 +1,239 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Federation Ping API
++  version: 1.0.0
++paths:
++  /ping:
++    post:
++      summary: Sends a ping to the receiving server.
++      description: |-
++        Sends a "ping" to the receiving server, asking it to respond with a "pong"
++        request to the sending server. This endpoint is part of a mechanism for
++        troubleshooting federation problems; see
++        [Federation Ping and Pong](/server-server-api/#federation-ping-and-pong).
++
++        This endpoint is optionally authenticated. If a request is sent without an
++        `Authorization: X-Matrix` header, the server name of the sending server MUST
++        be provided in the `origin` field of the request body. If the request is
++        authenticated, `origin` SHOULD be omitted and is ignored if provided.
++
++        All requests, authenticated or not, SHOULD be rate-limited. Authenticated
++        requests MAY use a less strict bucket, while unauthenticated requests SHOULD
++        be throttled more heavily to mitigate amplification attacks.
++
++        Servers SHOULD allow this endpoint to be enabled or disabled, to prevent abuse
++        when the server is not expecting to be involved in troubleshooting. If the
++        endpoint is disabled, the server SHOULD respond with `404 M_UNRECOGNIZED` so
++        that the remote server can back off or fall back to other troubleshooting
++        methods. The server MAY choose to return another, more distinct error code
++        instead (such as `403 M_FORBIDDEN`).
++      operationId: sendPing
++      security:
++        - {}
++        - signedRequest: []
++      parameters: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                origin:
++                  type: string
++                  description: |-
++                    The server name of the server sending the ping. NOTE: this field is
++                    ignored if the request is authenticated, in which case the server
++                    name is taken from the `Authorization: X-Matrix` header.
++
++                    If the request is not authenticated, this field MUST be provided so
++                    that the receiving server knows where to send the pong to.
++                  example: example.org
++                nonce:
++                  type: string
++                  description: |-
++                    A random string that uniquely identifies this specific ping request.
++
++                    The nonce MUST be between 8 and 32 characters in length. Nonces which
++                    do not meet this requirement will be rejected with
++                    `400 M_INVALID_PARAM`.
++
++                    The nonce SHOULD be generated with enough entropy that in-flight
++                    collisions are unlikely; for example, by hashing the origin server
++                    name, the destination server name, and a random salt.
++                  minLength: 8
++                  maxLength: 32
++                  example: f47930a1-50d1-43e4-8d63-555940988a7d
++              required:
++                - nonce
++        required: true
++      responses:
++        "200":
++          description: |-
++            The ping was accepted by the receiving server, which will follow up with a
++            request to the pong endpoint. The nonce from the request is echoed back; any
++            `details` describe errors that may prevent the pong request from arriving.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  nonce:
++                    type: string
++                    description: The `nonce` from the request.
++                  details:
++                    type: array
++                    description: |-
++                      Any errors that may prevent the pong request from arriving.
++                    items:
++                      type: string
++                required:
++                  - nonce
++              examples:
++                response:
++                  value: {
++                    "nonce": "f47930a1-50d1-43e4-8d63-555940988a7d"
++                  }
++        "400":
++          description: |-
++            The request was invalid.
++
++            Error codes include:
++            * `M_INVALID_PARAM` - The `nonce` was missing, was not between 8 and 32
++              characters, or the `origin` was missing from an unauthenticated request.
++          content:
++            application/json:
++              schema:
++                # XXX: We should move error definitions into a more generic place.
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_INVALID_PARAM",
++                    "error": "The nonce must be between 8 and 32 characters"
++                  }
++        "401":
++          description: |-
++            The request authentication was provided, but the signature could not be
++            verified.
++
++            Error codes include:
++            * `M_UNAUTHORIZED` - The signature on the `Authorization: X-Matrix` header
++              could not be verified.
++          content:
++            application/json:
++              schema:
++                # XXX: We should move error definitions into a more generic place.
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_UNAUTHORIZED",
++                    "error": "Invalid signature"
++                  }
++        "403":
++          description: |-
++            The request was rejected. For example, a server MAY perform a reverse DNS
++            lookup on the incoming IP address of an unauthenticated request and reject
++            it if the result does not match the claimed `origin`.
++
++            Error codes include:
++            * `M_FORBIDDEN` - The request was rejected by the server, for example due to
++              failing validation of the claimed `origin`.
++          content:
++            application/json:
++              schema:
++                # XXX: We should move error definitions into a more generic place.
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "The claimed origin does not match reverse DNS"
++                  }
++        "404":
++          description: |-
++            The server does not support, or does not have this endpoint enabled. See
++            [Unsupported Endpoints](/server-server-api/#unsupported-endpoints) for details.
++
++            Error codes include:
++            * `M_UNRECOGNIZED` - The endpoint is not supported or is disabled.
++          content:
++            application/json:
++              schema:
++                # XXX: We should move error definitions into a more generic place.
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_UNRECOGNIZED",
++                    "error": "Unrecognized request"
++                  }
++        "409":
++          description: |-
++            The request conflicts with an existing in-flight pong request.
++
++            Error codes include:
++            * `M_INVALID_PARAM` - A nonce was received that already has an outgoing
++              pong request/task.
++          content:
++            application/json:
++              schema:
++                # XXX: We should move error definitions into a more generic place.
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_INVALID_PARAM",
++                    "error": "The nonce is already in use by an in-flight pong request"
++                  }
++        "429":
++          description: The request was rate-limited.
++          headers:
++            Retry-After:
++              description: |-
++                The [`Retry-After`](https://www.rfc-editor.org/rfc/rfc9110#field.retry-after)
++                header, which indicates either the time at which, or the number of seconds after
++                which, the request MAY be retried.
++              schema:
++                type: ["string", "integer"]
++                example: 1200
++          content:
++            application/json:
++              schema:
++                # XXX: We should move error definitions into a more generic place.
++                $ref: ../client-server/definitions/errors/rate_limited.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_LIMIT_EXCEEDED",
++                    "error": "Too Many Requests"
++                  }
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8448
++      basePath:
++        default: /_matrix/federation/v1
++components:
++  securitySchemes:
++    signedRequest:
++      $ref: definitions/security.yaml#/signedRequest
+diff --git a/data/api/server-server/pong.yaml b/data/api/server-server/pong.yaml
+new file mode 100644
+index 0000000..c8a90bf
+--- /dev/null
++++ b/data/api/server-server/pong.yaml
+@@ -0,0 +1,116 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Federation Pong API
++  version: 1.0.0
++paths:
++  /pong:
++    post:
++      summary: Sends a pong to the receiving server.
++      description: |-
++        Sends a "pong" to the receiving server, confirming that a previously received
++        [ping](/server-server-api/#post_matrixfederationv1ping) was received and that the
++        connection between the two servers is functional. This endpoint is part of a
++        mechanism for troubleshooting federation problems; see
++        [Federation Ping and Pong](/server-server-api/#federation-ping-and-pong).
++
++        This endpoint is always authenticated. There is no unauthenticated fallback: if
++        authentication fails, the standard `401 M_UNAUTHORIZED` error is returned.
++
++        This endpoint is NOT rate-limited, as it does not create any new data or requests.
++      operationId: sendPong
++      security:
++        - signedRequest: []
++      parameters: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                nonce:
++                  type: string
++                  description: |-
++                    The same value that accompanied the successful `POST /ping` request
++                    to the receiving server.
++                  example: f47930a1-50d1-43e4-8d63-555940988a7d
++              required:
++                - nonce
++        required: true
++      responses:
++        "200":
++          description: The pong was accepted.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties: {}
++              examples:
++                response:
++                  value: {}
++        "401":
++          description: |-
++            The request authentication could not be verified.
++
++            Error codes include:
++            * `M_UNAUTHORIZED` - The signature on the `Authorization: X-Matrix` header
++              could not be verified.
++          content:
++            application/json:
++              schema:
++                # XXX: We should move error definitions into a more generic place.
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_UNAUTHORIZED",
++                    "error": "Invalid signature"
++                  }
++        "404":
++          description: |-
++            The nonce is not recognized by the receiving server: it never sent a ping
++            with that nonce. This is purely informational, and servers MAY wish to return
++            a successful response instead to mask unknown pings.
++
++            Error codes include:
++            * `M_NOT_FOUND` - The nonce is not recognized.
++            * `M_UNRECOGNIZED` - The endpoint is not supported or is disabled.
++          content:
++            application/json:
++              schema:
++                # XXX: We should move error definitions into a more generic place.
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Unknown nonce"
++                  }
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8448
++      basePath:
++        default: /_matrix/federation/v1
++components:
++  securitySchemes:
++    signedRequest:
++      $ref: definitions/security.yaml#/signedRequest
