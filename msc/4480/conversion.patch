@@ -1,0 +1,162 @@
+diff --git a/content/client-server-api/modules/sticky_events.md b/content/client-server-api/modules/sticky_events.md
+index 36b1bc0..07ec106 100644
+--- a/content/client-server-api/modules/sticky_events.md
++++ b/content/client-server-api/modules/sticky_events.md
+@@ -34,6 +34,9 @@ Clients receive sticky events like other regular message events over the
+ various endpoints that return events. Additionally, the response of
+ [`/sync`](#get_matrixclientv3sync) includes unexpired sticky events that
+ fall outside the timeline limit, as described in [Extensions to /sync](#sticky-events-extensions-to-sync).
++They are also delivered over Simplified Sliding Sync via the `sticky_events`
++extension when it is enabled, as described in
++[Extension to Simplified Sliding Sync](#sticky-events-extensions-to-sliding-sync).
+ 
+ A message event is marked as sticky by a top-level `sticky` object within the 
+ [event body](#room-event-format), with a `duration_ms`
+@@ -280,3 +283,147 @@ from the `sticky.events` section.
+ Servers MUST treat sticky events the same as timeline events for the
+ purposes of calculating which [lazy-loaded membership
+ events](#lazy-loading-room-members) to include in the response.
++
++##### Extension to Simplified Sliding Sync {#sticky-events-extensions-to-sliding-sync}
++
++This module adds an optional `sticky_events` extension to Simplified Sliding
++Sync, following the common extension semantics of
++[MSC4508](https://github.com/matrix-org/matrix-spec-proposals/pull/4508).
++
++When enabled, the request extension has the following shape:
++
++```json
++{
++  "enabled": true,
++  "limit": 100,
++  "lists": ["rooms", "dms"],
++  "rooms": ["!abcd:example.com"]
++}
++```
++
++- `enabled`: A boolean indicating whether the extension is enabled.
++- `limit`: Optional. The maximum number of sticky events to return per room,
++  defaulting to 100 and with a minimum of 1. Like `timeline_limit`, the server
++  MAY override this to a lower number.
++- `lists` and `rooms`: Optional, as per the common extension semantics of
++  MSC4508.
++
++When enabled, the response extension has the following shape:
++
++```json
++{
++  "rooms": {
++    "!726s6s6q:example.com": {
++      "events": [{
++        "sender": "@bob:example.com",
++        "type": "m.foo",
++        "sticky": {
++          "duration_ms": 300000
++        },
++        "origin_server_ts": 1757920344000,
++        "content": { ... },
++        "unsigned": {
++          "sticky_duration_remaining_ms": 289170
++        }
++      }]
++    }
++  }
++}
++```
++
++If the extension is enabled, the server MUST include a `sticky_events` section
++in the `extensions` response field whenever it has sticky events to send. It
++MAY omit the section when there are none.
++
++As with regular `/sync`, if a sticky event appears in the `timeline` section of
++the sync response, it MUST NOT be included in the Sticky Events extension
++response.
++
++As with regular `/sync`, no matter whether the sticky event is delivered in the
++`timeline` section or the `sticky_events` extension, the server MUST include a
++`unsigned.sticky_duration_remaining_ms` property with the authoritative
++remaining sticky duration in milliseconds. Clients MUST use this value as the
++authoritative sticky duration.
++
++Sticky events are expected to be encrypted, and therefore no
++[state filter](#post_matrixclientv3useruseridfilter_request_roomeventfilter)
++equivalent is provided for sticky events, for example to filter sticky events by
++event type.
++
++As with timeline events, sticky events sent by [ignored users](#ignoring-users)
++MUST NOT be delivered to clients.
++
++Servers MUST treat sticky events the same as timeline events for the purposes
++of calculating which [lazy-loaded membership events](#lazy-loading-room-members)
++to include in the sync response. That is, when a room's combined `required_state`
++has `lazy_members` set, the senders of sticky events returned for that room in
++this extension count as senders of `timeline` events for the purposes of the
++lazy-loaded memberships. Their membership events are returned in the room's
++`required_state`, so the room appears in the `rooms` section of the response
++even if it has no other updates.
++
++###### Scope {#sticky-events-extensions-to-sliding-sync-scope}
++
++The server MUST include sticky events across all rooms that are in scope for
++the extension, as defined by the common per-room extension semantics. A room
++can be in scope without appearing in the top-level `rooms` section of the
++response.
++
++As with regular `/sync`, servers MUST only send sticky events for rooms the user
++is joined to. Rooms the user was kicked or banned from can still be in scope,
++but MUST NOT have sticky events sent.
++
++Whenever a room enters scope on a connection, the server MUST send all
++unexpired sticky events for that room. This applies on an initial sync (no
++`pos`), when the room first comes into scope on the connection, and when it
++re-enters scope after having dropped out. In the latter case, the server MAY
++instead send only the unexpired sticky events sent while the room was out of
++scope. On an incremental sync, an in-scope room is included if sticky events
++were sent in it since the previous request's `pos`. When a room drops out of
++scope, the server stops sending sticky events for it. Clients keep the sticky
++events they have, which expire as per their sticky duration.
++
++As with regular `/sync`, when a user joins a room, the server MUST include all
++unexpired sticky events for that room in their subsequent sync responses. The
++server MAY spread them across multiple sync responses or the server MAY exceed
++the `limit` specified in the request extension for this case, depending on
++implementation preference.
++
++###### Pagination {#sticky-events-extensions-to-sliding-sync-pagination}
++
++Because sticky events should be reliably delivered to clients without gaps in
++the pagination, they follow the same model for pagination as
++[MSC4538](https://github.com/matrix-org/matrix-spec-proposals/pull/4538),
++without introducing an additional per-extension pagination token.
++
++When a room has more undelivered sticky events than `limit`, the server returns
++the oldest `limit` of them and the rest follow in subsequent responses. The
++`limit` applies per room, like `timeline_limit`, rather than to the response as
++a whole.
++
++The server tracks this implicitly using the request/response-wide `pos` token.
++A request that repeats a `pos` returns the same sticky events again, as
++Simplified Sliding Sync requires for the rest of the response. Clients MUST be
++prepared to receive a sticky event more than once.
++
++###### Connections {#sticky-events-extensions-to-sliding-sync-connections}
++
++Enabling the extension partway through a connection, whether for the first time
++or after disabling it, counts as every room in scope entering scope. The server
++therefore sends all of their unexpired sticky events, or only those sent while
++the extension was disabled, as described under
++[Scope](#sticky-events-extensions-to-sliding-sync-scope). While the
++extension is disabled, no room is in scope for it.
++
++A new connection, including one started after `M_UNKNOWN_POS`, likewise brings
++every room in scope into scope. Clients need not discard previously received
++sticky events, as any that are still unexpired are delivered again.
++
++###### Long-polling {#sticky-events-extensions-to-sliding-sync-long-polling}
++
++A sticky event sent in an in-scope room counts as an update for the purposes of
++long-polling. It causes a waiting sync request to return, even if there is
++nothing else to send. The same applies while the server has undelivered sticky
++events to send, so that clients drain them without waiting out long polls.
++Sticky events in rooms out of scope and the expiry of sticky events do not count
++as updates.
