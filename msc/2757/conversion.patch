@@ -1,0 +1,197 @@
+diff --git a/data/api/client-server/cross_signing.yaml b/data/api/client-server/cross_signing.yaml
+index ca5d1af..2a51490 100644
+--- a/data/api/client-server/cross_signing.yaml
++++ b/data/api/client-server/cross_signing.yaml
+@@ -79,6 +79,14 @@ paths:
+                     request.
+                   allOf:
+                     - $ref: definitions/cross_signing_key.yaml
++                event_signing_key:
++                  description: |-
++                    Optional. The user\'s event-signing key. Must be signed by
++                    the accompanying master signing key, or by the user\'s most recently
++                    uploaded master signing key if no master signing key is included in the
++                    request.
++                  allOf:
++                    - $ref: definitions/cross_signing_key.yaml
+                 auth:
+                   description: |-
+                     Additional authentication information for the
+@@ -127,6 +135,20 @@ paths:
+                       "ed25519:base64+master+public+key": "signature+of+user+signing+key"
+                     }
+                   }
++                },
++                "event_signing_key": {
++                  "user_id": "@alice:example.com",
++                  "usage": [
++                    "event_signing"
++                  ],
++                  "keys": {
++                    "ed25519:base64+message+signing+public+key": "base64+message+signing+key"
++                  },
++                  "signatures": {
++                    "@alice:example.com": {
++                      "ed25519:base64+master+public+key": "signature+of+message+signing+key"
++                    }
++                  }
+                 }
+               }
+         description: The keys to be published.
+diff --git a/data/api/client-server/definitions/cross_signing_key.yaml b/data/api/client-server/definitions/cross_signing_key.yaml
+index 32647e3..ba9fc10 100644
+--- a/data/api/client-server/definitions/cross_signing_key.yaml
++++ b/data/api/client-server/definitions/cross_signing_key.yaml
+@@ -26,7 +26,7 @@ properties:
+       What the key is used for.
+     items:
+       type: string
+-      enum: ["master", "self_signing", "user_signing"]
++      enum: ["master", "self_signing", "user_signing", "event_signing"]
+   keys:
+     type: object
+     additionalProperties:
+diff --git a/data/api/client-server/keys.yaml b/data/api/client-server/keys.yaml
+index 44f1ee2..2a40710 100644
+--- a/data/api/client-server/keys.yaml
++++ b/data/api/client-server/keys.yaml
+@@ -281,6 +281,28 @@ paths:
+                         signatures:
+                           "@alice:example.com":
+                             ed25519:base64+master+public+key: signature+of+user+signing+key
++                  event_signing_keys:
++                    type: object
++                    description: |-
++                      Information on the event-signing keys of the queried users. A map
++                      from user ID, to event-signing key information.  For each key, the
++                      information returned will be the same as uploaded via
++                      `/keys/device_signing/upload`.
++                    patternProperties:
++                      "^@":
++                        x-pattern-format: mx-user-id
++                        allOf:
++                          - $ref: definitions/cross_signing_key.yaml
++                    example:
++                      "@alice:example.com":
++                        user_id: "@alice:example.com"
++                        usage:
++                          - event_signing
++                        keys:
++                          "ed25519:base64+message+signing+public+key": "base64+message+signing+key"
++                        signatures:
++                          "@alice:example.com":
++                            "ed25519:base64+master+public+key": "signature+of+message+signing+key"
+       tags:
+         - End-to-end encryption
+   /keys/claim:
+diff --git a/data/event-schemas/examples/m.reaction.yaml b/data/event-schemas/examples/m.reaction.yaml
+index 54d9f70..4da68d9 100644
+--- a/data/event-schemas/examples/m.reaction.yaml
++++ b/data/event-schemas/examples/m.reaction.yaml
+@@ -6,6 +6,12 @@
+             "rel_type": "m.annotation",
+             "event_id": "$some_event_id",
+             "key": "👍"
++        },
++        "signatures": {
++            "@alice:example.com": {
++                "ed25519:base64+message+signing+public+key": "signature+of+message+signing+key",
++                "ed25519:device+id": "signature+of+device+id"
++            }
+         }
+     }
+ }
+diff --git a/data/event-schemas/examples/m.room.encrypted$megolm.yaml b/data/event-schemas/examples/m.room.encrypted$megolm.yaml
+index ac542e2..c95ec3f 100644
+--- a/data/event-schemas/examples/m.room.encrypted$megolm.yaml
++++ b/data/event-schemas/examples/m.room.encrypted$megolm.yaml
+@@ -6,6 +6,12 @@
+     "ciphertext": "AwgAEnACgAkLmt6qF84IK++J7UDH2Za1YVchHyprqTqsg...",
+     "device_id": "RJYKSTBOIE",
+     "sender_key": "IlRMeOPX2e0MurIyfWEucYBRVOEEUMrOHqn/8mLqMjA",
+-    "session_id": "X3lUlvLELLYxeTx4yOVu6UDpasGEVO0Jbu+QFnm0cKQ"
++    "session_id": "X3lUlvLELLYxeTx4yOVu6UDpasGEVO0Jbu+QFnm0cKQ",
++    "signatures": {
++      "@alice:example.com": {
++        "ed25519:base64+message+signing+public+key": "signature+of+message+signing+key",
++        "ed25519:RJYKSTBOIE": "signature+of+device+RJYKSTBOIE"
++      }
++    }
+   }
+ }
+diff --git a/data/event-schemas/examples/m.room.message$m.text.yaml b/data/event-schemas/examples/m.room.message$m.text.yaml
+index ba1fb76..ac9993d 100644
+--- a/data/event-schemas/examples/m.room.message$m.text.yaml
++++ b/data/event-schemas/examples/m.room.message$m.text.yaml
+@@ -5,6 +5,12 @@
+     "body": "This is an example text message",
+     "msgtype": "m.text",
+     "format": "org.matrix.custom.html",
+-    "formatted_body": "<b>This is an example text message</b>"
++    "formatted_body": "<b>This is an example text message</b>",
++    "signatures": {
++      "@alice:example.com": {
++        "ed25519:base64+message+signing+public+key": "signature+of+message+signing+key",
++        "ed25519:device+id": "signature+of+device+id"
++      }
++    }
+   }
+ }
+diff --git a/data/event-schemas/examples/m.sticker.yaml b/data/event-schemas/examples/m.sticker.yaml
+index c06d8c0..d3f67a1 100644
+--- a/data/event-schemas/examples/m.sticker.yaml
++++ b/data/event-schemas/examples/m.sticker.yaml
+@@ -17,6 +17,12 @@
+       "w": 140,
+       "size": 73602
+     },
+-    "url": "mxc://matrix.org/sHhqkFCvSkFwtmvtETOtKnLP"
++    "url": "mxc://matrix.org/sHhqkFCvSkFwtmvtETOtKnLP",
++    "signatures": {
++      "@alice:example.com": {
++        "ed25519:base64+message+signing+public+key": "signature+of+message+signing+key",
++        "ed25519:device+id": "signature+of+device+id"
++      }
++    }
+   }
+ }
+diff --git a/data/event-schemas/schema/components/event_signatures.yaml b/data/event-schemas/schema/components/event_signatures.yaml
+new file mode 100644
+index 0000000..6b99e8e
+--- /dev/null
++++ b/data/event-schemas/schema/components/event_signatures.yaml
+@@ -0,0 +1,20 @@
++title: EventSignatures
++description: |-
++  Signatures of the event's `content`, made by the sender with their
++  device's Ed25519 key and, if they have one, their event-signing key. A map
++  from user ID to a map from signing key identifier (`<algorithm>:<key_id>`)
++  to the unpadded base64 signature.
++
++  The signature is calculated over the event `type`, followed by the
++  `state_key` (or an empty string if the event is not a state event),
++  followed by the [Canonical JSON](/appendices/#canonical-json) encoding of
++  the `content` with any `signatures` and `unsigned` properties removed, as
++  described at [Signing JSON](/appendices/#signing-json).
++type: object
++patternProperties:
++  "@":
++    x-pattern-format: mx-user-id
++    type: object
++    additionalProperties:
++      type: string
++      format: mx-unpadded-base64
+diff --git a/data/event-schemas/schema/core-event-schema/event.yaml b/data/event-schemas/schema/core-event-schema/event.yaml
+index 291187e..d49b193 100644
+--- a/data/event-schemas/schema/core-event-schema/event.yaml
++++ b/data/event-schemas/schema/core-event-schema/event.yaml
+@@ -6,6 +6,9 @@ properties:
+     description: The fields in this object will vary depending on the type of event.
+       When interacting with the REST API, this is the HTTP body.
+     type: object
++    properties:
++      signatures:
++        $ref: ../components/event_signatures.yaml
+   type:
+     description: The type of event, as defined by [the event type specification](/client-server-api/#types-of-room-events).
+     type: string
