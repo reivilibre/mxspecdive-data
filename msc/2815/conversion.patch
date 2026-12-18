@@ -1,0 +1,141 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..8b85099 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -266,6 +266,16 @@ matching the threepid was found.
+ `M_UNAUTHORIZED`
+ : The request was not correctly authorised. Usually due to login failures.
+ 
++`M_UNREDACTED_CONTENT_DELETED`
++: The server has deleted the unredacted content of a redacted event from
++its database, and therefore cannot return it. The error response may
++optionally include a `m.content_keep_ms` key specifying how long the
++server keeps unredacted content for, in milliseconds.
++
++`M_UNREDACTED_CONTENT_NOT_RECEIVED`
++: The server never received the unredacted content of a redacted event,
++for example because the event was redacted before it reached the server.
++
+ `M_UNSUPPORTED_ROOM_VERSION`
+ : The client's request to create a room used a room version that the
+ server does not support.
+@@ -3655,6 +3665,34 @@ homeserver.
+ When a client receives an `m.room.redaction` event, it SHOULD change
+ the affected event in the same way a server does.
+ 
++#### Viewing redacted content
++
++Servers are not required to delete the content of a redacted event
++immediately, or at all. Room moderators may request the unredacted content
++of a redacted event from the server by setting the `include_unredacted_content`
++query parameter to `true` when calling the
++[`GET /rooms/{roomId}/event/{eventId}`](#get_matrixclientv3roomsroomideventeventid)
++endpoint.
++
++Servers MUST check that the requester has a power level higher than or equal
++to the `redact` power level in the room before returning unredacted content.
++If the requester does not have permission to view the event in general, the
++server returns an `M_NOT_FOUND` error as before. If the requester does not
++have a sufficient power level to view redacted content, the server returns an
++error with the `M_FORBIDDEN` code. If the requester has the necessary
++privileges but the server does not have the unredacted content, the server
++returns an error with the `M_UNREDACTED_CONTENT_DELETED` code (if the content
++has been deleted from the database) or the
++`M_UNREDACTED_CONTENT_NOT_RECEIVED` code (if the server never received the
++unredacted content).
++
++If the event has not been redacted, it is always returned normally and the
++parameter does not affect the response.
++
++Clients should still always remove content when receiving a redaction event,
++but if the user has sufficient power, the client may show a button to re-fetch
++and display the redacted event content.
++
+ {{% boxes/note %}}
+ Redacted events can still affect the state of the room. When redacted,
+ state events behave as though their properties were simply not
+diff --git a/data/api/client-server/rooms.yaml b/data/api/client-server/rooms.yaml
+index bc6da67..bccf069 100644
+--- a/data/api/client-server/rooms.yaml
++++ b/data/api/client-server/rooms.yaml
+@@ -22,6 +22,11 @@ paths:
+       description: |-
+         Get a single event based on `roomId/eventId`. You must have permission to
+         retrieve this event e.g. by being a member in the room for this event.
++
++        If the event has been redacted, the server may return its unredacted
++        content if the `include_unredacted_content` parameter is set to `true`
++        and the requester has a power level greater than or equal to the
++        `redact` power level in the room.
+       operationId: getOneRoomEvent
+       security:
+         - accessTokenBearer: []
+@@ -44,6 +49,30 @@ paths:
+             type: string
+             format: mx-event-id
+             pattern: "^\\$"
++        - in: query
++          name: include_unredacted_content
++          description: |-
++            Whether to include the content of the event even if it has been
++            redacted. Set to `true` to request the server to include the
++            unredacted content. Defaults to `false`.
++
++            If the event has not been redacted, it is returned normally and
++            this parameter has no effect.
++
++            When set to `true`, servers MUST check that the requester has a
++            power level greater than or equal to the `redact` power level in
++            the room. If the requester does not have permission to view the
++            event in general, the server returns an `M_NOT_FOUND` error as
++            before. If the requester has permission to view the event but does
++            not have a sufficient power level to view redacted content, the
++            server returns an error with the `M_FORBIDDEN` code. If the
++            requester has the necessary privileges but the server does not have
++            the unredacted content, the server returns an error with either the
++            `M_UNREDACTED_CONTENT_DELETED` or the
++            `M_UNREDACTED_CONTENT_NOT_RECEIVED` code.
++          example: true
++          schema:
++            type: boolean
+       responses:
+         "200":
+           description: The full event.
+@@ -57,9 +86,35 @@ paths:
+                     "room_id": "!636q39766251:matrix.org",
+                     "$ref": "../../event-schemas/examples/m.room.message$m.text.yaml"
+                   }
++        "403":
++          description: |-
++            The requester does not have a sufficient power level to view the
++            unredacted content of a redacted event. Errcode: `M_FORBIDDEN`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "You don't have permission to view this event's content."
++                  }
+         "404":
+-          description: The event was not found or you do not have permission to read this
+-            event.
++          description: |-
++            The event was not found or you do not have permission to read this
++            event. Errcode: `M_NOT_FOUND`.
++
++            If `include_unredacted_content` was set to `true` and the requester
++            has the necessary privileges to view the unredacted content, but the
++            server does not have it, the errcode is one of the following:
++            * `M_UNREDACTED_CONTENT_DELETED`: The server has deleted the content
++              from its database. The error response may optionally include a
++              `m.content_keep_ms` key specifying how long the server keeps
++              unredacted content for, in milliseconds.
++            * `M_UNREDACTED_CONTENT_NOT_RECEIVED`: The server never received the
++              unredacted content, for example because the event was redacted
++              before it reached the server.
+           content:
+             application/json:
+               schema:
