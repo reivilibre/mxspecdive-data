@@ -1,0 +1,66 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7485
+title = "Only report the current own beacon_info from observe_own_beacon_info_updates"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7485"
+state = "closed"
+labels = []
+author = "Velin92"
+created_at = "2026-11-13T11:00:52Z"
+updated_at = "2026-11-14T09:44:38Z"
+body = """
+## Summary
+`Client::observe_own_beacon_info_updates` also emits our own older `beacon_info` events when a sync response replays them in a room's timeline. Clients take those as "my share was replaced or stopped" and end the live location share that is actually running. The stream should only report a room's current own `beacon_info`.
+
+## Origin
+- Raised in: working session on element-x-ios PR https://github.com/element-hq/element-x-ios/pull/6505 (fix for https://github.com/element-hq/element-x-ios/issues/5694)
+- Date: 2026-11-13
+- Code at the time: matrix-rust-sdk [`f92a53c6c`](https://github.com/matrix-org/matrix-rust-sdk/tree/f92a53c6cf47e48151755ea0c1b494aeadd5bfb4)
+- Deferred because: needs an SDK change. element-x-ios shipped an app-side fix for the most common trigger first.
+
+## Context
+Element X uses this stream to notice when its own live location share is replaced or stopped from another device. [`observe_own_beacon_info_updates`](https://github.com/matrix-org/matrix-rust-sdk/blob/f92a53c6cf47e48151755ea0c1b494aeadd5bfb4/crates/matrix-sdk/src/client/mod.rs#L1319-L1344) is documented as push-only:
+
+> This stream is push-only: it emits only future updates observed during sync processing and does not replay existing state.
+
+But it is built on `observe_events::<OriginalSyncBeaconInfoEvent, Room>()`. That fires for every own `beacon_info` in a sync response, both in the `state` section and in the timeline ([`call_sync_response_handlers`](https://github.com/matrix-org/matrix-rust-sdk/blob/f92a53c6cf47e48151755ea0c1b494aeadd5bfb4/crates/matrix-sdk/src/sync.rs#L234-L235) runs state events first, then timeline events). Old events come back in two ways:
+
+- The room list asks for `beacon_info` in its required state ([`room_list_service/mod.rs#L102`](https://github.com/matrix-org/matrix-rust-sdk/blob/f92a53c6cf47e48151755ea0c1b494aeadd5bfb4/crates/matrix-sdk-ui/src/room_list_service/mod.rs#L102)), so a fresh sliding sync connection sends the current one again.
+- A room subscription asks for the last 20 timeline events ([`DEFAULT_ROOM_SUBSCRIPTION_TIMELINE_LIMIT`](https://github.com/matrix-org/matrix-rust-sdk/blob/f92a53c6cf47e48151755ea0c1b494aeadd5bfb4/crates/matrix-sdk-ui/src/room_list_service/mod.rs#L120)), which can include our older `beacon_info` events.
+
+A stop is a new state event with its own event ID. [`stop_live_location_share`](https://github.com/matrix-org/matrix-rust-sdk/blob/f92a53c6cf47e48151755ea0c1b494aeadd5bfb4/crates/matrix-sdk/src/room/mod.rs#L4083) copies the current content and sets `live` to false. So in a quiet room where the user shared before, one sync can deliver, in this order:
+
+1. `C`: current share, live (from required state)
+2. `A`: previous share, live (from the timeline)
+3. `B`: stop of the previous share, not live (from the timeline)
+4. `C` again (from the timeline)
+
+The FFI update only carries `room_id`, `event_id` and `live` ([`BeaconInfoUpdate`](https://github.com/matrix-org/matrix-rust-sdk/blob/f92a53c6cf47e48151755ea0c1b494aeadd5bfb4/bindings/matrix-sdk-ffi/src/live_locations_observer.rs#L52-L61)), so a client can't tell that `A` and `B` are old. Element X iOS ([`LiveLocationService.handleBeaconInfoUpdate`](https://github.com/element-hq/element-x-ios/blob/8d74002345519e04be7bbeea7360f7a5f9fdf782/ElementX/Sources/Services/Location/LiveLocationService.swift#L175-L205)) treats a different event ID as "replaced or stopped from another device" and ends share `C` locally. It then sends no stop event and no more locations, and other people see a frozen pin until the share times out. Element X Android has the same pattern in [`DefaultActiveLiveLocationShareManager`](https://github.com/element-hq/element-x-android/blob/develop/features/location/impl/src/main/kotlin/io/element/android/features/location/impl/live/DefaultActiveLiveLocationShareManager.kt#L70-L85).
+
+`observe_events` also only keeps the latest value ([doc](https://github.com/matrix-org/matrix-rust-sdk/blob/f92a53c6cf47e48151755ea0c1b494aeadd5bfb4/crates/matrix-sdk/src/client/mod.rs#L1201-L1203)), so which of `A`, `B` and the second `C` reach the client depends on timing. A client can't rely on "the last one wins".
+
+Sync saves the response's state before it runs the event handlers ([sliding sync](https://github.com/matrix-org/matrix-rust-sdk/blob/f92a53c6cf47e48151755ea0c1b494aeadd5bfb4/crates/matrix-sdk/src/sliding_sync/client.rs#L222-L237), [sync v2](https://github.com/matrix-org/matrix-rust-sdk/blob/f92a53c6cf47e48151755ea0c1b494aeadd5bfb4/crates/matrix-sdk/src/sync.rs#L160-L173)). So when the stream gets `A` or `B`, the room's stored state already says the current own `beacon_info` is `C`.
+
+## Options considered
+1. **Only emit the room's current own `beacon_info`**: in `observe_own_beacon_info_updates`, after the `state_key` check, load the room's current own `beacon_info` with [`Room::get_user_beacon_info`](https://github.com/matrix-org/matrix-rust-sdk/blob/f92a53c6cf47e48151755ea0c1b494aeadd5bfb4/crates/matrix-sdk/src/room/mod.rs#L4029) and skip the event unless its event ID matches. About 5–10 lines in one function, no API change. It fixes every client at once and matches the existing doc ("does not replay existing state"). Cost: one state store read per own `beacon_info` event, which is rare. If a newer event has replaced this one by the time the stream polls, it is skipped, and the newer one is emitted instead.
+2. **Expose the share's start time on the FFI update**: add `start_ts` (from `content.ts`, which a stop keeps) and/or the event's `origin_server_ts` to the FFI `BeaconInfoUpdate`, like `LiveLocationShare.start_ts` already does ([`live_locations_observer.rs#L44`](https://github.com/matrix-org/matrix-rust-sdk/blob/f92a53c6cf47e48151755ea0c1b494aeadd5bfb4/bindings/matrix-sdk-ffi/src/live_locations_observer.rs#L44)). A few lines in the SDK, but every client then has to add its own "ignore older than my share" logic, and replays still reach them.
+3. **Deliver every update instead of the latest value**: replace `observe_events` with an event handler that pushes into a channel. This doesn't help by itself, since the old events still arrive. It's only useful together with option 2, if clients must see every change.
+
+## Recommended approach
+Option 1. The stream is the layer that promises "no replay of existing state", so the fix belongs there. It needs no FFI or client changes: element-x-ios (after element-hq/element-x-ios#6505, which keeps the share when the same live event arrives again) and Element X Android get the fix with an SDK bump. It uses an existing crate-internal helper (`get_user_beacon_info`), so nothing new is needed.
+
+## Implementation plan
+1. `crates/matrix-sdk/src/client/mod.rs`, `observe_own_beacon_info_updates`: after the `state_key` filter, read `room.get_user_beacon_info(&own_user_id).await`. Yield only when it succeeds and its `event_id` equals `event.event_id`. Otherwise `continue`.
+2. Same function: update the doc comment to say the stream reports the room's current own `beacon_info`, and that a resend of the current event (for example on a new sync connection) is still reported.
+3. `crates/matrix-sdk/tests/integration/client.rs`, next to the `test_observe_own_beacon_info_updates_*` tests: add the tests below.
+4. `crates/matrix-sdk/CHANGELOG.md`: add an entry under the unreleased bug fixes.
+
+## Testing
+- New integration test: sync a room whose timeline has own `beacon_info` events `A` (live), `B` (stopped) and then `C` (live), with `C` as the current state. Expect the stream to yield only `C`.
+- New integration test: after `C` is current, sync a newer own stop `D`. Expect `D` to be yielded.
+- Check that the existing `test_observe_own_beacon_info_updates_*` tests still pass. They sync a single event, which becomes the current state.
+- Run `cargo test -p matrix-sdk --test integration` (or the repo's `xtask` equivalent) and clippy.
+
+## Risks and open questions
+- Not reproduced against a live server: the 20-event replay on room subsc…"""
+
+[mentions]

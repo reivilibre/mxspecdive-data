@@ -1,0 +1,56 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7211
+title = "Timeline: no way to show `m.room.message` events with a custom `msgtype` from the FFI"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7211"
+state = "open"
+labels = []
+author = "vb1704"
+created_at = "2026-10-05T19:01:00Z"
+updated_at = "2026-10-05T19:01:00Z"
+body = """
+## Summary
+
+`m.room.message` events whose `msgtype` is not one of the spec types (e.g. `com.example.custom`) never appear in a `Timeline`, and FFI users have no way to opt in. Apps that send app-specific message types can't render them with the SDK's timeline.
+
+## Where they are dropped
+
+`matrix-sdk-ui` `default_event_filter` (`crates/matrix-sdk-ui/src/timeline/controller/mod.rs`) only accepts these `MessageType`s:
+
+```rust
+MessageType::Audio(_) | Emote | File | Image | Location | Notice | ServerNotice
+  | Text | Video | VerificationRequest => true,
+#[cfg(feature = "unstable-msc4274")] MessageType::Gallery(_) => true,
+_ => false,   // MessageType::_Custom ends up here
+```
+
+In `matrix-sdk-ffi` `Room::timeline_with_configuration`:
+
+- `TimelineFilter::All` sets no filter, so `TimelineSettings::default()` keeps `default_event_filter`.
+- `TimelineFilter::OnlyMessage { types }` and `TimelineFilter::EventFilter { filter }` are both `default_event_filter(..) && ...`.
+
+So no `TimelineFilter` lets a custom msgtype through. #5640 made custom *event types* possible through `event_filter` in `matrix-sdk-ui`, but not custom *msgtypes* inside `m.room.message`, and not from the FFI.
+
+## Use case
+
+Apps that send their own structured content as `m.room.message` with a custom `msgtype` (and a `body` fallback) can't show those messages in a `Timeline`. Clients built on matrix-js-sdk show them, so the same room looks different depending on the SDK.
+
+## Proposal
+
+Either of these would solve it for us:
+
+1. **Opt-in on the FFI filter.** For example `TimelineConfiguration { include_custom_msgtypes: bool }` (default `false`), or a `TimelineFilter` variant whose filter replaces `default_event_filter` instead of being ANDed with it.
+2. **Allow custom msgtypes in `default_event_filter`** when they have a `body`. They'd render like an unknown message with the `body` text as fallback, the same way the spec suggests clients treat unknown msgtypes.
+
+The content is already reachable: `MessageType::Other { msgtype, body }` in the FFI, plus the item's `debug_info().original_json` for the extra fields. A small follow-up could expose the custom msgtype's full JSON content on `MessageType::Other`.
+
+We're happy to send the PR for whichever direction you prefer.
+
+## Environment
+
+- matrix-sdk-ffi bindings (iOS + Android)
+- Checked against current `main` (`default_event_filter`, `timeline_with_configuration`)
+"""
+
+[mentions]
+mscs = [4274]
+events = ["m.room.message"]

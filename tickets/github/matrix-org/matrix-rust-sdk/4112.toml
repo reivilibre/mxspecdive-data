@@ -1,0 +1,114 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 4112
+title = "[meta] Latest Event API, the missing one"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/4112"
+state = "closed"
+labels = []
+author = "bnjbvr"
+created_at = "2024-10-10T13:51:33Z"
+updated_at = "2026-12-07T17:03:11Z"
+body = """
+The Latest Event represents the event that is displayed in the Room List under each room item, or displayed as a Thread Summary. It is important, and must be reactive. It follows several constraints, such as:
+
+- Not all events are a candidate to be a Latest Event, e.g. state events aren't candidate; thus the Latest Event has to paginate through events in reverse order (from newest to oldest) to find a suitable event if any, otherwise the information that no candidate has been found must be present,
+- It must represent remote _and_ local events for a better user experience.
+
+The Latest Event API in its current form was added a bit in an ad-hoc way, since we needed the feature but lacked the proper storage layer for events, and the proper send queue. What we can re-use though is all the logic to find a suitable event, which was not trivial to write in an efficient way knowing we have to deal with encrypted event and so on.
+
+Today is different: We have the Event Cache API, and we have the Send Queue API. Those are the two components we need to write a proper Latest Event API! I love it when a plan comes together.
+
+The Latest Event API in its current form is scattered in multiple crates. It's going to be hard to “migrate”, or move things together. The plan we came up with the team is to write a new API from scratch, and then migrate the components using a Latest Event one by one.
+
+> [!IMPORTANT]
+>
+> ### Storage
+>
+> A note about the storage. The Event Cache API has its own storage. The Send Queue API has its own storage. The Latest Event API will be _computation only_, no storage is required, and that will solve multiple problems. Right now, the Latest Event is stored in `RoomInfo`, which is not a good place.
+
+> [!IMPORTANT]
+>
+> ### Thread
+>
+> Another note about threads. The Latest Event API in its current form is only used by the Rooms. But we need it to work with Threads too, as it is required for Thread Summary.
+>
+> See https://github.com/matrix-org/matrix-rust-sdk/issues/6013
+
+## Product decisions/questions
+
+- If the latest event is an edit, show it if it edited the previous latest rendered event.
+- If the latest event has been redacted, do we show "a message has been redacted", or the previous preview event?
+- What counts as an interesting latest preview event?
+  - We already have made some decisions there, but what about reactions?
+- If there's a local echo that hasn't been sent yet (and it should've been sent, say, 8 hours ago), but there's been new messages in the room since then, what do we show: the local echo or the most up to date message?
+- If there's a new in-thread message in a room, can it become the latest preview event for that room, or are only main-thread messages candidates for being the latest preview event?
+  - Product proposes that only the main-timeline messages are candidates for the latest preview event for a room.
+
+## Plan
+
+### Create the Latest Event API
+
+- [x] Create the Latest Event API
+  - [x] The entry point is `matrix_sdk::latest_events::LatestEvents`
+  - [x] `LatestEvents` is lazy, it computes and keeps only requested `LatestEvent`s in memory
+  - [x] `LatestEvents` does not run one task per room or thread; ideally we want one or two tasks to handle all our needs, so that it reduces the pressure on the system
+  - [x] Provide a `LatestEvent` type
+  - [x] Provide a `LatestEventSubscriber` type
+    - [x] It implements `Stream<Item = LatestEvent>`
+    - [ ] ❓ It implements an “auto-drop” mechanism: when there is no more listener for all clones of the same `LatestEventSubscriber`, lets' drop it from `LatestEvents`
+  - [x] `LatestEvents` listens to the Event Cache for remote events
+    - [x] Provide a `LatestEvents::subscribe_to_room(&self, &RoomId) -> (Option<LatestEvent>, LatestEventSubscriber)` (note: `Option<LatestEvent>` to handle the case where there is no suitable `LatestEvent`)
+    - [x] Provide a `LatestEvents::subscribe_to_thread(&self, &RoomId, &EventId) -> (Option<LatestEvent>, LatestEventSubscriber)`
+    - [x] `LatestEvents` uses the Event Cache to find a suitable event
+      - [ ] Be able to back-paginate in the storage
+      - [ ] Be able to back-paginate in the network
+  - [x] `LatestEvents` listens to the Send Queue for local events
+    - [x] Send Queue has a higher priority than Event Cache, i.e. if there is a local event, it must always be used for the `LatestEvent`
+
+### Use the Latest Event API
+
+- [x] Use the Latest Event API
+  - [x] `matrix_sdk_ui::room_list_service` uses `LatestEvents`
+    - [x] `RoomListService::subscribe_to_rooms` automatically calls `LatestEvents::listen_to_room`
+    - [x] `LatestEvents` will store the `LatestEvent` in the `RoomInfo` for caching purposes
+    - [x] Saving `LatestEvent` in `RoomInfo` will trigger a `RoomInfoNotableUpdate`, which will trigger an update on `RoomList`, it's free
+    - [x] Initialise the `LatestEventValue` with the value loaded in `RoomInfo`
+    - [x] Create a new sorter: https://github.com/matrix-org/matrix-rust-sdk/issues/5365
+    - [x] `room_list_service::Room::latest_event()` uses `LatestEvents` to retrieve a single `LatestEvent`
+      - [x] This method no longer needs a `Timeline` to fetch the `LatestEvent`!
+
+### Clean up
+
+- [x] Clean up
+  - [x] Get rid of the code handling re-decryption of the latest preview event, in the matrix-sdk-base crate.
+  - [x] Remove the old `LatestEvent` API wherever it lives
+
+### Triaging
+
+Check if the following issues are solved
+
+- [x] https://github.com/matrix-org/matrix-rust-sdk/issues/5317
+  - https://github.com/matrix-org/matrix-rust-sdk/pull/6035 
+- [x] https://github.com/matrix-org/matrix-rust-sdk/issues/5726
+- [ ] https://github.com/matrix-org/matrix-rust-sdk/issues/5983
+
+This meta issue closes:
+
+- Close https://github.com/element-hq/element-x-ios/issues/3166
+- Close https://github.com/element-hq/element-x-ios/issues/3698
+- Close https://github.com/element-hq/element-x-ios/issues/1775
+
+### See also
+
+- #3872: An encrypted event is decrypted during the sync flow. Sometimes, it's not possible to decrypt an encrypted event because not all information are present. In this case, we need to re-decrypt it later. The re-decryption logic current lives in the `matrix_sdk_ui::timeline`, but it should move inside the Event Cache soon. How it will interact with the Latest Event API is still unclear but ultimately should be transparent (the `RoomEventCache` stream of updates should notify that a new event has been updated, and the machine should handle that seamlessly).
+
+Part of #3058.
+Related to: https://github.com/element-hq/element-meta/issues/2944
+
+---
+
+<figure role="presentation">
+<p align="center"><img src="https://github.com/user-attachments/assets/51259745-fe72-41b1-8883-255f96882317" width="50%" /></p>
+<figcaption><p align="center"><a href="https://it.wikipedia.org/wiki/David_(Bernini)">David (Bernini)</a></p></figcaption>
+</figure>"""
+
+[mentions]

@@ -1,0 +1,78 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7250
+title = "Client is never dropped once `latest_events()` has been called"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7250"
+state = "closed"
+labels = []
+author = "Tunduval"
+created_at = "2026-10-10T11:24:34Z"
+updated_at = "2026-10-14T12:50:40Z"
+body = """
+`LatestEvents::new` moves a `SendQueue` into `listen_to_updates_task`. `SendQueue` holds a strong `Client`, and the task's `AbortOnDrop` handle is stored in `ClientInner::latest_events`:
+
+```
+ClientInner -> latest_events -> listen_to_updates_task -> SendQueue -> Client
+```
+
+`subscribe_to_room_latest_events` in `sync.rs` calls `latest_events()` on every sync response once the event cache is subscribed. So after the first sync the client is never dropped, even for an account without rooms, and its stores (including the SQLite connections) and background tasks live until the process exits. We ran into this after a logout in a long-running process. Seen with 0.19.1, same code on `main`.
+
+Possible fix: subscribe to the send queue before spawning and give the task only the receiver.
+
+```diff
+--- a/crates/matrix-sdk/src/latest_events/mod.rs
++++ b/crates/matrix-sdk/src/latest_events/mod.rs
+@@ -112,10 +112,10 @@ impl LatestEvents {
+ 
+         // The task listening to the event cache, the send queue, and the room infos
+         // updates.
+         let listen_task_handle = spawn(listen_to_updates_task(
+             registered_rooms.clone(),
+             event_cache,
+-            send_queue,
++            send_queue.subscribe(),
+             room_info_updates,
+             latest_event_queue_sender,
+         ))
+@@ -466,13 +466,12 @@ enum LatestEventQueueUpdate {
+ async fn listen_to_updates_task(
+     registered_rooms: Arc<RegisteredRooms>,
+     event_cache: EventCache,
+-    send_queue: SendQueue,
++    mut send_queue_generic_updates_subscriber: broadcast::Receiver<SendQueueUpdate>,
+     room_info_updates: broadcast::Receiver<RoomInfoNotableUpdate>,
+     latest_event_queue_sender: mpsc::UnboundedSender<LatestEventQueueUpdate>,
+ ) {
+     let mut event_cache_generic_updates_subscriber =
+         event_cache.subscribe_to_room_generic_updates();
+-    let mut send_queue_generic_updates_subscriber = send_queue.subscribe();
+     let mut room_info_updates_subscriber = room_info_updates.resubscribe();
+```
+
+This test, modelled on the one for `ThreadSubscriptionCatchup`, fails on `main` (one strong reference left) and passes with the change:
+
+```rust
+#[async_test]
+async fn test_client_no_cycle_with_latest_events() {
+    let server = MatrixMockServer::new().await;
+    let client = server.client_builder().build().await;
+
+    // Initialise the latest events, as every sync response does.
+    let _ = client.latest_events().await;
+
+    let weak_client = WeakClient::from_client(&client);
+    drop(client);
+
+    // Give a bit of time for background tasks to die.
+    sleep(Duration::from_secs(1)).await;
+
+    assert_eq!(weak_client.strong_count(), 0);
+}
+```
+
+Apart from that test, `cargo test -p matrix-sdk` (also with `--features testing --test integration`) and `cargo test -p matrix-sdk-ui` pass both with and without the change. In our app the client is now dropped within milliseconds after logging out, online or offline.
+
+Happy to open a PR with the fix, the test and a changelog entry.
+
+Same kind of cycle as #6573, fixed in #6594."""
+
+[mentions]

@@ -1,0 +1,46 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7299
+title = "`subscribe_to_ignore_user_list_changes` emits an empty list after restart: ignored users list is not loaded from the store"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7299"
+state = "closed"
+labels = []
+author = "bmarty"
+created_at = "2026-10-16T15:20:13Z"
+updated_at = "2026-10-28T11:48:04Z"
+body = """
+### Description
+
+`Client::subscribe_to_ignore_user_list_changes()` returns an empty list after a restart of the app, even when the account has ignored users, and even though the `m.ignored_user_list` account data is in the state store.
+
+### Cause
+
+- `BaseClient::ignore_user_list_changes` is initialized with `Default::default()` (empty list) when the `BaseClient` is created.
+- `BaseClient::activate()` reloads the rooms and the sync token from the state store, but not the stored `m.ignored_user_list` account data.
+- The observable is only updated in `response_processors::changes::apply_changes()`, when a sync response contains the `m.ignored_user_list` event. After a restart, the sync does not send the account data again if it has not changed, so the observable stays empty until the user ignores or unignores someone.
+
+`BaseClient::is_user_ignored()` reads the account data from the state store and returns the correct value, so the two APIs are inconsistent.
+
+On the FFI side, `Client::subscribe_to_ignored_users()` immediately calls the listener with `subscriber.next_now()`, so the app receives an empty list. As a workaround, the app has to call `Client::ignored_users()`, which uses `fetch_account_data_static()` and therefore requires a network request, even though the data is available locally.
+
+### Impact
+
+On Element X Android, the "Blocked users" entry was hidden in the settings after a restart, and the blocked users list was not refreshed when unblocking a user:
+- https://github.com/element-hq/element-x-android/issues/7725
+- https://github.com/element-hq/element-x-android/issues/7726
+
+Workaround in the app (subscribe first, then fetch the list from the server): https://github.com/element-hq/element-x-android/pull/7953
+
+### Suggested fix
+
+- In `BaseClient::activate()`, load the `IgnoredUserListEventContent` from the state store and set it on `ignore_user_list_changes`.
+- Optionally, make the FFI `Client::ignored_users()` read from the state store (like `Account::get_ignored_user_list_event_content()`) instead of doing a network request.
+
+### Steps to reproduce
+
+1. Log in with an account which has ignored users, and let the sync run.
+2. Restart the app (sliding sync position restored from the store).
+3. Call `subscribe_to_ignored_users()`: the listener receives an empty list.
+"""
+
+[mentions]
+events = ["m.ignored_user_list"]

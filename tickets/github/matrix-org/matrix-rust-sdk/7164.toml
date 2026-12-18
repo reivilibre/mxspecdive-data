@@ -1,0 +1,95 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7164
+title = "send_queue: the redaction cached after sending is built as hand-formatted JSON and comes out wrong"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7164"
+state = "closed"
+labels = []
+author = "JimKnopfIoT"
+created_at = "2026-09-30T18:57:07Z"
+updated_at = "2026-11-03T15:14:46Z"
+body = '''
+**Version:** matrix-sdk 0.19.1; the same code is on `main` as of 2026-09-30
+(`crates/matrix-sdk/src/send_queue/mod.rs`, `SentRequestKey::Redaction`
+branch, ~L963–1000 on main, ~L918–966 in 0.19.1).
+
+## What happens
+
+After a redaction has been sent, the send queue builds a synthetic sync event
+for the event cache. In rooms whose version has `content_field_redacts`
+(v11 and later), and for a redaction without a reason, this fails on every
+redaction:
+
+```
+ERROR matrix_sdk::send_queue: Failed to build the (sync) redaction event before the saving in the Event Cache err=Error("key must be a string", line: 1, column: 172)
+```
+
+## Cause
+
+```rust
+let redacts = if content_field_redacts.not() {
+    format!("\"redacts\":\"{redacts}\",")
+} else {
+    "".to_owned()
+};
+// ...
+let content = if content_field_redacts {
+    format!("\"redacts\":\"{redacts}\",{reason}")
+} else {
+    reason
+};
+```
+
+Three problems here:
+
+1. **Shadowing.** In the `content_field_redacts` branch, `redacts` has
+   already been rebound to `""`. So the content always carries
+   `"redacts":""`, never the redacted event's ID.
+2. **Trailing comma.** Without a reason, `reason` is `""`, so the content is
+   `{"redacts":"",}`. That is invalid JSON and causes the error above.
+   With a reason the JSON parses, but because of (1) the cached redaction
+   has an empty `redacts`.
+3. **No escaping.** `reason` is interpolated as `"reason": "{r}"` without
+   JSON escaping. A reason containing `"` or `\` produces invalid JSON, or
+   injects extra keys into the locally cached event.
+
+For room versions before v11 only (3) applies: the top-level `redacts`
+fragment ends in `,`, but `"event_id"` follows, so that JSON is valid.
+
+## Effect
+
+The redaction itself is sent correctly. On v11+ rooms the early cache insert
+is either skipped (no reason) or stores a redaction pointing at nothing (with
+a reason). The timeline shows the redaction only once it comes back via sync.
+In the no-reason case an `ERROR` is logged on every redaction.
+
+## Suggested fix
+
+Build the event with `serde_json::json!` (or a serialized struct) instead of
+`format!`. That fixes all three at once:
+
+```rust
+let mut content = serde_json::Map::new();
+if content_field_redacts {
+    content.insert("redacts".into(), redacts.to_string().into());
+}
+if let Some(r) = reason {
+    content.insert("reason".into(), r.into());
+}
+let mut event = serde_json::json!({
+    "event_id": event_id,
+    "origin_server_ts": MilliSecondsSinceUnixEpoch::now(),
+    "sender": room.client().user_id(),
+    "type": TimelineEventType::RoomRedaction,
+    "content": content,
+});
+if !content_field_redacts {
+    event["redacts"] = redacts.to_string().into();
+}
+```
+
+## Context
+
+Found while porting xmatic, a native Matrix client for Sailfish OS built on
+matrix-sdk / matrix-sdk-ui, from 0.18 to 0.19.1 (https://github.com/JimKnopfIoT/harbour-xmatic).'''
+
+[mentions]

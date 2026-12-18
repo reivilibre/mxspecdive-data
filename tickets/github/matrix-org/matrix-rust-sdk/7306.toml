@@ -1,0 +1,50 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7306
+title = "SyncService offline mode polls /versions every 100 ms forever after the access token is revoked"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7306"
+state = "closed"
+labels = []
+author = "ajkessel"
+created_at = "2026-10-19T14:13:47Z"
+updated_at = "2026-11-05T09:58:02Z"
+body = """
+### Describe the bug
+
+With `SyncServiceBuilder::with_offline_mode()`, a revoked access token (device deleted, or session ended at the OIDC provider) never leaves offline mode. `SyncService::offline_check` calls `fetch_server_versions` in a loop:
+
+```rust
+match client.fetch_server_versions(Some(request_config)).await {
+    Ok(_) => break,
+    Err(_) => sleep(Duration::from_millis(100)).await,
+}
+```
+
+`fetch_server_versions` is the public, non-failsafe path: it goes through `Client::send()` with the access token attached, although `/versions` itself needs no authentication. So the reachability probe fails *because of* the dead token, even while the homeserver is up. The internal `failsafe` path, which falls back to an unauthenticated request on `M_UNKNOWN_TOKEN`, isn't used here.
+
+The comment above it expects the request layer's exponential backoff to absorb errors. That backoff only applies to transient errors, though, and a `401 M_UNKNOWN_TOKEN` is not transient. Each attempt therefore fails immediately, and the loop keeps a fixed 100 ms cadence indefinitely. The client only stops if the application calls `SyncService::stop()`. The state stays `State::Offline`, which tells the application "the server is unreachable" rather than "this session is dead".
+
+### To reproduce
+
+1. Build a `SyncService` with `.with_offline_mode()` and start it.
+2. Delete the client's device from another session (or revoke its token).
+3. The encryption/room-list sync fails with `M_UNKNOWN_TOKEN` (`soft_logout: false`), and the service logs `Entering the offline mode`.
+4. `GET /_matrix/client/versions` is now sent with the dead token about 10 times per second, each answered with 401, and this never stops.
+
+Observed with matrix-sdk-ui 0.19.1 against Synapse with delegated (MAS) auth: 3,177 requests in 5.6 minutes from one client. A forgotten process kept this up for three days, at around 700,000 requests per day. `main` has the same code (`crates/matrix-sdk-ui/src/sync_service.rs`, `offline_check`).
+
+### Expected behavior
+
+One or more of:
+
+- Leave offline mode with an error (e.g. `State::Error`, or a dedicated termination reason) when the probe or the failed sync is `M_UNKNOWN_TOKEN` with `soft_logout: false`, since no amount of waiting fixes it.
+- Back off exponentially (with a cap) between probe failures that the request layer doesn't retry, rather than a constant 100 ms.
+- Possibly don't enter offline mode at all when the sync failure that triggered it is an authentication error.
+
+`Client::subscribe_to_session_changes()` does emit `SessionChange::UnknownToken`, so applications can work around this by calling `stop()`. The default behaviour of the offline mode, though, is a tight retry loop against the homeserver.
+
+### Version
+
+matrix-sdk / matrix-sdk-ui 0.19.1 (also present on `main` as of 2026-10-19).
+"""
+
+[mentions]

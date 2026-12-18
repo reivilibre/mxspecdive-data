@@ -1,0 +1,173 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7262
+title = "MSC4268: Room key bundles are not preserved during dehydrated device rehydration"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7262"
+state = "open"
+labels = []
+author = "marcoschmalz"
+created_at = "2026-10-12T13:42:04Z"
+updated_at = "2026-10-12T13:42:04Z"
+body = """
+## Description
+
+We have encountered a reproducible issue when combining Matrix device dehydration (MSC3814) with encrypted room history sharing
+(MSC4268).
+
+When a user is invited to an encrypted room while offline, and their only available Matrix device is a dehydrated device, the historical room keys shared during the invitation are not available after the device is rehydrated.
+
+As a result, the user can join the room but cannot decrypt messages sent before their invitation.
+
+The exact same scenario works correctly when the invited user is online with a regular Matrix device.
+
+We believe that received `m.room_key_bundle` metadata might not be transferred from the rehydrated device's crypto store to the
+new active device's crypto store.
+
+## Environment
+
+- matrix-js-sdk: 42.4.0
+- Crypto implementation: Rust crypto via @matrix-org/matrix-sdk-crypto-wasm
+- Device dehydration: MSC3814
+- Encrypted room history sharing: MSC4268
+- Room encryption: m.megolm.v1.aes-sha2
+- Room history visibility: shared
+- Client: Custom web application using matrix-js-sdk
+
+## Steps to reproduce
+
+Two users are required:
+
+- Alice: Existing member of an encrypted room.
+- Bob: User who will be invited to the room.
+
+### Scenario A: Bob is offline (fails)
+
+1. Alice creates an encrypted room with `history_visibility: shared`.
+
+2. Alice sends several encrypted messages to the room.
+
+3. Bob has previously initialized Matrix encryption, including cross-signing, secret storage, key backup and device dehydration.
+
+4. Bob logs out. His regular Matrix device is removed, but his dehydrated device remains registered on the homeserver.
+
+5. While Bob is offline, Alice invites him to the room.
+
+6. The SDK initiates MSC4268 history sharing via `shareRoomHistoryWithUser()`.
+
+7. The encrypted history bundle is successfully uploaded.
+
+8. Alice's client discovers Bob's dehydrated device, establishes an Olm session and sends an encrypted `m.room_key_bundle` to-device message to that device.
+
+9. Alice logs out and is no longer online.
+
+10. Bob logs in again using a new regular Matrix device.
+
+11. The SDK successfully rehydrates Bob's previous dehydrated device and processes the queued to-device events.
+
+12. Bob accepts the invitation and joins the room.
+
+13. The SDK attempts to retrieve the previously received history bundle via `maybeAcceptKeyBundle()`.
+
+### Actual result
+
+Rehydration completes successfully.
+
+In our test, the SDK reported:
+
+    dehydration: received 4 room keys from 5 to-device events
+
+However, when Bob joins the room, the SDK reports:
+
+    maybeAcceptKeyBundle(...): No key bundle found for user
+
+The encrypted history bundle is never downloaded or imported.
+
+Messages sent before Bob's invitation cannot be decrypted because the corresponding Megolm session keys are unavailable.
+
+Normal Megolm room keys received through device dehydration are successfully restored.
+
+The device ID to which Alice sent the encrypted history bundle matches the dehydrated device ID subsequently rehydrated by Bob.
+
+We cannot conclusively identify the individual queued to-device events from the aggregate event count alone.
+
+### Expected result
+
+The `m.room_key_bundle` message received by the dehydrated device should remain available to Bob's active crypto device
+after rehydration.
+
+When Bob accepts the invitation, `maybeAcceptKeyBundle()` should be able to locate the stored bundle metadata, download the encrypted history bundle and import the corresponding Megolm session keys.
+
+Alice should not need to be online when Bob joins the room, as the encrypted history bundle has already been uploaded.
+
+## Control test: Bob is online (works)
+
+We repeated the test with Bob logged in on a regular Matrix device when Alice sent the invitation.
+
+The SDK successfully received and decrypted the encrypted to-device message:
+
+    Received a decrypted to-device event
+    event_type="m.room_key_bundle"
+
+It also recognized and stored the bundle metadata:
+
+    Received a room key bundle event
+
+Before accepting the invitation, the SDK reported that it was not yet accepting the bundle for the room.
+
+After Bob joined the room, the SDK successfully retrieved the previously received bundle:
+
+    maybeAcceptKeyBundle(...): Fetching key bundle
+    maybeAcceptKeyBundle(...): Received blob of length 1083
+
+The historical room keys were then imported:
+
+    Successfully imported room keys
+    total_count=2
+    imported_count=2
+
+All historical messages could be decrypted successfully.
+
+This indicates that MSC4268 history sharing itself works correctly when the recipient is online.
+
+The failure appears to be specific to the **dehydrated device rehydration path**.
+
+## Suspected root cause
+
+We investigated the Rust crypto implementation, particularly:
+
+`crates/matrix-sdk-crypto/src/dehydrated_devices.rs`
+
+In `RehydratedDevice::receive_events()`, incoming to-device events are processed using the rehydrated OlmMachine.
+
+The resulting `Changes` structure contains different types of changes, including:
+
+- `inbound_group_sessions`
+- `received_room_key_bundles`
+
+However, the implementation explicitly transfers only the inbound Megolm group sessions to the original, active OlmMachine:
+
+```rust
+let room_keys = &changes.inbound_group_sessions;
+
+self.original
+    .store()
+    .save_inbound_group_sessions(room_keys)
+    .await?;
+```
+
+The `received_room_key_bundles` field does not appear to be transferred to the active OlmMachine's crypto store. The rehydrated device uses a separate store, so persisting the complete Changes object in that store may not make the bundle metadata available to the active device.
+This would explain why ordinary room keys survive the rehydration process, while MSC4268 bundle metadata does not.
+
+Relevant source:
+[https://matrix-org.github.io/matrix-rust-sdk/src/matrix_sdk_crypto/dehydrated_devices.rs.html](https://matrix-org.github.io/matrix-rust-sdk/src/matrix_sdk_crypto/dehydrated_devices.rs.html)
+
+The Changes structure already contains a dedicated field for received room key bundles:
+[https://docs.rs/matrix-sdk-crypto/latest/matrix_sdk_crypto/store/types/struct.Changes.html](https://docs.rs/matrix-sdk-crypto/latest/matrix_sdk_crypto/store/types/struct.Changes.html)
+
+We have not tested a modified Rust crypto build, so this is a suspected root cause rather than a confirmed fix."""
+
+[mentions]
+mscs = [
+    3814,
+    4268,
+]
+events = ["m.room_key_bundle"]

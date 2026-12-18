@@ -1,0 +1,38 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7395
+title = "indexeddb crypto store: `try_take_leased_lock` never commits its transaction, so the cross-process lock never excludes"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7395"
+state = "closed"
+labels = []
+author = "PaulaBras"
+created_at = "2026-10-31T00:39:36Z"
+updated_at = "2026-12-03T11:18:33Z"
+body = """
+### Describe the bug
+
+`IndexeddbCryptoStore::try_take_leased_lock` (crates/matrix-sdk-indexeddb/src/crypto_store/mod.rs, 0.19.1 and current `main`) opens a read-write transaction, reads the lease and queues a `put`, but returns without awaiting `commit()`. matrix_indexed_db_futures aborts a transaction that is dropped uncommitted ("defaults to aborting the transaction instead of committing it", src/transaction.rs), so the lease is never stored. Every caller of `CrossProcessLock` on the crypto store therefore gets the lock, even while another holder renews it. The comment above the function says the code "hasn't been tested yet", and the IndexedDB crypto store does not run `cryptostore_integration_tests_time!`, which contains `test_lease_locks`.
+
+The event cache store's implementation does commit, and its lock works.
+
+### To reproduce
+
+1. On one origin, open the IndexedDB crypto store in a Dedicated Worker and take a `CrossProcessLock` on it (holder "tab"); keep it renewed.
+2. In a service worker (or a second worker) on the same origin, open the same store and call `try_lock_once` with holder "sw".
+3. Expected: busy. Actual: acquired. The `lease_locks` object store stays empty throughout.
+
+Observed in Chromium (Playwright 1.63) and Firefox 155, headless. The same steps against the event cache store give "busy" as expected.
+
+### Expected behaviour
+
+The lease is written, so a second holder is refused until the lease expires; and `test_lease_locks` runs against the IndexedDB crypto store.
+
+### Suggested fix
+
+Await `transaction.commit()` after the `put` (as every other write in that file does), and include `cryptostore_integration_tests_time!` in the IndexedDB crypto store's tests.
+
+### Context
+
+Found while evaluating a service worker that decrypts push notifications next to an open tab, the web equivalent of the iOS Notification Service Extension. This also matters for multi-tab use of the IndexedDB store.
+"""
+
+[mentions]

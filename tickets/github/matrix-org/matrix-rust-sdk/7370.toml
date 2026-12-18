@@ -1,0 +1,78 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7370
+title = 'Sliding sync stuck resending stale `pos` after access token refresh (tight request loop, "Cannot connect to server")'
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7370"
+state = "open"
+labels = []
+author = "pixlwave"
+created_at = "2026-10-28T18:04:56Z"
+updated_at = "2026-10-28T18:04:56Z"
+body = """
+Cloned from https://github.com/element-hq/element-x-ios/issues/6412
+
+### Steps to reproduce
+
+Not reproducible on demand. Observed three times in one week on two accounts and three devices (iPhone 16 Pro Max / iOS 26.6.2, iPhone 15 Pro Max / iOS 27.0.1, Mac / macOS 27.0.1), all on Element X 26.10.4, against Synapse 1.163.x with native (simplified) sliding sync and MAS 1.27.
+
+In every case the loop starts right after the access token expires and is refreshed:
+
+1. App is running, access token expires. Requests get `401 M_UNKNOWN_TOKEN`.
+2. App refreshes the token via MAS (`POST /oauth2/token` → 200).
+3. The next sliding sync requests on the `room-list` connection use a `pos` value, and from then on the app sends **that same `pos` forever**.
+
+### Outcome
+
+#### What did you expect?
+
+After each successful sliding sync response, the next request should use the new `pos` returned by the server.
+
+#### What happened instead?
+
+The app sends the same stale `pos` in a tight loop, roughly 7–17 requests per second, for days. Every request gets `200` with a full response (15–53 kB) and a new position, which the app never uses. The UI shows "Cannot connect to server" and new messages do not appear, while push notifications still arrive (the NSE uses its own `notifications` connection).
+
+Server-side evidence (Synapse DB, table `sliding_sync_connection_positions`): the stuck connections accumulated 500–11 500 positions each, of which the client only ever sent the oldest one. A healthy connection has 1–2.
+
+In one case (Mac) the `pos` the client returned to after the token refresh was **9 days old** (issued on the 18th, loop started on the 26th), so it was not even the last position the client had received.
+
+Two parallel requests with the same `pos`, one of them cancelled by the client (`0B 200!` in Synapse logs), preceded the loop in two of the three cases.
+
+The extra load also exhausts the user's rate limit, so the user's *other* devices start getting `429` on `PUT /presence/.../status`.
+
+Example (Synapse access log, timestamps trimmed, identifiers removed):
+
+```
+12:53:36  401  POST .../simplified_msc3575/sync?pos=413%2Fs2411_...&timeout=0          (token expired)
+12:53:36  200  POST /oauth2/token                                                        (MAS, refresh OK)
+12:53:36  200  POST .../simplified_msc3575/sync?pos=413%2Fs2411_...&timeout=0   52730B
+12:53:36  200  POST .../simplified_msc3575/sync?pos=413%2Fs2411_...&timeout=0   52730B
+12:53:37  200  POST .../simplified_msc3575/sync?pos=413%2Fs2411_...&timeout=0   52730B
+... same pos ~7 times per second until the connection is deleted server-side
+```
+
+**Workaround:** deleting the connection row on the server (`DELETE FROM sliding_sync_connections WHERE connection_key = …`). The next request then gets `400 M_UNKNOWN_POS`, the app restarts sync from scratch and works normally. We now run this as a cron job for connections with more than 200 positions.
+
+Possibly related: matrix-org/matrix-rust-sdk#7302. If the stores are left closed after a pause and the state-store write in `handle_response` fails before `pos` is updated, the client would keep resending the old `pos` in exactly this way.
+
+### Your phone model
+
+iPhone 16 Pro Max, iPhone 15 Pro Max, Mac (Apple silicon)
+
+### Operating system version
+
+iOS 26.6.2, iOS 27.0.1, macOS 27.0.1
+
+### Application version
+
+Element X 26.10.4
+
+### Homeserver
+
+Self-hosted Synapse 1.163.1 / 1.163.2 (native sliding sync), Matrix Authentication Service 1.27.0
+
+### Will you send logs?
+
+Yes, client logs can be sent with rageshake if the loop happens again.
+"""
+
+[mentions]
+mscs = [3575]

@@ -1,0 +1,81 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7265
+title = "SIGSEGV in SDK-internal async tasks ~seconds after every createRoom+invite+space-attach (survives #7204/#7248; sdk-android 26.10.07 and 26.10.11-nightly)"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7265"
+state = "closed"
+labels = []
+author = "phrac"
+created_at = "2026-10-12T23:45:12Z"
+updated_at = "2026-10-13T00:47:47Z"
+body = '''
+## Summary
+
+A Kotlin app driving `matrix-sdk-ffi` via the published `sdk-android` bindings SIGSEGVs **3/3 times within ~1–3 s after every `createRoom` + invite + space-attach sequence**. The crash fires in **SDK-internal async tasks** (pure Rust frames, zero Java/uniffi frames in most dumps), while the room creation itself always completes server-side.
+
+It reproduces identically on `sdk-android` **26.10.07-nightly and 26.10.11-nightly** — i.e. it **survives #7204 and #7248** (both verified present in the 26.10.11 build, see Artifact identity below). It also survives two full event-cache `clearCaches` rebuilds and a full cleanup of stray rooms/invites, so it is not local store rot either.
+
+## Environment
+
+- Bindings: `org.matrix.rustcomponents:sdk-android` **26.10.11-nightly** (release assets uploaded 2026-10-12T02:46Z, built from `matrix-rust-sdk` main tip `b3c07ea6ba`, which contains **#7204** merge `24e2d4db` and **#7248** merge `e3a21fd8` — verified via compare API)
+- Also reproduces on **26.10.07-nightly** (`libmatrix_sdk_ffi.so` Build ID `f3eb7c40f616500d881d3fa461b577e1c6f74817`)
+- App: [phrac/fluxchat](https://github.com/phrac/fluxchat) Android companion, v0.2.3 (Kotlin + uniffi bindings)
+- Device: Pixel 10 Pro XL, Android 16 (`CP3A.261005.005`), arm64
+- Homeserver: **tuwunel**, sync via **sliding sync (`SyncService`)**, E2EE enabled (sqlite crypto store)
+
+## Artifact identity (why this is not an old-binary problem)
+
+The crash frames themselves carry `BuildId: ac5c365186cdfb5d025d3b01544f999d73407671` on every `libmatrix_sdk_ffi.so` frame — extracted from the live installed `base.apk` and matched against the extracted AAR. This is a fresh post-#7204/#7248 build, distinct from the older `f3eb7c40…` build that also crashes.
+
+## Repro
+
+1. Signed-in session on the account (existing store; ~200 joined rooms incl. a Matrix space).
+2. In-app "create project": `createRoom` (private room, invite a second user) → room join → send `m.space.child` state event on the parent space (content exactly `{"via":["<homeserver>"]}`).
+3. Within ~1–3 s the process dies with `Fatal signal 11 (SIGSEGV)`.
+
+Observed 2026-10-12 (post-fix bindings): **3/3 creates crashed** at 18:23:57 / 18:27:08 / 18:28:47 local. Observed 2026-10-10 (pre-fix bindings): 3/3 + one additional **SIGTRAP `TRAP_BRKPT` Rust abort variant** in `ffi_matrix_sdk_ffi_rust_future_poll_u64` (polled-future panic path, same trigger).
+
+The server-side half always succeeds: the room exists, the invitee joins, and in 2 of 6 runs the `m.space.child` event landed verbatim. Only the client's SDK-internal async work dies afterwards.
+
+## Crash signature
+
+- `signal 11 (SIGSEGV), code 1 (SEGV_MAPERR)`; fault addr `0x0` (null deref, ×4 of 5 SIGSEGVs) or `0x2000000112` (×1 — a tagged/corrupted pointer, consistent with a freed slot reused by live event bytes; one earlier tombstone's fault addr decoded to ASCII `"sky<br>\n"` — live event content bytes clobbering a freed pointer slot).
+- Crashing thread is always an SDK-internal worker: a tokio worker (`Thread-N`) or Kotlin's `DefaultDispatch`.
+- **The entire stack (26–28 frames) is `libmatrix_sdk_ffi` Rust frames**, ending at `__pthread_start`. No Java frames, no uniffi-callback frames in the tokio-thread variant — i.e. no app call-site is in flight; this is the SDK's own async machinery (sync / event-cache / room-updates path reacting to the create+invite+space-attach churn).
+- The `0x2000000112` variant's deepest frame is `ffi_matrix_sdk_ffi_rust_future_poll_u64` — a future polled from Kotlin.
+
+Example top frames (crash 1, 2026-10-12; nearest-export symbolization against the stripped `.so` — the published AAR ships no debug symbols, so these are address-neighbor identities, not exact callees):
+
+```
+pid 25977, tid 26017 (Thread-2045), SIGSEGV SEGV_MAPERR @0x0, read
+#00 pc 0000000001ce5948  (libmatrix_sdk_ffi, BuildId ac5c3651…)
+#01 pc 0000000001d21ed8  (libmatrix_sdk_ffi)
+... 24 more pure libmatrix_sdk_ffi frames ...
+#25 pc 0000000003b1ae78  (libmatrix_sdk_ffi)
+#26 pc 0000000000095004  libc.so (__pthread_start+180)
+#27 pc 00000000000846f4  libc.so (__start_thread+68)
+```
+
+## Ruled out (measured, not assumed)
+
+| Hypothesis | Test | Result |
+|---|---|---|
+| Missing #7204/#7248 in bindings | bump 26.10.07 → 26.10.11-nightly, Build-ID-verified | **still 3/3 SIGSEGV** |
+| App call-site (member fetch / timeline open) | app-side guards closed both known Java-frame paths; post-fix stacks have **no app frames at all** | not app-side |
+| Local event-cache/store rot | `Client.clearCaches()` rebuild ×2, plus full stray-room/invite cleanup | crash recurs |
+| Binary regression in app | older v0.2.2 APK ships the identical `.so`; same binary passed acceptance earlier the same day before create/invite churn accumulated | event/state-rate-dependent race |
+
+## Evidence pack (full dumps)
+
+https://gist.github.com/phrac/d48a75c1fca7a42cb32173796b2436c5
+
+- `crash_2026-10-12_18-{23-57,27-08,28-47}.log` — crash-buffer dumps incl. registers and full backtrace (Build IDs inline)
+- `tombstone_16/17/18.txt` — full tombstones for the three post-fix crashes
+- `tombstone_13/14/15.txt` — the three 2026-10-10 crashes on the old bindings (15 = the SIGTRAP abort variant)
+- `symbolized_26.10.11-nightly_ac5c3651.txt`, `symbolized_26.10.07-nightly_f3eb7c40.txt` — nearest-export symbolization of all stacks (stripped `.so` caveat applies)
+- `repro_report_2026-10-10.md`, `repro_report_2026-10-12.md` — full repro/acceptance reports
+
+Happy to run a debug-symbol build, a specific trace, or a targeted experiment against main if that helps narrow the async path.
+'''
+
+[mentions]
+events = ["m.space.child"]

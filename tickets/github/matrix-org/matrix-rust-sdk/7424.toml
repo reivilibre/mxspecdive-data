@@ -1,0 +1,42 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7424
+title = "In-room (user) verification stalls for up to 30s: replies are only sent when the `encryption` sync loop iterates"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7424"
+state = "closed"
+labels = []
+author = "bmarty"
+created_at = "2026-11-04T13:56:54Z"
+updated_at = "2026-11-24T15:01:18Z"
+body = """
+On Element X Android (SDK `26.11.01-nightly`, sha 6055e09fb) with the split sliding-sync connections (`room-list` + `encryption`), an incoming **user** (in-room) SAS verification takes ~30s between "Start verification" and the emojis appearing. Reported in element-hq/element-x-android#8091.
+
+The FFI calls themselves are fast: `ready` and `start` are sent in the DM room straight away. But the automatic reply the crypto machine produces after receiving the remote `m.key.verification.accept`, which is the SAS `m.key.verification.key`, sits in the OlmMachine outgoing requests. It is only sent once the `encryption` sync long-poll returns. Because the verification runs in a room, the encryption connection gets no to-device traffic, so it waits for the full 30s timeout.
+
+Timeline (UTC, flow `$FemdZRhLlmzp0QIGMl8_W8Azql6YjMOTgpt4kS4FJsc`, room `!cGLiXppBLrLpqZcIXh:sw1v.org`):
+
+| time | event |
+|---|---|
+| 13:28:00.62 | `sync_once{conn_id="encryption"}` long-poll sent (timeout 30s) |
+| 13:28:02.80 | `acceptVerificationRequest()` → `send_raw` `ready` in room (200 at 13:28:03.03) |
+| 13:28:03.07 | `startSasVerification()` → `send_raw` `start` in room (200 at 13:28:03.45) |
+| ~13:28:03 | remote `accept` received via `sync_once{conn_id="room-list"}` |
+| 13:28:30.73 | `encryption` long-poll returns (timeout) |
+| 13:28:30.79 | outgoing request sent from `next_sync_with_lock > sync_once{conn_id="encryption"}` |
+| 13:28:31.02 | `Sent event in room`; `Marked a SAS verification HTTP request as sent ... old_state=Accepted new_state=KeySent` |
+| 13:28:31.71 | `didReceiveVerificationData` → emojis shown |
+
+The same thing happens in an earlier attempt in the same logs (13:23); the user gave up after 16s.
+
+Own-device (to-device) verification isn't affected, because incoming to-device events end the encryption long-poll and the queue gets flushed.
+
+### Suggested fix
+When the `room-list` connection processes in-room `m.key.verification.*` events that queue outgoing requests, either send those outgoing requests directly or wake the encryption sync loop so it flushes them right away.
+
+Rageshake: element-hq/element-x-android-rageshakes#16423
+"""
+
+[mentions]
+events = [
+    "m.key.verification.accept",
+    "m.key.verification.key",
+]

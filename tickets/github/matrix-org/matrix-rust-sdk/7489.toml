@@ -1,0 +1,88 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7489
+title = "rust-analyzer(E0308): expected SyncResponse, found SyncResponse"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7489"
+state = "open"
+labels = []
+author = "m13253"
+created_at = "2026-11-13T23:50:34Z"
+updated_at = "2026-11-16T09:48:14Z"
+body = """
+Versions:
+* matrix-rust-sdk 0.19.1
+* rustc 1.100.0 (0ef1bc386 2026-11-09)
+* rust-analyzer 0.3.3113-standalone (e5e7830640 2026-11-08)
+* Editor: reproducible in both VS Code and Zed
+
+The following code passes `cargo check` and builds, but does not pass `rust-analyzer diagnostics .`:
+
+```rust
+use matrix_sdk::{Client, Error};
+use matrix_sdk::config::SyncSettings;
+use matrix_sdk::sync::SyncResponse;
+
+pub async fn f(c: Client) -> SyncResponse {
+    // rust-analyzer(E0308): expected SyncResponse, found SyncResponse
+    c.sync_once(SyncSettings::new()).await.unwrap()
+}
+```
+
+It causes inconveniences, as many LSP features become unavailable if the code does not pass rust-analyzer.
+
+## Affected real-world code
+
+https://github.com/m13253/matrixbot-ezlogin/blob/v0.4.0/src/sync.rs#L176-L200
+
+```rust
+impl SyncHelper {
+    pub async fn sync_once(...) -> Result<SyncResponse, ...> {
+        let sync_stream = client.sync_stream(...).await;
+        ...;
+        let response: SyncResponse = sync_stream.next().await.unwrap()?;
+        ...;
+        // rust-analyzer(E0308): expected SyncResponse, found SyncResponse
+        Ok(response)
+    }
+}
+```
+
+## Explanation
+
+This issue belongs to a series of long-standing bugs of rust-analyzer (https://github.com/rust-lang/rust-analyzer/issues/23099, https://github.com/rust-lang/rust-analyzer/issues/22783, etc.). There are efforts to fix it, but none of the fixes cover matrix-rust-sdk’s exact case.
+
+To trigger this rust-analyzer bug, three conditions need to be met, and the wildcard import is the most determining one:
+```rust
+#![allow(unused)]
+
+mod m1 {
+    // Condition 1: no derived traits
+    pub struct A;
+}
+
+mod m2 {
+    // Condition 2: a shadowed wildcard import
+    pub use super::m1::*;
+
+    // Condition 3: any kind of derive
+    #[derive(Clone)]
+    pub struct A;
+}
+
+use crate::m2::A;
+pub fn f() -> A {
+    use crate::m2::A;
+    // rust-analyzer(E0308): expected A, found A
+    A {}
+}
+```
+
+`matrix-sdk/src/sync.rs:23` has this shadowed wildcard import:
+https://github.com/matrix-org/matrix-rust-sdk/blob/b18166c68bb958a21f0bca8b2d8320cb53583362/crates/matrix-sdk/src/sync.rs#L23
+
+## Suggested fix
+
+I would like to suggest that we workaround the bug by rewriting our wildcard imports.
+
+This is because I don’t anticipate rust-analyzer can fix this bug any time soon, since they tried but failed and the remaining bugs are long-standing. I noticed that many other projects choose rewriting the imports as their solutions as I browse through similar issue reports."""
+
+[mentions]

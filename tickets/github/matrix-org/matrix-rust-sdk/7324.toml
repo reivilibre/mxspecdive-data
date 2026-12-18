@@ -1,0 +1,84 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7324
+title = "Verification state stays `Unverified` after bootstrapping cross-signing until the next sync"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7324"
+state = "open"
+labels = ["A-Encryption"]
+author = "Velin92"
+created_at = "2026-10-22T12:24:31Z"
+updated_at = "2026-10-22T12:24:31Z"
+body = """
+## Summary
+After `Encryption::bootstrap_cross_signing()` uploads a new cross-signing identity, `verification_state()` keeps reporting `Unverified` until a later `/keys/query` for our own user, usually triggered by the next sync. The SDK just signed this device, so it should report `Verified` as soon as the bootstrap is done.
+
+## Origin
+- Raised in: fixing [element-hq/element-x-ios#6158](https://github.com/element-hq/element-x-ios/issues/6158) ("Confirm your identity" briefly shown after a new registration). Related: [element-hq/element-x-android#7724](https://github.com/element-hq/element-x-android/issues/7724).
+- Date: 2026-10-22
+- Code at the time: [`89c29083`](https://github.com/matrix-org/matrix-rust-sdk/tree/89c29083040083e3195406d6a905fd7132bdbfe1) (the SDK shipped in Element X iOS components 26.10.19). Unchanged on `main` at `f06f62654`.
+- Deferred because: Element X iOS ships an app-side workaround first ([element-hq/element-x-ios#6390](https://github.com/element-hq/element-x-ios/pull/6390)). This issue tracks the root-cause fix in the SDK.
+
+## Context
+Clients decide right after login whether to ask the user to verify the new session. On a fresh registration with `auto_enable_cross_signing`, the E2EE setup task:
+
+1. publishes the verification state before any network work, which is `Unverified` because nothing has signed the device yet ([encryption/mod.rs#L2189](https://github.com/matrix-org/matrix-rust-sdk/blob/89c29083040083e3195406d6a905fd7132bdbfe1/crates/matrix-sdk/src/encryption/mod.rs#L2189));
+2. bootstraps cross-signing ([#L2192](https://github.com/matrix-org/matrix-rust-sdk/blob/89c29083040083e3195406d6a905fd7132bdbfe1/crates/matrix-sdk/src/encryption/mod.rs#L2192)), uploading the new keys and a signature for this device ([`bootstrap_cross_signing`, #L1566-L1590](https://github.com/matrix-org/matrix-rust-sdk/blob/89c29083040083e3195406d6a905fd7132bdbfe1/crates/matrix-sdk/src/encryption/mod.rs#L1566-L1590));
+3. sets up backups and recovery.
+
+The state never gets recomputed after step 2. `update_verification_state` checks `is_cross_signed_by_owner()` on our stored own device ([#L2260-L2264](https://github.com/matrix-org/matrix-rust-sdk/blob/89c29083040083e3195406d6a905fd7132bdbfe1/crates/matrix-sdk/src/encryption/mod.rs#L2260-L2264)). `OlmMachine::bootstrap_cross_signing` stores the new identity, already marked as verified ([machine/mod.rs#L826](https://github.com/matrix-org/matrix-rust-sdk/blob/89c29083040083e3195406d6a905fd7132bdbfe1/crates/matrix-sdk-crypto/src/machine/mod.rs#L826), [olm/signing/mod.rs#L452](https://github.com/matrix-org/matrix-rust-sdk/blob/89c29083040083e3195406d6a905fd7132bdbfe1/crates/matrix-sdk-crypto/src/olm/signing/mod.rs#L452)). But the signature for our device is only sent to the server (`self.client.send(upload_signatures_req)`, [#L1587](https://github.com/matrix-org/matrix-rust-sdk/blob/89c29083040083e3195406d6a905fd7132bdbfe1/crates/matrix-sdk/src/encryption/mod.rs#L1587)), never applied to the stored device. The state only flips once a keys query that includes our device comes back ([`update_state_after_keys_query`, #L2247-L2257](https://github.com/matrix-org/matrix-rust-sdk/blob/89c29083040083e3195406d6a905fd7132bdbfe1/crates/matrix-sdk/src/encryption/mod.rs#L2247-L2257)).
+
+The integration test documents this ([verification.rs#L45](https://github.com/matrix-org/matrix-rust-sdk/blob/89c29083040083e3195406d6a905fd7132bdbfe1/crates/matrix-sdk/tests/integration/encryption/verification.rs#L45), [#L71](https://github.com/matrix-org/matrix-rust-sdk/blob/89c29083040083e3195406d6a905fd7132bdbfe1/crates/matrix-sdk/tests/integration/encryption/verification.rs#L71)):
+
+```rust
+// The device is not considered cross signed yet
+…
+// Force a keys query to pick up the cross-signing state
+```
+
+Timeline from an Element X iOS rageshake of a fresh matrix.org registration:
+
+| Time | Event |
+|---|---|
+| 35.545 | `Unverified` published |
+| 37.023 | cross-signing keys and signatures uploaded |
+| 37.691 | still `Unverified` |
+| 39.181 | own-user `/keys/query` (from sync) |
+| 39.352 | `Verified` |
+
+So `wait_for_e2ee_initialization_tasks()` can return while the state still says `Unverified`. Clients that wait for it and then read the state (Element X Android does this) race the sync's keys query and sometimes show the verification screen to an account that's already verified (the Android logs on element-x-android#7724 show it "missed by 127 ms"). Clients that react to the state stream (Element X iOS) show the screen for a few seconds until `Verified` arrives.
+
+## Options considered
+1. **Query our own keys at the end of `bootstrap_cross_signing()`**: after uploading the signatures, `query_keys_for_users([own user])` then `keys_query`, the same pattern as `ensure_device_keys_upload` ([#L2233](https://github.com/matrix-org/matrix-rust-sdk/blob/89c29083040083e3195406d6a905fd7132bdbfe1/crates/matrix-sdk/src/encryption/mod.rs#L2233)). `keys_query` already ends in `update_state_after_keys_query`, so the state becomes `Verified` before the E2EE setup task continues. It touches only `crates/matrix-sdk`. The cost is one extra request per bootstrap.
+2. **Record the signature on the stored own device inside the crypto crate** once the signature upload succeeds, then recompute the state. No network request, and it could also cover identity resets. It touches `matrix-sdk-crypto`'s bootstrap and store, a bigger and more sensitive change.
+3. **Leave it to clients** (wait for sync, or check whether our own identity is trusted locally). That's what Element X does today; every client has to work around it, and the workarounds depend on SDK internals.
+
+## Recommended approach
+Option 1. It's small, uses an existing pattern, and makes `wait_for_e2ee_initialization_tasks()` a reliable point to read the verification state after a bootstrap. The query should be best-effort: if it fails, log a warning and still return `Ok(())`, because the keys and signatures were uploaded. A later sync then catches up, as today.
+
+A prototype of this exists (not pushed yet), adding after `self.client.send(upload_signatures_req).await?;`:
+
+```rust
+// Our own device only counts as cross-signed once a keys query returns the
+// new signature, so query our keys now rather than waiting for a sync.
+let (request_id, request) = olm.query_keys_for_users([olm.user_id()]);
+if let Err(error) = self.client.keys_query(&request_id, request.device_keys).await {
+    warn!("Couldn't query our own keys after bootstrapping cross-signing: {error}");
+}
+```
+
+## Implementation plan
+1. `crates/matrix-sdk/src/encryption/mod.rs`, `Encryption::bootstrap_cross_signing`: add the best-effort own-keys query after the signatures upload.
+2. `crates/matrix-sdk/tests/integration/encryption/verification.rs`:
+   - Add a test: a client with `auto_enable_cross_signing` reports `Verified` once `wait_for_e2ee_initialization_tasks()` returns. It fails without the fix.
+   - Add a test: `bootstrap_cross_signing` still succeeds when the own-keys query fails.
+   - Update `test_own_verification` and `test_reset_cross_signing_resets_verification`, which today expect `Unverified` straight after bootstrapping.
+3. Add a changelog fragment, `crates/matrix-sdk/changelog.d/<PR>.fixed.md`.
+
+## Testing
+- `cargo test -p matrix-sdk --features testing --lib --tests`. In the prototype, 711 unit and 442 integration tests pass.
+- `cargo clippy -p matrix-sdk --all-targets --features testing -- -D warnings`.
+- Manual: register a new account with a client using `auto_enable_cross_signing` and check that `verification_state()` is `Verified` when `wait_for_e2ee_initialization_tasks()` returns.
+
+## Risks and open questions
+- **Identity resets aren't covered.** `reset_cross_signing()` ([#L1629](https://github.com/matrix-org/matrix-rust-sdk/blob/89c29083040083e3195406d6a905fd7132bdbfe1/crates/matrix-sdk/src/encryption/mod.rs#L1629)) and `CrossSigningResetHandle::auth()` ([#L370](https://github.com/matrix-org/matrix-rust-sdk/blob/89c290830400…"""
+
+[mentions]

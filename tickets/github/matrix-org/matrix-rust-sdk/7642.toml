@@ -1,0 +1,69 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7642
+title = "Switching from sync v3 to sliding sync fails again on Synapse ≥ 1.164.0 (error message changed)"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7642"
+state = "open"
+labels = []
+author = "MCPlummet"
+created_at = "2026-12-14T23:42:06Z"
+updated_at = "2026-12-14T23:42:06Z"
+body = """
+### Summary
+
+The fix for #6411 (#7135) no longer works on current Synapse. When a client switches from classic `/sync` to sliding sync, the classic `next_batch` token in the crypto store is sent as `extensions.to_device.since`. Synapse rejects it, and the SDK never deletes the token, because `is_synapse_incompatible_token_error` no longer recognises Synapse's error message.
+
+### Cause
+
+`is_synapse_incompatible_token_error` (`crates/matrix-sdk/src/sliding_sync/mod.rs`) requires the message to start with pydantic's default header:
+
+```rust
+message.starts_with("1 validation error for SlidingSyncBody")
+    && message.contains("'extensions.to_device.since' is invalid")
+    && message.contains("(should look like an int)")
+```
+
+element-hq/synapse#20321 ("Condense Pydantic validation error messages in client API responses") shortened these messages so they no longer include internal model names. It shipped in Synapse 1.164.0 (2026-10-20), six days after #7135 merged.
+
+Before (the message quoted in #6411):
+
+```
+1 validation error for SlidingSyncBody
+extensions.to_device.since
+  Value error, 'extensions.to_device.since' is invalid (should look like an int) [type=value_error, ...]
+```
+
+After (Synapse 1.167.0):
+
+```
+'extensions.to_device.since' is invalid (should look like an int)
+```
+
+The `starts_with` check fails, so the token is never deleted.
+
+### Reproduction
+
+- matrix-sdk 0.20.0 with `e2e-encryption`, and `main` at the time of writing, which has the same check
+- Synapse 1.167.0
+- Log in and sync with classic `/sync` so a `next_batch` token is stored, then start `SlidingSync::sync()` with the to-device extension enabled on the same store.
+
+Every request fails:
+
+```
+ERROR matrix_sdk::http_client: Error while sending request: Api(Server(MatrixError(Error { status_code: 400, body: Standard(StandardErrorBody { kind: InvalidParam, message: "'extensions.to_device.since' is invalid (should look like an int)" }) })))
+```
+
+The SDK never logs `Outdated to_device token loaded from cache. Retrying without token.` The stream ends with the error, and every restart sends the same stale token. Because the token can't be deleted outside the SDK, an existing session can't switch to sliding sync at all. Only fresh logins work.
+
+### Suggested fix
+
+Drop the `starts_with` check and keep the two `contains` checks. Both message formats contain the field name and the reason, so this still matches only this error:
+
+```rust
+message.contains("'extensions.to_device.since' is invalid")
+    && message.contains("(should look like an int)")
+```
+
+The test for #7135 could also cover the shortened message.
+"""
+
+[mentions]

@@ -1,0 +1,39 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 5500
+title = "[meta] Event Cache should directly be integrated inside the sync response flow"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/5500"
+state = "closed"
+labels = ["good first issue"]
+author = "Hywan"
+created_at = "2025-08-07T09:49:18Z"
+updated_at = "2026-10-08T09:38:54Z"
+body = """
+Right now, when a sync response is received, it goes in the sync response flow. It starts at `Client::receive_sync_response`. At the end, it emits a `RoomUpdates` on a broadcast channel. On the other side of this channel, `EventCache` is listening.
+
+Why this decoupled design? If the Event Cache is slow, it's not blocking the sync response, so the whole sync loop (!).
+
+It brings some disadvantages though:
+
+- When an error happens in the Event Cache, it's harder to trace it to the sync response
+  - It means we can't “retry” a sync iteration, or do something “proper” with the sync data
+- When Event Cache has performance issues (it happened recently due to regressions), we don't see it immediately because it runs in parallel, and it's harder to correctly connect them to the real reasons
+- It takes more memory, so more energy, than it should:
+  - Everything that goes in a channel must be cloned, so all events are duplicated
+
+Proposal:
+
+- Event Cache is plugged directly inside the sync response flow
+  - We can apply the updates on the Event Cache with a parallel iterator _per room_ ([hello `rayon`](https://docs.rs/rayon)) to tackle the performance constraint (if the multiple locks allow that, we need to investigate that anyway)
+  - We can remove the `EventCache::listen_task`
+    - One less task!
+    - Less states in case of channel has lagged or is closed
+- Remove this channel
+
+Advantages:
+
+- Event cache errors can bubble up to the sync response flow
+- We can decide to retry a sync if we detect an error
+- It saves memory, so energy
+- No magic. Straightforward and trivial flow!"""
+
+[mentions]

@@ -1,0 +1,64 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7631
+title = "crypto: a failed pre-key message reports our own user ID in `SessionWedged`, so other users' devices are never unwedged"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7631"
+state = "open"
+labels = []
+author = "tylerstyle"
+created_at = "2026-12-13T14:43:59Z"
+updated_at = "2026-12-13T14:43:59Z"
+body = """
+When a pre-key Olm message matches an existing Olm session by session ID but fails to decrypt with it, `Account::decrypt_olm_message` returns `OlmError::SessionWedged` carrying **our own** user ID instead of the sender's. `OlmMachine` passes that user ID to `SessionManager::mark_device_as_wedged`, which looks up the sender's Curve25519 key under our own user, finds no device, and returns `Ok(())` without doing anything. Unwedging is therefore never scheduled for a device that belongs to another user. For our own other devices the lookup happens to succeed, which may be why this hasn't been noticed.
+
+Found by reading the code (AI-assisted). Not yet reproduced in a test.
+
+## Where (matrix-sdk-crypto 0.20.0, unchanged on main at 2eebe29c5765827b1d02c15ec23d16c3aba10d4a)
+
+1. `crates/matrix-sdk-crypto/src/olm/account.rs`, `decrypt_olm_message` (line 1332) receives `sender: &UserId`. In the `OlmMessage::PreKey` branch, when a session with the same session ID fails to decrypt the message:
+
+   ```rust
+   return Err(OlmError::SessionWedged(
+       session.our_device_keys.user_id.to_owned(),   // line 1409: our own user ID
+       session.sender_key(),
+   ));
+   ```
+
+   `Session::our_device_keys` holds our own device keys (`olm/session.rs:53`). The two other `SessionWedged` errors in the same function pass the sender correctly: the normal-message branch (line 1371) and the failed `create_inbound_session` branch (line 1423) both use `sender.to_owned()`.
+
+2. `crates/matrix-sdk-crypto/src/olm/account.rs:1230-1236`: the replay check passes the user ID through unchanged.
+
+3. `crates/matrix-sdk-crypto/src/machine/mod.rs:1751-1753`:
+
+   ```rust
+   if let OlmError::SessionWedged(sender, curve_key) = err
+       && let Err(e) = self.inner.session_manager.mark_device_as_wedged(&sender, curve_key).await
+   ```
+
+4. `crates/matrix-sdk-crypto/src/session_manager/sessions.rs:104-111`: `mark_device_as_wedged` calls `store.get_device_from_curve_key(sender, curve_key)`. With our own user ID and another user's Curve25519 key this returns `None`, so the device is neither added to `users_for_key_claim` nor to `wedged_devices`, and no error or log line says so.
+
+Link: https://github.com/matrix-org/matrix-rust-sdk/blob/2eebe29c5765827b1d02c15ec23d16c3aba10d4a/crates/matrix-sdk-crypto/src/olm/account.rs#L1408-L1411
+
+## Effect
+
+The receiving device never claims a new one-time key for the sender's device and never establishes a replacement Olm session. The sender gets no signal that its session is broken. Until the sender sees a new Olm session from us (only then does it bump `olm_wedging_index` and re-share its outbound Megolm sessions), every to-device message it sends over the broken session fails to decrypt, including `m.room_key`. Messages in those Megolm sessions are then undecryptable, or decryptable only from key backup, which shows them as "authenticity not guaranteed".
+
+## How a test could show it
+
+Similar to `test_session_unwedging` (`session_manager/sessions.rs:829`, which backdates `creation_time` at line 847):
+
+- Alice and Bob are **different users**. Alice creates an outbound Olm session to Bob and encrypts two messages. Both are pre-key messages because Bob hasn't replied yet.
+- Bob decrypts the first one, which creates his inbound session.
+- Move Bob's session `creation_time` back past `UNWEDGING_INTERVAL` (1 hour). Otherwise the interval check hides the bug.
+- Give Bob the second pre-key message with its ciphertext altered, so that it matches the session ID but fails to decrypt and is not a known (replayed) message.
+- Expected: Alice's device is queued for a key claim (`get_missing_sessions` returns a request containing it). Actual: nothing is queued.
+
+## Suggested fix
+
+In the pre-key branch of `decrypt_olm_message`, pass the sender, as the other two branches do:
+
+```rust
+return Err(OlmError::SessionWedged(sender.to_owned(), session.sender_key()));
+```"""
+
+[mentions]
+events = ["m.room_key"]

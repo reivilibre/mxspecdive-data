@@ -1,0 +1,53 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7532
+title = "Timeline: an m.space.parent with empty content (a link removal) becomes FailedToParseState"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7532"
+state = "open"
+labels = []
+author = "beam-bence"
+created_at = "2026-11-20T15:52:55Z"
+updated_at = "2026-11-24T09:20:07Z"
+body = """
+### Summary
+
+An `m.space.parent` state event with empty content (`{}`) shows in the timeline as a parse failure. In Element X it looks like an error, but the event is valid: it removes a parent link.
+
+The spec treats an `m.space.parent` / `m.space.child` link that has no `via` as no link at all. Sending empty content is how clients remove one, and Element Web and bridges both do it. `SpaceParentEventContent` makes `via` required, so the timeline cannot deserialize the event. `TimelineEventHandler::failed_to_parse` then adds a `TimelineItemContent::FailedToParseState` item, and clients render it.
+
+### What users see
+
+Each removal shows up as a separate timeline item, sent by whoever wrote it:
+
+- Element X iOS: *Unsupported event (m.space.parent): missing field `via` at line 1 column 2*
+- Element X Android: *Unsupported event*
+
+A room that moves between Spaces (for example, a bridge or an admin re-parenting it from one Space into a sub-Space) collects one such item per parent removed.
+
+### Steps to reproduce
+
+1. Create a Space `S` and a room `R`.
+2. In `R`, send `m.space.parent` with `state_key` = `S` and content `{"via": ["example.org"]}`.
+3. In `R`, send `m.space.parent` with `state_key` = `S` and content `{}`.
+4. Open `R` in Element X.
+
+**Expected:** the second event reads as the removal of the parent link. It is hidden like the first `m.space.parent`, or shown as a state change.
+**Actual:** a `FailedToParseState` item: `missing field 'via' at line 1 column 2`.
+
+`m.space.child` with `{}` content (how a Space removes a child) presumably hits the same path when a Space's timeline is shown.
+
+### Possible fix
+
+ruma already models this case. `PossiblyRedactedSpaceParentEventContent` has `via: Option<_>` and an `is_valid()` that is `false` when `via` is absent. The timeline could deserialize these two state types via their possibly-redacted content. A `{}` event would then become a "link removed" state item that clients can hide, not a parse failure.
+
+### Environment
+
+- Element X iOS and Element X Android store builds, 2026-11-20
+- Homeserver: Synapse 1.158.0
+- Checked against `matrix-sdk-ui` on `main`: `crates/matrix-sdk-ui/src/timeline/event_handler.rs`, `failed_to_parse` → `FailedToParseState`.
+"""
+
+[mentions]
+events = [
+    "m.space.child",
+    "m.space.parent",
+]

@@ -1,0 +1,56 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7491
+title = "Sending a room message can wait five seconds for a `/keys/query` that it is itself blocking"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7491"
+state = "open"
+labels = []
+author = "Oele"
+created_at = "2026-11-14T00:34:03Z"
+updated_at = "2026-11-14T00:34:03Z"
+body = """
+### Summary
+
+`Room::send` in an encrypted room calls `preshare_room_key`, which calls `Client::claim_one_time_keys(members)`. That function takes `key_claim_lock` and, holding it, calls `OlmMachine::get_missing_sessions`, which for every user without known devices waits up to five seconds for a pending `/keys/query` (`IdentityManager::get_user_devices_for_encryption`, `KEYS_QUERY_WAIT_TIME`). The own user counts as such a user whenever this is the account's only device, because the own device is filtered out of the list.
+
+The pending query is sent by `Client::send_outgoing_requests`, and the first thing that function does is `self.claim_one_time_keys(iter::empty())`, which needs the same `key_claim_lock`. So if a send reaches `claim_one_time_keys` after a sync response has marked the own user's device list as changed and before the next sync iteration has started its outgoing requests, the send waits for a query that cannot go out until the send gives up. Five seconds later the log says
+
+    WARN matrix_sdk_crypto::store: The user has a pending `/keys/query` request which
+    did not finish yet, some devices might be missing. user_id="@own:server"
+
+and the message goes out. `Room::query_keys_for_untracked_or_dirty_users`, which runs just before, does send a `/keys/query` for the dirty users, but a query made with `OlmMachine::query_keys_for_users` does not mark them as up to date.
+
+Seen with matrix-sdk 0.19.1 on two homeserver implementations. The window is a few milliseconds wide in general, but it is hit reliably by anything that sends in reaction to a sync response which also carries `device_lists.changed` for the own user, as homeservers send when the user comes to share an encrypted room with someone: for example a client that answers a room event as soon as its key has arrived.
+
+### Request log of one case
+
+    50.3187  POST /keys/query {other}             query_keys_for_untracked_or_dirty_users
+    50.3197  POST /sync (encryption) 200          own user and the other marked as changed
+    50.3350  POST /sync (encryption) sent         send_outgoing_requests waits for key_claim_lock
+    50.3350  get_missing_sessions starts waiting  holds key_claim_lock
+    55.3371  WARN ... pending `/keys/query` ...   timeout
+    55.3376  POST /keys/query {other, own}        send_outgoing_requests, at last
+    55.3543  PUT /sendToDevice/m.room.encrypted
+    55.3671  PUT /rooms/{id}/send/m.room.encrypted
+
+### Expected
+
+`claim_one_time_keys` does not hold `key_claim_lock` while it waits for a key query, or `send_outgoing_requests` sends its key queries without first waiting for that lock, or the wait is skipped for the own user.
+
+### Workaround used
+
+Before such a send, the client makes its encryption sync go round once (a to-device event to its own device returns the long poll) and waits until that event has come back; the pending query has been sent by then.
+
+### On `main`
+
+The code this is about is still there on `main` at 10c366f (read there, not run there):
+
+- [`claim_one_time_keys` holds `key_claim_lock` across `get_missing_sessions`](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk/src/encryption/mod.rs#L727-L745)
+- [`send_outgoing_requests` begins by taking the same lock](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk/src/encryption/mod.rs#L917-L924)
+- [the five-second wait, `KEYS_QUERY_WAIT_TIME`](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-crypto/src/identities/manager.rs#L1029)
+- [`preshare_room_key` calling `claim_one_time_keys`](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk/src/room/mod.rs#L2532)
+
+This report was prepared with the help of an AI assistant (Claude).
+"""
+
+[mentions]
+events = ["m.room.encrypted"]

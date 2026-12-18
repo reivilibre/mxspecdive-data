@@ -1,0 +1,178 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7445
+title = "Event cache: a subscriber can get a sync update twice, because the update is sent after the state lock is released"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7445"
+state = "closed"
+labels = []
+author = "Oele"
+created_at = "2026-11-06T13:40:05Z"
+updated_at = "2026-11-10T17:56:21Z"
+body = """
+### Summary
+
+`RoomEventCache::subscribe()` returns the room's current events and a receiver for later updates. A subscriber should get every event exactly once: either among the current events or as an update. If `subscribe()` runs on another thread just as a sync response is being applied, it can get the same event both ways.
+
+A `Timeline` built on such a subscription shows that event twice. From then on its items are one position out of step with the events, so later changes land on the wrong item.
+
+This comes from the gap that #7432 describes, between releasing the state lock and sending the diffs. #7439 is the same pattern in back-pagination from disk. Those two are about two writers whose diffs arrive in the wrong order. This one needs only one writer and a new subscriber.
+
+#7248 fixed the same symptom, where the cause was the timeline builder reading the current events a second time. This is a separate race in the event cache itself, and that fix does not cover it.
+
+The code involved is the same in matrix-sdk 0.19.1 and on `main` at e5a8632b.
+
+### Cause
+
+When a sync response comes in, `RoomEventCacheInner::handle_timeline_inner` adds the events while it holds the state lock, releases the lock, and only then sends the update to subscribers ([room/mod.rs](https://github.com/matrix-org/matrix-rust-sdk/blob/e5a8632bed6f394e4edb93c4d78d98e7e5d9e699/crates/matrix-sdk/src/event_cache/caches/room/mod.rs#L480-L501)):
+
+```rust
+let (stored_prev_batch_token, timeline_event_diffs) =
+    state.handle_sync(timeline, &read_receipts).await?;
+
+drop(state);
+
+// ...
+
+if !timeline_event_diffs.is_empty() {
+    self.update_sender.send(
+        RoomEventCacheUpdate::UpdateTimelineEvents(TimelineVectorDiffs {
+            diffs: timeline_event_diffs,
+            origin: EventsOrigin::Sync,
+        }),
+        Some(RoomEventCacheGenericUpdate { room_id: self.room_id.clone() }),
+    );
+}
+```
+
+`RoomEventCache::subscribe` reads the events and creates its receiver while it holds the read lock ([room/mod.rs](https://github.com/matrix-org/matrix-rust-sdk/blob/e5a8632bed6f394e4edb93c4d78d98e7e5d9e699/crates/matrix-sdk/src/event_cache/caches/room/mod.rs#L142-L159)):
+
+```rust
+let state = self.inner.state.read().await?;
+let events =
+    state.room_linked_chunk().events().map(|(_position, item)| item.clone()).collect();
+
+// ...
+
+let subscriber = Subscriber::new(
+    self.inner.update_sender.new_room_receiver(),
+    // ...
+);
+```
+
+If a `subscribe()` on another thread gets the lock after `drop(state)` and before `send`, the events it reads already include the new one, and its receiver already exists when the update is sent. It then gets the new event a second time, as an update.
+
+Back-pagination from the network has no such gap: `conclude_backwards_pagination_from_network` sends its update while it still holds the lock ([room/pagination.rs](https://github.com/matrix-org/matrix-rust-sdk/blob/e5a8632bed6f394e4edb93c4d78d98e7e5d9e699/crates/matrix-sdk/src/event_cache/caches/room/pagination.rs#L454-L464)).
+
+The gap is only a few instructions wide. To hit it, the operating system has to pause the syncing thread at exactly that point, which in practice takes a busy machine with more runnable threads than cores. On a single thread, as in the browser, it cannot happen, because there is no `await` between the two statements.
+
+### Steps to reproduce
+
+I have no steps for an existing client such as Element X. Whether the race happens depends on how the threads are scheduled and not on anything a user does, so it cannot be triggered on demand in an app. The test below shows it in the event cache directly.
+
+In each round, 16 tasks call `subscribe()` in a loop while a sync response adds one event. The tasks that are waiting for the lock at that moment are woken when it is released, which is right where the gap is. The test then checks that no subscriber has an event twice.
+
+To run it, save the test as `crates/matrix-sdk/tests/integration/event_cache/subscribe_race.rs`, add `mod subscribe_race;` to `mod.rs` in that directory, and run:
+
+```
+cargo test -p matrix-sdk --features testing --test integration subscribe_race
+```
+
+On the SDK as it is, the test passes: 300 rounds on an idle 16-core machine did not hit the gap.
+
+To see it fail, make the gap wider in the SDK itself. In `handle_timeline_inner`, the function quoted under "Cause" (`crates/matrix-sdk/src/event_cache/caches/room/mod.rs`), add one line after `drop(state);`:
+
+```diff
+         drop(state);
++        std::thread::sleep(std::time::Duration::from_millis(1));
+```
+
+With that line in place the test fails in the first round:
+
+```
+round 0: a subscriber has 2 events of which 1 are distinct; the last two are
+["$mFHxRd-Su7BoJ-ZONDLDBgD921Lh-YWvsY65ic4ljz4", "$mFHxRd-Su7BoJ-ZONDLDBgD921Lh-YWvsY65ic4ljz4"]
+```
+
+<details>
+<summary>The test</summary>
+
+```rust
+//! A subscriber of a room's event cache must get every event exactly once: either among the
+//! events `subscribe()` returns, or as an update afterwards.
+
+use std::{collections::BTreeSet, time::Duration};
+
+use imbl::Vector;
+use matrix_sdk::{
+    deserialized_responses::TimelineEvent,
+    event_cache::{RoomEventCacheUpdate, TimelineVectorDiffs},
+    test_utils::mocks::MatrixMockServer,
+};
+use matrix_sdk_test::{JoinedRoomBuilder, event_factory::EventFactory};
+use ruma::{OwnedEventId, room_id, user_id};
+use tokio::{spawn, time::sleep};
+
+/// Subscribers that are waiting for the cache's lock while a sync adds an event.
+const SUBSCRIBERS: usize = 16;
+const ROUNDS: usize = 300;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn test_subscribing_during_a_sync_delivers_no_event_twice() {
+    let server = MatrixMockServer::new().await;
+    let client = server.client_builder().build().await;
+    let room_id = room_id!("!omelette:fromage.fr");
+    server.sync_joined_room(&client, room_id).await;
+
+    let (room_event_cache, _drop_handles) =
+        client.event_cache().unwrap().room(room_id).await.unwrap();
+    // One subscriber for the whole test, so that the cache is never without one.
+    let _first = room_event_cache.subscribe().await.unwrap();
+    let f = EventFactory::new().room(room_id).sender(user_id!("@dexter:lab.org"));
+
+    for round in 0..ROUNDS {
+        // Each of these subscribes again and again until it is the first to see the event
+        // of this round among its initial events.
+        let subscribers: Vec<_> = (0..SUBSCRIBERS)
+            .map(|_| {
+                let cache = room_event_cache.clone();
+                spawn(async move {
+                    loop {
+                        let (initial, subscriber) = cache.subscribe().await.unwrap();
+                        if initial.len() > round {
+                            return (initial, subscriber);
+                        }
+                    }
+                })
+            })
+            .collect();
+
+        server
+            .mock_sync()
+            .ok_and_run(&client, |sync_builder| {
+                sync_builder.add_joined_room(
+                    JoinedRoomBuilder::new(room_id)
+                        .add_timeline_event(f.text_msg(format!("message {round}"))),
+                );
+            })
+            .await;
+
+        for subscriber in subscribers {
+            let (initial, mut updates) = subscriber.await.unwrap();
+            // Whatever the cache announced after this subscriber came in.
+            sleep(Duration::from_millis(5)).await;
+            let mut events: Vector<TimelineEvent> = initial.into();
+            while let Ok(update) = updates.try_recv() {
+                if let RoomEventCacheUpdate::UpdateTimelineEvents(TimelineVectorDiffs {
+                    diffs,
+                    ..
+                }) = update
+                {
+                    for diff in diffs {
+                        diff.apply(&mut events);
+                    }
+                }
+            }
+
+            let ids: Vec<OwnedEventId> =
+                events.iter().filter_map(|e| e.event_id().map(ToOwned::to_…"""
+
+[mentions]

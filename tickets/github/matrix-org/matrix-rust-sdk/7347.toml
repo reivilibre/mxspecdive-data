@@ -1,0 +1,86 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7347
+title = "Per-room room key recipient exclusions (keep chosen members out of a room's Megolm session)"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7347"
+state = "open"
+labels = ["A-Encryption"]
+author = "blackflame007"
+created_at = "2026-10-26T22:54:28Z"
+updated_at = "2026-11-03T10:57:38Z"
+body = """
+
+**Use case.** Bots that should only see messages addressed to them ("privacy mode", as Telegram and Discord call it). In an E2EE room every member's devices receive the room key, so a bot that is told to ignore everything except mentions can still decrypt the whole room. Policy can't fix that; key distribution can. A client that knows a member is such a bot would like to leave that member out of the room key share, and deliver addressed messages to the bot separately (e.g. as Olm-encrypted to-device events, which `encrypt_and_send_raw_to_device` already makes possible).
+
+Today the only way to keep a device from receiving room keys is to blacklist it, which is global: the bot would then also lose its keys in its 1:1 DMs.
+
+**Proposal.** A per-room set of excluded user IDs that `BaseClient::share_room_key` filters out of the recipient list before calling `OlmMachine::share_room_key`. Because the existing share strategy already rotates the outbound session when a previous recipient is no longer in the recipient set ("a user left"), excluding someone who already holds the current session rotates it, so they can't read anything sent afterwards. Re-including them shares the session from the current index, as for a new member.
+
+A minimal implementation against 0.19.1 (two hunks in `matrix-sdk-base`): an in-memory `BTreeSet<OwnedUserId>` on `Room` with `set_room_key_exclusions` / `room_key_exclusions`, and a `members.retain(...)` in `share_room_key`:
+
+```diff
+diff --git a/crates/matrix-sdk-base/src/client.rs b/crates/matrix-sdk-base/src/client.rs
+index d7bef4fe..2a569ff3 100644
+--- a/crates/matrix-sdk-base/src/client.rs
++++ b/crates/matrix-sdk-base/src/client.rs
+@@ -1063,7 +1063,12 @@ impl BaseClient {
+                     RoomMemberships::ACTIVE
+                 };
+ 
+-                let members = self.state_store.get_user_ids(room_id, filter).await?;
++                let mut members = self.state_store.get_user_ids(room_id, filter).await?;
++                // BRODEC patch: room key recipient exclusions.
++                let excluded = room.room_key_exclusions();
++                if !excluded.is_empty() {
++                    members.retain(|user| !excluded.contains(user));
++                }
+ 
+                 let Some(settings) = EncryptionSettings::from_possibly_redacted(
+                     room_encryption_event,
+diff --git a/crates/matrix-sdk-base/src/room/mod.rs b/crates/matrix-sdk-base/src/room/mod.rs
+index 12e1e2e0..69a31d3f 100644
+--- a/crates/matrix-sdk-base/src/room/mod.rs
++++ b/crates/matrix-sdk-base/src/room/mod.rs
+@@ -105,6 +105,10 @@ pub struct Room {
+ 
+     /// A sender that will notify receivers when room member updates happen.
+     pub room_member_updates_sender: broadcast::Sender<RoomMembersUpdate>,
++
++    /// Users whose devices never receive this room's Megolm keys, though
++    /// they are members (BRODEC patch: room key recipient exclusions).
++    room_key_exclusions: std::sync::Arc<std::sync::RwLock<BTreeSet<OwnedUserId>>>,
+ }
+ 
+ impl Room {
+@@ -134,9 +138,26 @@ impl Room {
+             room_info_notable_update_sender,
+             seen_knock_request_ids_map: SharedObservable::new_async(None),
+             room_member_updates_sender,
++            room_key_exclusions: Default::default(),
+         }
+     }
+ 
++    /// Keep this room's Megolm keys from these members' devices (BRODEC
++    /// patch: room key recipient exclusions).
++    ///
++    /// The next room key share leaves them out. A user newly excluded who
++    /// already holds the current session makes the share rotate it, as when
++    /// a member leaves, so they can't read anything sent after this. Kept in
++    /// memory only: set it before every send.
++    pub fn set_room_key_exclusions(&self, users: BTreeSet<OwnedUserId>) {
++        *self.room_key_exclusions.write().unwrap_or_else(|p| p.into_inner()) = users;
++    }
++
++    /// The members whose devices this room's keys skip (BRODEC patch).
++    pub fn room_key_exclusions(&self) -> BTreeSet<OwnedUserId> {
++        self.room_key_exclusions.read().unwrap_or_else(|p| p.into_inner()).clone()
++    }
++
+     /// Get the unique room id of the room.
+     pub fn room_id(&self) -> &RoomId {
+         &self.room_id
+```
+
+We carry this as a patch today and are happy to turn it into a PR (with tests and a `matrix-sdk` level API on `Room`, e.g. next to `encryption_settings`) if the approach is acceptable. Open questions for maintainers: whether exclusions should persist in the state store, and whether an MSC is wanted for a "this member is mention-only" signal so that other clients in the room can honour it too.
+"""
+
+[mentions]

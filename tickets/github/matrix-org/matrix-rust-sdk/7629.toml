@@ -1,0 +1,64 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7629
+title = 'BackedUpRoomKey rejects `"forwarding_curve25519_key_chain": null`, which mautrix-go clients wrote to key backups'
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7629"
+state = "open"
+labels = []
+author = "thatguywob"
+created_at = "2026-12-12T04:51:39Z"
+updated_at = "2026-12-12T04:51:39Z"
+body = """
+### Summary
+
+`BackedUpRoomKey` (and `ExportedRoomKey`, which shares the deserializer) fails to parse a session whose `forwarding_curve25519_key_chain` is JSON `null`. The backup download skips the entry with:
+
+```
+Couldn't decrypt a room key we downloaded from backups, session ID: …, error: Json(Error("invalid type: null, expected a sequence", line: 3, column: 41))
+```
+
+and the messages that session encrypted stay undecryptable.
+
+### Who writes `null`
+
+mautrix-go wrote `null` for a session that had never been forwarded, because Go encodes a nil `[]string` as `null` and `InboundGroupSession.ForwardingChains` was nil for such sessions. That was fixed on the writer side on 2025-05-06 in mautrix/go@bef23eda and mautrix/go@0ffe3524. gomuks has uploaded the room keys it receives to the key backup since 2024-10-27 (gomuks/gomuks@d432bbc2, `pkg/hicli/backupupload.go`). Entries uploaded between those dates are still in people's backups, and nothing rewrites them.
+
+We ran into this restoring the key backup of a Beeper account in [Mandelbrot](https://github.com/tuna-os/gtk-office-suite/tree/main/mandelbrot), a Fractal fork on matrix-sdk 0.20 (tuna-os/gtk-office-suite#2854).
+
+### Reproduction
+
+matrix-sdk-crypto 0.20.0. The keys in this entry are throwaway keys generated for the test, not from any account.
+
+```rust
+use matrix_sdk_crypto::olm::BackedUpRoomKey;
+
+let entry = r#"{
+  "algorithm": "m.megolm.v1.aes-sha2",
+  "forwarding_curve25519_key_chain": null,
+  "sender_claimed_keys": {
+    "ed25519": "Qd9UPKgkUHW0oqVnSp3KAKQNvVLxz45A/NSxyl30pKo"
+  },
+  "sender_key": "FlV8Q7vPzDXEPDpPjHbS6oCb1xgbiCVVIJbd4TG4jgc",
+  "session_key": "AQAAAABJRUgAtNFbjKvf0puO9J15n41Y5jdsAg3fjgdS4iWz6JGwF4zC+wnPyaeMraGaLmuwoxdsNX7CBx55UnXhTt8+NBbEwmOYTBxS3blOuMLEeEwzP/xbvvBrg3VfI4QUpVd7/Ae/OL0Bxi4FY7ickZodnMyyqXaUV5P02syjXi7IJnZFSNrchMgfpAWbx0SsE0ePVikqcuEb3DOP/9G+s5Uz"
+}"#;
+
+// Err: invalid type: null, expected a sequence
+assert!(serde_json::from_str::<BackedUpRoomKey>(entry).is_err());
+// With `[]`, or with the field left out (it is `#[serde(default)]`), it parses.
+assert!(serde_json::from_str::<BackedUpRoomKey>(&entry.replace("null", "[]")).is_ok());
+```
+
+### Suggested fix
+
+The field is already `#[serde(default)]`, so a missing chain is accepted. Treating `null` the same way in `deserialize_curve_key_vec` (`crates/matrix-sdk-crypto/src/types/mod.rs`) would cover these entries:
+
+```rust
+let keys: Vec<String> = Option::<Vec<String>>::deserialize(de)?.unwrap_or_default();
+```
+
+The spec marks the field required and an array, so `null` is the writer's bug, but the backup is the only copy of these keys for a new device, and this is the same kind of leniency as #3211 (`sender_claimed_keys`) and #3247 (the chain's encoding). The same function is used for `ExportedRoomKey` and `m.forwarded_room_key` content, so key export files from the same clients would hit it too.
+
+---
+🐝 **Hive Agent**: `contributor` | **SHA:** `unknown`"""
+
+[mentions]
+events = ["m.forwarded_room_key"]

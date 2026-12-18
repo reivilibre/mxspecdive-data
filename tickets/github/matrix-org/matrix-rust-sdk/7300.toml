@@ -1,0 +1,47 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7300
+title = "Event cache store errors are swallowed during sync, so `pos` still advances and events are lost"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7300"
+state = "closed"
+labels = []
+author = "hughns"
+created_at = "2026-10-16T16:28:49Z"
+updated_at = "2026-10-29T18:11:24Z"
+body = """
+#7204 (which closed #5500) made sliding sync wait for `EventCache::handle_room_updates` before saving `pos`. That fixes the race where the process gets killed between saving `pos` and writing to the event cache (element-hq/element-x-ios#5973). If the process dies in that window now, `pos` is left behind and the response gets replayed. 👍 
+
+However, there is another case that still loses: when the event cache fails to write a room's events. 👎 @manuroe noted this [here](https://github.com/matrix-org/matrix-rust-sdk/issues/5500#issuecomment-5869977074).
+
+### Problem
+
+[`EventCacheInner::handle_room_updates`](https://github.com/matrix-org/matrix-rust-sdk/blob/80d3abbde919e8735d931017499232bfc505b00a/crates/matrix-sdk/src/event_cache/mod.rs#L723-L761) treats per-room failures as non-fatal. It logs them and returns `Ok(())`:
+
+```rust
+if let Err(err) = caches.handle_joined_room_update(joined_room_update).await {
+    // Non-fatal error, try to continue to the next room.
+    error!(%room_id, "handling joined room update: {err}");
+}
+```
+
+The left-room branch does the same. A failing `all_caches_for_room` also hits `continue`.
+
+So if the event cache store fails to write a room's events, the sync still succeeds and `pos` is saved. The server never sends those events again, and the room is left with a gap that never heals. This contradicts the #7204 changelog, which says "if it fails, it makes the entire sync response flow to fail". That's not true for these errors.
+
+One concrete trigger is #7302: `Client::pause` closes the event cache store while a response is still being handled, so the remaining rooms' writes fail this way.
+
+### Reproduction
+
+https://github.com/matrix-org/matrix-rust-sdk/pull/7297 adds a `test_pos_is_not_persisted_if_the_event_cache_fails` unit test which expects the sync to return an error and `pos` not to advance. It is `#[ignore]`d; run it with `cargo nextest run -p matrix-sdk --lib --run-ignored only test_pos_is_not_persisted`. **It fails on `main`.**
+
+### How to fix?
+
+If any error from any room fails the whole sync, one room whose writes keep failing (corrupt data, a bug in handling one event type, etc.) would stop sync for every room. Some options:
+
+1. **Fail only on store errors.** Turn storage and I/O errors into a sync error, and keep treating logic or data errors for a single room as non-fatal.
+2. **Process the rest, then fail.** Handle the remaining rooms, then return an error if any room failed, so `pos` doesn't advance. The cost is that the whole response gets replayed and deduplicated on the next sync.
+3. **Fail the sync, but cap the retries.** After N failures for the same room, log it and move on. This is the most complex, but it can't stop sync for good.
+
+Which of these is preferred or something else? I'm happy to open a PR once there's agreement.
+"""
+
+[mentions]

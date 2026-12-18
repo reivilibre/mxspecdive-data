@@ -1,0 +1,67 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7302
+title = "`SyncService::stop` returns while a sliding sync response may still be processed, so `Client::pause` closes the stores under it"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7302"
+state = "open"
+labels = []
+author = "hughns"
+created_at = "2026-10-16T17:11:51Z"
+updated_at = "2026-11-12T10:24:55Z"
+body = """
+`SyncService::stop()` stops the sync loop, but not the handling of any response in flight. That handler runs in a detached task that nothing awaits. `Client::pause()`, called right after as documented, can close the stores while that handler task is still writing. In the worst case `pos` is persisted ahead of events that never reached the event cache store.
+
+### Mechanism
+
+1. `SyncService::stop` → `room_list_service.stop_sync()` → `SyncLoopStop` on the internal channel ([sync_service.rs:293](https://github.com/matrix-org/matrix-rust-sdk/blob/8769f1ab4e7b5f4e4a89089370ff472f89e1d1c3/crates/matrix-sdk-ui/src/sync_service.rs#L293)).
+2. The loop's `select!` breaks and drops the `sync_once()` future ([sliding_sync/mod.rs:802-813](https://github.com/matrix-org/matrix-rust-sdk/blob/8769f1ab4e7b5f4e4a89089370ff472f89e1d1c3/crates/matrix-sdk/src/sliding_sync/mod.rs#L802-L813)).
+3. `sync_once` handles the response in a `spawn` so it "cannot be cancelled by anything" ([mod.rs:700-730](https://github.com/matrix-org/matrix-rust-sdk/blob/8769f1ab4e7b5f4e4a89089370ff472f89e1d1c3/crates/matrix-sdk/src/sliding_sync/mod.rs#L700-L730)). Dropping the `JoinHandle` detaches it; nobody waits for it.
+4. `Client::pause` closes the stores state → event cache → media → crypto ([client.rs:1288-1297](https://github.com/matrix-org/matrix-rust-sdk/blob/8769f1ab4e7b5f4e4a89089370ff472f89e1d1c3/crates/matrix-sdk-base/src/client.rs#L1288-L1297)). Each close waits only for the SQLite statement in flight; later writes get `StoreClosed` ([connection.rs:240-299](https://github.com/matrix-org/matrix-rust-sdk/blob/8769f1ab4e7b5f4e4a89089370ff472f89e1d1c3/crates/matrix-sdk-sqlite/src/connection.rs#L240-L299)).
+
+### Outcome
+
+`handle_response` does: state-store write → `handle_room_updates` → in-memory `pos` update ([mod.rs:463](https://github.com/matrix-org/matrix-rust-sdk/blob/8769f1ab4e7b5f4e4a89089370ff472f89e1d1c3/crates/matrix-sdk/src/sliding_sync/mod.rs#L463)) → `cache_to_storage`, which writes `pos` to the crypto store ([cache.rs:56-69](https://github.com/matrix-org/matrix-rust-sdk/blob/8769f1ab4e7b5f4e4a89089370ff472f89e1d1c3/crates/matrix-sdk/src/sliding_sync/cache.rs#L56-L69)). Where the detached task is when the stores close decides the result:
+
+| Task is in… | Result |
+|---|---|
+| state-store write | `Err` before `pos` is touched: safe |
+| `handle_room_updates`, crypto store already closed | event cache write fails and is swallowed (#7300), `pos` write fails too. With `share_pos` the next sync re-reads the old `pos` and replays the response, which persists the events (until then they exist only in memory): no loss |
+| `handle_room_updates`, crypto store **not yet** closed | event cache write swallowed, `pos` written: **loss**, killed or not |
+
+For the last row to occur, the stores must close while the task is inside `handle_room_updates`. The task writes room by room, so processing time grows with the size of the response. Once a single write fails, the rest fail instantly and the task reaches the `pos` write almost immediately, while the crypto store closes only after the event cache and media stores have finished closing: a few milliseconds at least, up to ~10 s if their read pools are draining. So once an event cache write has failed, the `pos` write almost always still succeeds.
+
+### Reproduction
+
+UPDATE: see [update below](https://github.com/matrix-org/matrix-rust-sdk/issues/7302#issuecomment-6820996438) about scope and reproduction.
+
+<del>[`test_pause_after_stop_sync_persists_pos_ahead_of_the_event_cache`](https://github.com/hughns/matrix-rust-sdk/blob/test/pause-during-response-handling/crates/matrix-sdk/src/sliding_sync/mod.rs) in #7301. `#[ignore]`d; run with `cargo nextest run -p matrix-sdk --lib --run-ignored only test_pause_after_stop_sync`.</del>
+
+<del>Two-room response, event cache store blocked on room A's write. `stop_sync()`: the loop exits within a second while the handler still holds the position lock (both asserted). `Client::pause()`, then unblock: A's in-flight write completes, B's hits the closed store. Result, 4/4 tries:</del>
+
+```
+`pos` Some("0") is persisted but not all the events are stored (room A: true, room B: false)
+```
+```
+ERROR handle_room_updates: handling joined room update: the event cache store is closed room_id=!b:example.org
+DEBUG handle_response: Updating `pos` new_pos="0"
+```
+
+<del>Caveat: the in-memory crypto store stays writable after `close()`, so in the test the `pos` write always succeeds. With SQLite it only succeeds if the task reaches it before the crypto store closes, a few milliseconds to ~10 s after the event cache store. The test proves the ordering is possible; it doesn't say how often it occurs.</del>
+
+### Related
+
+- #5500 / #7204: the sync now waits for the event cache before persisting `pos`. This issue: the task running that sync isn't waited for.
+- #7300: fixing the swallowed error turns the last row into a failed sync and a replay, but doesn't remove the need to drain before pausing.
+- #6495 (pause/resume) noted the sync service and pause "still need to be coordinated in the right order"; no follow-up was filed.
+
+### Possible fixes
+
+1. Make `stop_sync` / `SyncService::stop` await the detached handler (it holds the position lock, so waiting on that may be enough).
+2. Make `Client::pause` take the position lock before `close_stores`, for callers that bypass `SyncService`.
+
+### Who is affected
+
+- Element X iOS: only with feature flag enabled. There is a feature flag which is disabled by default. If enabled then calls a made to `pause()`
+- Element X Android: not affected. It stops sync in the background but doesn't call `pause`.
+- Other clients: unknown - they could be affected if they use `pause()`."""
+
+[mentions]

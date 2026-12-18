@@ -1,0 +1,48 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7618
+title = '"Room is unknown" logged at ERROR level for every room on the first sync after login'
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7618"
+state = "open"
+labels = []
+author = "sozialwelten"
+created_at = "2026-12-07T18:20:40Z"
+updated_at = "2026-12-07T18:20:40Z"
+body = """
+While working on matrix-commander-rs (https://github.com/8go/matrix-commander-rs/pull/302), I noticed that matrix-sdk 0.20.0 logs
+
+    ERROR matrix_sdk::latest_events::room_latest_events: Room is unknown room=WeakRoom { client: WeakClient { client: (Weak) }, room_id: "!..." }
+
+in two situations. Nothing fails. The message comes from `RoomLatestEvents::update_with_event_cache()` (`src/latest_events/room_latest_events.rs`, line 161 in 0.20.0) when `WeakRoom::get()` returns `None`.
+
+`WeakRoom::get()` returns `None` either when the client is gone or when the client does not know the room. To tell these apart, I added a helper to a local copy of matrix-sdk 0.20.0 and logged its value with the message:
+
+    // src/room/mod.rs, impl WeakRoom
+    pub fn client_alive(&self) -> bool {
+        self.client.get().is_some()
+    }
+
+    // src/latest_events/room_latest_events.rs
+    error!(room = ?self.inner.weak_room, client_alive = self.inner.weak_room.client_alive(), "Room is unknown");
+
+Setup: Synapse homeserver, account with 55 joined rooms, sqlite store, Linux x86_64.
+
+**1. First sync after login, fresh store**
+
+Calls: `Client::builder().homeserver_url(..).sqlite_store(path, None).build()`, then `client.matrix_auth().login_username(user, password).initial_device_display_name(..).send()`, then `client.sync_once(SyncSettings::new().timeout(..))`.
+
+Result: 55 messages within 6 ms, exactly one per joined room, all with `client_alive=true`. So the client is alive, but `Client::get_room()` does not know the room at that moment. The next run with the same store (restore session, `sync_once`) logged nothing.
+
+**2. After `Room::forget()`**
+
+Calls: restore session, `sync_once`, `client.get_room(id)` for a room left in an earlier run, `room.forget()`, then the program ends.
+
+Result: one message, for the forgotten room, with `client_alive=false`. So when the update for that room ran, the client had already been dropped. From this I cannot tell whether the client would still have known the room.
+
+Creating a room with `create_room()`, leaving it, and the syncs in between logged nothing.
+
+I tested 0.20.0 only. On `main` (1731e7a), `update_with_event_cache()` and `WeakRoom::get()` look the same.
+
+For the user nothing goes wrong in either case, so ERROR seems too high. Whether case 1 points to an ordering issue between the room list and the latest-events update during sync, you will know better than I do. I can run further tests if that helps.
+"""
+
+[mentions]

@@ -1,0 +1,38 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7625
+title = "Thread timeline stops back-paginating after restart when replies arrived only through sync"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7625"
+state = "open"
+labels = []
+author = "m-wilkowski"
+created_at = "2026-12-10T16:01:59Z"
+updated_at = "2026-12-10T16:01:59Z"
+body = """
+### Summary
+
+After a restart, a thread timeline (`TimelineFocus::Thread`) shows only the replies that arrived through sync, and back-pagination reports `reached_start = true` without ever calling `/relations`. Older replies never load.
+
+### Steps to reproduce
+
+1. A thread root exists in a room. The client has never back-paginated this thread.
+2. Another user posts 25 replies to the thread while the client is syncing.
+3. The client opens the thread (`TimelineFocus::Thread { root_event_id }`): all replies are shown, since the in-memory linked chunk is empty and pagination goes to the network.
+4. Restart the client, open the same thread and back-paginate with `Timeline::paginate_backwards(20)` until it returns `true`.
+
+Expected: all 25 replies and the root.
+Actual: only the last few replies, which arrived through sync after the thread linked chunk was created. `paginate_backwards` returns `true` on the first call and the root is not in the timeline.
+
+### Cause, as far as I can tell
+
+In `event_cache/caches/thread/state.rs`, `handle_sync` pushes live thread events with `push_live_events(prev_batch_token.map(Gap), …)`. When the sync timeline for the room is not limited there is no previous-batch token, so the first chunk of a thread that was never paginated is written to the store without a gap before it.
+
+On the next start, `load_more_events_backwards` in `event_cache/caches/thread/pagination.rs` reloads that chunk from disk and sets `reached_start = new_first_chunk.previous.is_none()`, which is `true`, so `run_backwards_once` reports the start of the thread. The check a few lines above, which only reports the start when the first event is the thread root, does not run on this path.
+
+A possible fix: when the reloaded first chunk has no previous chunk, report the start only if its first event is the thread root, and otherwise return `LoadMoreEventsBackwardsOutcome::Gap { prev_token: None, … }` like the `Ok(None)` branch does.
+
+### Versions
+
+`matrix-sdk` and `matrix-sdk-ui` 0.19.1; the same code is on `main` today. Synapse homeserver.
+"""
+
+[mentions]

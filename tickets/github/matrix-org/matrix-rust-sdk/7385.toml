@@ -1,0 +1,80 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7385
+title = "Shared history: invite acceptance record is lost when sync processes our join before room_joined"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7385"
+state = "open"
+labels = ["A-Encryption"]
+author = "shinaoka"
+created_at = "2026-10-30T05:39:44Z"
+updated_at = "2026-11-03T10:57:13Z"
+body = """
+### Summary
+
+`Client::join_room_by_id` reads the inviter before sending `/join` (`prepare_join_room_by_id`) and passes it to `BaseClient::room_joined`. `room_joined` stores the pending key-bundle acceptance record (`store_room_pending_key_bundle`, MSC4268 shared history) only inside `if room.state() != RoomState::Joined`, and only when the previous state was `Invited`.
+
+If a sync response that already contains our own join is processed between the `/join` request and `room_joined`, the room is `Joined` by the time `room_joined` runs. The record is then silently skipped, even though an inviter captured from the invite is known. The immediate import attempt in `finish_join_room` still runs, but if the bundle is not available or downloadable at that moment, nothing remembers the acceptance. The bundle is never imported later, either by the bundle receiver task or by the startup task, so the history shared by the inviter is lost for that room.
+
+### How it shows up
+
+We hit this in an end-to-end test against a real local homeserver (Tuwunel) that accepts an invite, defers the bundle download, and checks the pending record afterwards. Run on a fast machine, it passes. When the whole process is restricted to two CPUs, or run on a hosted CI runner, it fails every time. Tracing the room state showed the room becoming `Joined` through sync before `join_room_by_id` returned, and no pending record was ever written; it was not written and later cleared. With Sliding Sync the joined room usually arrives in a response that was already in flight, so the ordering is common on slower clients.
+
+### Minimal reproduction (unit test, `matrix-sdk-base`)
+
+Against current `main` this fails at the `assert_matches!`:
+
+```rust
+#[cfg(feature = "e2e-encryption")]
+#[async_test]
+async fn test_invite_details_are_set_when_sync_sees_the_join_first() {
+    let user_id = user_id!("@alice:localhost");
+    let inviter = user_id!("@bob:localhost");
+    let client = logged_in_base_client(Some(user_id)).await;
+    let room_id = room_id!("!invited:localhost");
+
+    let mut sync_builder = SyncResponseBuilder::new();
+    let response =
+        sync_builder.add_invited_room(InvitedRoomBuilder::new(room_id)).build_sync_response();
+    client.receive_sync_response(response).await.unwrap();
+
+    // The inviter was read before `/join`, but the sync carrying our own join is
+    // processed before the join completes.
+    sync_builder.clear();
+    let response = sync_builder
+        .add_joined_room(matrix_sdk_test::JoinedRoomBuilder::new(room_id))
+        .build_sync_response();
+    client.receive_sync_response(response).await.unwrap();
+
+    client.room_joined(room_id, Some(inviter.to_owned())).await.unwrap();
+
+    assert_matches!(
+        client.get_pending_key_bundle_details_for_room(room_id).await,
+        Ok(Some(details))
+    );
+    assert_eq!(details.inviter, inviter);
+}
+```
+
+The same failure occurs when the invite and the join arrive through `process_sliding_sync`.
+
+### Proposed fix
+
+The knowledge that the user accepted an invite lives with the caller that captured the inviter before `/join`, not in the room's current state. A fix that keeps that provenance explicit:
+
+- Leave `BaseClient::room_joined` unchanged. A plain call for a room that is already joined, with any inviter, still records nothing, so the existing guarantee that the homeserver cannot make us accept an arbitrary bundle stays as it is.
+- Add `BaseClient::room_joined_after_invite(room_id, inviter)`. The caller asserts that it saw the room invited by `inviter` before sending the join. It reads the room state under the state-store lock. It records the acceptance when the room is `Invited`, or when it was already known and a sync response has since marked it `Joined`. It records nothing for a room that was unknown before the call, as `test_invite_details_are_set` requires today.
+- `PreJoinRoomInfo` remembers which room the inviter was read from. `Client::finish_join_room` uses the inviter, for both `room_joined_after_invite` and `maybe_accept_key_bundle`, only when the join response names that same room, and calls `room_joined(room_id, None)` otherwise. Today an inviter read for one room is applied to whatever room the response names, for example after an alias was re-pointed. This hardens that case too.
+
+We carry this in a fork with tests:
+
+- `matrix-sdk-base`: the race through sync v2 and through Sliding Sync, and a negative test (a long-joined room through `room_joined` with an inviter, and an unknown room through `room_joined_after_invite`, both record nothing).
+- `matrix-sdk` (mock server): the join response is held while a sync delivers the joined room, and the acceptance must be recorded. A second test has a join response that names a different room we are also invited to, and nothing is recorded for it.
+
+The core change is about 70 lines, and we would be happy to open a PR if this direction is acceptable. A narrower alternative is to pass the pre-join room state into `room_joined` instead of adding a method.
+
+### Related question (not addressed by the fix above)
+
+The invited-room processors (sync v2 `update_invited_room`, and the Sliding Sync `invite_state` branch) also clear the pending record. A stale response that still carries the invite and is processed *after* `room_joined` would therefore erase a freshly stored record. Such a response would also move the room back to `Invited`, so it looks like a general response-ordering question rather than part of this race. We have not observed that ordering in our traces.
+"""
+
+[mentions]
+mscs = [4268]

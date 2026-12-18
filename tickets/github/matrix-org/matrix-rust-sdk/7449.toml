@@ -1,0 +1,35 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7449
+title = "`LinkedChunk` writes through read-only pointers (UB under Miri)"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7449"
+state = "closed"
+labels = []
+author = "bardiharborow"
+created_at = "2026-11-07T17:21:14Z"
+updated_at = "2026-11-10T09:36:32Z"
+body = """
+[`Chunk::as_ptr`](https://github.com/matrix-org/matrix-rust-sdk/blob/e5a8632bed6f394e4edb93c4d78d98e7e5d9e699/crates/matrix-sdk-common/src/linked_chunk/mod.rs#L1398-L1400) builds the list's link pointers from a shared reference:
+
+```rust
+pub fn as_ptr(&self) -> NonNull<Self> {
+    NonNull::from(self)
+}
+```
+
+A pointer derived from `&self` is read-only, but `LinkedChunk` later turns these pointers back into `&mut Chunk` (e.g. in [`latest_chunk_mut`](https://github.com/matrix-org/matrix-rust-sdk/blob/e5a8632bed6f394e4edb93c4d78d98e7e5d9e699/crates/matrix-sdk-common/src/linked_chunk/mod.rs#L261-L268)) and writes through them. That is undefined behaviour.
+
+To reproduce locally, run:
+
+```sh
+MIRIFLAGS=-Zmiri-permissive-provenance cargo +nightly miri test -p matrix-sdk-common --lib linked_chunk::tests::test_clear
+```
+
+```
+error: Undefined Behavior: trying to retag from <1642622> for Unique permission at alloc390816[0x0], but that tag only grants SharedReadOnly permission for this location
+help: <1642622> was created by a SharedReadOnly retag at offsets [0x0..0x40]
+    --> crates/matrix-sdk-common/src/linked_chunk/mod.rs:1399:9
+```
+
+43 of the 95 `linked_chunk` tests fail under Miri this way."""
+
+[mentions]

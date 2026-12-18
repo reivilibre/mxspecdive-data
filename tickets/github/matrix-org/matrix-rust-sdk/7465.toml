@@ -1,0 +1,167 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7465
+title = "[meta] Moving to the stable version of Sliding Sync (MSC4186)"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7465"
+state = "open"
+labels = []
+author = "Hywan"
+created_at = "2026-11-10T12:13:55Z"
+updated_at = "2026-11-30T17:07:54Z"
+body = """
+Long story short:
+
+- We started experimenting with MSC3575 to imagine a new syncing mechanism:
+  - Server-side: MSC3575 was developed in a proxy, running on top of Synapse,
+  - Client-side: The SDK was supporting sync v2 (the legacy sync) and v3 (MSC3575).
+- We were happy with MSC3575 and decided to clean everything up and to start on sane foundations: it led to the creation of MSC4186, originally named _simplified MSC3575_:
+  - It was a breaking change compared to MSC3575,
+  - Request and response formats were not the same,
+  - The version was different, the endpoint was different etc.
+  - Server-side: MSC4186 is developed inside Synapse and other homeservers, no more proxy,
+  - Client-side: The SDK was supporting v3 (the legacy sync), MSC3575, and unstable MSC4186:
+    - We have developed a `sliding_sync::Version` mechanism to detect and to choose the most appropriate sync versions automatically:
+      - https://github.com/matrix-org/matrix-rust-sdk/pull/3889
+      - https://github.com/matrix-org/matrix-rust-sdk/pull/3963
+- We were happy with MSC4186 but we kept iterating to improve it, to make it more robust and future-proof; the MSC number was the same,
+- When MSC4186 was in good shape, we decided to drop support for MSC3575:
+  - https://github.com/matrix-org/matrix-rust-sdk/pull/4531
+- MSC4186 kept maturing,
+- Recently, MSC4186 has been merged:
+  - **Stable sliding sync version is v4**,
+  - Unstable and stable versions of MSC4186 **are not compatible**, despite both are MSC4186,
+  - The `well_known` feature flag is `org.matrix.simplified_msc3575.stable`,
+  - It's partly our fault: we wanted to get the most stable version as soon as possible, we knew some breaking changes would happen, but that's fine.
+
+Now it's time to implement v4, aka the stable MSC4186. Once and for all. Nonetheless, we still need to support unstable version for the transition period (maybe a year or two, need to be defined).
+
+# Plan
+
+The plan is in 3 phases:
+
+1. Ruma,
+2. Detect v4,
+3. Use v4.
+
+## Ruma
+
+Similarly to the unstable MSC4186 implementation (https://github.com/ruma/ruma/pull/1907), we need to implement v4, ideally with automatic conversions between the two (with `From`).
+
+- [x] https://github.com/ruma/ruma/pull/2645
+
+## Detect v4, i.e. Update `Version` and `VersionBuilder`
+
+- [x] Rename the following symbols:
+  - [x] `Version::Native` to `Version::Unstable`,
+  - [x] `VersionBuilder::Native` to `VersionBuilder::Unstable`,
+  - [x] `VersionBuilder::DiscoverNative` to `VersionBuilder::DiscoverUnstable`,
+- [x] Add `Version::Stable`, `VersionBuilder::Stable` and `VersionBuilder::DiscoverStable`,
+- [x] Perhaps adds `VersionBuilder::Discover` to automatically try `DiscoverStable` first, then `DiscoverUnstable`,
+- [x] Update `VersionBuilder::build`
+- [x] Update `Client::available_sliding_sync_versions`
+- [x] Maybe update `Client::has_encrypted_rooms`.
+
+Linked PR:
+
+- https://github.com/matrix-org/matrix-rust-sdk/pull/7479
+- https://github.com/matrix-org/matrix-rust-sdk/pull/7571
+
+## Use v4
+
+Two possibilities here: a **risky** one, or a **safe** one:
+
+- **Risky approach** is to move the whole codebase from unstable to stable, and to fallback unstable to stable when it's needed,
+- **Safe approach** is to convert requests and responses from unstable to stable, and later, to move the whole codebase from unstable to stable.
+
+I tend to prefer the **safe approach** even it requires more work. This is what we've done to migrate from MSC3575 to unstable MSC4186. This is open to debate.
+
+Let's assume we want to do the **risky approach**, here what we need to do:
+
+The codebase is already using `ruma::api::client::sync::sync_events::v5 as http` everywhere[^1]. `ruma::api::client::sync::sync_events::v5` has been renamed `msc4186` in https://github.com/ruma/ruma/pull/2649, so we need to update our codebase anyway, so better do the following:
+
+[^1]: `v5` means unstable MSC4186 here. Good it has been renamed.
+
+- [ ] Move to `ruma::api:client::sync::sync_events::v4 as http` everywhere,
+- [ ] Update `Client::process_sliding_sync` & siblings,
+- [ ] Update `SlidingSync::send_sync_request` to support a generic response, something like:
+  ```rust
+  async fn send_sync_request<Request>(&self, request: Request, …) -> …
+  where
+      Request: OutgoingRequest + Clone + Debug + Send + Sync + 'static,
+      Request::IncomingResponse: Send
+          + Sync
+          + Into<http::Response>,
+  ```
+- [ ] Update `SlidingSync::sync_once` to support a generic request with `Into`, something like:
+  ```rust
+  let response = request.await?;
+  let response = Into::<http::Response>::into(response);
+  ```
+- [ ] Update all the tests.
+
+### Challenges
+
+#### Ranges (difficulty: easy)
+
+Currently, `sliding_sync::list::request_generator` supports multiple ranges per list:
+
+https://github.com/matrix-org/matrix-rust-sdk/blob/ed136c696b2988dd34e1ae4d60192193483d8e2d/crates/matrix-sdk/src/sliding_sync/list/request_generator.rs#L73-L83
+
+However, concretely, we compute a single range every time, because we never wanted to support multiple ranges for the same list. Hopefully for us!
+
+https://github.com/matrix-org/matrix-rust-sdk/blob/ed136c696b2988dd34e1ae4d60192193483d8e2d/crates/matrix-sdk/src/sliding_sync/list/request_generator.rs#L148-L173
+
+https://github.com/matrix-org/matrix-rust-sdk/blob/ed136c696b2988dd34e1ae4d60192193483d8e2d/crates/matrix-sdk/src/sliding_sync/list/request_generator.rs#L174-L198
+
+So we keep the same code, but we return a single range (`Ok(next_range)`) instead of a vector of 1 range (`Ok(vec![next_range])`).
+
+- [x] Support single range
+  - https://github.com/matrix-org/matrix-rust-sdk/pull/7522
+
+#### Changes to `required_state` (difficulty: easy)
+
+In final MSC4186, the `required_state` field is now an object instead of an array of pairs. I think this can be handled at the `ruma`'s level, it's a straightforward conversion. But it must be checked. Some code like:
+
+https://github.com/matrix-org/matrix-rust-sdk/blob/ce0552083826b15f41e05cf03abbca0d6b9e68d2/crates/matrix-sdk-ui/src/room_list_service/mod.rs#L77-L106
+
+should be updated accordingly.
+
+- [ ] Update how `required_state` is consumed.
+
+#### Bump stamp (difficulty: hard)
+
+In final MSC4186, [in the Activity Ordering Section](https://github.com/matrix-org/matrix-spec-proposals/blob/erikj/sss/proposals/4186-simplified-sliding-sync.md#activity-ordering):
+
+> Rooms are _**not**_ ordered by "`bump_stamp`", a field returned in the room response.
+
+In the SDK, we have always mapped `bump_stamp` to a _recency stamp_ (see https://github.com/matrix-org/matrix-rust-sdk/pull/5617). I don't know if this still holds!
+
+- [ ] Ensure the aliasing semantics from `bump_stamp` to `recency_stamp` still holds.
+
+#### Changes to `timeline_limit` (difficulty: medium)
+
+In final MSC4186, [in the Changes to `timeline_limit` Section](https://github.com/matrix-org/matrix-spec-proposals/blob/erikj/sss/proposals/4186-simplified-sliding-sync.md#changes-to-timeline_limit), it presents `expanded_timeline`. This value has been computed client-side in several places, including the Event Cache.
+
+Should we keep computing this value client-side, or should we rely on the server-provided value? My personal take is that we **MUST KEEP** computing this value client-side to limit the number of bugs. The more we control, the better.
+
+Note that `expanded_timeline` is a renaming of a previous field, `unstable_expanded_timeline`, that we never used, which confirms me it's fine to ignore it entirely in the SDK for the moment.
+
+- [ ] Done.
+
+##### Sticky values (difficulty: easy)
+
+Final MSC4186 removes all notions of sticky values. A clean up has already been made in the past:
+
+- https://github.com/matrix-org/matrix-rust-sdk/pull/6002
+- https://github.com/matrix-org/matrix-rust-sdk/pull/6009
+
+- [ ] We must ensure all stickiness assumption is removed from the codebase. It should already be the case, but better check again.
+
+#### `membership` field (difficulty: medium)
+
+- [ ] We might need to update `matr…"""
+
+[mentions]
+mscs = [
+    3575,
+    4186,
+]

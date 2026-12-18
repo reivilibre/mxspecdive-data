@@ -1,0 +1,76 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7359
+title = "SQLite Usage Audit"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7359"
+state = "open"
+labels = []
+author = "stefanceriu"
+created_at = "2026-10-28T09:03:34Z"
+updated_at = "2026-10-29T15:14:37Z"
+body = """
+# SQLite stores audit: correctness, WAL/VACUUM, performance
+
+Audit of `crates/matrix-sdk-sqlite`: the state, event cache, crypto and media stores, plus the shared connection and utility code. Links point to [`cdfdcc9`](https://github.com/matrix-org/matrix-rust-sdk/tree/cdfdcc9160018f2ea76c8df7f86f9bde74c8ae4b/crates/matrix-sdk-sqlite).
+
+Items marked ✅ were checked against the code. The others are plausible and need a closer look before fixing. Index claims were tested with `EXPLAIN QUERY PLAN` on scratch databases built from the migrations.
+
+---
+
+## 🔴 Correctness and data loss
+
+- [x] ✅ **Event cache: `PushItems` stores wrong positions when an item is skipped.** [`event_cache_store.rs:859`](https://github.com/matrix-org/matrix-rust-sdk/blob/cdfdcc9160018f2ea76c8df7f86f9bde74c8ae4b/crates/matrix-sdk-sqlite/src/event_cache_store.rs#L859)
+  `.filter_map(invalid_event).enumerate()` counts only the items that survive the filter. If an event with no ID or no type is dropped, every later item is stored one position too low, and `ReplaceItem`, `RemoveItem` and dedup then hit the wrong rows. Fix: call `.enumerate()` before `.filter_map(...)`. 
+  - Handled in #7371, the problem came from letting the in-memory and store representations diverge, to begin with.
+- [ ] ✅ **State store: the v5 migration writes version 4.** [`state_store.rs:311`](https://github.com/matrix-org/matrix-rust-sdk/blob/cdfdcc9160018f2ea76c8df7f86f9bde74c8ae4b/crates/matrix-sdk-sqlite/src/state_store.rs#L311)
+  If v6 fails, the next open re-runs `004`, which drops `send_queue_events` and loses queued sends. Fix: `set_db_version(5)`.
+- [ ] **Crypto: `backed_up` can flip back to `TRUE` after a backup reset.** [`crypto_store.rs:642`](https://github.com/matrix-org/matrix-rust-sdk/blob/cdfdcc9160018f2ea76c8df7f86f9bde74c8ae4b/crates/matrix-sdk-sqlite/src/crypto_store.rs#L642)
+  The upsert always copies `backed_up` from the in-memory pickle, and `reset_backup_state` doesn't take `save_changes_lock`. A stale save after a reset leaves the key out of the new backup: possible key loss. `_backup_version` is ignored everywhere, while the memory store honours it. Fix: add a `backed_up_to` version column.
+- [ ] ✅ **All stores: migrations race across processes (app + NSE).**
+  `db_version()` is read outside any transaction, and each step runs in a DEFERRED transaction. Two processes opening right after an upgrade both run the same step; the second fails on `CREATE TABLE` or `ADD COLUMN`, and the store fails to open. Fix: run each step in `BEGIN IMMEDIATE` and re-read the version inside it.
+- [ ] ✅ **State and crypto: write transactions are DEFERRED.** [`utils.rs:307`](https://github.com/matrix-org/matrix-rust-sdk/blob/cdfdcc9160018f2ea76c8df7f86f9bde74c8ae4b/crates/matrix-sdk-sqlite/src/utils.rs#L307)
+  Across processes, a transaction that starts with a read gets `SQLITE_BUSY_SNAPSHOT` when it upgrades to a write, and `busy_timeout` doesn't retry that. The event cache already uses `Immediate`. Fix: `transaction_with_behavior(Immediate)` on the write connection.
+- [ ] ✅ **Event cache: `threads` rows are never deleted, and `load_thread_info` races.** [`event_cache_store.rs:1469`](https://github.com/matrix-org/matrix-rust-sdk/blob/cdfdcc9160018f2ea76c8df7f86f9bde74c8ae4b/crates/matrix-sdk-sqlite/src/event_cache_store.rs#L1469)
+  `clear_all_events` leaves stale `ThreadInfo` behind. The check-then-insert spans two connections, so concurrent callers fail on the PK. Fix: `INSERT ... ON CONFLICT DO NOTHING` with a column list, and delete `threads` rows in both `clear_all_events` branches.
+- [ ] ✅ **Crypto: `secrets_inbox` dedup does nothing on encrypted stores.** [`017_add_new_secrets_inbox.sql`](https://github.com/matrix-org/matrix-rust-sdk/blob/cdfdcc9160018f2ea76c8df7f86f9bde74c8ae4b/crates/matrix-sdk-sqlite/migrations/crypto_store/017_add_new_secrets_inbox.sql)
+  The unique index is on the encrypted value, which uses a random nonce, so `INSERT OR IGNORE` never matches and duplicates accumulate. Fix: put a keyed hash in the unique column.
+- [ ] ✅ **Crypto: the `key_requests` double upsert can roll back a whole `save_changes`.** [`crypto_store.rs:701`](https://github.com/matrix-org/matrix-rust-sdk/blob/cdfdcc9160018f2ea76c8df7f86f9bde74c8ae4b/crates/matrix-sdk-sqlite/src/crypto_store.rs#L701)
+  Re-saving a `request_id` whose `info` belongs to another row raises a UNIQUE error. Fix: delete the conflicting `info` row first.
+- [ ] **Crypto: pre-v9 inbound group sessions are invisible to the device batch query.**
+  Migration 009 adds nullable `sender_key` and `sender_data_type` without a backfill. Check whether the crypto crate re-saves these sessions.
+
+## 🌀 WAL and VACUUM
+
+**Current state:**
+- WAL mode is set once, when the DB is created.
+- `synchronous` is FULL, `journal_size_limit` is 10 MB, and `wal_autocheckpoint` is SQLite's default of 1000 pages.
+- `auto_vacuum` is NONE.
+- A full `VACUUM` (checkpoint, then VACUUM, then checkpoint) runs:
+  - after every `remove_room`
+  - after any media cleanup that deletes at least one row; cleanup runs daily by default
+  - from `optimize_stores()`
+  - in some migrations
+
+**Problems:**
+- In WAL mode, VACUUM copies the whole DB through the WAL, so peak disk use is about 3× the DB.
+- It holds the write mutex for its whole run: about 1 s per 400 MB on a Mac SSD, longer on phones.
+
+**Tasks:**
+
+- [ ] ✅ **Drop the full `VACUUM` from `remove_room`.** [`state_store.rs:2072`](https://github.com/matrix-org/matrix-rust-sdk/blob/cdfdcc9160018f2ea76c8df7f86f9bde74c8ae4b/crates/matrix-sdk-sqlite/src/state_store.rs#L2072)
+  Forgetting N rooms means N full rewrites of the DB. Freed pages are reused through the freelist anyway.
+- [ ] ✅ **Only VACUUM when it's worth it.** [`utils.rs:173`](https://github.com/matrix-org/matrix-rust-sdk/blob/cdfdcc9160018f2ea76c8df7f86f9bde74c8ae4b/crates/matrix-sdk-sqlite/src/utils.rs#L173)
+  Compare `PRAGMA freelist_count` with `page_count`, and skip unless free pages are above a threshold (e.g. 25% or N MB).
+- [ ] ✅ **Report busy checkpoints.** [`utils.rs:200`](https://github.com/matrix-org/matrix-rust-sdk/blob/cdfdcc9160018f2ea76c8df7f86f9bde74c8ae4b/crates/matrix-sdk-sqlite/src/utils.rs#L200)
+  `wal_checkpoint(TRUNCATE)` reports `busy` in a result row, and `execute_batch` discards it. A read in flight leaves a WAL the size of the DB behind while the log says "completed". Fix: read the `(busy, log, checkpointed)` row, log when `busy=1`, and optionally retry. The "truncate WAL before vacuum so it has room to grow" comment is misleading.
+- [ ] ✅ **Media: don't VACUUM while holding the write lock after cleanup.** [`media_store.rs:699`](https://github.com/matrix-org/matrix-rust-sdk/blob/cdfdcc9160018f2ea76c8df7f86f9bde74c8ae4b/crates/matrix-sdk-sqlite/src/media_store.rs#L699)
+  With today's read path (see Performance), every media read blocks behind it.
+- [ ] **Media (and maybe event cache): switch to `auto_vacuum = INCREMENTAL`.**
+  Add a migration that runs `PRAGMA auto_vacuum = INCREMENTAL; VACUUM;` once, outside a transaction. Then run `PRAGMA incremental_vacuum(N)` after cleanup instead of a full VACUUM. Space is returned cheaply, with no 3× disk spike.
+- [ ] **Default `synchronous = NORMAL` for the event cache and media stores.**
+  In WAL mode, NORMAL can't corrupt the DB; a power loss only loses the last few commits, which is fine for refetchable caches. Keep FULL for crypto and state (send queue).
+- [ ] ✅ **`vacuum()` returns errors in any build with `debug_assertions`, not only in tests.** [`utils.rs:179`](https://github.com/matrix-org/matrix-rust-sdk/blob/cdfdcc9160018f2ea76c8df7f86f9bde74c8ae4b/crates/matrix-sdk-sqlite/src/utils.rs#L179)
+  In debug app builds, a VACUUM failure (e.g. disk full) fails migrations and `remove_room`. Fix: use `cfg(test)` only.
+- [ ] **`get_db_size` overstates usage.** [`utils.rs:206`](https://github.com/matrix-org/matrix-rust-sdk/blob/cdfdcc9160018f2ea76c8df7f86f9bde74c8ae4b/crates/matrix-sdk-sqlite/src/utils.rs#L206)
+  I…"""
+
+[mentions]

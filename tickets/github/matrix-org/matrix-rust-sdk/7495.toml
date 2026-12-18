@@ -1,0 +1,39 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7495
+title = "matrix-sdk-test: snapshot assertions in library fixtures embed CARGO_MANIFEST_DIR and defeat compiler caches downstream"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7495"
+state = "closed"
+labels = []
+author = "hz-xiaxz"
+created_at = "2026-11-16T06:44:34Z"
+updated_at = "2026-11-20T17:59:03Z"
+body = """
+### Summary
+
+Four public fixture functions in `matrix-sdk-test` call `insta::assert_json_snapshot!` inside the library code: `testing/matrix-sdk-test/src/test_json/keys_query_sets.rs`, for example `KeyDistributionTestData::me_keys_query_response`. insta's macros expand to `env!("CARGO_MANIFEST_DIR")`, so the crate's dep-info records an absolute path:
+
+```
+# env-dep:CARGO_MANIFEST_DIR=/path/to/checkout/testing/matrix-sdk-test
+# env-dep:INSTA_WORKSPACE_ROOT
+```
+
+### Why it matters downstream
+
+Enabling the `testing` feature of `matrix-sdk` or `matrix-sdk-base` makes `matrix-sdk-test` a normal dependency. Its compiled output then depends on the checkout path. Compiler caches that normalize paths (we hit this with kache) correctly treat `matrix-sdk-test` as different in every checkout, worktree or CI runner path, so everything built on top of it misses the cache too: `matrix-sdk-base`, `matrix-sdk`, `matrix-sdk-ui` and the app crates.
+
+In our case, the first test build in a fresh git worktree recompiled that whole stack (several minutes), even though the same sources were already cached from another checkout. Non-test builds, which don't pull in `matrix-sdk-test`, hit the cache as expected.
+
+It is also somewhat surprising for a downstream caller that a fixture getter runs snapshot assertions against snapshot files in the `matrix-sdk-test` source tree.
+
+### Possible fix
+
+Keep the fixture functions as plain data builders, and move the snapshot checks into `matrix-sdk-test`'s own `#[cfg(test)]` tests. For example, one test per fixture that calls the function and runs `assert_json_snapshot!` with `sort_maps => true`. The snapshot coverage stays the same, `insta` can become a dev-dependency, and the library no longer embeds `CARGO_MANIFEST_DIR`.
+
+I'm happy to send a PR if this direction sounds acceptable.
+
+### Versions
+
+Seen on `main` (the same four call sites are present today) with Rust 1.96.0.
+"""
+
+[mentions]

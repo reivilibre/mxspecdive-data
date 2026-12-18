@@ -1,0 +1,21 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7366
+title = "OAuth: requests waiting on a token refresh can hang forever"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7366"
+state = "open"
+labels = []
+author = "ad35cm"
+created_at = "2026-10-28T13:55:51Z"
+updated_at = "2026-10-28T13:55:51Z"
+body = """
+If a token refresh gets stuck after the token response, every request waiting on it hangs with no timeout. That includes sync.
+
+Requests that get `M_UNKNOWN_TOKEN` while a refresh is running wait on `refresh_token_lock.lock().await` ([oauth/mod.rs#L1265](https://github.com/matrix-org/matrix-rust-sdk/blob/85bad975d462be6578964991905e8e9bf8314a6f/crates/matrix-sdk/src/authentication/oauth/mod.rs#L1265)). They're released only when `refresh_access_token_inner` returns. After the token response it still calls the synchronous `save_session_callback` and then writes the session hash to the crypto store ([oauth/mod.rs#L1213-L1227](https://github.com/matrix-org/matrix-rust-sdk/blob/85bad975d462be6578964991905e8e9bf8314a6f/crates/matrix-sdk/src/authentication/oauth/mod.rs#L1213-L1227)). Neither step has a time limit.
+
+We saw this on Element X iOS. MAS returned new tokens, and then the app sent nothing for about a minute, until the user restarted it. The new tokens were never used or saved. Both sliding sync requests got a 401 just before that refresh and were never retried, so we think they were stuck waiting on it. If so, `SyncService` never reached `error`, and the app had no reason to restart it. We have no client logs from this occurrence to confirm it.
+
+A timeout on the wait, and ideally on the save steps, would turn this into an error that the existing recovery can handle. It might also be worth running `save_session_callback` through `spawn_blocking` with a timeout, since it calls into the app's keychain code.
+
+Seen on `85bad97`, and the code is unchanged on `8de215a`."""
+
+[mentions]

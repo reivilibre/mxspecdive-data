@@ -1,0 +1,64 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7542
+title = "Dead HTTP/2 connections are kept in the pool after a network change, blocking all requests for minutes"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7542"
+state = "closed"
+labels = []
+author = "bmarty"
+created_at = "2026-11-24T13:15:50Z"
+updated_at = "2026-11-26T15:18:14Z"
+body = """
+### Description
+
+When the device loses its network (for instance airplane mode on Android), the HTTP/2 connection to the homeserver kept in the `reqwest` connection pool becomes dead. Since no error is reported on it, the SDK keeps multiplexing every new request on it (sync, send queue, typing notices, key backup, ...), including after the network is back, since the socket is still bound to the network which disappeared.
+
+Each request only fails when its own timeout is reached, and the timeout only cancels the HTTP/2 stream, not the connection. So the retries (`RequestConfig::retry_limit`) are sent on the same dead connection and time out too. The connection is only dropped when the OS gives up on the TCP socket, which took ~2m50s in our tests. During this time, nothing can be sent or received, even if the network has been back for minutes.
+
+When this finally happens, all pending requests fail at the same time with `hyper::Error(Io, Kind(TimedOut))`, a new connection is created, and everything works again within a second.
+
+### Steps to reproduce
+
+Using Element X Android, with an account on `matrix.org` (`matrix-client.matrix.org` is served over HTTP/2):
+
+1. Open a room, sync is running.
+2. Enable airplane mode.
+3. Send a message.
+4. Disable airplane mode ~15 seconds later.
+
+### Observed
+
+(timestamps from one run, logs from the SDK)
+
+- `13:39:57` network lost (reported by Android).
+- `13:40:04` `PUT /send/...` attempt 1, times out after 30s, then attempts 2 and 3 also time out after 30s each, although the network is back since `13:40:11`. No DNS lookup is done for any of these attempts, the pooled connection is reused.
+- `13:41:35` the send queue reports a recoverable error and is disabled, the app re-enables it, the new `PUT /send/...` attempts time out after 30s again.
+- `13:42:47.369` all pending requests to the homeserver (sync, send, typing, room keys backup) fail within 2ms with `hyper_util::client::legacy::Error(SendRequest, hyper::Error(Io, Kind(TimedOut)))`.
+- `13:42:47.389` new requests use a new connection and succeed, the message is sent at `13:42:48`.
+
+So the message is sent ~2m37s after the network is back.
+
+For comparison, with another account on another homeserver in the same app, which only accepts HTTP/1.1 (ALPN), the requests opened new connections: they failed fast with a DNS error while offline, and succeeded as soon as the network was back.
+
+Note: `matrix-sdk` enables the `http2` feature of `reqwest`, and `matrix-client.matrix.org` accepts `h2` during the ALPN negotiation.
+
+The same issue makes the `SyncService` slow to enter the offline mode: restarting it (`stop()` + `start()`) when the app detects that the network is lost does not help, since the new sliding sync request is sent on the same dead connection and hangs until it times out.
+
+### Expected
+
+Requests sent after a network change should not be blocked by a connection which became dead.
+
+### Possible solutions
+
+1. Enable HTTP/2 keep-alive pings in `HttpSettings::make_client` (`crates/matrix-sdk/src/http_client/native.rs`), using `reqwest::ClientBuilder::http2_keep_alive_interval`, `http2_keep_alive_timeout` and `http2_keep_alive_while_idle`. A dead connection would be detected and removed from the pool after `interval + timeout` (for instance 10s + 5s), without any change in the apps. It would also cover idle connections, so the first request after a network change would not be impacted.
+2. Expose an API (and the FFI binding) to drop the connections from the pool (for instance by rebuilding the inner `reqwest::Client`), so that the apps can call it when the OS reports a network change.
+
+Option 1 looks sufficient and does not require any change in the apps. Option 2 would allow a faster recovery, since the apps know immediately when the network changes.
+
+### Environment
+
+- matrix-rust-sdk via `org.matrix.rustcomponents:sdk-android:26.11.18-nightly`
+- Android 16 emulator (API 36)
+- Element X Android PR which restarts the sync on network changes, and can only partially fix the problem from the app side: https://github.com/element-hq/element-x-android/pull/8251
+"""
+
+[mentions]

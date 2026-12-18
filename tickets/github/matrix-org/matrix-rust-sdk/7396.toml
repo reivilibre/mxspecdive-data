@@ -1,0 +1,70 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7396
+title = "Thread pagination drops the thread root (and the server's token) when the first `/relations` page only has events already received through sync"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7396"
+state = "open"
+labels = []
+author = "PaulaBras"
+created_at = "2026-10-31T00:39:36Z"
+updated_at = "2026-11-12T19:53:37Z"
+body = """
+**Versions:** matrix-sdk / matrix-sdk-ui 0.19.1; the same code is on `main` (2026-10-30). Homeserver: Tuwunel 1.9.3. Client uses classic `/sync`.
+
+**What happens:** a `Timeline` with `TimelineFocus::Thread { root_event_id }` back-paginates until it reports the start, but the thread root never appears; only the replies show. Further `paginate_backwards` calls make no progress.
+
+**Reproduction:**
+1. In a room, user B sends a root message R and two thread replies P and S (`m.relates_to: { rel_type: "m.thread", event_id: R }`).
+2. User A syncs with classic `/sync`, so P and S reach A's thread event cache for R.
+3. A builds a timeline with `TimelineFocus::Thread { root_event_id: R }` and calls `paginate_backwards(20)` until it returns `true`.
+4. Expected items: R, P, S. Actual: P, S.
+
+The homeserver names a `next_batch` on the last non-empty page; only the following page is empty without one:
+```
+GET /_matrix/client/v1/rooms/!r/relations/$R?dir=b&limit=20&recurse=true
+-> {"chunk": [S, P], "next_batch": "57738"}
+GET ...&from=57738
+-> {"chunk": []}
+```
+The spec allows this (`next_batch` only means there may be more results). Synapse leaves out `next_batch` on the first request, so it does not hit the bug.
+
+**Code path:** `crates/matrix-sdk/src/event_cache/caches/thread/pagination.rs`, `conclude_backwards_pagination_from_network`:
+1. The root is loaded only `if new_token.is_none()`. The first page has a token, so it is not loaded.
+2. `filter_duplicate_events` finds that every event of the page is already in the thread's linked chunk (from sync), so `non_empty_all_duplicates` is true.
+3. The `else` branch then does `events.clear(); new_token = None;`, so the pagination ends as reached-start without the root.
+4. On the next call, `load_more_events_backwards` finds no gap and a first event that is not the root (`Ok(None)` branch), returns `Gap { prev_token: None }`, and the same thing happens again.
+
+The same branch probably also loses older replies on any server: when pagination starts from the end of the thread (`prev_token` is `None`), a page made only of events the cache got from sync says nothing about older events, but the server's token is still dropped. I have not verified this case.
+
+**Suggested fix:** drop the token only when the request resolved an existing gap, not when it paginated from the end of the thread:
+
+```diff
+     async fn conclude_backwards_pagination_from_network(
+         &self,
+         mut events: Vec<Event>,
+         prev_token: Option<String>,
+         mut new_token: Option<String>,
+     ) -> Result<Option<BackPaginationOutcome>> {
++        let from_end = prev_token.is_none();
+ ...
+         } else {
+             // All new events are duplicated, they can all be ignored.
+             events.clear();
+-            // The gap can be ditched too, as it won't be useful to backpaginate any
+-            // further.
+-            new_token = None;
++            // Paginating from the end of the thread, a page of events we already have
++            // from sync says nothing about older ones: keep the server's token, so that
++            // the next pagination reaches the start and loads the thread root.
++            if !from_end {
++                new_token = None;
++            }
+         }
+```
+
+With that change the next pagination uses the token, gets an empty page without `next_batch`, and loads the root through the existing `new_token.is_none()` branch. A narrower alternative: in the all-duplicates branch, still load the root (`load_or_fetch_event(thread_id)`, before taking the state lock) when the thread chunk does not start with it.
+
+A regression test fits next to the other thread pagination tests: mock `/relations` to return `[S, P]` with a `next_batch`, then `[]` without one, after P and S came in through sync; expect R, P, S.
+"""
+
+[mentions]
+endpoints = ["client-server/getRelatingEvents"]

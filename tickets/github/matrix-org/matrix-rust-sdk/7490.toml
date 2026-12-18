@@ -1,0 +1,53 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7490
+title = "An in-room verification message that is decrypted late never reaches the verification machine"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7490"
+state = "open"
+labels = []
+author = "Oele"
+created_at = "2026-11-14T00:33:52Z"
+updated_at = "2026-11-14T00:33:52Z"
+body = """
+### Summary
+
+With `SyncService`, a room event and the room key to it arrive on two connections: the event on the room list sync, the key as a to-device message on the encryption sync. When the event is first, it is stored as undecryptable, and the event cache's redecryptor decrypts it once the key is there (`RedecryptorReport::ResolvedUtds`). The timeline then shows it. But if the event is an in-room verification message (`m.room.message` with `msgtype: m.key.verification.request`, or any `m.key.verification.*`), nothing hands the decrypted event to the crypto machine: `OlmMachine::receive_verification_event` is only called while a sync response is processed. The `VerificationRequest` on the other side never advances, and both sides wait until the flow times out.
+
+It happens to the first message a user sends in a room with a new megolm session, which for an in-room verification is exactly the interesting one: the request itself (first message in a new direct chat), or the `ready` that answers it (the receiver's first message in that room). The SDK also starts a new session after a full member list reload ("Rotating room key due to full member list reload"), which puts the same risk on whatever message follows.
+
+Seen with matrix-sdk 0.19.1 and matrix-sdk-ui 0.19.1 on two homeserver implementations, on a loaded machine in roughly one verification of ten; never on a quiet one. It can be forced every time by delaying the receiver's encryption sync response that carries the to-device `m.room.encrypted` until the room event has arrived.
+
+### Steps
+
+1. A and B each run a `Client` with `SyncService`. A is verified and has cross-signing.
+2. A: `request_user_identity(b)` then `request_verification_with_methods([SasV1])`, which creates the direct chat and sends the request.
+3. B joins and subscribes to the room.
+4. Hold B's encryption sync response that contains the to-device `m.room.encrypted` until B's room list sync has delivered the request event. Then release it.
+5. B's event cache reports `ResolvedUtds` for the request event, and the timeline shows it. `encryption().get_verification_request(a, event_id)` stays `None` for good.
+
+The same with the roles swapped for step 4, holding A's key to B's `ready`: A's request stays in `Created`, B's goes to `Ready` and waits for a `start` that never comes.
+
+### Expected
+
+A verification event that the redecryptor decrypts is handed to the verification machine as it would have been during sync, as long as it is still inside the request's validity window. Alternatively, a public way to hand a decrypted room event to the verification machine, so that a client can do it from the redecryptor's report.
+
+### Workaround used
+
+The client watches `event_cache().subscribe_to_decryption_reports()`. For a verification request that was decrypted late, is addressed to this user, is less than ten minutes old and is unknown to `get_verification_request`, it sends `m.key.verification.cancel` for that flow with a custom code, and a requester that sees that code asks again by itself; the second request finds the keys in place. For a late message of the flow under way it sends the same cancellation and then cancels the request through the SDK as well, because `VerificationMachine::insert_request` cancels a new request while another with the same user is going on. That second cancellation reaches the other side as an ordinary one, so the other side also has to accept the custom code when it is itself decrypted late, after the ordinary one. This costs a round trip and only works between two clients that know the custom code; against other clients the user sees a cancelled verification and has to ask again.
+
+### On `main`
+
+The code this is about is still there on `main` at 10c366f (read there, not run there):
+
+- [the one place `OlmMachine::receive_verification_event` is called from: the processing of a sync response](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-base/src/response_processors/verification.rs#L75)
+- [where the redecryptor reports `ResolvedUtds`, with nothing handed to the crypto machine](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk/src/event_cache/redecryptor.rs#L617)
+
+This report was prepared with the help of an AI assistant (Claude).
+"""
+
+[mentions]
+events = [
+    "m.key.verification.cancel",
+    "m.key.verification.request",
+    "m.room.encrypted",
+    "m.room.message",
+]

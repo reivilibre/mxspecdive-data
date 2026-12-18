@@ -1,0 +1,55 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7566
+title = "cached_user_defined_notification_mode is not persisted, so muted rooms show as unmuted after a restart"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7566"
+state = "open"
+labels = []
+author = "niqt"
+created_at = "2026-11-27T13:54:01Z"
+updated_at = "2026-11-27T13:54:01Z"
+body = """
+ ### Describe the bug
+
+  `Room::cached_user_defined_notification_mode()` is only ever updated in memory. The value is never written to the state store, so after an app restart, and until the next sync that recomputes it, it reads back as `None`. A muted room
+  therefore shows up as unmuted (for example through `RoomInfo::cached_user_defined_notification_mode` in the FFI bindings) right after a cold start.
+
+  There are three related code paths:
+
+  1. **Sliding sync**: `update_in_memory_caches` (`crates/matrix-sdk/src/sliding_sync/client.rs`) updates the cache via `update_cached_user_defined_notification_mode` / `clear_user_defined_notification_mode`, which only touch the in-memory
+  `RoomInfo`. As its doc comment says, it does "not save the info on disk". After a restart, the room is loaded from the store with `cached_user_defined_notification_mode: None`. The field is serialized, but the stored value was never
+  updated.
+  2. **`Room::user_defined_notification_mode()`** (`crates/matrix-sdk/src/room/mod.rs`) also only updates the cache in memory. It also never clears it: when the room-specific rule has been removed (the method returns `None`), the cache keeps
+  the stale value, for example `Mute`.
+  3. **Sync v2 (`/sync`)**: `Client::process_sync` never computes the cache at all, so with the classic sync `cached_user_defined_notification_mode()` stays `None` even in memory.
+
+  ### To reproduce
+
+  1. Build a client on top of a persistent state store.
+  2. Receive a sliding sync response that contains the room and an `m.push_rules` account data event muting it (an `override` rule with `actions: []` and an `event_match` condition on `room_id`).
+  3. `room.cached_user_defined_notification_mode()` returns `Some(Mute)`.
+  4. Drop the client and build a new one on the same state store, simulating an app restart.
+  5. Before any sync, `room.cached_user_defined_notification_mode()` returns `None`.
+
+  Expected: `Some(Mute)`.
+
+  For path 3, do the same with a `/sync` v2 response: the cache is already `None` at step 3.
+
+  ### Version
+
+  matrix-sdk 0.20.0 (also observed on 0.18 / 0.19).
+
+  ### Proposed fix
+
+  I have a patch with tests and can open a PR:
+
+  - Add `RoomInfo::{cached_user_defined_notification_mode, set_cached_user_defined_notification_mode}`.
+  - Add a crate-internal `Room::set_and_persist_cached_user_defined_notification_mode(mode, &state_store_guard)` that, when the value changes, updates and saves the `RoomInfo` with `update_and_save_room_info_with_store_guard`. If saving
+  fails, it logs the error and still updates the in-memory value.
+  - Move the cache computation into a shared `update_notification_mode_caches` in `sync.rs`, used by both the sliding sync response processor and `Client::process_sync`.
+  - Make `Room::user_defined_notification_mode()` use the same helper, so it both persists and clears the cache.
+
+  Tests: a unit test in `sliding_sync::client::tests` and two integration tests in `tests/integration/room/notification_mode.rs`. Each one shares a `MemoryStore` between two clients to simulate a restart. All three fail without the patch and
+  pass with it."""
+
+[mentions]
+events = ["m.push_rules"]

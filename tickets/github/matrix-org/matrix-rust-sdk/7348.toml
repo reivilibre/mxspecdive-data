@@ -1,0 +1,69 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7348
+title = "Send queue: suspend returns while an encrypted send is still in flight"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7348"
+state = "closed"
+labels = []
+author = "changl"
+created_at = "2026-10-27T05:27:16Z"
+updated_at = "2026-10-27T08:33:39Z"
+body = """
+# Send queue: suspend returns while an encrypted send is still in flight
+
+Repository: https://github.com/matrix-org/matrix-rust-sdk
+Disposition: new issue.
+
+## Summary and affected versions
+
+Disabling send queues, stopping sync, and awaiting `Client.pause()` does not join an encrypted message request already in flight. That request can reach the recipient after pause returns. “Suspend” in the title describes this sequence; there is no claim that the SDK exposes an API named `suspend`.
+
+Observed with MatrixRustSDK Swift package **26.10.15**, Rust revision **97a1589b70bd122c1d66e0d68ea008d8554076a5** (matrix-sdk crate metadata version **0.19.1**). The [Swift release](https://github.com/element-hq/matrix-rust-components-swift/releases/tag/26.10.15) links this Rust revision, whose [crate metadata](https://github.com/matrix-org/matrix-rust-sdk/blob/97a1589b70bd122c1d66e0d68ea008d8554076a5/crates/matrix-sdk/Cargo.toml) identifies this repository.
+
+## Environment
+
+Native Swift bindings on an ARM64 iOS 18.6 Simulator, SQLite-backed client, two disposable test accounts in an encrypted room, Tuwunel 1.9.3, and a controllable HTTP proxy. No production accounts or data are needed.
+
+## Minimal reproduction using public APIs
+
+1. Create two test clients through `ClientBuilder`, configure SQLite stores, restore test sessions, start their sync services, and join an encrypted test room. Wait for encryption initialization and assert `room.isEncrypted()`.
+2. Route the sender through a test proxy that holds the next `PUT .../send/m.room.encrypted/...` **before forwarding it**, while allowing other traffic through.
+3. Obtain `room.timeline()` and call `timeline.send(msg: messageEventContentFromMarkdown(md: "test"))`. Wait until the proxy has captured the encrypted request.
+4. Execute these public Swift calls while the proxy still holds the request:
+
+```swift
+await sender.enableAllSendQueues(enable: false)
+await senderSync.stop()
+try await sender.pause()
+// Record that pause returned before releasing the proxy's held request.
+```
+
+5. Release the request and let the recipient sync. Observe one encrypted event and its decrypted test text arriving after pause returned. Do not resume the old sender.
+
+This schedule was exercised successfully in a native test: pause returned while HTTP was held; delivery followed release. It demonstrates an already-started request, not every possible scheduling race.
+
+## Actual versus expected
+
+Actual: pause returns without an authoritative “in flight” result; the held encrypted send still delivers afterward. Store closure is not a network drain. The [queue worker](https://github.com/matrix-org/matrix-rust-sdk/blob/97a1589b70bd122c1d66e0d68ea008d8554076a5/crates/matrix-sdk/src/send_queue/mod.rs#L787) also checks enablement before an awaited queue peek, with no equivalent post-peek fence before starting the request; that additional window is source analysis, not the reproduced schedule above.
+
+Expected/request: an atomic disable-and-join operation, or an explicit incomplete/draining result with transaction identities for unresolved sends. A returned quiescence result should mean no old worker can start or complete a send afterward. Include persisted, failed and dependent requests in the contract, or document their exclusions. This can be a separate API if pause is intentionally best effort.
+
+## Workaround
+
+We do not treat returned disable/pause calls as proof that sends have stopped. We preserve the original durable queue and transaction identity, and keep operations requiring proven quiescence blocked when old requests remain unresolved. We do not cancel and re-enqueue plaintext with new transaction IDs.
+
+## Duplicate and fix search
+
+Read-only search on 2026-10-17, including open and closed results:
+
+```sh
+gh search issues 'pause' --repo matrix-org/matrix-rust-sdk --limit 15
+gh search issues 'send queue' --repo matrix-org/matrix-rust-sdk --limit 20
+gh search prs 'pause' --repo matrix-org/matrix-rust-sdk --limit 15
+gh search prs 'send queue disable' --repo matrix-org/matrix-rust-sdk --limit 10
+```
+
+No matching send-drain report or fix was found in these bounded searches. Related [issue #7302](https://github.com/matrix-org/matrix-rust-sdk/issues/7302) and [PR #7301](https://github.com/matrix-org/matrix-rust-sdk/pull/7301) concern detached **sync response handling**, rather than outgoing encrypted HTTP. [Merged PR #6495](https://github.com/matrix-org/matrix-rust-sdk/pull/6495) introduces pause/resume and acknowledges the need for coordination with send queues; it does not implement the requested drain.
+"""
+
+[mentions]
+events = ["m.room.encrypted"]

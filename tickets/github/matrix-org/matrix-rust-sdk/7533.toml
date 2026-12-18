@@ -1,0 +1,38 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7533
+title = "matrix-sdk-ui: after `RecvError::Lagged`, timeline tasks reset the timeline but keep the lagged receiver, re-applying stale updates"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7533"
+state = "closed"
+labels = []
+author = "tylerstyle"
+created_at = "2026-11-21T00:30:37Z"
+updated_at = "2026-11-30T09:09:41Z"
+body = """
+### Summary
+
+When one of the timeline's event cache subscriber tasks gets `RecvError::Lagged`, it reloads the events and resets the timeline, but keeps reading from the same receiver. After a lag, a tokio broadcast receiver continues from the oldest update still held in the channel. Those updates were sent before the reload, so their effects are already in the reloaded events, and they are then applied a second time on top of the reset timeline.
+
+This is the same kind of race as the one fixed in #7248 (initial events and subscriber taken at different times), in the lag path.
+
+### Where
+
+`crates/matrix-sdk-ui/src/timeline/tasks.rs` on `main` (f4a94ad61418):
+
+- `room_event_cache_updates_task`: on `Lagged`, calls `room_event_cache.events().await` and `replace_with_initial_remote_events(...)`, then goes on with the same `room_event_cache_subscriber`.
+- `pinned_events_task` and `event_focused_task`: call `subscribe().await` but discard the new subscriber (`let (initial_events, _) = ...`), so they also keep the lagged receiver.
+- `thread_updates_task`: calls `init_with_thread_root(&event_cache)`, which subscribes and returns `(bool, subscriber)`; the result is discarded (`_ = ...`) and `thread_event_cache_subscriber` is kept.
+
+`Subscriber<T>` (`crates/matrix-sdk/src/event_cache/caches/subscriber.rs`) derefs to a `tokio::sync::broadcast::Receiver`, and the room channel is created with `Sender::new(32)` (`event_cache/caches/room/updates.rs`). Per tokio's documentation, after `Lagged` the receiver's position is updated to the oldest value still held by the channel, so up to 32 updates that predate the reload are still delivered.
+
+### Effect
+
+The retained `UpdateTimelineEvents` diffs are applied to a timeline that already contains their events. As in #7248, appended events then show up twice (`recycle_local_or_create_item` only matches local echoes, not existing remote items). Diffs that address a position (insert or remove at an index) may hit the wrong items.
+
+It needs a timeline task to fall more than 32 updates behind for one room, so it should be rare. Found by reading the code (with the help of an AI assistant) and checked against `main`; not observed in practice, and there is no reproduction.
+
+### Suggested fix
+
+On `Lagged`, take a fresh `(events, subscriber)` pair from `subscribe().await`, replace the timeline with those events and continue with the new subscriber, as #7248 does when the timeline is built. The pinned-events, event-focused and thread tasks already get a new subscriber there and would only need to keep it.
+"""
+
+[mentions]

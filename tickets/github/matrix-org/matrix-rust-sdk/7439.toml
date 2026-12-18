@@ -1,0 +1,122 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7439
+title = "Event cache can send `VectorDiff`s out of order when back-paginating from disk during a sync"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7439"
+state = "closed"
+labels = []
+author = "bardiharborow"
+created_at = "2026-11-05T16:01:09Z"
+updated_at = "2026-11-10T17:56:21Z"
+body = """
+Back-paginating from disk while a sync is being handled can make the event cache send `VectorDiff`s out of order. This affects both the room and the thread event caches. Subscribers such as the timeline then diverge from the event cache: an event is not removed, or the wrong event is removed. This is the same class of bug as #7432, in a different code path.
+
+## Cause
+
+[`load_more_events_backwards`](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/room/pagination.rs#L164) loads the previous chunk from the store and [computes the resulting diffs](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/room/pagination.rs#L255) under the state lock, then returns them, releasing the lock. The caller [passes them](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/pagination.rs#L263-L276) to [`conclude_backwards_pagination_from_disk`](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/room/pagination.rs#L332), which sends them **after** the lock has been released.
+
+A sync can take the lock in between. The race:
+
+1. The back-pagination inserts `$old` at index 0, computes `[Insert 0 $old]`, and releases the lock, but hasn't sent the diffs yet.
+2. A sync arrives with an event already in the linked chunk, at index `n` (e.g. an own event, which is [re-inserted even if all events are duplicates](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/deduplicator.rs#L100-L107)). It [removes the duplicate](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/room/state.rs#L653) and sends `[Remove n, Append $mine]`. `n` accounts for `$old`.
+3. The back-pagination sends `[Insert 0 $old]`.
+
+The subscriber applies step 2 first, before it has `$old`, so `n` is off by one. If the duplicate is the last event, `Remove n` points past the end of its list, so [`remove_timeline_item`](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk-ui/src/timeline/controller/state_transaction.rs#L1038) silently ignores it, and the event ends up in the timeline twice. Otherwise, the subscriber removes the wrong event.
+
+As with #7432, the window is small: there is no `.await` between `load_more_events_backwards` returning and the send in `conclude_backwards_pagination_from_disk`, so this can only happen on a multi-threaded runtime.
+
+### Thread event cache
+
+The thread event cache goes through the same shared [`run_backwards_once`](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/pagination.rs#L263-L276), and its [`load_more_events_backwards`](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/thread/pagination.rs#L102) has the same shape: the diffs are [computed under the lock](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/thread/pagination.rs#L198) and [sent later](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/thread/pagination.rs#L258). A thread cache only [loads its last chunk](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/thread/state.rs#L168) from the store, and its sync deduplicates own events the same way, so the same race applies, with the thread root (or any older event) in place of `$old`. The thread cache's own [sync path](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/thread/mod.rs#L276-L297) already sends its diffs under the lock; only back-pagination is affected.
+
+## Reproduction
+
+There's one test per cache. Both use crate-private APIs. Add the room one at the end of [`crates/matrix-sdk/src/event_cache/caches/room/mod.rs`](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/room/mod.rs), and the thread one at the end of [`crates/matrix-sdk/src/event_cache/caches/thread/mod.rs`](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/thread/mod.rs). To make them fail reliably, widen the window in [`run_backwards_once`](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/pagination.rs#L263-L276), which both caches use:
+
+```diff
+                 LoadMoreEventsBackwardsOutcome::Events {
+                     events,
+                     timeline_event_diffs,
+                     reached_start,
+                 } => {
++                    tokio::task::yield_now().await;
+                     return Ok(Some(
+```
+
+They then fail within the first few iterations, both with:
+
+```
+out-of-bounds `Remove { index: 2 }` on ["$anchor", "$mine"]
+```
+
+Without the patch, neither failed in 10 runs of 20,000 iterations each (set with `ORDERING_TEST_ITERATIONS=20000`).
+
+### Room event cache
+
+<details>
+<summary>Test</summary>
+
+```rust
+#[cfg(all(test, not(target_family = "wasm")))]
+mod back_pagination_ordering_tests {
+    use std::collections::BTreeMap;
+
+    use eyeball_im::VectorDiff;
+    use matrix_sdk_base::{
+        RoomState,
+        event_cache::{
+            Event,
+            store::{EventCacheStore as _, MemoryStore},
+        },
+        linked_chunk::{ChunkIdentifier, LinkedChunkId, Position, Update},
+        store::StoreConfig,
+        sync::Timeline,
+    };
+    use matrix_sdk_common::cross_process_lock::CrossProcessLockConfig;
+    use matrix_sdk_test::{User, event_factory::EventFactory};
+    use ruma::{OwnedEventId, event_id, room_id};
+    use tokio::sync::broadcast::error::TryRecvError;
+
+    use super::{
+        super::super::TimelineVectorDiffs, MaybeReceiptEventContent, RoomEventCacheUpdate,
+    };
+    use crate::test_utils::client::MockClientBuilder;
+
+    fn id(event: &Event) -> OwnedEventId {
+        event.event_id().unwrap().to_owned()
+    }
+
+    /// Apply `diffs` on a mirror of the event IDs, as a subscriber (e.g. the
+    /// timeline) would.
+    fn apply(mirror: &mut Vec<OwnedEventId>, diffs: Vec<VectorDiff<Event>>) {
+        for diff in diffs {
+            match diff {
+                VectorDiff::Clear => mirror.clear(),
+                VectorDiff::Append { values } => mirror.extend(values.iter().map(id)),
+                VectorDiff::Insert { index, value } => {
+                    assert!(
+                        index <= mirror.len(),
+                        "out-of-bounds `Insert {{ index: {index} }}` on {mirror:?}"
+                    );
+                    mirror.insert(index, id(&value));
+                }
+                VectorDiff::Remove { index } => {
+                    assert!(
+                        index < mirror.len(),
+                        "out-of-bounds `Remove {{ index: {index} }}` on {mirror:?}"
+                    );
+                    mirror.remove(index);
+                }
+                other => panic!("unexpected diff: {other:?}"),
+            }
+        }
+    }
+
+    /// A back-pagination from disk and a sync write to the event cache
+    /// concurrently. Whatever the interleaving, the stream of `VectorDiff`s a
+    /// subscriber receives must reproduce the in-memory linked chunk.
+    ///
+    /// Each iteration:
+    /// 1. shrinks the linked chunk to its last chunk, `[$anchor, $mine]`;
+    ///…"""
+
+[mentions]

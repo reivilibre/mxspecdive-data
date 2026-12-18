@@ -1,0 +1,103 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7480
+title = "[meta] Get read receipts right"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7480"
+state = "open"
+labels = []
+author = "Hywan"
+created_at = "2026-11-12T15:11:05Z"
+updated_at = "2026-11-16T08:53:36Z"
+body = '''
+Read receipts are hard. Like, really hard.
+
+After multiple iterations, the code we have in [`matrix_sdk::event_cache::read_receipts`](https://github.com/matrix-org/matrix-rust-sdk/blob/139b466c3121d4957c3414b35f96e778b922808a/crates/matrix-sdk/src/event_cache/caches/read_receipts.rs) is fine. We have a clean flow to handle receipts for the _main_ timeline (for `RoomEventCache`), and for the _thread_ timelines (for `ThreadEventCache`). We are also supposed to support `Unthreaded`. But the more we dig into `Unthreaded`, the more problems we find.
+
+The [`matrix_sdk::event_cache::aggregator`](https://github.com/matrix-org/matrix-rust-sdk/blob/139b466c3121d4957c3414b35f96e778b922808a/crates/matrix-sdk/src/event_cache/caches/aggregator.rs) module provides functions that are used to route/dispatch events in the correct cache (like `RoomEventCache` or `ThreadEventCache`).
+
+# Constraints we need to be aware of
+
+- A receipt can acknowledge an event that is unknown:
+  - Either it is not loaded in-memory but is in the store (some pagination should find it),
+  - Or it has never been synced,
+  - In all cases, the receipt is saved as “pending”.
+- Automatic back-pagination for receipts is only implemented for `RoomEventCache`:
+  https://github.com/matrix-org/matrix-rust-sdk/blob/139b466c3121d4957c3414b35f96e778b922808a/crates/matrix-sdk/src/event_cache/caches/read_receipts.rs#L645-L652
+  here, `back_pagination_queue` is set for `RoomEventCache`…
+  https://github.com/matrix-org/matrix-rust-sdk/blob/139b466c3121d4957c3414b35f96e778b922808a/crates/matrix-sdk/src/event_cache/caches/room/state.rs#L732-L740
+  … but not for `ThreadEventCache`:
+  https://github.com/matrix-org/matrix-rust-sdk/blob/139b466c3121d4957c3414b35f96e778b922808a/crates/matrix-sdk/src/event_cache/caches/thread/state.rs#L523-L531
+  but keep in mind that automatic back-pagination can give up after a couple of iterations.
+- Not all threads are loaded in memory, but if a `Thread` receipt is found, the associated `ThreadEventCache` will be loaded to handle this particular receipt:
+  https://github.com/matrix-org/matrix-rust-sdk/blob/139b466c3121d4957c3414b35f96e778b922808a/crates/matrix-sdk/src/event_cache/caches/mod.rs#L372-L378
+
+# Damn `Unthreaded`…
+
+`Unthreaded` means _all timelines_, i.e. the “main” timeline (`RoomEventCache`), and **ALL** the threads, known or unknown ones (`ThreadEventCache`). The acknowledged event can be in _any timeline_, we don't know until the event is found. The only information we have is the `event_id`.
+
+It means that, when we route/dispatch an `Unthreaded` receipt, copying it onto all in-memory caches (`RoomEventCache` or `ThreadEventCache`s) is not enough because:
+
+- It can affect a thread that is not loaded in memory,
+- It can affect the room that might not be loaded in memory.
+
+Loading the `RoomEventCache` and all the `ThreadEventCache` is not an option neither:
+
+- It will consume too much memory,
+- It will consume too much energy (I/O to the database),
+- Again, it might acknowledge an event that is not known locally, so we don't know in which cache the receipt should be redirect too
+- About the previous point: each cache has its own [`ReadReceipts` type](https://github.com/matrix-org/matrix-rust-sdk/blob/139b466c3121d4957c3414b35f96e778b922808a/crates/matrix-sdk-base/src/read_receipts.rs#L38-L65), which contains all the “pending” receipts. So if an `Unthreaded` receipt doesn't have a cache to fit in, we have no place where to keep it until we can resolve it!
+
+# The Idea™️
+
+## Finding “timelines” ahead of time
+
+An `Unthreaded` receipt must be used with a _linearised timeline_. Hopefully for us, `RoomEventCache` contains _all events_, i.e. all the timelines, i.e. it contains the room and the in-thread events. Historically we do that because [thread support is optional](https://github.com/matrix-org/matrix-rust-sdk/blob/139b466c3121d4957c3414b35f96e778b922808a/crates/matrix-sdk-base/src/client.rs#L154-L155). So, technically, `RoomEventCache` already offers us a linearised timeline!
+
+This _linearised timeline_ exists in the database: not all events are loaded in memory though.
+
+### When the acknowledged event is _known_
+
+A _linearised timeline_ contains all **KNOWN** events from the first event $e_0$ to the last event $e_n$. If the acknowledged event $e_\alpha$ is part of it, we can select all events from $e_\alpha$ to $e_n$. Then, for all events, we collect in a set the timelines they belong to. The initial set **MUST NOT** be $\emptyset$: it must be $\lbrace\mathrm{main}\rbrace$. Why? Because the “main“ timeline is _always_ affected by an `Unthreaded` receipt. So, we collect the timelines based on the presence of a thread root attached to the selected events:
+
+- No thread root means the event belongs to the “main” timeline,
+- A thread root means the event belongs to a “thread” timeline.
+
+At the end of this process, we know precisely all timelines that are affected by this particular `Unthreaded` receipt. We can load the appropriate caches, and broadcast the receipt into them.
+
+### When the acknowledged event is _unknown_
+
+What if the acknowledged event is **UNKNOWN**? It's not part of the _linearised timeline_! We can't select $e_\alpha$ to $e_n$ and so on.
+
+Here, I propose a best-effort solution. It's not ideal, but there is nothing better I can come up with.
+
+- $e_\alpha$ is unknown, it's not part of the database, so we call [`/_matrix/client/v3/rooms/{roomId}/event/{eventId}`](https://spec.matrix.org/latest/client-server-api/#get_matrixclientv3roomsroomideventeventid)
+- The response is the entire event: we can parse it and extract the thread root if any:
+  - No thread root means the event belongs to the “main” timeline,
+  - A thread root means the event belongs to a “thread” timeline.
+
+Like before, we start with the $\lbrace\mathrm{main}\rbrace$, and add the found timeline.
+
+At the end of this process, we know precisely **THE (at most 2)** timelines that are affected by this particular `Unthreaded` receipt. Note the difference with when the acknowledged event is known, where we know precisely **ALL** timelines. The major difference is that the `Unthreaded` receipt will not update all the timelines: it will only update at most 2 timelines.
+
+We can load the appropriate caches, and broadcast the receipt into them. The receipt will be marked “pending”, waiting for the event to come in the sync, or for a new receipt to be received.
+
+To minimise the effect of this situation, we can either:
+
+- Run a pagination inside the `RoomEventCache`, just a couple of times, with the hope of receiving the acknowledged event. That's something we can try if this situation happens too often.
+- Instead of calling `…/event`, we can call [`/_matrix/client/v3/rooms/{roomId}/context/{eventId}`](https://spec.matrix.org/v1.19/client-server-api/#get_matrixclientv3roomsroomidcontexteventid): the pro is that it will provide more events _before_, so we can likely find more timelines that are affected, but the con is that we don't care about the events _after_, so it's a waste of resources (network bandwidth, server resources etc.).
+
+## Converting `Unthreaded` to `Main` and `Thread`
+
+At this step, we are able to convert the `Unthreaded` receipt to a `Main` or `Thread` receipt. _Why doing so_, you may ask? Well, because receipts are stored in the database. When we don't have a receipt but want to recompute the receipt count (i.e. counting the number of unread messages, mentions etc.), we will look in the store. If we select an `Unthreaded` receipt, not all caches will know how to handle it.
+
+`Unthreaded` is like a weakly typed value: we want a strictly typed value. Since we know exactly which timelines/caches to load, we know precisely that an `Unthreaded` receipt can be converted to:
+
+- `Main` for `RoomEventCache`,
+- `Thread` for `ThreadEventCache`.
+
+That way, internally, the Event Cache, nor the SDK entirely (see the note below), won't have to deal with `Unthreaded` anymore! Old history, bye bye, xox…'''
+
+[mentions]
+endpoints = [
+    "client-server/getEventContext",
+    "client-server/getOneRoomEvent",
+]

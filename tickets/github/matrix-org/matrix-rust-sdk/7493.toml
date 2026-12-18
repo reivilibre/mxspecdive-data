@@ -1,0 +1,92 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7493
+title = "A device keeps the key of a disabled backup and never requests the key of the backup that replaced it"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7493"
+state = "open"
+labels = []
+author = "Oele"
+created_at = "2026-11-14T12:46:04Z"
+updated_at = "2026-11-14T12:46:04Z"
+body = """
+
+### Summary
+
+When the homeserver [answers a room key upload](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk/src/encryption/backups/mod.rs#L718-L744) with `M_WRONG_ROOM_KEYS_VERSION` (another client has made a new backup) or `M_NOT_FOUND`, `Backups` disables the backup on the device: [`handle_deleted_backup_version`](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk/src/encryption/backups/mod.rs#L1098-L1105) calls [`BackupMachine::disable_backup`](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-crypto/src/backups/mod.rs#L401-L417). That drops the active backup key in memory and resets the backed-up marks, and leaves the decryption key and version in the crypto store. `Recovery::state()` [becomes `Incomplete`](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk/src/encryption/recovery/mod.rs#L575-L596) for a device that is otherwise fully verified.
+
+From then on the device has no way, short of the recovery key, to get the key of the backup that is now current:
+
+- After an interactive verification of one's own device, [`request_missing_secrets`](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-crypto/src/verification/mod.rs#L608-L616) asks for the backup decryption key only if `load_backup_keys().decryption_key.is_none()`. The key of the old backup is still stored, so nothing is asked, and verifying against a device that holds the new key changes nothing.
+- [`OlmMachine::query_missing_secrets_from_other_sessions`](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-crypto/src/machine/mod.rs#L2164-L2170) has the same condition.
+- The stored key cannot be taken away either: a `Changes` without a `backup_decryption_key` leaves the stored one as it is in the [memory](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-crypto/src/store/memorystore.rs#L313-L315), [SQLite](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-sqlite/src/crypto_store.rs#L1253-L1256) and [IndexedDB](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-indexeddb/src/crypto_store/mod.rs#L604-L609) stores.
+
+The code says as much in two places: "TODO: If we're verified and there are other devices besides us, request the new backup key over `m.secret.send`" [where the wrong version is noticed](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk/src/encryption/backups/mod.rs#L735-L737), and "TODO: This should remove the old stored key and version" [where a new backup is created](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk/src/encryption/backups/mod.rs#L144-L146).
+
+The other direction exists: with `experimental-push-secrets` the client that creates a backup pushes its key to the verified devices (#6175). That does not reach a device when the client that replaced the backup does not push or is not verified itself.
+
+### Steps
+
+A test for `crates/matrix-sdk-crypto/src/machine/tests/mod.rs`, next to [`test_request_missing_secrets_cross_signed`](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-crypto/src/machine/tests/mod.rs#L753). On `main` at 10c366f it fails at its last assertion: no request is made.
+
+<details>
+<summary>The test</summary>
+
+```rust
+/// A device that holds the decryption key of a backup that has been disabled,
+/// as `matrix_sdk`'s `Backups` does when the homeserver answers an upload with
+/// `M_WRONG_ROOM_KEYS_VERSION`, does not ask its other devices for the key of
+/// the backup that replaced it: the stored key still counts as the key.
+#[async_test]
+async fn test_request_missing_secrets_after_the_backup_was_disabled() {
+    let (alice, bob) = get_machine_pair_with_session(alice_id(), bob_id(), false).await;
+
+    setup_cross_signing_for_machine_test_helper(&alice, &bob).await;
+
+    // Alice has a backup: its decryption key is stored, and the backup is on.
+    let decryption_key = BackupDecryptionKey::new();
+    let backup_key = decryption_key.megolm_v1_public_key();
+    backup_key.set_version("1".to_owned());
+    alice
+        .backup_machine()
+        .save_decryption_key(Some(decryption_key), Some("1".to_owned()))
+        .await
+        .unwrap();
+    alice.backup_machine().enable_backup_v1(backup_key).await.unwrap();
+    assert!(alice.backup_machine().enabled().await);
+
+    // Nothing is missing.
+    assert!(!alice.query_missing_secrets_from_other_sessions().await.unwrap());
+
+    // Another client replaces the backup; the next upload is refused, and the
+    // backup is disabled on this device.
+    alice.backup_machine().disable_backup().await.unwrap();
+    assert!(!alice.backup_machine().enabled().await);
+
+    // The key Alice holds opens nothing any more, and the key of the current
+    // backup is missing. Today no request is made for it.
+    assert!(
+        alice.query_missing_secrets_from_other_sessions().await.unwrap(),
+        "the key of the backup that replaced the disabled one should be asked for"
+    );
+}
+```
+
+</details>
+
+Run with `cargo test -p matrix-sdk-crypto --lib test_request_missing_secrets_after_the_backup_was_disabled`.
+
+### Expected
+
+A decryption key that belongs to a backup which was disabled because it is gone counts as missing: it is requested from the other devices after a verification (and by `query_missing_secrets_from_other_sessions`), ideally at the moment the wrong version is noticed, as the TODO says. What arrives goes through [`maybe_enable_backups`](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk/src/encryption/backups/mod.rs#L808-L850) as it does today, which checks it against the server's current backup.
+
+### Seen in a client
+
+With matrix-sdk 0.19.1 against two homeserver implementations: a first device with recovery and a backup; a second client that creates a new backup and stores its key in secret storage; a third device that is brought in with the recovery key and so holds the new key. The first device uploads a room key, is refused, and turns `Verified` with `RecoveryState::Incomplete`. An emoji verification between the first and the third device completes and leaves the first as it was, in every run; `Recovery::recover()` with the recovery key completes it. This is what a user meets after resetting the account's identity or backup from another client: every other device shows that its recovery is incomplete, and verifying it again does not help.
+
+The same in Element X Android 26.10.1, against the same homeserver: Element X sets up recovery; another client, never verified, creates a new backup and stores its key under the same recovery key; Element X sends a message in an encrypted room and then shows "Your key storage is out of sync". A new device that holds the new key (let in with the recovery key) is verified from Element X by comparing emoji, "Verification complete" on both, and Element X still shows "out of sync"; the other device received no secret request from it. Typing the recovery key into Element X's banner ends it, and the room key reaches the new backup.
+
+Read in the code and not run: at the next start [`resume_backup_from_stored_backup_key`](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk/src/encryption/backups/mod.rs#L934-L953) enables the backup again from the stored key and version without asking the server, so the device looks complete until its next upload is refused.
+
+### Workaro…"""
+
+[mentions]
+events = ["m.secret.send"]

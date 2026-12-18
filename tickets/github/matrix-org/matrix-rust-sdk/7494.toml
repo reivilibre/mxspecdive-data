@@ -1,0 +1,105 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7494
+title = "`VerificationRequest::start_sas()` after the other device's start was received cancels both SAS flows and leaves the request `Transitioned`"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7494"
+state = "open"
+labels = []
+author = "Oele"
+created_at = "2026-11-14T12:48:34Z"
+updated_at = "2026-11-14T12:48:34Z"
+body = '''
+### Summary
+
+After a verification request is ready, either device may send `m.key.verification.start`. If [`VerificationRequest::start_sas()`](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-crypto/src/verification/requests.rs#L858-L892) runs on a request that has already taken in the other device's start, the SAS it creates goes into the verification cache through [`VerificationCache::insert`](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-crypto/src/verification/cache.rs#L76-L113), which takes it and the other device's SAS for two verifications with the same user going on at once and cancels both:
+
+    INFO  matrix_sdk_crypto::verification::requests: Started a new SAS verification.
+    DEBUG start_sas{flow_id="TEST_FLOW_ID"}: matrix_sdk_crypto::verification::requests: Choosing SAS verification for active VerificationRequest
+    WARN  start_sas{flow_id="TEST_FLOW_ID"}: matrix_sdk_crypto::verification::cache: Received a new verification whilst another one with the same user is ongoing. Cancelling both verifications
+
+Both SAS objects belong to the same request and the same flow ID. `start_sas()` still returns `Some((sas, request))`, so the caller sends an `m.key.verification.start` for a SAS that is cancelled already, and the request is [set to `Transitioned`](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-crypto/src/verification/requests.rs#L852-L855) with that cancelled SAS. The request itself is not cancelled. A client that follows `VerificationRequest::changes()` sees no end; the other device answers the start it received, or waits for an answer to its own, and nothing it sends is taken up.
+
+#7292 made `SessionVerificationController::start_sas_verification` [return early](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/bindings/matrix-sdk-ffi/src/session_verification.rs#L194-L200) when the request has already transitioned, which helps clients on the FFI controller when the other device's start was fully processed before the call. Two cases remain:
+
+1. Other callers of `start_sas()`.
+2. The window inside `start_sas()`: it [reads the request as `Ready`](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-crypto/src/verification/requests.rs#L868-L874), [awaits `get_identities`](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-crypto/src/verification/requests.rs#L1507), and only then [inserts its SAS](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-crypto/src/verification/requests.rs#L817-L837). A start that [`receive_start`](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-crypto/src/verification/requests.rs#L712) finishes processing in between ends the same way, with the state check passed.
+
+The rule for two starts of one flow (the one from the lexicographically smaller user ID, then device ID, stands) is [applied in `receive_start` only](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-crypto/src/verification/requests.rs#L1391-L1420).
+
+### Steps
+
+A test for `mod tests` in `crates/matrix-sdk-crypto/src/verification/requests.rs`, next to [`test_requesting_until_sas_to_device`](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-crypto/src/verification/requests.rs#L1838). On `main` at 10c366f it fails with "both starts were cancelled on the device that started second, and it was handed a start to send".
+
+<details>
+<summary>The test</summary>
+
+```rust
+/// Both devices start the SAS flow of one request, and the second
+/// `start_sas()` is called after the other device's start has been taken
+/// in, as happens to an app that calls it on seeing the request become
+/// ready while the other device's start is on its way in.
+#[async_test]
+async fn test_start_sas_after_receiving_a_start() {
+    let (alice, alice_store, bob, bob_store) = setup_stores().await;
+
+    let alice_device_data = DeviceData::from_account(&alice);
+    let bob_device_data = DeviceData::from_account(&bob);
+
+    // Set up the pair of verification requests
+    let bob_request = build_test_request(&bob_store, alice_id(), None);
+    let alice_request = build_incoming_verification_request(&alice_store, &bob_request).await;
+    do_accept_request(&alice_request, alice_device_data.clone(), &bob_request, None);
+
+    // Bob starts, and Alice takes his start in.
+    let (bob_sas, request) = bob_request.start_sas().await.unwrap().unwrap();
+    let content: OutgoingContent = request.try_into().unwrap();
+    let content = StartContent::try_from(&content).unwrap();
+    let flow_id = content.flow_id().to_owned();
+    alice_request.receive_start(bob_device_data.user_id(), &content).await.unwrap();
+    let from_bob =
+        alice_request.verification_cache.get_sas(bob_device_data.user_id(), &flow_id).unwrap();
+    assert!(!from_bob.is_cancelled());
+
+    // Alice starts as well.
+    let started = alice_request.start_sas().await.unwrap();
+
+    // One of the two should stand on Alice's device (by the rule for two
+    // starts, the one of the device that comes first), or she should not
+    // have got a start to send. Today she gets one, and both are cancelled.
+    let alice_sas =
+        alice_request.verification_cache.get_sas(bob_device_data.user_id(), &flow_id).unwrap();
+    assert!(
+        !(started.is_some() && from_bob.is_cancelled() && alice_sas.is_cancelled()),
+        "both starts were cancelled on the device that started second, and it was handed \
+         a start to send"
+    );
+    // And the request does not say that anything ended.
+    assert!(!bob_sas.is_cancelled());
+}
+```
+
+</details>
+
+Run with `cargo test -p matrix-sdk-crypto --lib test_start_sas_after_receiving_a_start`.
+
+### Expected
+
+Either `start_sas()` returns `None` when a SAS of this flow from the other device is there, or it settles the two by the rule that `receive_start` uses. In neither case should two SAS objects of one flow be treated as separate verifications, and a request whose SAS was cancelled this way should not stay `Transitioned` as if it were going on.
+
+### Seen in a client
+
+With matrix-sdk 0.19.1, in a client of our own that called `start_sas()` on seeing the request become `Ready` (the device that sent the request), against a second SDK client that accepted and called `start_sas()` at once. One at a time the verification went through. With twelve such pairs running at once on one machine, 19 of 36 ended as above on the requesting device: the other device's `ready` and `start` come in close together, and case 2 is hit.
+
+### Workaround used
+
+The requesting device waits a second after `Ready` for a start from the other device and accepts that one; it calls `start_sas()` only if none came and the request is still `Ready`. If a `Transitioned` state turns up whose SAS is already cancelled, it cancels the request so that both devices see an end. With that, 36 of 36 of the same runs went through.
+
+### On `main`
+
+Read and run at 10c366f:
+
+- [`VerificationCache::insert` cancels the old and the new verification of a user](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-crypto/src/verification/cache.rs#L76-L113)
+- [`start_sas_helper` inserts the new SAS with it](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-crypto/src/verification/requests.rs#L807-L857)
+- [`start_sas` reads the state, awaits, then inserts](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-crypto…'''
+
+[mentions]
+events = ["m.key.verification.start"]

@@ -1,0 +1,41 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7492
+title = "An in-room verification loses messages when the room has no subscription"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7492"
+state = "open"
+labels = []
+author = "Oele"
+created_at = "2026-11-14T00:34:04Z"
+updated_at = "2026-11-14T00:34:04Z"
+body = """
+### Summary
+
+`RoomListService` asks for one timeline event per room in its list (`timeline_limit: 1`); only rooms with a room subscription get more. When two events of a room arrive between two sync responses, the response carries the later one and `limited: true`. For the room list that is the point. For an in-room verification it is fatal: the crypto machine sees only the events that sync delivers, and the flow is nine events of which several come in pairs (`mac` and `done` from a side that confirms second are sent back to back). A device that has no subscription for the direct chat receives the `done` without the `mac`, ignores it, and stays at "confirmed" until the request times out; the other side waits for a `done` that never comes.
+
+The device that asks is the likely victim: `request_verification` is typically called from a profile or a member list, not from the open room, and nothing in the SDK subscribes to the room it sends the request into.
+
+A second effect of the same cause: a `limited` response marks the room's members as missing (`msc4186` response processor), the next `Room::send` fetches them, and `BaseClient::receive_all_members` then discards the room key ("Rotating room key due to full member list reload"). The message after that comes with a new megolm session and can arrive before its key; what happens to a verification message then is #7490.
+
+Seen with matrix-sdk 0.19.1 and matrix-sdk-ui 0.19.1 on two homeserver implementations: one verification in ten on a loaded machine, more with debug logging on.
+
+### Expected
+
+While a `VerificationRequest` in a room is neither done nor cancelled, the SDK keeps that room subscribed (or otherwise makes sure it is delivered every event of it), or the documentation of in-room verification says that the caller must.
+
+### Workaround used
+
+The client subscribes to the room for as long as a verification goes on in it, on both sides, in addition to the room that is open.
+
+### On `main`
+
+The code this is about is still there on `main` at 10c366f (read there, not run there):
+
+- [`DEFAULT_LIST_TIMELINE_LIMIT` is 1](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-ui/src/room_list_service/mod.rs#L117)
+- [the `msc4186` response processor marking members as missing](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-base/src/response_processors/room/msc4186/mod.rs#L362)
+- ["Rotating room key due to full member list reload"](https://github.com/matrix-org/matrix-rust-sdk/blob/10c366f2e000567aa1461232974c9f2d0c353290/crates/matrix-sdk-base/src/client.rs#L1027)
+
+This report was prepared with the help of an AI assistant (Claude).
+"""
+
+[mentions]
+mscs = [4186]

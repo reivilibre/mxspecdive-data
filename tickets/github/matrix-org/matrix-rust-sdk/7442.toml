@@ -1,0 +1,87 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7442
+title = "Event cache: a forgotten room cannot get caches again (`CacheStateAlreadyExists`); Element X crashes when an invitation declined earlier is accepted"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7442"
+state = "closed"
+labels = []
+author = "Oele"
+created_at = "2026-11-06T07:29:23Z"
+updated_at = "2026-11-30T12:17:06Z"
+body = """
+### Summary
+
+After `Room::forget()`, the room's event cache cannot be set up again in the same process. Every later attempt fails with `EventCacheError::CacheStateAlreadyExists`, until the `Client` is rebuilt.
+
+The everyday way to get there is declining an invitation and then accepting a new invitation to the same room, because `Room::leave()` forgets a room that was in the invited state. Element X Android crashes at that point.
+
+Seen with matrix-sdk 0.19.1 and matrix-sdk-ui 0.19.1. The code involved is unchanged on `main` at 92d8d5ae.
+
+### Steps, in terms of the SDK
+
+1. A is invited to room R. The room list is running, so the event cache has created caches for R.
+2. A declines: `room.leave()`. The SDK sends `/leave` and then calls `Room::forget()`.
+3. A is invited to R again and accepts: `room.join()`.
+4. Building a `Timeline` for R fails with "The state of a cache is not found".
+
+In a client of our own on 0.19.1 the join succeeds and the room then has no timeline. This happened against Synapse 1.164.2 and against a second homeserver implementation, so it does not depend on the server.
+
+### In Element X
+
+Element X Android 26.10.1 (versionCode 202610014, release APK from GitHub) against Synapse 1.164.2, two times out of two:
+
+1. Another user invites the Element X user to a room. The invitation shows in the chat list.
+2. Decline it there: Decline, then Decline in the sheet. The server records `leave`.
+3. The other user invites again. The invitation is back in the chat list.
+4. Accept it. The app closes at once. The server records `join`.
+
+From the Android log:
+
+```
+E AndroidRuntime: FATAL EXCEPTION: main
+E AndroidRuntime: Process: io.element.android.x, PID: 2790
+E AndroidRuntime: org.matrix.rustcomponents.sdk.ClientException$Generic: msg=The state of a cache is not found, details=EventCacheError(CacheStateAlreadyExists)
+E AndroidRuntime: \tat org.matrix.rustcomponents.sdk.FfiConverterTypeClientError.read(...)
+E AndroidRuntime: \tat org.matrix.rustcomponents.sdk.Matrix_sdk_ffiKt.uniffiCheckCallStatus(...)
+E AndroidRuntime: \tat org.matrix.rustcomponents.sdk.Matrix_sdk_ffiKt.uniffiRustCallAsync(...)
+```
+
+On the next start the app says "Element X crashed the last time it was used". From then on the room opens and receives messages. An invitation that was never declined is accepted in the same run of the app without trouble.
+
+### Cause
+
+`EventCacheInner::forget_room` clears the room's stored events and then removes the room's `Caches` from `by_room` ([event_cache/mod.rs](https://github.com/matrix-org/matrix-rust-sdk/blob/92d8d5ae5ed53f9cc6151539ebe6cb5057626542/crates/matrix-sdk/src/event_cache/mod.rs#L688-L699)):
+
+```rust
+let mut caches_for_all_rooms = self.by_room.write().await;
+self.state.clear_and_reload(&caches_for_all_rooms, Some(room_id)).await?;
+
+// Finally, we forget all the caches if any exists in memory.
+caches_for_all_rooms.remove(room_id);
+```
+
+The room's entry in the state behind `StateLock` (`State::by_room`) stays. I found nothing that ever removes one.
+
+The next `all_caches_for_room` finds no `Caches` for the room and calls `Caches::new`, which calls `try_insert_once_with(RoomStateSelector::new(room_id), …)` ([caches/mod.rs](https://github.com/matrix-org/matrix-rust-sdk/blob/92d8d5ae5ed53f9cc6151539ebe6cb5057626542/crates/matrix-sdk/src/event_cache/caches/mod.rs#L124-L126)). `RoomStateSelector::insert_once` finds the old `RoomEventCacheState` still in place and returns `false` ([states/selectors.rs](https://github.com/matrix-org/matrix-rust-sdk/blob/92d8d5ae5ed53f9cc6151539ebe6cb5057626542/crates/matrix-sdk/src/event_cache/states/selectors.rs#L100-L111)), which `try_insert_once_with` turns into `CacheStateAlreadyExists` ([states/mod.rs](https://github.com/matrix-org/matrix-rust-sdk/blob/92d8d5ae5ed53f9cc6151539ebe6cb5057626542/crates/matrix-sdk/src/event_cache/states/mod.rs#L291-L307)).
+
+The forgetting comes from `Room::leave`: `should_forget` is set for a room in the invited state ([room/mod.rs](https://github.com/matrix-org/matrix-rust-sdk/blob/92d8d5ae5ed53f9cc6151539ebe6cb5057626542/crates/matrix-sdk/src/room/mod.rs#L431)), and `Room::forget` calls `event_cache.forget_room` ([room/mod.rs](https://github.com/matrix-org/matrix-rust-sdk/blob/92d8d5ae5ed53f9cc6151539ebe6cb5057626542/crates/matrix-sdk/src/room/mod.rs#L3867)).
+
+From the code, any `Room::forget()` followed by a new use of the same room should fail in the same way, for example leaving a joined room, forgetting it and joining it again. I only tried the invitation case.
+
+#7173 deals with the same kind of leftover for event-focused caches after a failed start.
+
+### Expected
+
+Forgetting a room removes its cache states together with its caches, so the room can be set up afresh. Letting `Caches::new` take over a state that is already there would also do.
+
+Separately, the message of `CacheStateAlreadyExists` reads "The state of a cache is not found" ([event_cache/mod.rs](https://github.com/matrix-org/matrix-rust-sdk/blob/92d8d5ae5ed53f9cc6151539ebe6cb5057626542/crates/matrix-sdk/src/event_cache/mod.rs#L135-L138)), which is the opposite of what the variant means.
+
+### Workaround
+
+A client can decline an invitation by sending `/leave` itself instead of calling `Room::leave()`. The room is then not forgotten, and a later invitation to it works.
+
+### How this was found
+
+In the tests of a client built on matrix-sdk-ui, and then by hand in Element X in an Android emulator. This report was prepared with the help of an AI assistant (Claude); the log lines above are copied from the emulator.
+"""
+
+[mentions]

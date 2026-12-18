@@ -1,0 +1,178 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7432
+title = "Event cache can send `VectorDiff`s out of order when send queue and sync insert the same event"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7432"
+state = "closed"
+labels = []
+author = "bardiharborow"
+created_at = "2026-11-05T08:35:23Z"
+updated_at = "2026-11-10T17:56:21Z"
+body = """
+A user's own messages sometimes appear twice, side by side, in the timeline. Other users' messages are not affected. Restarting the app fixes it: the event cache itself (both the in-memory linked chunk and the store) is correct, and only subscribers that apply its `VectorDiff`s, such as the timeline, diverge.
+
+## Cause
+
+[`RoomEventCacheInner::handle_timeline_inner`](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/room/mod.rs#L480-L502) updates the linked chunk under the state lock, but releases the lock **before** sending the resulting diffs.
+
+Two callers run this function for the same own event `E`, often at the same time:
+
+- the send queue, through [`insert_sent_event_from_send_queue`](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/room/mod.rs#L439), [called after a successful send](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/send_queue/mod.rs#L960);
+- the sync carrying the remote echo, through [`handle_joined_room_update`](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/room/mod.rs#L275).
+
+The race:
+
+1. The send queue appends `E` at index `n` and releases the lock, but hasn't sent `[Append E]` yet.
+2. The sync [deduplicates `E`](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/room/state.rs#L653) and sends `[Remove n, Append E]`.
+3. The send queue sends `[Append E]`.
+
+The timeline applies step 2 first. `Remove n` points past the end of its list, so [`remove_timeline_item`](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk-ui/src/timeline/controller/state_transaction.rs#L1038) silently ignores it; then `E` is appended. Step 3 appends `E` again. The timeline doesn't deduplicate remote events by event ID, so it ends up with two copies.
+
+The window is small: there is no `.await` between `drop(state)` and `update_sender.send(..)`, which is a synchronous broadcast send. The race can only happen on a multi-threaded runtime, when another worker takes the lock in that gap.
+
+## Reproduction
+
+Add the test below at the end of [`crates/matrix-sdk/src/event_cache/caches/room/mod.rs`](https://github.com/matrix-org/matrix-rust-sdk/blob/b59505e2f5980ced579dd6d4d272583a34cca76e/crates/matrix-sdk/src/event_cache/caches/room/mod.rs) (it uses crate-private APIs). To make it fail reliably, widen the window in `handle_timeline_inner`:
+
+```diff
+         drop(state);
++        tokio::task::yield_now().await;
+```
+
+It then fails almost immediately:
+
+```
+out-of-bounds `Remove { index: 33 }` on ["$initial", "$own0", ..., "$own30", "$own31"]
+```
+
+Without the patch it fails only rarely: about 1 in 10 runs of 20,000 iterations (set with `ORDERING_TEST_ITERATIONS=20000`).
+
+<details>
+<summary>Test</summary>
+
+```rust
+#[cfg(all(test, not(target_family = "wasm")))]
+mod ordering_tests {
+    use std::collections::BTreeMap;
+
+    use eyeball_im::VectorDiff;
+    use matrix_sdk_base::{RoomState, event_cache::Event, sync::Timeline};
+    use matrix_sdk_test::event_factory::EventFactory;
+    use ruma::{OwnedEventId, event_id, room_id, user_id};
+    use tokio::sync::broadcast::error::TryRecvError;
+
+    use super::{
+        super::super::TimelineVectorDiffs, MaybeReceiptEventContent, RoomEventCacheUpdate,
+    };
+    use crate::test_utils::logged_in_client;
+
+    fn id(event: &Event) -> OwnedEventId {
+        event.event_id().unwrap().to_owned()
+    }
+
+    /// Apply `diffs` on a mirror of the event IDs, as a subscriber (e.g. the
+    /// timeline) would.
+    fn apply(mirror: &mut Vec<OwnedEventId>, diffs: Vec<VectorDiff<Event>>) {
+        for diff in diffs {
+            match diff {
+                VectorDiff::Append { values } => mirror.extend(values.iter().map(id)),
+                VectorDiff::Remove { index } => {
+                    assert!(
+                        index < mirror.len(),
+                        "out-of-bounds `Remove {{ index: {index} }}` on {mirror:?}"
+                    );
+                    mirror.remove(index);
+                }
+                other => panic!("unexpected diff: {other:?}"),
+            }
+        }
+    }
+
+    /// The send queue and the sync both write the same own event into the
+    /// event cache, concurrently. Whatever the interleaving, the stream of
+    /// `VectorDiff`s a subscriber receives must reproduce the in-memory linked
+    /// chunk.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_concurrent_send_queue_and_sync_diffs_are_ordered() {
+        let client = logged_in_client(None).await;
+        let room_id = room_id!("!galette:saucisse.bzh");
+        client.base_client().get_or_create_room(room_id, RoomState::Joined);
+
+        let event_cache = client.event_cache().unwrap();
+        let (room_event_cache, _drop_handles) = event_cache.room(room_id).await.unwrap();
+
+        let me = client.user_id().unwrap().to_owned();
+        let f = EventFactory::new().room(room_id);
+
+        let sync = |events: Vec<Event>| {
+            let cache = room_event_cache.clone();
+            async move {
+                cache
+                    .handle_joined_room_update(
+                        Timeline { limited: false, prev_batch: None, events },
+                        MaybeReceiptEventContent::none(),
+                        Vec::new(),
+                        BTreeMap::new(),
+                        None,
+                    )
+                    .await
+            }
+        };
+
+        // The send queue only inserts events if the room isn't empty.
+        sync(vec![
+            f.text_msg("hi").sender(user_id!("@bob:b.c")).event_id(event_id!("$initial")).into_event(),
+        ])
+        .await
+        .unwrap();
+
+        let (initial, mut subscriber) = room_event_cache.subscribe().await.unwrap();
+        let mut mirror: Vec<OwnedEventId> = initial.iter().map(id).collect();
+
+        let iterations = std::env::var("ORDERING_TEST_ITERATIONS")
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(500);
+
+        for i in 0..iterations {
+            let event_id: OwnedEventId = format!("$own{i}").try_into().unwrap();
+            let event = f.text_msg("mine").sender(&me).event_id(&event_id).into_event();
+
+            let send_queue = tokio::spawn({
+                let cache = room_event_cache.clone();
+                let event = event.clone();
+                async move { cache.insert_sent_event_from_send_queue(event).await }
+            });
+            let sync_task = tokio::spawn(sync(vec![event]));
+            send_queue.await.unwrap().unwrap();
+            sync_task.await.unwrap().unwrap();
+
+            loop {
+                match subscriber.try_recv() {
+                    Ok(RoomEventCacheUpdate::UpdateTimelineEvents(TimelineVectorDiffs {
+                        diffs,
+                        ..
+                    })) => apply(&mut mirror, diffs),
+                    Ok(_) => {}
+                    Err(TryRecvError::Empty) => break,
+                    Err(err) => panic!("unexpected receive error: {err:?}"),
+                }
+            }
+
+            let expected: Vec<OwnedEventId> =
+                room_event_cache.events().await.unwrap().iter().map(id).collect();
+
+            assert_eq!(mirror, expected, "subscriber diverged from the event cache at iteration {i}");
+        }
+    }
+}
+```
+
+</details>
+
+## Related
+
+- #7439: the same race, between back-pagination from disk and the sync (room and thread event caches).
+- Possibly the same bug as #4758, but the cause for that issue has not been identified.
+"""
+
+[mentions]

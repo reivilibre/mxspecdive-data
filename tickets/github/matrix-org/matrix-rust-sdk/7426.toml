@@ -1,0 +1,32 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7426
+title = "QR login: the `WaitingForAuth` continuation delays the new device's user code and has no abort-after-confirm"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7426"
+state = "closed"
+labels = []
+author = "gagik"
+created_at = "2026-11-04T15:28:55Z"
+updated_at = "2026-11-05T21:40:37Z"
+body = """
+### Summary
+
+In `0.19`, `GrantLoginProgress::WaitingForAuth` carries a `continuation_sender` that the application must answer before the existing device sends `m.login.protocol_accepted` (added in #6711).
+
+Two consequences make that hard to use well from an app that shows the consent page in a system browser:
+
+1. **The new device cannot show its user code before the existing device confirms.** In `finish_login` (`crates/matrix-sdk/src/authentication/oauth/qrcode/login.rs`) the new device only emits `LoginProgress::WaitingForToken { user_code }` *after* it receives `LoginProtocolAccepted`, and `finish_login_grant` sends that message only after `receiver.await` resolves. So an app that holds the continuation until the user says "I authorized" makes the code appear only after consent — the out-of-band check the user is supposed to perform (compare the code in the browser with the code on the new device) becomes post-hoc.
+2. **The continuation is single-shot, with no cancel-after-confirm and no timeout.** `ContinuationMessageSender::confirm()`/`cancel()` both `take()` the oneshot, and `cancel()` is the only way to stop the grant early. Apps that confirm as soon as the URI is opened (which is what keeps the code visible during consent) lose the ability to report abandonment, so a user who opens the browser and walks away leaves the granting side waiting for `m.login.success` until the device-code grant expires. Apps that instead wait for the user risk stalling the grant indefinitely, because `receiver.await` has no timeout.
+
+### Workaround we use
+
+It confirms immediately after opening the authorization page (`openAuthenticationUrl`) and treats it as a "ready to proceed" signal. That keeps the code-first ordering and never stalls, but it means we can never report `LoginFailureReason::UserCancelled` for an abandoned browser step, which is the main thing the continuation was added for.
+
+### Suggested changes (either one would unblock both)
+
+- Emit `LoginProgress::WaitingForToken` on the new device as soon as the device authorization grant is obtained, instead of after `LoginProtocolAccepted` (the user code is already known at that point, and the new device cannot poll for the token before `protocol_accepted` anyway). That decouples the code display from the continuation entirely.
+- Allow the grant to be aborted while it is waiting for `m.login.success` (e.g. `cancel()` stays available after `confirm()`, or the sender exposes an abort/timeout), so an app can both confirm early and give up later.
+
+Verified against `v0.19.1` and `main`.
+"""
+
+[mentions]
