@@ -1,0 +1,283 @@
+diff --git a/content/client-server-api/modules/end_to_end_encryption.md b/content/client-server-api/modules/end_to_end_encryption.md
+index 2d3cc4e..c79869b 100644
+--- a/content/client-server-api/modules/end_to_end_encryption.md
++++ b/content/client-server-api/modules/end_to_end_encryption.md
+@@ -1408,6 +1408,19 @@ If the backup decryption key is given directly to the user, the key should be
+ presented as a string using the common [cryptographic key
+ representation](/appendices/#cryptographic-key-representation).
+ 
++A user who has a key backup derives a new backup MAC key by performing HKDF on
++the backup decryption key (as raw unencoded bytes) with no salt and an info
++parameter of `"MATRIX_BACKUP_MAC_KEY"` and generating 32 bytes (256 bits):
++
++    backup_mac_key = HKDF("", decryption_key, "MATRIX_BACKUP_MAC_KEY", 32)
++
++The backup MAC key can be shared using the [Secrets](#secrets) module using the
++name `m.megolm_backup.v1.mac`. Note that if the backup decryption key (the secret
++using the name `m.megolm_backup.v1`) is shared, then the backup MAC key does not
++need to be shared as it can be derived from the backup decryption key. Since the
++backup decryption key is usually stored in [Secret Storage](#storage), the
++backup MAC key does not need to be stored.
++
+ {{% boxes/note %}}
+ The backup decryption key was previously referred to as a "recovery
+ key". However, this conflicted with common practice in client user
+@@ -1452,13 +1465,133 @@ The `session_data` field in the backups is constructed as follows:
+ Step 5 was intended to pass the raw encrypted data, but due to a bug in libolm,
+ all implementations have since passed an empty string instead.
+ 
+-Future versions of the spec will fix this problem. See
+-[MSC4048](https://github.com/matrix-org/matrix-spec-proposals/pull/4048) for a
+-potential new key backup algorithm version that would fix this issue.
++The `m.backup.v2.curve25519-aes-sha2` algorithm below fixes this issue.
+ {{% /boxes/warning %}}
+ 
+ {{% definition path="api/client-server/definitions/key_backup_session_data" %}}
+ 
++###### Backup algorithm: `m.backup.v2.curve25519-aes-sha2`
++
++A new backup algorithm is defined, identified by the name
++`m.backup.v2.curve25519-aes-sha2`. In addition to incrementing the version
++number, this name drops the `megolm`, as it is expected that other types of
++keys may be stored in it, for example MLS groups.
++
++The intention of creating a new backup algorithm is to prevent an attacker from
++uploading additional keys that cannot be authenticated.
++
++The `auth_data` is the same as with `m.megolm_backup.v1.curve25519-aes-sha2`.
++
++The `session_data` is constructed as follows:
++
++1.  Encode the session key to be backed up as a JSON object using the
++    `SessionDataV2` format defined below.
++
++2.  Generate an ephemeral curve25519 key, and perform an ECDH with the
++    ephemeral key and the backup’s public key to generate a shared secret. The
++    public half of the ephemeral key, encoded using unpadded base64, becomes the
++    `ephemeral` property of the `session_data`.
++
++3.  Using the shared secret, generate 80 bytes by performing an HKDF using
++    SHA-256 as the hash, with a salt of 32 bytes of 0, and with the empty string
++    as the info. The first 32 bytes are used as the AES key, the next 32 bytes
++    are discarded, and the last 16 bytes are used as the AES initialization
++    vector. (This is the same as the key generation for
++    `m.megolm_backup.v1.curve25519-aes-sha2`, except that the generated MAC key
++    is discarded since it is unused.)
++
++4.  Stringify the JSON object, and encrypt it using AES-CBC-256 with PKCS\#7
++    padding. This encrypted data, encoded using unpadded base64, becomes the
++    `ciphertext` property of the `session_data`.
++
++5.  Encode the `session_data` as canonical JSON, as would be done when [signing
++    JSON](/appendices/#signing-details), and calculate the HMAC-SHA-256 MAC
++    using the backup MAC key. The MAC is base64-encoded (unpadded), and becomes
++    the `backup_mac` property of the `unsigned` property of `session_data`.
++
++Thus the `session_data` property has `ephemeral`, `ciphertext`, and `unsigned`
++properties, with the `unsigned` property having a `backup_mac` property. Keys
++without an `unsigned`.`backup_mac` property, or with an incorrect MAC, must be
++ignored.
++
++When verifying the MAC, the `session_data` is encoded as canonical JSON,
++following the procedure as when signing JSON. That is, any additional
++properties, other than `signatures` and `unsigned`, are included. By putting
++the MAC in `unsigned` this allows clients to reuse existing code used for
++serializing JSON for signing.
++
++The `SessionDataV2` has algorithm-dependent and algorithm-independent
++properties. The algorithm-independent properties are:
++
++- `algorithm`: (required string) the end-to-end message encryption algorithm
++  that the key is for. The values are the same as for the `algorithm` property
++  in the `m.room_key` event. For example, for Megolm keys, this is
++  `m.megolm.v1.aes-sha2`.
++- `unauthenticated`: (optional string) if not present, the key is considered to
++  be authenticated, that is, the device that uploaded the key to the backup
++  believes that the key belongs to the recorded sender, as defined by the key
++  algorithm (with `m.megolm.v1.aes-sha2`, the sender is given in the
++  `sender_key` property). A key is considered to be authenticated if: a) the
++  key was received via an Olm-encrypted `m.room_key` event from the
++  `sender_key`, b) the key was received via a trusted key forward, or c) the
++  key was downloaded from the key backup where it is marked as authenticated,
++  and the data can be authenticated (for example using the method from this
++  algorithm).
++
++  If the key is not considered to be authenticated, this property indicates the
++  source of the key. Currently defined values are: `m.undefined`, which
++  indicates that the source is not specified; `m.legacy-v1`, which indicates
++  that the key was an unauthenticated key from a
++  `m.megolm_backup.v1.curve25519-aes-sha2` backup (see [Migrating
++  keys](#migrating-keys)); and `m.forwarded_room_key`, which indicates that the
++  key came from an untrusted key forward. Clients may create other values to
++  specify other sources, using the Java package naming convention; clients
++  should treat unknown values as `m.undefined`.
++
++For the `m.megolm.v1.aes-sha2` algorithm, the algorithm-dependent properties
++are the `forwarding_curve25519_key_chain`, `sender_claimed_keys`, `sender_key`,
++and `session_key` properties defined for
++`m.megolm_backup.v1.curve25519-aes-sha2`.
++
++{{% definition path="api/client-server/definitions/key_backup_session_data_v2" %}}
++
++A `m.megolm_backup.v1.curve25519-aes-sha2`-format key may be uploaded to a
++`m.backup.v2.curve25519-aes-sha2` backup, provided the `session_data` also
++contains the `mac` property as required for the
++`m.megolm_backup.v1.curve25519-aes-sha2` algorithm. To simplify logic, clients
++may treat `m.backup.v2.curve25519-aes-sha2`-format keys with the same semantics
++as `m.megolm_backup.v1.curve25519-aes-sha2` keys when they are in a
++`m.megolm_backup.v1.curve25519-aes-sha2` backup. That is, clients may treat all
++keys in a `m.megolm_backup.v1.curve25519-aes-sha2` backup as being
++unauthenticated, regardless of the presence or absence of the
++`unsigned`.`backup_mac` property in the cleartext `session_data` property.
++
++{{% boxes/note %}}
++The `mac` property noted above is otherwise not constructed when backing up a
++key with the `m.backup.v2.curve25519-aes-sha2` algorithm. See the
++`m.megolm_backup.v1.curve25519-aes-sha2` algorithm above for its definition.
++{{% /boxes/note %}}
++
++{{% boxes/note %}}
++The specification does not yet define whether the server should compare the
++`unsigned`.`backup_mac` property when a client uploads a key to the backup, when
++deciding whether to keep the existing key or replace it with a new key.
++{{% /boxes/note %}}
++
++###### Migrating keys
++
++When migrating keys from a `m.megolm_backup.v1.curve25519-aes-sha2` backup to a
++`m.backup.v2.curve25519-aes-sha2` backup, keys without a
++`unsigned`.`backup_mac` property in the cleartext `session_data` property, or
++with an invalid MAC, must have the `unauthenticated` property set to
++`m.legacy-v1` in the encrypted `SessionDataV2`, regardless of whether the key
++originally had an `unauthenticated` property, and a `unsigned`.`backup_mac`
++property added to the cleartext `session_data`. If the same backup decryption
++key is used for the old and new backups, keys that have an existing
++`unsigned`.`backup_mac` property with a valid MAC may be uploaded to the new
++backup unchanged, as they will be valid
++`m.backup.v2.curve25519-aes-sha2`-format keys.
++
+ {{% http-api spec="client-server" api="key_backup" %}}
+ 
+ ###### Key backup enabled preference
+diff --git a/data/api/client-server/definitions/key_backup_session_data_v2.yaml b/data/api/client-server/definitions/key_backup_session_data_v2.yaml
+new file mode 100644
+index 0000000..c17fdcd
+--- /dev/null
++++ b/data/api/client-server/definitions/key_backup_session_data_v2.yaml
+@@ -0,0 +1,80 @@
++# Copyright 2024 The Matrix.org Foundation C.I.C
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++
++type: object
++title: SessionDataV2
++description: |-
++  The format of a backed-up key, prior to encryption, when using the
++  `m.backup.v2.curve25519-aes-sha2` algorithm.
++
++  The algorithm-independent properties are listed here. The algorithm-dependent
++  properties depend on the value of the `algorithm` property.
++properties:
++  algorithm:
++    type: string
++    description: |-
++      The end-to-end message encryption algorithm that the key is for. The values
++      are the same as for the `algorithm` property in the `m.room_key` event.
++      For example, for Megolm keys, this is `m.megolm.v1.aes-sha2`.
++    example: "m.megolm.v1.aes-sha2"
++  unauthenticated:
++    type: string
++    description: |-
++      If not present, the key is considered to be authenticated, that is, the
++      device that uploaded the key to the backup believes that the key belongs to
++      the recorded sender, as defined by the key algorithm.
++
++      If the key is not considered to be authenticated, this property indicates
++      the source of the key. Currently defined values are: `m.undefined`, which
++      indicates that the source is not specified; `m.legacy-v1`, which indicates
++      that the key was an unauthenticated key from a
++      `m.megolm_backup.v1.curve25519-aes-sha2` backup; and
++      `m.forwarded_room_key`, which indicates that the key came from an
++      untrusted key forward. Clients may create other values to specify other
++      sources, using the Java package naming convention; clients should treat
++      unknown values as `m.undefined`.
++    example: "m.legacy-v1"
++  forwarding_curve25519_key_chain:
++    type: array
++    items:
++      type: string
++    description: |-
++      For the `m.megolm.v1.aes-sha2` algorithm: Chain of Curve25519 keys through
++      which this session was forwarded, via
++      [m.forwarded_room_key](/client-server-api/#mforwarded_room_key) events.
++    example: [ "hPQNcabIABgGnx3/ACv/jmMmiQHoeFfuLB17tzWp6Hw" ]
++  sender_key:
++    type: string
++    description: |-
++      For the `m.megolm.v1.aes-sha2` algorithm: Unpadded base64-encoded device
++      Curve25519 key.
++    example: "RF3s+E7RkTQTGF2d8Deol0FkQvgII2aJDf3/Jp5mxVU"
++  sender_claimed_keys:
++    type: object
++    additionalProperties:
++      type: string
++    description: |-
++      For the `m.megolm.v1.aes-sha2` algorithm: A map from algorithm name
++      (`ed25519`) to the Ed25519 signing key of the sending device.
++    example: { "ed25519": "aj40p+aw64yPIdsxoog8jhPu9i7l7NcFRecuOQblE3Y" }
++  session_key:
++    type: string
++    description: |-
++      For the `m.megolm.v1.aes-sha2` algorithm: Unpadded base64-encoded session key
++      in [session-export
++      format](https://gitlab.matrix.org/matrix-org/olm/blob/master/docs/megolm.md#session-export-format).
++    example: "AgAAAADxKHa9uFxcXzwYoNueL5Xqi69IkD4sni8Llf..."
++required:
++  - algorithm
+diff --git a/data/api/client-server/key_backup.yaml b/data/api/client-server/key_backup.yaml
+index fa7dae9..9297c18 100644
+--- a/data/api/client-server/key_backup.yaml
++++ b/data/api/client-server/key_backup.yaml
+@@ -35,6 +35,7 @@ paths:
+                   type: string
+                   enum:
+                     - m.megolm_backup.v1.curve25519-aes-sha2
++                    - m.backup.v2.curve25519-aes-sha2
+                   example: m.megolm_backup.v1.curve25519-aes-sha2
+                 auth_data:
+                   description: |-
+@@ -94,6 +95,7 @@ paths:
+                     description: The algorithm used for storing backups.
+                     enum:
+                       - m.megolm_backup.v1.curve25519-aes-sha2
++                      - m.backup.v2.curve25519-aes-sha2
+                     example: m.megolm_backup.v1.curve25519-aes-sha2
+                   auth_data:
+                     description: |-
+@@ -181,6 +183,7 @@ paths:
+                     description: The algorithm used for storing backups.
+                     enum:
+                       - m.megolm_backup.v1.curve25519-aes-sha2
++                      - m.backup.v2.curve25519-aes-sha2
+                     example: m.megolm_backup.v1.curve25519-aes-sha2
+                   auth_data:
+                     description: |-
+@@ -268,6 +271,7 @@ paths:
+                   type: string
+                   enum:
+                     - m.megolm_backup.v1.curve25519-aes-sha2
++                    - m.backup.v2.curve25519-aes-sha2
+                   example: m.megolm_backup.v1.curve25519-aes-sha2
+                 auth_data:
+                   description: |-
