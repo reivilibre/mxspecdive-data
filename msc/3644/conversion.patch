@@ -1,0 +1,141 @@
+diff --git a/data/api/client-server/definitions/m.relates_to.yaml b/data/api/client-server/definitions/m.relates_to.yaml
+index e1259c0..ce409ab 100644
+--- a/data/api/client-server/definitions/m.relates_to.yaml
++++ b/data/api/client-server/definitions/m.relates_to.yaml
+@@ -42,4 +42,19 @@ properties:
+     format: mx-event-id
+     pattern: "^\\$"
+     description: The event ID of the event that this event relates to.
+-required: ['rel_type', 'event_id']
++  m.in_reply_to:
++    type: object
++    title: InReplyTo
++    description: |-
++      Indicates that this event is a reply to another event, leaving the
++      other properties of `m.relates_to` to describe the primary relationship
++      of the event.
++    properties:
++      event_id:
++        type: string
++        format: mx-event-id
++        pattern: "^\\$"
++        description: The event ID of the event being replied to.
++    required:
++      - event_id
++required: ['event_id']
+diff --git a/data/event-schemas/examples/m.message.yaml b/data/event-schemas/examples/m.message.yaml
+new file mode 100644
+index 0000000..067d6ea
+--- /dev/null
++++ b/data/event-schemas/examples/m.message.yaml
+@@ -0,0 +1,17 @@
++{
++    "$ref": "core/room_event.json",
++    "type": "m.message",
++    "content": {
++        "m.text": [
++            {
++                "body": "That looks like a great idea!",
++                "mimetype": "text/plain"
++            }
++        ],
++        "m.relates_to": {
++            "m.in_reply_to": {
++                "event_id": "$context"
++            }
++        }
++    }
++}
+diff --git a/data/event-schemas/schema/components/m_text_content_block.yaml b/data/event-schemas/schema/components/m_text_content_block.yaml
+index 29c8d14..5ea1fae 100644
+--- a/data/event-schemas/schema/components/m_text_content_block.yaml
++++ b/data/event-schemas/schema/components/m_text_content_block.yaml
+@@ -4,13 +4,15 @@ description: |-
+ 
+   Senders SHOULD specify at least one representation and SHOULD always
+   include a plaintext representation.
+-  
++
+   Receivers SHOULD use the first representation in the array that
+   they understand.
+ title: TextContentBlock
+ items:
+   type: object
+   title: TextualRepresentation
++  description: |-
++    A representation of textual content in a particular mimetype.
+   properties:
+     mimetype:
+       type: string
+@@ -21,8 +23,8 @@ items:
+       description: |-
+         The string content.
+ 
+-        Clients SHOULD validate and sanitize the content as they do
+-        for rich content associated with [`msgtype`](/client-server-api/#mroommessage-msgtypes)
++        Clients SHOULD validate and sanitize the content as they do for rich
++        content associated with [`msgtype`](/client-server-api/#mroommessage-msgtypes)
+         of [`m.room.message`](/client-server-api/#mroommessage).
+   required:
+   - body
+diff --git a/data/event-schemas/schema/m.message.yaml b/data/event-schemas/schema/m.message.yaml
+new file mode 100644
+index 0000000..5cb4614
+--- /dev/null
++++ b/data/event-schemas/schema/m.message.yaml
+@@ -0,0 +1,55 @@
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++description: |-
++  This event is used to send a general message in a room.
++
++  The content of the message is described by properties in the event's
++  `content`, such as `m.text` for textual content.
++type: object
++properties:
++  content:
++    properties:
++      m.relates_to:
++        title: MessageRelatesTo
++        description: |-
++          The relationships this message has to other events.
++
++          The `m.in_reply_to` property indicates that this message is a reply
++          to another event. It may be present alongside a `rel_type` and
++          `event_id`, which describe the message's primary relationship.
++
++          A `rel_type` of `m.replace` indicates that this message replaces the
++          content of the original event. Unlike `m.room.message` replacement
++          events, the replacement content is the `content` of this event
++          itself, and there is no `m.new_content` property and no fallback
++          representation.
++        type: object
++        properties:
++          m.in_reply_to:
++            type: object
++            title: InReplyTo
++            description: |-
++              The event this message is replying to.
++            properties:
++              event_id:
++                type: string
++                format: mx-event-id
++                pattern: "^\\$"
++                description: The event ID of the event being replied to.
++            required:
++              - event_id
++      m.text:
++        description: |-
++          Textual content for the message, in one or more mimetypes.
++        oneOf:
++          - type: string
++            description: The plaintext content of the message.
++          - $ref: components/m_text_content_block.yaml
++    type: object
++  type:
++    enum:
++      - m.message
++    type: string
++title: Message
