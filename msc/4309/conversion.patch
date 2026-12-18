@@ -1,0 +1,259 @@
+diff --git a/data/api/application-service/transactions.yaml b/data/api/application-service/transactions.yaml
+index 2951297..7452391 100644
+--- a/data/api/application-service/transactions.yaml
++++ b/data/api/application-service/transactions.yaml
+@@ -85,6 +85,18 @@ paths:
+                     This property can be omitted if it would be empty.
+                   items:
+                     $ref: ../../event-schemas/schema/core-event-schema/event.yaml
++                delayed_events_finalised:
++                  type: array
++                  description: |-
++                    The target application service's [delayed events](/client-server-api/#delayed-events)
++                    that were sent or failed to be sent since the previous transaction.
++
++                    Each entry has the same shape as the response of
++                    [`GET /delayed_events/{delayId}`](/client-server-api/#get_matrixclientv1delayed_eventsdelayid),
++                    and the same content as the `delayed_events_finalised` property of
++                    the [`/sync`](/client-server-api/#get_matrixclientv3sync) response.
++                  items:
++                    $ref: ../client-server/definitions/finalised_delayed_event.yaml
+               required:
+                 - events
+         description: Transaction information
+diff --git a/data/api/client-server/definitions/finalised_delayed_event.yaml b/data/api/client-server/definitions/finalised_delayed_event.yaml
+new file mode 100644
+index 0000000..a866f68
+--- /dev/null
++++ b/data/api/client-server/definitions/finalised_delayed_event.yaml
+@@ -0,0 +1,92 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++title: FinalisedDelayedEvent
++description: |-
++  A delayed event that has been sent or cancelled.
++type: object
++properties:
++  delay_id:
++    type: string
++    description: The identifier of the delayed event.
++  room_id:
++    type: string
++    format: mx-room-id
++    pattern: "^!"
++    description: |-
++      The [room ID](/appendices/#room-ids) of the room that the delayed event
++      was scheduled to be sent in.
++  type:
++    type: string
++    description: The event type of the delayed event.
++  state_key:
++    type: string
++    description: |-
++      The state key of the delayed event if it is a state event. Absent
++      otherwise.
++  delay_ms:
++    type: integer
++    format: int64
++    description: |-
++      The delay in milliseconds as supplied when scheduling the delayed event
++      via the `delay_ms` request property of
++      [`PUT /rooms/{roomId}/delayed_event/{eventType}/{txnId}`](/client-server-api/#put_matrixclientv3roomsroomiddelayed_eventeventtypetxnid).
++  delayed_since_ts:
++    type: integer
++    format: int64
++    description: |-
++      The timestamp (in milliseconds since the unix epoch) when the delayed event
++      was scheduled or last restarted.
++  content:
++    type: object
++    description: |-
++      The content of the delayed event as supplied when scheduling the delayed
++      event via the `content` request property of
++      [`PUT /rooms/{roomId}/delayed_event/{eventType}/{txnId}`](/client-server-api/#put_matrixclientv3roomsroomiddelayed_eventeventtypetxnid).
++  finalised:
++    type: object
++    title: DelayedEventFinalisation
++    description: |-
++      If the delayed event has been sent or cancelled, details of how this happened.
++      Otherwise, absent.
++    properties:
++      error:
++        allOf:
++          - $ref: errors/error.yaml
++        description: |-
++          If the delayed event was cancelled due to an error when trying to send it,
++          the [standard error response](/client-server-api/#standard-error-response)
++          of the error that prevented the delayed event from being sent. Otherwise,
++          absent.
++      event_id:
++        type: string
++        format: mx-event-id
++        pattern: "^\\$"
++        description: |-
++          If the delayed event was sent, the [event ID](/appendices/#event-ids) of the event.
++          Otherwise, absent.
++      finalised_ts:
++        type: integer
++        format: int64
++        description: |-
++          The timestamp (in milliseconds since the unix epoch) when the delayed event was
++          sent or cancelled.
++    required:
++      - finalised_ts
++required:
++  - delay_id
++  - room_id
++  - type
++  - delay_ms
++  - delayed_since_ts
++  - content
+diff --git a/data/api/client-server/definitions/sync_filter.yaml b/data/api/client-server/definitions/sync_filter.yaml
+index da03f37..f534e33 100644
+--- a/data/api/client-server/definitions/sync_filter.yaml
++++ b/data/api/client-server/definitions/sync_filter.yaml
+@@ -38,6 +38,12 @@ properties:
+     allOf:
+     - $ref: event_filter.yaml
+     description: The user account data that isn't associated with rooms to include.
++  delayed_events_finalised:
++    description: |-
++      If set to `false`, causes the response of an associated `/sync` request to
++      omit the `delayed_events_finalised` property even if it would otherwise
++      have included it. Defaults to `true`.
++    type: boolean
+   room:
+     title: RoomFilter
+     description: Filters to be applied to room data.
+diff --git a/data/api/client-server/delayed_events.yaml b/data/api/client-server/delayed_events.yaml
+index 28d9949..7d2bfec 100644
+--- a/data/api/client-server/delayed_events.yaml
++++ b/data/api/client-server/delayed_events.yaml
+@@ -222,82 +222,7 @@ paths:
+           content:
+             application/json:
+               schema:
+-                type: object
+-                properties:
+-                  delay_id:
+-                    type: string
+-                    description: The identifier of the delayed event.
+-                  room_id:
+-                    type: string
+-                    format: mx-room-id
+-                    pattern: "^!"
+-                    description: |-
+-                      The [room ID](/appendices/#room-ids) of the room that the delayed event
+-                      was scheduled to be sent in.
+-                  type:
+-                    type: string
+-                    description: The event type of the delayed event.
+-                  state_key:
+-                    type: string
+-                    description: |-
+-                      The state key of the delayed event if it is a state event. Absent
+-                      otherwise.
+-                  delay_ms:
+-                    type: integer
+-                    format: int64
+-                    description: |-
+-                      The delay in milliseconds as supplied when scheduling the delayed event
+-                      via the `delay_ms` request property of
+-                      [`PUT /rooms/{roomId}/delayed_event/{eventType}/{txnId}`](/client-server-api/#put_matrixclientv3roomsroomiddelayed_eventeventtypetxnid).
+-                  delayed_since_ts:
+-                    type: integer
+-                    format: int64
+-                    description: |-
+-                      The timestamp (in milliseconds since the unix epoch) when the delayed event
+-                      was scheduled or last restarted.
+-                  content:
+-                    type: object
+-                    description: |-
+-                      The content of the delayed event as supplied when scheduling the delayed
+-                      event via the `content` request property of
+-                      [`PUT /rooms/{roomId}/delayed_event/{eventType}/{txnId}`](/client-server-api/#put_matrixclientv3roomsroomiddelayed_eventeventtypetxnid).
+-                  finalised:
+-                    type: object
+-                    title: DelayedEventFinalisation
+-                    description: |-
+-                      If the delayed event has been sent or cancelled, details of how this happened.
+-                      Otherwise, absent.
+-                    properties:
+-                      error:
+-                        allOf:
+-                          - $ref: definitions/errors/error.yaml
+-                        description: |-
+-                          If the delayed event was cancelled due to an error when trying to send it,
+-                          the [standard error response](/client-server-api/#standard-error-response)
+-                          of the error that prevented the delayed event from being sent. Otherwise,
+-                          absent.
+-                      event_id:
+-                        type: string
+-                        format: mx-event-id
+-                        pattern: "^\\$"
+-                        description: |-
+-                          If the delayed event was sent, the [event ID](/appendices/#event-ids) of the event.
+-                          Otherwise, absent.
+-                      finalised_ts:
+-                        type: integer
+-                        format: int64
+-                        description: |-
+-                          The timestamp (in milliseconds since the unix epoch) when the delayed event was
+-                          sent or cancelled.
+-                    required:
+-                      - finalised_ts
+-                required:
+-                  - delay_id
+-                  - room_id
+-                  - type
+-                  - delay_ms
+-                  - delayed_since_ts
+-                  - content
++                $ref: definitions/finalised_delayed_event.yaml
+               examples:
+                 response:
+                   value: {
+diff --git a/data/api/client-server/sync.yaml b/data/api/client-server/sync.yaml
+index 9a38958..c208aa0 100644
+--- a/data/api/client-server/sync.yaml
++++ b/data/api/client-server/sync.yaml
+@@ -500,6 +500,28 @@ paths:
+                     description: |-
+                       Information on end-to-end encryption keys, as specified
+                       in [End-to-end encryption](/client-server-api/#e2e-extensions-to-sync).
++                  delayed_events_finalised:
++                    title: Finalised delayed events
++                    type: array
++                    description: |-
++                      The syncing user's [delayed events](/client-server-api/#delayed-events)
++                      that were sent or failed to be sent after the `since` timestamp
++                      parameter of the associated `/sync` request, or all of them for a
++                      full `/sync` (one without `since`).
++
++                      Each entry has the same shape as the response of
++                      [`GET /delayed_events/{delayId}`](/client-server-api/#get_matrixclientv1delayed_eventsdelayid).
++
++                      Only delayed events retained by the homeserver according to the same
++                      retention policies as for the finalised delayed events endpoint are
++                      included. Homeservers MAY discard finalised delayed events that have
++                      been returned in a `/sync` response.
++
++                      Omitted when no such delayed events exist, or when
++                      `delayed_events_finalised` is set to `false` in the `/sync` filter
++                      used for the request.
++                    items:
++                      $ref: definitions/finalised_delayed_event.yaml
+                 required:
+                   - next_batch
+               examples:
