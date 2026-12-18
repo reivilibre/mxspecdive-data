@@ -1,0 +1,40 @@
+repository = "element-hq/element-x-android"
+number = 6209
+title = "Simplify and improve the notification fetching flow"
+url = "https://github.com/element-hq/element-x-android/issues/6209"
+state = "closed"
+labels = [
+    "T-Task",
+    "Team: Chapter",
+]
+author = "jmartinesp"
+created_at = "2026-02-16T11:41:58Z"
+updated_at = "2026-04-13T14:20:27Z"
+body = """
+## The issue
+
+When we receive a push notification for a message in a room we need to actually fetch the associated event from the homeserver, since the notification itself only contains the associated room id and event id to ensure we don't disclose any private information. Until recently, we did that immediately after the notification was received, assuming that if we were able to receive a notification, the app would have network access and be able to fetch the events even if it was on background. However:
+
+- This started failing for FCM on Android 15, which introduced more limits to background processing, specially for internet connectivity. This *shouldn't* happen, as a received FCM message should wake the app with network access, but it seems like something wasn't working as expected.
+- For UnifiedPush on Android 15, the OS doesn't have this mechanism for detecting a new push has been received, so they created their own workaround, consisting in launching the registered app in a temporary foreground state. Note this can still mean the app is foregrounded but has no internet connectivity.
+
+To try to fix this, we switched to using `WorkManager` to schedule notification event fetching, since `Worker` instances are supposed to have network connectivity if launched with the right constraints. However, this also means fetching notifications may not be as immediate as it used to, but it should be more reliable, although in general they're launched just after they're scheduled, since the app is temporary in foreground.
+
+However, there are 2 issues with `WorkManager` at the moment:
+1. You are only guaranteed to get network access if you request it as a constraint when building the worker request. However, this constraint makes the OS check the url `https://google.com/generate_204` to understand if it has internet connectivity and blocks VPN usage by default. While the VPN check can (in theory) be manually disabled, the internet connectivity one can be tricky, specially in air-gapped environments.
+2. While adding the network connectivity request in theory should be enough to ensure the worker only runs when we can access the internet, it turns out there is [an issue](https://issuetracker.google.com/issues/445324855#comment28) in WorkManager at the moment that starts the worker when connectivity isn't available.
+
+Besides that, there are other associated issues to the current notification fetching approach:
+- The use workmanager/legacy flow behaviour behind a feature flag, so we have the same notification fetching code twice.
+- The retry mechanism is too simple, and could potentially mean workers being retried indefinitely, although we haven't seen that in the wild.
+- Since we wanted to keep the API similar for the previous approach and the WorkManager based one, we pass too much data around, which is poorly grouped and contains duplicate info.
+- We need to improve the way we decide if something should be retried or not - i.e. you shouldn't retry fetching notifications for an account which is no longer logged into the device, but you should retry if it's only the session token that expired or you couldn't reach the HS because of a temporary issue. Some of this logic is already there, but it can be improved.
+
+## Proposed actions:
+- [x] Remove the legacy notification fetching mechanism and the feature flag, allow only fetching the notification using WorkManager.
+- [x] Add the requested network constraint to the work request, and a way to disable this for air gapped environments (developer option? a hidden value to be enabled in some enterprise builds if the client needs it?). 
+- [x] [Upgrade to the latest `WorkManager` version](https://github.com/element-hq/element-x-android/pull/6479) once the issues with the network access are resolved.
+- [x] Improve the retry strategy (3 attempts max, with backoff, only for recoverable issues).
+- [x] Improve how the data is fed to the worker."""
+
+[mentions]

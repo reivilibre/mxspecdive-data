@@ -1,0 +1,123 @@
+repository = "element-hq/element-x-android"
+number = 7276
+title = "Element Call WebView console logging can OOM the app with a ~400 MB allocation"
+url = "https://github.com/element-hq/element-x-android/issues/7276"
+state = "closed"
+labels = []
+author = "officeclones"
+created_at = "2026-07-26T13:50:45Z"
+updated_at = "2026-07-28T07:43:03Z"
+body = """
+## Summary
+
+Element X Android can crash its main process with `OutOfMemoryError` while forwarding an Element Call WebView console message through `DefaultConsoleMessageLogger`.
+
+We captured six fatal occurrences from the same reproducible call workflow. Each failure attempted to allocate roughly 402–420 MB while building the console log line on the Android main thread. The app had a 512 MB Java heap growth limit.
+
+This terminates the call and is later observed by the SFU as a peer-connection disconnect; the disconnect is aftermath, not the initiating cause.
+
+## Affected version
+
+- Element X Android: `v26.07.1`
+- Release commit: `c10f4e521d0efe30847aeb1f1e17ebc3e36b44eb`
+- Google System WebView observed in the capture: `150.0.7871.124`
+
+## Six fatal samples
+
+One incident is counted per `FATAL EXCEPTION: main` block:
+
+1. `07-24 08:39:51` — requested allocation: `401,695,960` bytes
+2. `07-24 08:40:13` — requested allocation: `419,499,944` bytes
+3. `07-24 08:40:58` — requested allocation: `419,500,288` bytes
+4. `07-24 11:17:29` — requested allocation: `419,500,560` bytes
+5. `07-25 15:22:44` — requested allocation: `419,501,192` bytes
+6. `07-25 15:23:22` — requested allocation: `419,499,944` bytes
+
+Before the July 25 failures, GC diagnostics showed approximately 408–412 MB already occupied. A further ~400 MB allocation against the 512 MB heap limit made process termination unavoidable.
+
+## Fatal path
+
+The relevant stack consistently resolves to:
+
+```text
+FATAL EXCEPTION: main
+Process: io.element.android.x
+Caused by: java.lang.OutOfMemoryError: Failed to allocate ...
+  at java.lang.StringBuilder.append(...)
+  at ...CallScreenViewKt$setup$2.onConsoleMessage(...)
+  at ...ConsoleMessageLogger / addMessageToConsole(...)
+```
+
+The Chromium Crashpad material emitted afterward is not a separate native crash; it follows the uncaught Java exception.
+
+## Source-level cause
+
+`DefaultConsoleMessageLogger.log` constructs an unbounded string from WebView-controlled fields:
+
+```kotlin
+val message = buildString {
+    append(consoleMessage.sourceId())
+    append(":")
+    append(consoleMessage.lineNumber())
+    append(" ")
+    append(consoleMessage.message())
+}
+```
+
+Source:
+
+https://github.com/element-hq/element-x-android/blob/c10f4e521d0efe30847aeb1f1e17ebc3e36b44eb/libraries/androidutils/src/main/kotlin/io/element/android/libraries/androidutils/browser/ConsoleMessageLogger.kt
+
+The crash happens during `StringBuilder.append`, before Timber emits the line. Consequently, the logs cannot establish whether the oversized value was `message()`, `sourceId()`, or an upstream WebView defect. What is established is that an unbounded WebView console field reached this allocation path.
+
+## Reproduction pattern
+
+1. Join an Element Call from Element X Android.
+2. Continue/rejoin the call while the embedded Element Call WebView emits console traffic.
+3. Observe an oversized console field entering `onConsoleMessage`.
+4. `DefaultConsoleMessageLogger` concatenates the complete fields on the main thread.
+5. The attempted ~402–420 MB allocation throws `OutOfMemoryError` and terminates `io.element.android.x`.
+
+This occurred six times across two days, including rapid rejoin attempts. We can provide sanitized surrounding `logcat` excerpts if useful; the oversized console payload itself was never emitted because construction failed first.
+
+## Expected behavior
+
+A WebView console message, regardless of field size, must not be able to allocate hundreds of megabytes or terminate the Element X process.
+
+## Proposed fix
+
+Please bound each untrusted field **before concatenation**, rather than attempting to catch `OutOfMemoryError` afterward.
+
+Suggested policy:
+
+- Disable Element Call WebView console logging in release builds; or
+- Cap `sourceId()` at 512 characters.
+- Cap `message()` at 8 KiB.
+- Append an explicit `[truncated]` marker.
+- Apply credential/secret filtering to the bounded output.
+- Avoid logging full SDP, stats blobs, access tokens, or credentials.
+
+A helper should inspect/copy no more than the configured limit from each field before constructing the final line. Catching `OutOfMemoryError` is not a safe mitigation because allocation pressure already exists by then.
+
+## Regression coverage
+
+Suggested tests:
+
+1. Oversized synthetic `sourceId()` is truncated before final-string construction.
+2. Oversized synthetic `message()` is truncated before final-string construction.
+3. The final output has a strict maximum size and a truncation marker.
+4. Existing password/secret filtering still applies.
+5. Warning/error priority mapping is preserved.
+6. An internal APK survives repeated join, hangup/rejoin, and foreground/background cycles without app-process death.
+
+A moderately oversized fixture is sufficient to test the bound; the test should not construct a hundreds-of-megabytes value.
+
+## Impact
+
+- Deterministic main-process crash during MatrixRTC calls.
+- Active audio/video call terminates.
+- Rejoining can reproduce the same crash.
+- Server-side ICE/TURN changes cannot prevent this client allocation failure.
+"""
+
+[mentions]

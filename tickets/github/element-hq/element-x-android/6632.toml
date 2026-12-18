@@ -1,0 +1,91 @@
+repository = "element-hq/element-x-android"
+number = 6632
+title = "Calls broken on Huawei devices (WebView 114): Promise.withResolvers + addWebMessageListener issues"
+url = "https://github.com/element-hq/element-x-android/issues/6632"
+state = "closed"
+labels = []
+author = "manfrommedan"
+created_at = "2026-04-21T09:02:17Z"
+updated_at = "2026-05-04T07:26:40Z"
+body = """
+## Description
+
+Element X v26.02 calls don't work on Huawei devices — the WebView shows "Join as guest" page instead of the call UI. Tested on Huawei with system WebView based on Chromium 114.
+
+v26.01 worked fine on the same device.
+
+## Root Causes
+
+Two separate issues were identified by debugging on-device:
+
+### 1. `Promise.withResolvers` not available in older WebViews
+
+The bundled Element Call JS module (`assets/element-call/assets/index-*.js`) uses `Promise.withResolvers()` (10 occurrences). This API was introduced in **Chrome 119**. Huawei ships a system WebView based on **Chromium 114**, so the ES module silently fails to load (`<script type="module">` errors don't trigger `window.onerror`). Element Call never initializes → "Join as guest" page is shown instead of the call UI.
+
+**Affected devices:** Any device with system WebView older than Chrome 119 (Huawei, some older Samsung devices, etc.)
+
+**Suggested fix:** Add a polyfill in `element-call/index.html` before the module script tag, or configure the bundler (Vite/esbuild) to target a lower Chrome version:
+
+```javascript
+if (!Promise.withResolvers) {
+    Promise.withResolvers = function () {
+        var resolve, reject;
+        var promise = new Promise(function (a, b) { resolve = a; reject = b; });
+        return { promise: promise, resolve: resolve, reject: reject };
+    };
+}
+```
+
+### 2. `addWebMessageListener` reports as supported but doesn't deliver messages on Huawei
+
+In `WebViewWidgetMessageInterceptor.kt`, when `WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)` returns `true`, the code uses `WebViewCompat.addWebMessageListener()`. On Huawei WebView 114, this feature **reports as supported** but messages are never actually delivered to the native listener. The JS proxy object created by `addWebMessageListener` also shadows the `addJavascriptInterface` object (both registered as `"elementX"`), breaking the fallback path too.
+
+Result: `content_loaded` from Element Call JS never reaches native code → widget driver never sends auth tokens → deadlock → call never starts.
+
+**Suggested fix options:**
+- Add a runtime ping/pong check to verify `addWebMessageListener` actually delivers messages before relying on it
+- Or use `addJavascriptInterface` universally — it works on all devices and there's no security or feature downside for this use case (local assets, trusted content, `setOf("*")`)
+- If using `addJavascriptInterface`, a JS-side `window.postMessage` interceptor is needed to bridge widget API messages to `elementX.postMessage()`:
+
+```javascript
+var origPostMessage = window.postMessage;
+window.postMessage = function (data, targetOrigin) {
+    if (data && typeof data === 'object') {
+        // Forward widget requests from Element Call to native
+        if (!data.response && data.api === 'fromWidget') {
+            try { window.elementX.postMessage(JSON.stringify(data)); } catch (e) {}
+            return;
+        }
+        // Forward widget responses, but don't suppress event
+        // (Element Call needs to see ACKs from native via the message event)
+        if (data.response && data.api === 'toWidget') {
+            try { window.elementX.postMessage(JSON.stringify(data)); } catch (e) {}
+        }
+    }
+    return origPostMessage.call(window, data, targetOrigin);
+};
+```
+
+## Steps to Reproduce
+
+1. Install Element X v26.02 on a Huawei device with system WebView (Chromium 114)
+2. Log in and initiate a call
+3. WebView shows "Join as guest" page instead of Element Call UI
+4. Call never connects
+
+## Environment
+
+- **Element X Android:** v26.02
+- **Device:** Huawei (multiple models affected)
+- **WebView:** HwWebview 114.0.4.327
+- **Previous working version:** v26.01
+
+## Workaround
+
+Both issues can be patched in the APK without rebuilding from source:
+1. Add the polyfill + postMessage bridge to `assets/element-call/index.html`
+2. Modify `WebViewWidgetMessageInterceptor` to skip `addWebMessageListener` and use `addJavascriptInterface`
+
+Confirmed working after applying both fixes — calls connect and function normally on affected Huawei devices."""
+
+[mentions]
