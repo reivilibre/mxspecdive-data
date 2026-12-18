@@ -1,0 +1,458 @@
+diff --git a/data/api/server-server/peek.yaml b/data/api/server-server/peek.yaml
+new file mode 100644
+index 0000000..78df9d7
+--- /dev/null
++++ b/data/api/server-server/peek.yaml
+@@ -0,0 +1,405 @@
++# Copyright 2021 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Federation Peeking API
++  version: 1.0.0
++paths:
++  "/peek/{roomId}/{peekId}":
++    put:
++      summary: Initiate a peek subscription to a room
++      description: |-
++        Asks the receiving server to allow the sending server to peek into a
++        `world_readable` room, and returns the current room state together
++        with the events needed to validate it.
++
++        To start peeking, the peeking server picks the server(s) to peek via.
++        It can do this based on the `servers` parameter of the client-server
++        `/peek` endpoint, or failing that the domain of the room alias being
++        peeked.
++
++        The `peekId` is chosen by the peeking server and is used for
++        idempotency. It must be unique for a given `{ peeking_server,
++        room_id, target_server }` tuple, should consist of the characters
++        `[0-9a-zA-Z.=_-]`, must not be longer than 8 characters, and should
++        not be empty. If the `peekId` is not valid, the receiving server
++        responds with `400` and `M_UNRECOGNIZED`.
++
++        While the peek subscription is active, the receiving server MUST
++        relay any events received in the room to the peeking server over the
++        [`PUT /_matrix/federation/v1/send/{txnId}`](/server-server-api/#put_matrixfederationv1sendtxnid)
++        endpoint. If the peeking server has multiple peeks active for the
++        same room and receiving server, the receiving server SHOULD only send
++        one copy of each event.
++
++        The receiving server will expire the peek if it is not renewed before
++        the `renewal_interval` elapses, and indicates this to the peeking
++        server using the `expired_peeks` field of a transaction.
++
++        The room states returned by this endpoint SHOULD be validated by the
++        peeking server in the same way as those returned by [`/send_join`](/server-server-api/#put_matrixfederationv1send_joinroomideventid).
++        If the peeking server finds the response unacceptable, it SHOULD cancel
++        the peek with a `DELETE` request.
++
++        When the user joins a peeked room, the peeking server SHOULD emit the
++        membership event directly rather than calling `/make_join` or
++        `/send_join`, and SHOULD send a `DELETE` request to cancel any active
++        peeks.
++
++        Servers SHOULD rate-limit requests to establish peeks, and SHOULD
++        limit the absolute number of active peeks each server may have.
++
++        If the room is not peekable, the receiving server returns `403` with
++        `M_FORBIDDEN`. If the room is not known to the receiving server, it
++        returns `404` with `M_NOT_FOUND`. If the room version of the room is
++        not supported by the peeking server, the receiving server returns
++        `400` with `M_INCOMPATIBLE_ROOM_VERSION`. If the receiving server
++        does not wish to honour the peek request due to server load or
++        rate-limiting, it may respond with `429` and `M_LIMIT_EXCEEDED`,
++        including a `retry_after_ms` value indicating when the request could
++        be retried.
++      operationId: peekRoom
++      security:
++        - signedRequest: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room ID to peek into.
++          required: true
++          example: "!somewhere:example.org"
++          schema:
++            type: string
++        - in: path
++          name: peekId
++          description: |-
++            An ID for this peek subscription, chosen by the peeking server.
++            Should be unique for a given `{ peeking_server, room_id,
++            target_server }` tuple, consist of the characters
++            `[0-9a-zA-Z.=_-]`, and should not be empty. Its length must not
++            exceed 8 characters.
++          required: true
++          example: "abcdef12"
++          schema:
++            type: string
++            maxLength: 8
++        - in: query
++          name: ver
++          description: The room versions the peeking server has support for.
++          required: true
++          example:
++            - "5"
++            - "6"
++          schema:
++            type: array
++            items:
++              type: string
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              description: |-
++                An empty object, reserved for future extension.
++              properties: {}
++        required: true
++      responses:
++        "200":
++          description: |-
++            The peek subscription has been created. The response contains the
++            peeking server's view of the room state and the events needed to
++            validate it.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  latest_event_state_ids:
++                    type: object
++                    description: |-
++                      A map whose keys are the IDs of the events forming the
++                      receiving server's current forward extremities in the
++                      room. The values are lists of the IDs of the events
++                      forming the room state after the event in question,
++                      excluding any events in `common_state_ids`.
++                    patternProperties:
++                      "^\\$":
++                        type: array
++                        items:
++                          type: string
++                  common_state_ids:
++                    type: array
++                    description: |-
++                      A list of the IDs of any events which are common to the
++                      room states after *all* of the forward extremities in
++                      the room.
++                    items:
++                      type: string
++                    example:
++                      - $state_event_1
++                      - $state_event_2
++                  events:
++                    type: array
++                    description: |-
++                      The bodies of any events whose IDs are: listed in the
++                      keys of `latest_event_state_ids`; listed in the values of
++                      `latest_event_state_ids`; listed in the values of
++                      `common_state_ids`; listed in the `auth_events` field of
++                      any of the above events; or listed in the `auth_events` of
++                      those `auth_events`, recursively.
++                    items:
++                      type: object
++                      title: PDU
++                      description: |-
++                        The [PDUs](/server-server-api/#pdus) required to
++                        validate the state returned by the peek. The event
++                        format varies depending on the room version - check the
++                        [room version specification](/rooms) for precise event
++                        formats.
++                      properties: {}
++                      example:
++                        $ref: examples/minimal_pdu.json
++                  renewal_interval:
++                    type: integer
++                    description: |-
++                      A duration in milliseconds after which the receiving
++                      server will expire the peek. The peeking server MUST
++                      renew the peek before that time to be sure of continuing
++                      to receive events.
++                    example: 3600000
++                required:
++                  - latest_event_state_ids
++                  - common_state_ids
++                  - events
++                  - renewal_interval
++              examples:
++                response:
++                  value: {
++                    "latest_event_state_ids": {
++                      "$fwd_extremity_1": [
++                        "$state_event_3",
++                        "$state_event_4"
++                      ],
++                      "$fwd_extremity_2": [
++                        "$state_event_5",
++                        "$state_event_6"
++                      ]
++                    },
++                    "common_state_ids": [
++                      "$state_event_1",
++                      "$state_event_2"
++                    ],
++                    "events": [
++                      {
++                        "$ref": "examples/minimal_pdu.json"
++                      }
++                    ],
++                    "renewal_interval": 3600000
++                  }
++        "400":
++          description: |-
++            The request is invalid, the room version is not supported by the
++            peeking server, or the `peekId` is not valid. The error code
++            `M_UNRECOGNIZED` is used if the `peekId` is not valid, and
++            `M_INCOMPATIBLE_ROOM_VERSION` if the room version is not
++            supported.
++          content:
++            application/json:
++              schema:
++                allOf:
++                  - $ref: ../client-server/definitions/errors/error.yaml
++                  - type: object
++                    properties:
++                      room_version:
++                        type: string
++                        description: |-
++                          The version of the room. Required if the `errcode`
++                          is `M_INCOMPATIBLE_ROOM_VERSION`.
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_INCOMPATIBLE_ROOM_VERSION",
++                    "error": "Your homeserver does not support the room version",
++                    "room_version": "5"
++                  }
++        "403":
++          description: The room is not peekable, for example because its history is not `world_readable`.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "The room is not peekable"
++                  }
++        "404":
++          description: The room is not known to the receiving server.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Unknown room"
++                  }
++        "429":
++          $ref: '#/components/responses/rateLimited'
++    delete:
++      summary: Delete a peek subscription
++      description: |-
++        Cancels an active peek subscription. The target server returns a `200`
++        response with an empty JSON object on success. The request has no body.
++
++        If the peek ID is not known for the `{ peeking_server, room_id,
++        target_server }` tuple, the receiving server returns a `404` error with
++        `M_NOT_FOUND`.
++      operationId: deletePeek
++      security:
++        - signedRequest: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room ID being peeked into.
++          required: true
++          example: "!somewhere:example.org"
++          schema:
++            type: string
++        - in: path
++          name: peekId
++          description: The ID of the peek subscription to delete.
++          required: true
++          example: "abcdef12"
++          schema:
++            type: string
++      responses:
++        "200":
++          description: The peek subscription has been deleted.
++          content:
++            application/json:
++              schema:
++                type: object
++                description: An empty object.
++                properties: {}
++              examples:
++                response:
++                  value: {}
++        "404":
++          description: The peek ID is not known for this room and peeking server.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Unknown peek"
++                  }
++  "/peek/{roomId}/{peekId}/renew":
++    post:
++      summary: Renew a peek subscription
++      description: |-
++        Renews a peek subscription, resetting the `renewal_interval` after
++        which the receiving server will expire the peek.
++
++        If the peek ID is not known for the `{ peeking_server, room_id,
++        target_server }` tuple, the receiving server returns a `404` error with
++        `M_NOT_FOUND`.
++      operationId: renewPeek
++      security:
++        - signedRequest: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room ID being peeked into.
++          required: true
++          example: "!somewhere:example.org"
++          schema:
++            type: string
++        - in: path
++          name: peekId
++          description: The ID of the peek subscription to renew.
++          required: true
++          example: "abcdef12"
++          schema:
++            type: string
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              description: |-
++                An empty object, reserved for future extension.
++              properties: {}
++        required: true
++      responses:
++        "200":
++          description: The peek subscription has been renewed.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  renewal_interval:
++                    type: integer
++                    description: |-
++                      A duration in milliseconds after which the receiving
++                      server will expire the peek.
++                    example: 3600000
++                required:
++                  - renewal_interval
++              examples:
++                response:
++                  value: {
++                    "renewal_interval": 3600000
++                  }
++        "404":
++          description: The peek ID is not known for this room and peeking server.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Unknown peek"
++                  }
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8448
++      basePath:
++        default: /_matrix/federation/v1
++components:
++  securitySchemes:
++    signedRequest:
++      $ref: definitions/security.yaml#/signedRequest
++  responses:
++    rateLimited:
++      description: This request was rate-limited.
++      content:
++        application/json:
++          schema:
++            # XXX: We should move error definitions into a more generic place.
++            $ref: ../client-server/definitions/errors/rate_limited.yaml
+diff --git a/data/api/server-server/transactions.yaml b/data/api/server-server/transactions.yaml
+index 4837755..a1fc35d 100644
+--- a/data/api/server-server/transactions.yaml
++++ b/data/api/server-server/transactions.yaml
+@@ -27,6 +27,11 @@ paths:
+         The sending server must wait and retry for a 200 OK response before sending a
+         transaction with a different `txnId` to the receiving server.
+ 
++        While a peek subscription is active, the sending server MUST relay any events
++        received in the room to the peeking server over this endpoint. If the peeking
++        server has multiple peeks active for the same room and target server, the target
++        server SHOULD only send one copy of each event.
++
+         Note that events have a different format depending on the room version - check
+         the [room version specification](/rooms) for precise event formats.
+       operationId: sendTransaction
+@@ -55,6 +60,30 @@ paths:
+                         messages to be sent. Must not include more than 100 EDUs.
+                       items:
+                         $ref: definitions/edu_with_example.yaml
++                    expired_peeks:
++                      type: array
++                      description: |-
++                        A list of peeks which have expired on the sending server since
++                        the previous transaction. These are peeks which were not renewed
++                        before their `renewal_interval` elapsed.
++                      items:
++                        type: object
++                        title: Expired Peek
++                        properties:
++                          room_id:
++                            type: string
++                            description: The room ID that was being peeked into.
++                            example: "!somewhere:example.org"
++                          peek_id:
++                            type: string
++                            description: The ID of the expired peek.
++                            example: "abcdef12"
++                        required:
++                          - room_id
++                          - peek_id
++                      example:
++                        - room_id: "!somewhere:example.org"
++                          peek_id: "abcdef12"
+               type: object
+         required: true
+       responses:
