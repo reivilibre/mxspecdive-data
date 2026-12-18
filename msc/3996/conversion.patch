@@ -1,0 +1,112 @@
+diff --git a/content/client-server-api/modules/mentions.md b/content/client-server-api/modules/mentions.md
+index ea21f65..778f920 100644
+--- a/content/client-server-api/modules/mentions.md
++++ b/content/client-server-api/modules/mentions.md
+@@ -30,8 +30,9 @@ An event's content will then look like this:
+ }
+ ```
+ 
+-Additionally, see the [`.m.rule.is_user_mention`](#_m_rule_is_user_mention) and
+-[`.m.rule.is_room_mention`](#_m_rule_is_room_mention) push rules.
++Additionally, see the [`.m.rule.is_user_mention`](#_m_rule_is_user_mention),
++[`.m.rule.is_room_mention`](#_m_rule_is_room_mention) and
++[`.m.rule.is_encrypted_mention`](#_m_rule_is_encrypted_mention) push rules.
+ Users should not add their own Matrix ID to the `m.mentions` property as outgoing
+ messages cannot self-notify.
+ 
+@@ -39,6 +40,17 @@ messages cannot self-notify.
+ If an encrypted event contains an `m.mentions` in its payload, it should be
+ encrypted as normal. To properly process mentions in encrypted rooms, events
+ must be decrypted first. See [receiving notifications](#receiving-notifications).
++
++Senders also include a `m.has_mentions` property in the top-level of the
++[`m.room.encrypted`](#mroomencrypted) event content (i.e. in cleartext, not
++encrypted), set to `true` when the encrypted event mentions another user or
++the room. This allows mobile clients to be notified of possible mentions
++without fetching and decrypting every event. `m.has_mentions` is described on
++the [`m.room.encrypted`](#mroomencrypted) event schema.
++
++If the decrypted content contains a `m.has_mentions` property (i.e. the
++encrypted content itself has a property named `m.has_mentions`), it should be
++ignored.
+ {{% /boxes/warning %}}
+ 
+ {{% boxes/note %}}
+diff --git a/content/client-server-api/modules/push.md b/content/client-server-api/modules/push.md
+index 3484dfc..8713f5c 100644
+--- a/content/client-server-api/modules/push.md
++++ b/content/client-server-api/modules/push.md
+@@ -595,6 +595,37 @@ Definition:
+ }
+ ```
+ 
++<a id="_m_rule_is_encrypted_mention"></a> **`.m.rule.is_encrypted_mention`**
++
++Matches any encrypted event whose `m.has_mentions` property is `true`, i.e. the
++cleartext `m.has_mentions` property described on
++[`m.room.encrypted`](#mroomencrypted).
++
++Definition:
++
++```json
++{
++    "rule_id": ".m.rule.is_encrypted_mention",
++    "default": true,
++    "enabled": true,
++    "conditions": [
++        {
++            "kind": "event_property_is",
++            "key": "content.m\\.has_mentions",
++            "value": true
++        },
++        {
++            "kind": "event_property_is",
++            "key": "type",
++            "value": "m.room.encrypted"
++        }
++    ],
++    "actions": [
++        "notify"
++    ]
++}
++```
++
+ **<a id="mruletombstone"></a>`.m.rule.tombstone`**
+ 
+ Matches any state event whose type is `m.room.tombstone`. This is
+@@ -950,6 +981,15 @@ and properly processing push rules falls on the client. Clients should process
+ push rules for each incoming event *after decrypting* them. This may result in
+ needing to modify the number of unread notifications received from the homeserver.
+ 
++The [`.m.rule.is_encrypted_mention`](#_m_rule_is_encrypted_mention) push rule
++notifies users of encrypted events whose cleartext `m.has_mentions` property
++is `true`, without the homeserver knowing which users were mentioned. Clients
++should decrypt such events and process the push rules again as normal, and
++discard the notification if the user was not mentioned (for example, when the
++room is configured to be mentions-only). Because the rule is a default
++underride rule, user-defined rules such as a room-specific override rule have
++a higher priority.
++
+ ##### Marking notifications as read
+ 
+ When the user updates their read receipt (either by using the API or by
+diff --git a/data/event-schemas/schema/m.room.encrypted.yaml b/data/event-schemas/schema/m.room.encrypted.yaml
+index e48bf63..0b074de 100644
+--- a/data/event-schemas/schema/m.room.encrypted.yaml
++++ b/data/event-schemas/schema/m.room.encrypted.yaml
+@@ -41,6 +41,15 @@ properties:
+           itself, in the case of a Megolm event, or a map from the recipient
+           Curve25519 identity key to ciphertext information, in the case of an
+           Olm event. For more details, see [Messaging Algorithms](/client-server-api/#messaging-algorithms).
++      m.has_mentions:
++        type: boolean
++        description: |-
++          Whether the encrypted event mentions another user or the room. This is
++          sent in cleartext (i.e. it is not encrypted) and is set to `true` if
++          the event mentions another user or the room.
++
++          If the decrypted ciphertext contains a `m.has_mentions` property, it
++          is ignored.
+       sender_key:
+         type: string
+         deprecated: true
