@@ -1,0 +1,309 @@
+diff --git a/data/api/client-server/definitions/ephemeral_event_batch.yaml b/data/api/client-server/definitions/ephemeral_event_batch.yaml
+new file mode 100644
+index 0000000..7817ec0
+--- /dev/null
++++ b/data/api/client-server/definitions/ephemeral_event_batch.yaml
+@@ -0,0 +1,23 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++properties:
++  events:
++    description: List of ephemeral events.
++    items:
++      anyOf:
++        - $ref: ../../../event-schemas/schema/core-event-schema/event.yaml
++        - $ref: ephemeral_room_event.yaml
++    type: array
++type: object
++title: EphemeralEventBatch
+diff --git a/data/api/client-server/definitions/ephemeral_room_event.yaml b/data/api/client-server/definitions/ephemeral_room_event.yaml
+new file mode 100644
+index 0000000..edfca44
+--- /dev/null
++++ b/data/api/client-server/definitions/ephemeral_room_event.yaml
+@@ -0,0 +1,43 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++title: EphemeralRoomEvent
++description: |-
++  The format used for user-defined ephemeral events when they are returned from
++  `/sync`.
++type: object
++properties:
++  content:
++    description: The content of the ephemeral event.
++    type: object
++  type:
++    description: The type of the ephemeral event.
++    type: string
++  sender:
++    description: Contains the fully-qualified ID of the user who sent this event.
++    type: string
++    format: mx-user-id
++    pattern: "^@"
++    example: "@alice:example.org"
++  origin_server_ts:
++    description: Timestamp in milliseconds on originating homeserver when this
++      event was sent.
++    type: integer
++    format: int64
++    example: 1432735824653
++required:
++  - type
++  - content
++  - sender
++  - origin_server_ts
+diff --git a/data/api/client-server/ephemeral_events.yaml b/data/api/client-server/ephemeral_events.yaml
+new file mode 100644
+index 0000000..70280b7
+--- /dev/null
++++ b/data/api/client-server/ephemeral_events.yaml
+@@ -0,0 +1,139 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Client-Server ephemeral event send API
++  version: 1.0.0
++paths:
++  "/rooms/{roomId}/ephemeral/{eventType}/{txnId}":
++    put:
++      summary: Send an ephemeral event to the given room.
++      description: |-
++        This endpoint is used to send an ephemeral event, sometimes also called an
++        ephemeral data unit (EDU), to a room. Ephemeral events are not recorded in the
++        room's timeline or state and are delivered to clients through the `ephemeral`
++        section of [sync](/client-server-api/#get_matrixclientv3sync) responses.
++
++        The body of the request SHOULD be the content object of the event; the fields
++        in this object will vary depending on the type of event.
++
++        Built-in ephemeral event types whose names start with `m.` MUST NOT be sent
++        with this endpoint; they have their own endpoints instead. Attempting to send
++        one results in a `400` response.
++
++        Servers MUST check that the user has permission to send the event type, as
++        defined by the `ephemeral` and `ephemeral_default` properties of the room's
++        [`m.room.power_levels`](/client-server-api/#mroompower_levels) event, and that
++        the user is a member of the room. If either check fails, the server returns a
++        `403` response.
++      operationId: sendEphemeralEvent
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room to send the event to.
++          required: true
++          example: "!636q39766251:example.com"
++          schema:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++        - in: path
++          name: eventType
++          description: The type of ephemeral event to send.
++          required: true
++          example: com.example.3dprint
++          schema:
++            type: string
++        - in: path
++          name: txnId
++          description: |-
++            The [transaction ID](/client-server-api/#transaction-identifiers) for this event. Clients should generate an
++            ID unique across requests with the same access token; it will be
++            used by the server to ensure idempotency of requests.
++          required: true
++          example: "35"
++          schema:
++            type: string
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              example: {
++                "print_event_id": "$E2RPcyuMUiXyDkQ02ASEbFxcJ4wFNrt5JVgov0wrqWo",
++                "printer_id": 10,
++                "status": {
++                  "hotend_c": 181.4,
++                  "bed_c": 62.5,
++                  "position": [54, 275, 87.2]
++                }
++              }
++        required: true
++      responses:
++        "200":
++          description: The ephemeral event was sent. Ephemeral events have no event ID, so an empty object is returned.
++          content:
++            application/json:
++              schema:
++                type: object
++              examples:
++                response:
++                  value: {}
++        "400":
++          description: |-
++            The request is invalid. A [standard error response](/client-server-api/#standard-error-response)
++            will be returned. As well as the normal common error codes, other reasons for rejection include:
++
++            - `M_UNKNOWN`: The event type is a built-in `m.` event type and so cannot be sent with this endpoint.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++        "403":
++          description: |-
++            The event could not be sent. A [standard error response](/client-server-api/#standard-error-response)
++            will be returned. Reasons for rejection include:
++
++            - `M_FORBIDDEN`: The user's power level is too low to send this event type.
++            - `M_FORBIDDEN`: The user is not a member of the room.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++        "429":
++          description: The request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - Room participation
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8008
++      basePath:
++        default: /_matrix/client/v1
++components:
++  securitySchemes:
++    accessTokenBearer:
++      $ref: definitions/security.yaml#/accessTokenBearer
+diff --git a/data/api/client-server/sync.yaml b/data/api/client-server/sync.yaml
+index 9a38958..ea209aa 100644
+--- a/data/api/client-server/sync.yaml
++++ b/data/api/client-server/sync.yaml
+@@ -302,7 +302,7 @@ paths:
+                                   [typing notification](/client-server-api/#typing-notifications)
+                                   and [read receipt](/client-server-api/#receipts) events.
+                                 allOf:
+-                                  - $ref: definitions/event_batch.yaml
++                                  - $ref: definitions/ephemeral_event_batch.yaml
+                               account_data:
+                                 title: Account Data
+                                 type: object
+diff --git a/data/api/server-server/definitions/edu.yaml b/data/api/server-server/definitions/edu.yaml
+index 1680bd6..2fb12c0 100644
+--- a/data/api/server-server/definitions/edu.yaml
++++ b/data/api/server-server/definitions/edu.yaml
+@@ -23,4 +23,33 @@ properties:
+   content:
+     type: object
+     description: The content of the ephemeral message.
++  room_id:
++    type: string
++    format: mx-room-id
++    pattern: "^!"
++    description: |-
++      The fully qualified ID of the room the event was sent in. Present for
++      user-defined ephemeral events.
++    example: "!636q39766251:example.com"
++  sender:
++    type: string
++    format: mx-user-id
++    pattern: "^@"
++    description: |-
++      The fully qualified ID of the user that sent the event. Present for
++      user-defined ephemeral events.
++    example: "@printbot:example.com"
++  origin:
++    type: string
++    description: |-
++      The `server_name` of the homeserver that created this event. Present for
++      user-defined ephemeral events.
++    example: "example.com"
++  origin_server_ts:
++    type: integer
++    format: int64
++    description: |-
++      Timestamp in milliseconds on the origin homeserver when this event was
++      created. Present for user-defined ephemeral events.
++    example: 1432735830211
+ required: ['edu_type', 'content']
+diff --git a/data/event-schemas/schema/m.room.power_levels.yaml b/data/event-schemas/schema/m.room.power_levels.yaml
+index 22a6aa0..2a04e57 100644
+--- a/data/event-schemas/schema/m.room.power_levels.yaml
++++ b/data/event-schemas/schema/m.room.power_levels.yaml
+@@ -20,6 +20,9 @@ description: |-
+   event. If the event type is not supplied, it defaults to `events_default`
+   for message events and `state_default` for state events.
+ 
++  The level required to send an ephemeral event is governed by `ephemeral`
++  and `ephemeral_default` in the same way.
++
+   If there is no `state_default` in the `m.room.power_levels` event, or
+   there is no `m.room.power_levels` event, the `state_default` is 50.
+   If there is no `events_default` in the `m.room.power_levels` event,
+@@ -53,6 +56,20 @@ properties:
+       ban:
+         description: The level required to ban a user. Defaults to 50 if unspecified.
+         type: integer
++      ephemeral:
++        additionalProperties:
++          type: integer
++        description: |-
++          The level required to send specific ephemeral event types. This is a mapping from
++          ephemeral event type to power level required. Defaults to an empty mapping if
++          unspecified.
++        title: Ephemeral event power levels
++        type: object
++      ephemeral_default:
++        description: |-
++          The default level required to send ephemeral events. Can be overridden
++          by the `ephemeral` key. Defaults to 50 if unspecified.
++        type: integer
+       events:
+         additionalProperties:
+           type: integer
