@@ -1,0 +1,1553 @@
+diff --git a/data/api/client-server/create_room.yaml b/data/api/client-server/create_room.yaml
+index 394cd11..da2341f 100644
+--- a/data/api/client-server/create_room.yaml
++++ b/data/api/client-server/create_room.yaml
+@@ -167,12 +167,23 @@ paths:
+ 
+                     The server will overwrite the following
+                     keys: `creator`, `room_version`. Future versions of the specification
+-                    may allow the server to overwrite other keys.
++                    may allow the server to overwrite other keys. When a
++                    `room_root_key` is provided, the server instead uses the object
++                    as the complete signed content of the event, as described for
++                    [`POST /_matrix/client/v1/createRoom`](/client-server-api/#post_matrixclientv1createroom).
+ 
+                     When using the `trusted_private_chat` preset, the server SHOULD combine
+                     `additional_creators` specified here and the `invite` array into the
+                     eventual `m.room.create` event's `additional_creators`, deduplicating
+                     between the two parameters.
++
++                    If this object contains a `room_root_key`, it is taken to be
++                    the signed content fields of the `m.room.create` event, as
++                    described for the
++                    [`POST /_matrix/client/v1/createRoom`](/client-server-api/#post_matrixclientv1createroom)
++                    endpoint. The server then uses the Room Root Key as the room
++                    ID, and uses the object as the event's content without
++                    modification.
+                 initial_state:
+                   type: array
+                   description: |-
+@@ -241,7 +252,12 @@ paths:
+                 properties:
+                   room_id:
+                     type: string
+-                    description: The created room's ID.
++                    description: |-
++                      The created room's ID.
++
++                      When the signed content of the `m.room.create` event was
++                      provided in `creation_content`, this MUST be the Room Root
++                      Key (RRK) from that content.
+                     format: mx-room-id
+                     pattern: "^!"
+                 required:
+diff --git a/data/api/client-server/create_room_signing.yaml b/data/api/client-server/create_room_signing.yaml
+new file mode 100644
+index 0000000..8466ba0
+--- /dev/null
++++ b/data/api/client-server/create_room_signing.yaml
+@@ -0,0 +1,273 @@
++# Copyright 2016 OpenMarket Ltd
++# Copyright 2018 New Vector Ltd
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Client-Server Room Creation API
++  version: 1.0.0
++paths:
++  /createRoom:
++    post:
++      summary: Create a new room
++      description: |-
++        Create a new room with various configuration options. This endpoint is
++        used instead of [`POST /_matrix/client/v3/createRoom`](/client-server-api/#post_matrixclientv3createroom)
++        when the signed content of the `m.room.create` event is supplied by the
++        client.
++
++        The required `creation_content` object holds all the signed content
++        fields of the [`m.room.create`](/client-server-api/#mroomcreate) event,
++        including the public part of the Room Root Key (`room_root_key`), the
++        creator's master signing key (`creator_key`), and the `signatures` of the
++        content by the Room Root Key.
++
++        The server MUST use the Room Root Key as the room ID. The server MUST NOT
++        modify any of the content fields, and MUST NOT add any additional content
++        fields except for data under `unsigned`. If the `creation_content` is
++        unacceptable for any reason, the server SHOULD reject the request with a
++        suitable error.
++
++        Otherwise, the server applies the other configuration options, including
++        the `preset`, `initial_state`, `name`, `topic`, and `invite_3pid`
++        parameters, in the same way as for
++        [`POST /_matrix/client/v3/createRoom`](/client-server-api/#post_matrixclientv3createroom).
++      operationId: createRoomWithSigning
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              example: {
++                "preset": "public_chat",
++                "room_alias_name": "thepub",
++                "creation_content": {
++                  "m.federate": false,
++                  "room_root_key": "Sr_Vj3FIqyQ2WjJ9fWpUXRdz6fX4oFAjKrDmu198PnI",
++                  "creator_key": "D67j2Q4RixFBAikBWXb7NjokkRgTDVyeHyEHjl8Ib9",
++                  "signatures": {
++                    "!Sr_Vj3FIqyQ2WjJ9fWpUXRdz6fX4oFAjKrDmu198PnI": {
++                      "ed25519:rrk": "iI98hykGBn0MuLopSysQYY/6bSaxuSZL05yRI+20P51RtfL3mwEHxSm7x6B3TMvAuxXX5hwohk8rqiWBDBWCQ"
++                    }
++                  }
++                }
++              }
++              properties:
++                visibility:
++                  type: string
++                  enum:
++                    - public
++                    - private
++                  description: |-
++                    The room's visibility in the server's
++                    [published room directory](/client-server-api#published-room-directory).
++                    Defaults to `private`.
++                room_alias_name:
++                  type: string
++                  description: |-
++                    The desired room alias **local part**. If this is included, a
++                    room alias will be created and mapped to the newly created
++                    room. The alias will belong on the *same* homeserver which
++                    created the room. For example, if this was set to "foo" and
++                    sent to the homeserver "example.com" the complete room alias
++                    would be `#foo:example.com`.
++                name:
++                  type: string
++                  description: |-
++                    If this is included, an [`m.room.name`](/client-server-api/#mroomname) event
++                    will be sent into the room to indicate the name for the room.
++                topic:
++                  type: string
++                  description: |-
++                    If this is included, an [`m.room.topic`](/client-server-api/#mroomtopic)
++                    event with a `text/plain` mimetype will be sent into the room
++                    to indicate the topic for the room.
++                invite_3pid:
++                  type: array
++                  description: |-
++                    A list of objects representing third-party IDs to invite into
++                    the room.
++                  items:
++                    $ref: definitions/invite_3pid.yaml
++                creation_content:
++                  title: CreationContent
++                  type: object
++                  description: |-
++                    The signed content fields of the
++                    [`m.room.create`](/client-server-api/#mroomcreate) event,
++                    including `room_root_key`, `creator_key`, and `signatures`.
++                    The server MUST use `room_root_key` as the room ID and MUST
++                    NOT modify these fields.
++                  properties:
++                    m.federate:
++                      type: boolean
++                      description: Whether users on other servers can join this room.
++                    type:
++                      type: string
++                      description: |-
++                        Optional
++                        [room type](/client-server-api/#types) to denote a
++                        room's intended function outside of traditional
++                        conversation.
++                    room_version:
++                      type: string
++                      description: The version of the room.
++                    room_root_key:
++                      type: string
++                      format: mx-unpadded-base64
++                      description: |-
++                        The public Room Root Key (RRK) generated for this room by
++                        the client, encoded using unpadded base64. The server uses
++                        it as the room ID.
++                    creator_key:
++                      type: string
++                      format: mx-unpadded-base64
++                      description: |-
++                        The public part of the room creator's master signing key,
++                        encoded using unpadded base64.
++                    signatures:
++                      type: object
++                      title: Signatures
++                      description: |-
++                        A signature of the event's content by the Room Root Key,
++                        calculated using the process described at
++                        [Signing JSON](/appendices/#signing-json). The entity
++                        performing the signature is the room ID and the signing
++                        key identifier is `ed25519:rrk`.
++                      patternProperties:
++                        "^!":
++                          x-pattern-format: mx-room-id
++                          type: object
++                          additionalProperties:
++                            type: string
++                            format: mx-unpadded-base64
++                  additionalProperties: true
++                  required:
++                    - room_root_key
++                    - creator_key
++                    - signatures
++                initial_state:
++                  type: array
++                  description: |-
++                    A list of state events to set in the new room. This allows
++                    the user to override the default state events set in the new
++                    room. The expected format of the state events are an object
++                    with type, state_key and content keys set.
++                  items:
++                    type: object
++                    title: StateEvent
++                    properties:
++                      type:
++                        type: string
++                        description: The type of event to send.
++                      state_key:
++                        type: string
++                        description: The state_key of the state event. Defaults to an empty string.
++                      content:
++                        type: object
++                        description: The content of the event.
++                    required:
++                      - type
++                      - content
++                preset:
++                  type: string
++                  enum:
++                    - private_chat
++                    - public_chat
++                    - trusted_private_chat
++                  description: |-
++                    Convenience parameter for setting various default state events
++                    based on a preset.
++                is_direct:
++                  type: boolean
++                  description: |-
++                    This flag makes the server set the `is_direct` flag on the
++                    `m.room.member` events sent to the users in `invite_3pid`.
++                power_level_content_override:
++                  title: Power Level Event Content
++                  type: object
++                  description: |-
++                    The power level content to override in the default power level
++                    event.
++              required:
++                - creation_content
++        description: The desired room configuration.
++        required: true
++      responses:
++        "200":
++          description: Information about the newly created room.
++          content:
++            application/json:
++              schema:
++                type: object
++                description: Information about the newly created room.
++                properties:
++                  room_id:
++                    type: string
++                    description: |-
++                      The created room's ID, which is the Room Root Key provided
++                      in `creation_content`.
++                    format: mx-room-id
++                    pattern: "^!"
++                required:
++                  - room_id
++              examples:
++                response:
++                  value: {
++                    "room_id": "!Sr_Vj3FIqyQ2WjJ9fWpUXRdz6fX4oFAjKrDmu198PnI"
++                  }
++        "400":
++          description: |-
++            The request is invalid. A meaningful `errcode` and description
++            error text will be returned. Example reasons for rejection include:
++
++            - The request body is malformed (`errcode` set to `M_BAD_JSON`
++              or `M_NOT_JSON`).
++
++            - The `creation_content` is not acceptable.
++
++            - The room alias specified is already taken (`errcode` set to
++              `M_ROOM_IN_USE`).
++
++            - The initial state implied by the parameters to the request is
++              invalid (`errcode` set to `M_INVALID_ROOM_STATE`).
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++        "403":
++          description: Creating the room is not allowed.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++      tags:
++        - Room creation
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8008
++      basePath:
++        default: /_matrix/client/v1
++components:
++  securitySchemes:
++    accessTokenBearer:
++      $ref: definitions/security.yaml#/accessTokenBearer
+diff --git a/data/api/client-server/cross_signing.yaml b/data/api/client-server/cross_signing.yaml
+index ca5d1af..9b65df6 100644
+--- a/data/api/client-server/cross_signing.yaml
++++ b/data/api/client-server/cross_signing.yaml
+@@ -79,6 +79,14 @@ paths:
+                     request.
+                   allOf:
+                     - $ref: definitions/cross_signing_key.yaml
++                room_signing_key:
++                  description: |-
++                    Optional. The user\'s room-signing key. Must be signed by
++                    the accompanying master signing key, or by the user\'s most recently
++                    uploaded master signing key if no master signing key is included in the
++                    request.
++                  allOf:
++                    - $ref: definitions/cross_signing_key.yaml
+                 auth:
+                   description: |-
+                     Additional authentication information for the
+@@ -127,6 +135,20 @@ paths:
+                       "ed25519:base64+master+public+key": "signature+of+user+signing+key"
+                     }
+                   }
++                },
++                "room_signing_key": {
++                  "user_id": "@alice:example.com",
++                  "usage": [
++                    "room_signing"
++                  ],
++                  "keys": {
++                    "ed25519:base64+room+signing+public+key": "base64+room+signing+public+key"
++                  },
++                  "signatures": {
++                    "@alice:example.com": {
++                      "ed25519:base64+master+public+key": "signature+of+room+signing+key"
++                    }
++                  }
+                 }
+               }
+         description: The keys to be published.
+@@ -144,8 +166,8 @@ paths:
+             The input was invalid in some way. This can include one of the
+             following error codes:
+ 
+-            * `M_INVALID_SIGNATURE`: For example, the self-signing or
+-              user-signing key had an incorrect signature.
++            * `M_INVALID_SIGNATURE`: For example, the self-signing,
++              user-signing, or room-signing key had an incorrect signature.
+             * `M_MISSING_PARAM`: No master signing key is available.
+           content:
+             application/json:
+diff --git a/data/api/client-server/definitions/cross_signing_key.yaml b/data/api/client-server/definitions/cross_signing_key.yaml
+index 32647e3..279fc4c 100644
+--- a/data/api/client-server/definitions/cross_signing_key.yaml
++++ b/data/api/client-server/definitions/cross_signing_key.yaml
+@@ -26,7 +26,7 @@ properties:
+       What the key is used for.
+     items:
+       type: string
+-      enum: ["master", "self_signing", "user_signing"]
++      enum: ["master", "self_signing", "user_signing", "room_signing"]
+   keys:
+     type: object
+     additionalProperties:
+diff --git a/data/api/client-server/definitions/room_signing_sender_key.yaml b/data/api/client-server/definitions/room_signing_sender_key.yaml
+new file mode 100644
+index 0000000..8b5c21c
+--- /dev/null
++++ b/data/api/client-server/definitions/room_signing_sender_key.yaml
+@@ -0,0 +1,52 @@
++type: object
++title: CrossSigningKey
++description: |-
++  The sender's public Room Signing Key, signed by their master signing key,
++  in the same format as the cross-signing keys uploaded to the
++  [`/keys/device_signing/upload`](/client-server-api/#post_matrixclientv3keysdevice_signingupload)
++  endpoint.
++
++  This field is provided in order to simplify the process of connecting the
++  sender's master signing key to their Room Signing Key, particularly in cases
++  where the sender may no longer be in the room or may have even deactivated
++  their account.
++properties:
++  user_id:
++    type: string
++    format: mx-user-id
++    pattern: "^@"
++    description: The ID of the user the key belongs to.
++  usage:
++    type: array
++    description: What the key is used for.
++    items:
++      type: string
++      enum:
++        - room_signing
++  keys:
++    type: object
++    description: |-
++      The public key. The object must have exactly one property, whose name
++      is in the form `<algorithm>:<unpadded_base64_public_key>`, and whose
++      value is the unpadded base64 public key.
++    additionalProperties:
++      type: string
++    minProperties: 1
++    maxProperties: 1
++    example:
++      "ed25519:alice+base64+room+signing+key": "alice+base64+room+signing+key"
++  signatures:
++    type: object
++    title: Signatures
++    description: |-
++      Signatures of the key, calculated using the process described at
++      [Signing JSON](/appendices/#signing-json). Must include a signature by
++      the user's master signing key.
++    additionalProperties:
++      type: object
++      additionalProperties:
++        type: string
++required:
++  - user_id
++  - usage
++  - keys
+diff --git a/data/api/client-server/definitions/room_signing_signatures.yaml b/data/api/client-server/definitions/room_signing_signatures.yaml
+new file mode 100644
+index 0000000..697dc9a
+--- /dev/null
++++ b/data/api/client-server/definitions/room_signing_signatures.yaml
+@@ -0,0 +1,16 @@
++type: object
++title: Signatures
++description: |-
++  A signature of the event's content by the sender's Room Signing Key, under
++  the sender's user ID, calculated using the process described at
++  [Signing JSON](/appendices/#signing-json).
++patternProperties:
++  "^@":
++    x-pattern-format: mx-user-id
++    type: object
++    additionalProperties:
++      type: string
++      format: mx-unpadded-base64
++example:
++  "@alice:example.com":
++    "ed25519:alice+base64+room+signing+key": "room+signing+signature"
+diff --git a/data/api/client-server/definitions/third_party_signed.yaml b/data/api/client-server/definitions/third_party_signed.yaml
+index 6522b58..975f067 100644
+--- a/data/api/client-server/definitions/third_party_signed.yaml
++++ b/data/api/client-server/definitions/third_party_signed.yaml
+@@ -33,6 +33,13 @@ properties:
+     type: string
+     description: The state key of the m.third_party_invite event.
+     example: "random8nonce"
++  user_key:
++    type: string
++    format: mx-unpadded-base64
++    description: |-
++      The public part of the master signing key of the user accepting the
++      invite.
++    example: "alice+base64+master+public+key"
+   signatures:
+     type: object
+     description: A signatures object containing a signature of the entire signed object.
+diff --git a/data/api/client-server/inviting.yaml b/data/api/client-server/inviting.yaml
+index 247219a..26b246f 100644
+--- a/data/api/client-server/inviting.yaml
++++ b/data/api/client-server/inviting.yaml
+@@ -56,7 +56,27 @@ paths:
+               type: object
+               example: {
+                 "user_id": "@cheeky_monkey:matrix.org",
+-                "reason": "Welcome to the team!"
++                "reason": "Welcome to the team!",
++                "sender_key": {
++                  "user_id": "@alice:example.com",
++                  "usage": ["room_signing"],
++                  "keys": {
++                    "ed25519:alice+base64+room+signing+key": "alice+base64+room+signing+key"
++                  },
++                  "signatures": {
++                    "@alice:example.com": {
++                      "ed25519:alice+base64+master+public+key": "signature+of+room+signing+key"
++                    }
++                  }
++                },
++                "parent_event_id": "$alice_join_event_id",
++                "user_key": "cheeky_monkey+base64+master+public+key",
++                "room_root_key": "Sr_Vj3FIqyQ2WjJ9fWpUXRdz6fX4oFAjKrDmu198PnI",
++                "signatures": {
++                  "@alice:example.com": {
++                    "ed25519:alice+base64+room+signing+key": "signature+of+invite_event"
++                  }
++                }
+               }
+               properties:
+                 user_id:
+@@ -70,6 +90,36 @@ paths:
+                   description: |-
+                     Optional reason to be included as the `reason` on the subsequent
+                     membership event.
++                user_key:
++                  type: string
++                  format: mx-unpadded-base64
++                  description: |-
++                    Optional. The public part of the master signing key of the
++                    invitee, encoded using unpadded base64. The server includes it
++                    as the `user_key` of the `m.room.member` event's content.
++                room_root_key:
++                  type: string
++                  format: mx-unpadded-base64
++                  description: |-
++                    Optional. The public Room Root Key (RRK) of the room, encoded
++                    using unpadded base64. The server MUST reject the invite if
++                    this does not match the Room Root Key of the room, and includes
++                    it as the `room_root_key` of the `m.room.member` event's
++                    content.
++                sender_key:
++                  $ref: definitions/room_signing_sender_key.yaml
++                parent_event_id:
++                  type: string
++                  format: mx-event-id
++                  pattern: "^\\$"
++                  description: |-
++                    Optional. The ID of the inviter's cause-of-membership event:
++                    the `join` event or `m.room.create` event that made the
++                    inviter a member of the room. The server includes it as the
++                    `parent_event_id` of the `m.room.member` event's content. If
++                    omitted, the inviter's current `join` event is used.
++                signatures:
++                  $ref: definitions/room_signing_signatures.yaml
+               required:
+                 - user_id
+         required: true
+diff --git a/data/api/client-server/joining.yaml b/data/api/client-server/joining.yaml
+index 1992a01..f2af3a0 100644
+--- a/data/api/client-server/joining.yaml
++++ b/data/api/client-server/joining.yaml
+@@ -64,6 +64,51 @@ paths:
+                     Optional reason to be included as the `reason` on the subsequent
+                     membership event.
+                   example: Looking for support
++                sender_key:
++                  $ref: definitions/room_signing_sender_key.yaml
++                parent_event_id:
++                  type: string
++                  format: mx-event-id
++                  pattern: "^\\$"
++                  description: |-
++                    Optional. Where the join rules of the room are signed by the
++                    sender's Room Signing Key (`public` or `restricted`), the ID
++                    of the event which allowed the user to join: the `invite`
++                    event, or the [`m.room.join_rules`](/client-server-api/#mroomjoin_rules)
++                    event that permitted a public join. The server includes it as
++                    the `parent_event_id` of the `m.room.member` event's content.
++                user_key:
++                  type: string
++                  format: mx-unpadded-base64
++                  description: |-
++                    Optional. The public part of the master signing key of the
++                    user joining, encoded using unpadded base64. The server
++                    includes it as the `user_key` of the `m.room.member` event's
++                    content.
++                room_root_key:
++                  type: string
++                  format: mx-unpadded-base64
++                  description: |-
++                    Optional. The public Room Root Key (RRK) of the room, encoded
++                    using unpadded base64. The server MUST reject the request if
++                    this does not match the Room Root Key of the room, and
++                    includes it as the `room_root_key` of the `m.room.member`
++                    event's content.
++                signatures:
++                  $ref: definitions/room_signing_signatures.yaml
++                membership_events:
++                  type: array
++                  description: |-
++                    Optional. If the room has a restricted join rule based on
++                    membership in another room, and that other room has a Room Root
++                    Key, a chain of [stripped state events](/client-server-api/#stripped-state)
++                    proving the user's possible membership in that other room,
++                    starting with the user's cause-of-membership event and following
++                    `parent_event_id`s back to that room's `m.room.create` event.
++                    The server includes it as the `membership_events` of the
++                    `m.room.member` event's `unsigned` data.
++                  items:
++                    $ref: ../../event-schemas/schema/core-event-schema/stripped_state.yaml
+         required: true
+       responses:
+         "200":
+@@ -179,6 +224,51 @@ paths:
+                     Optional reason to be included as the `reason` on the subsequent
+                     membership event.
+                   example: Looking for support
++                sender_key:
++                  $ref: definitions/room_signing_sender_key.yaml
++                parent_event_id:
++                  type: string
++                  format: mx-event-id
++                  pattern: "^\\$"
++                  description: |-
++                    Optional. Where the join rules of the room are signed by the
++                    sender's Room Signing Key (`public` or `restricted`), the ID
++                    of the event which allowed the user to join: the `invite`
++                    event, or the [`m.room.join_rules`](/client-server-api/#mroomjoin_rules)
++                    event that permitted a public join. The server includes it as
++                    the `parent_event_id` of the `m.room.member` event's content.
++                user_key:
++                  type: string
++                  format: mx-unpadded-base64
++                  description: |-
++                    Optional. The public part of the master signing key of the
++                    user joining, encoded using unpadded base64. The server
++                    includes it as the `user_key` of the `m.room.member` event's
++                    content.
++                room_root_key:
++                  type: string
++                  format: mx-unpadded-base64
++                  description: |-
++                    Optional. The public Room Root Key (RRK) of the room, encoded
++                    using unpadded base64. The server MUST reject the request if
++                    this does not match the Room Root Key of the room, and
++                    includes it as the `room_root_key` of the `m.room.member`
++                    event's content.
++                signatures:
++                  $ref: definitions/room_signing_signatures.yaml
++                membership_events:
++                  type: array
++                  description: |-
++                    Optional. If the room has a restricted join rule based on
++                    membership in another room, and that other room has a Room Root
++                    Key, a chain of [stripped state events](/client-server-api/#stripped-state)
++                    proving the user's possible membership in that other room,
++                    starting with the user's cause-of-membership event and following
++                    `parent_event_id`s back to that room's `m.room.create` event.
++                    The server includes it as the `membership_events` of the
++                    `m.room.member` event's `unsigned` data.
++                  items:
++                    $ref: ../../event-schemas/schema/core-event-schema/stripped_state.yaml
+         required: true
+       responses:
+         "200":
+diff --git a/data/api/client-server/joining_signing.yaml b/data/api/client-server/joining_signing.yaml
+new file mode 100644
+index 0000000..4b96a0a
+--- /dev/null
++++ b/data/api/client-server/joining_signing.yaml
+@@ -0,0 +1,178 @@
++# Copyright 2016 OpenMarket Ltd
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Client-Server Room Joining API
++  version: 1.0.0
++paths:
++  "/rooms/{roomId}/join":
++    post:
++      summary: Join the requesting user to a particular room with a signed membership.
++      description: |-
++        *Note that this API requires a room ID, not alias.*
++
++        This endpoint is used instead of
++        [`POST /_matrix/client/v3/rooms/{roomId}/join`](/client-server-api/#post_matrixclientv3roomsroomidjoin)
++        when the signed content of the `m.room.member` event is supplied by the
++        client.
++
++        This API starts a user's participation in a particular room, if that user
++        is allowed to participate in that room. After this call, the client is
++        allowed to see all current state events in the room, and all subsequent
++        events associated with the room until the user leaves the room.
++
++        In addition to the fields accepted by the v3 endpoint, the body holds all
++        the signed content fields of the `m.room.member` event with
++        `membership: join`: `sender_key`, `parent_event_id`, `user_key`,
++        `room_root_key`, and `signatures`, and the `membership_events` used to
++        prove membership in a room referenced by a restricted join rule. The
++        homeserver uses these fields in the `m.room.member` event it appends to
++        the room, and MUST reject the request if the `room_root_key` does not
++        match the Room Root Key of the room.
++      operationId: joinRoomByIdWithSigning
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room identifier (not alias) to join.
++          required: true
++          example: "!Sr_Vj3FIqyQ2WjJ9fWpUXRdz6fX4oFAjKrDmu198PnI"
++          schema:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                third_party_signed:
++                  allOf:
++                    - $ref: definitions/third_party_signed.yaml
++                  description: |-
++                    If supplied, the homeserver must verify that it matches a pending
++                    `m.room.third_party_invite` event in the room, and perform
++                    key validity checking if required by the event.
++                reason:
++                  type: string
++                  description: |-
++                    Optional reason to be included as the `reason` on the subsequent
++                    membership event.
++                  example: Looking for support
++                sender_key:
++                  $ref: definitions/room_signing_sender_key.yaml
++                parent_event_id:
++                  type: string
++                  format: mx-event-id
++                  pattern: "^\\$"
++                  description: |-
++                    The ID of the event which allowed the user to join: the
++                    `invite` event, or the
++                    [`m.room.join_rules`](/client-server-api/#mroomjoin_rules) event
++                    that permitted a public join. Included as the
++                    `parent_event_id` of the `m.room.member` event's content.
++                user_key:
++                  type: string
++                  format: mx-unpadded-base64
++                  description: |-
++                    The public part of the master signing key of the user
++                    joining, encoded using unpadded base64. Included as the
++                    `user_key` of the `m.room.member` event's content.
++                room_root_key:
++                  type: string
++                  format: mx-unpadded-base64
++                  description: |-
++                    The public Room Root Key (RRK) of the room, encoded using
++                    unpadded base64. MUST match the Room Root Key of the room.
++                    Included as the `room_root_key` of the `m.room.member` event's
++                    content.
++                signatures:
++                  $ref: definitions/room_signing_signatures.yaml
++                membership_events:
++                  type: array
++                  description: |-
++                    If the room has a restricted join rule based on membership in
++                    another room, and that other room has a Room Root Key, a chain
++                    of [stripped state events](/client-server-api/#stripped-state)
++                    proving the user's possible membership in that other room,
++                    starting with the user's cause-of-membership event and
++                    following `parent_event_id`s back to that room's
++                    `m.room.create` event. Included as the `membership_events` of
++                    the `m.room.member` event's `unsigned` data.
++                  items:
++                    $ref: ../../event-schemas/schema/core-event-schema/stripped_state.yaml
++              required:
++                - sender_key
++                - parent_event_id
++                - user_key
++                - room_root_key
++                - signatures
++        required: true
++      responses:
++        "200":
++          description: |-
++            The room has been joined.
++
++            The joined room ID must be returned in the `room_id` field.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  room_id:
++                    type: string
++                    description: The joined room ID.
++                    format: mx-room-id
++                    pattern: "^!"
++                required:
++                  - room_id
++              examples:
++                response:
++                  value: {
++                    "room_id": "!Sr_Vj3FIqyQ2WjJ9fWpUXRdz6fX4oFAjKrDmu198PnI"
++                  }
++        "403":
++          description: |-
++            You do not have permission to join the room. A meaningful `errcode`
++            and description error text will be returned.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - Room membership
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8008
++      basePath:
++        default: /_matrix/client/v1
++components:
++  securitySchemes:
++    accessTokenBearer:
++      $ref: definitions/security.yaml#/accessTokenBearer
+diff --git a/data/api/identity/v2_invitation_signing.yaml b/data/api/identity/v2_invitation_signing.yaml
+index 3717177..78223d0 100644
+--- a/data/api/identity/v2_invitation_signing.yaml
++++ b/data/api/identity/v2_invitation_signing.yaml
+@@ -36,12 +36,21 @@ paths:
+               example: {
+                 "mxid": "@foo:bar.com",
+                 "token": "sometoken",
++                "user_key": "alice+base64+master+public+key",
+                 "private_key": "base64encodedkey"
+               }
+               properties:
+                 mxid:
+                   type: string
+                   description: The Matrix user ID of the user accepting the invitation.
++                user_key:
++                  type: string
++                  format: mx-unpadded-base64
++                  description: |-
++                    The public part of the master signing key of the user
++                    accepting the invitation, which is included in the signed
++                    data. Required when the invitation is for a room which uses
++                    a Room Root Key.
+                 token:
+                   type: string
+                   description: The token from the call to `store-invite`.
+@@ -67,9 +76,16 @@ paths:
+                   sender:
+                     type: string
+                     description: The Matrix user ID of the user who sent the invitation.
++                  user_key:
++                    type: string
++                    format: mx-unpadded-base64
++                    description: |-
++                      The public part of the master signing key of the user
++                      accepting the invitation, as provided in the request. Only
++                      present when it was provided.
+                   signatures:
+                     type: object
+-                    description: The signature of the mxid, sender, and token.
++                    description: The signature of the mxid, sender, token, and user_key.
+                     allOf:
+                       - $ref: ../../schemas/server-signatures.yaml
+                   token:
+@@ -90,7 +106,8 @@ paths:
+                         "ed25519:0": "def987"
+                       }
+                     },
+-                    "token": "abc123"
++                    "token": "abc123",
++                    "user_key": "alice+base64+master+public+key"
+                   }
+         "403":
+           description: |
+diff --git a/data/event-schemas/examples/m.room.create.yaml b/data/event-schemas/examples/m.room.create.yaml
+index 390ea78..4ff3df7 100644
+--- a/data/event-schemas/examples/m.room.create.yaml
++++ b/data/event-schemas/examples/m.room.create.yaml
+@@ -8,6 +8,13 @@
+     "predecessor": {
+       "event_id": "$something:example.org",
+       "room_id": "!oldroom:example.org"
++    },
++    "room_root_key": "Sr_Vj3FIqyQ2WjJ9fWpUXRdz6fX4oFAjKrDmu198PnI",
++    "creator_key": "D67j2Q4RixFBAikBWXb7NjokkRgTDVyeHyEHjl8Ib9",
++    "signatures": {
++      "!Sr_Vj3FIqyQ2WjJ9fWpUXRdz6fX4oFAjKrDmu198PnI": {
++        "ed25519:rrk": "iI98hykGBn0MuLopSysQYY/6bSaxuSZL05yRI+20P51RtfL3mwEHxSm7x6B3TMvAuxXX5hwohk8rqiWBDBWCQ"
++      }
+     }
+   }
+ }
+diff --git a/data/event-schemas/examples/m.room.join_rules.yaml b/data/event-schemas/examples/m.room.join_rules.yaml
+index 2873be7..1642183 100644
+--- a/data/event-schemas/examples/m.room.join_rules.yaml
++++ b/data/event-schemas/examples/m.room.join_rules.yaml
+@@ -3,6 +3,26 @@
+   "type": "m.room.join_rules",
+   "state_key": "",
+   "content": {
+-    "join_rule": "public"
++    "join_rule": "public",
++    "sender_key": {
++      "user_id": "@alice:example.org",
++      "usage": [
++        "room_signing"
++      ],
++      "keys": {
++        "ed25519:alice+base64+room+signing+key": "alice+base64+room+signing+key"
++      },
++      "signatures": {
++        "@alice:example.org": {
++          "ed25519:alice+base64+master+public+key": "signature+of+room+signing+key"
++        }
++      }
++    },
++    "parent_event_id": "$alice_join_event_id",
++    "signatures": {
++      "@alice:example.org": {
++        "ed25519:alice+base64+room+signing+key": "signature+of+join_rules+event"
++      }
++    }
+   }
+ }
+diff --git a/data/event-schemas/examples/m.room.member$third_party_invite.yaml b/data/event-schemas/examples/m.room.member$third_party_invite.yaml
+index ead4cbe..ae81c46 100644
+--- a/data/event-schemas/examples/m.room.member$third_party_invite.yaml
++++ b/data/event-schemas/examples/m.room.member$third_party_invite.yaml
+@@ -4,10 +4,12 @@
+     "membership": "invite",
+     "avatar_url": "mxc://example.org/SEsfnsuifSDFSSEF",
+     "displayname": "Alice Margatroid",
++    "parent_event_id": "$third_party_invite_event_id",
+     "third_party_invite": {
+       "display_name": "alice",
+       "signed": {
+         "mxid": "@alice:example.org",
++        "user_key": "alice+base64+master+public+key",
+         "signatures": {
+           "magic.forest": {
+             "ed25519:3": "fQpGIW1Snz+pwLZu6sTy2aHy/DYWWTspTJRPyNp0PKkymfIsNffysMl6ObMMFdIJhk6g6pwlIqZ54rxo8SLmAg"
+diff --git a/data/event-schemas/examples/m.room.member.yaml b/data/event-schemas/examples/m.room.member.yaml
+index 85e9a9e..239ba34 100644
+--- a/data/event-schemas/examples/m.room.member.yaml
++++ b/data/event-schemas/examples/m.room.member.yaml
+@@ -7,6 +7,28 @@
+     "membership": "join",
+     "avatar_url": "mxc://example.org/SEsfnsuifSDFSSEF",
+     "displayname": "Alice Margatroid",
+-    "reason": "Looking for support"
++    "reason": "Looking for support",
++    "sender_key": {
++      "user_id": "@alice:example.org",
++      "usage": [
++        "room_signing"
++      ],
++      "keys": {
++        "ed25519:alice+base64+room+signing+key": "alice+base64+room+signing+key"
++      },
++      "signatures": {
++        "@alice:example.org": {
++          "ed25519:alice+base64+master+public+key": "signature+of+room+signing+key"
++        }
++      }
++    },
++    "parent_event_id": "$invite_event_id",
++    "user_key": "alice+base64+master+public+key",
++    "room_root_key": "Sr_Vj3FIqyQ2WjJ9fWpUXRdz6fX4oFAjKrDmu198PnI",
++    "signatures": {
++      "@alice:example.org": {
++        "ed25519:alice+base64+room+signing+key": "signature+of+member+event"
++      }
++    }
+   }
+ }
+diff --git a/data/event-schemas/examples/m.room.third_party_invite.yaml b/data/event-schemas/examples/m.room.third_party_invite.yaml
+index 03f3537..4fab183 100644
+--- a/data/event-schemas/examples/m.room.third_party_invite.yaml
++++ b/data/event-schemas/examples/m.room.third_party_invite.yaml
+@@ -9,6 +9,26 @@
+     "public_keys": [{
+       "public_key": "def456",
+       "key_validity_url": "https://magic.forest/verifykey"
+-    }]
++    }],
++    "sender_key": {
++      "user_id": "@alice:example.org",
++      "usage": [
++        "room_signing"
++      ],
++      "keys": {
++        "ed25519:alice+base64+room+signing+key": "alice+base64+room+signing+key"
++      },
++      "signatures": {
++        "@alice:example.org": {
++          "ed25519:alice+base64+master+public+key": "signature+of+room+signing+key"
++        }
++      }
++    },
++    "parent_event_id": "$alice_join_event_id",
++    "signatures": {
++      "@alice:example.org": {
++        "ed25519:alice+base64+room+signing+key": "signature+of+third_party_invite+event"
++      }
++    }
+   }
+ }
+diff --git a/data/event-schemas/examples/m.space.child.yaml b/data/event-schemas/examples/m.space.child.yaml
+index 1f7692c..c671184 100644
+--- a/data/event-schemas/examples/m.space.child.yaml
++++ b/data/event-schemas/examples/m.space.child.yaml
+@@ -5,6 +5,27 @@
+   "content": {
+     "suggested": true,
+     "via": ["example.org", "other.example.org"],
+-    "order": "lexicographically_compare_me"
++    "order": "lexicographically_compare_me",
++    "sender_key": {
++      "user_id": "@alice:example.org",
++      "usage": [
++        "room_signing"
++      ],
++      "keys": {
++        "ed25519:alice+base64+room+signing+key": "alice+base64+room+signing+key"
++      },
++      "signatures": {
++        "@alice:example.org": {
++          "ed25519:alice+base64+master+public+key": "signature+of+room+signing+key"
++        }
++      }
++    },
++    "parent_event_id": "$alice_join_event_id",
++    "room_root_key": "Sr_Vj3FIqyQ2WjJ9fWpUXRdz6fX4oFAjKrDmu198PnI",
++    "signatures": {
++      "@alice:example.org": {
++        "ed25519:alice+base64+room+signing+key": "signature+of+space_child_event"
++      }
++    }
+   }
+ }
+diff --git a/data/event-schemas/schema/components/signed_third_party_invite.yaml b/data/event-schemas/schema/components/signed_third_party_invite.yaml
+index 9e9ba81..b1d5402 100644
+--- a/data/event-schemas/schema/components/signed_third_party_invite.yaml
++++ b/data/event-schemas/schema/components/signed_third_party_invite.yaml
+@@ -11,6 +11,12 @@ properties:
+     format: mx-user-id
+     pattern: "^@"
+     example: "@alice:example.org"
++  user_key:
++    description: |-
++      The public part of the master signing key of the user that has been bound
++      to the third-party identifier.
++    type: string
++    format: mx-unpadded-base64
+   signatures:
+     title: IdentityServerSignatures
+     description: |-
+diff --git a/data/event-schemas/schema/m.room.create.yaml b/data/event-schemas/schema/m.room.create.yaml
+index da8ca68..ffc708a 100644
+--- a/data/event-schemas/schema/m.room.create.yaml
++++ b/data/event-schemas/schema/m.room.create.yaml
+@@ -73,6 +73,40 @@ properties:
+ 
+           **Note**: Because `creator` was removed in room version 11, the field is not used to determine
+           which user(s) are room creators in room version 12 and beyond either.
++      room_root_key:
++        type: string
++        format: mx-unpadded-base64
++        description: |-
++          The Room Root Key (RRK): an Ed25519 public key generated for this
++          specific room by the room creator, encoded using unpadded base64. The
++          RRK serves as the root of the room membership signature tree.
++
++          Clients which do not know the correct RRK for a room cannot verify the
++          membership of its users.
++      creator_key:
++        type: string
++        format: mx-unpadded-base64
++        description: |-
++          The public part of the room creator's master signing key, encoded
++          using unpadded base64.
++      signatures:
++        type: object
++        title: Signatures
++        description: |-
++          A signature of the event's `content` by the Room Root Key, calculated
++          using the process described at [Signing JSON](/appendices/#signing-json).
++          For this purpose, the entity performing the signature is the room ID
++          and the signing key identifier is `ed25519:rrk`.
++        patternProperties:
++          "^!":
++            x-pattern-format: mx-room-id
++            type: object
++            additionalProperties:
++              type: string
++              format: mx-unpadded-base64
++        example:
++          "!Sr_Vj3FIqyQ2WjJ9fWpUXRdz6fX4oFAjKrDmu198PnI":
++            "ed25519:rrk": "iI98hykGBn0MuLopSysQYY/6bSaxuSZL05yRI+20P51RtfL3mwEHxSm7x6B3TMvAuxXX5hwohk8rqiWBDBWCQ"
+     type: object
+   state_key:
+     description: A zero-length string.
+diff --git a/data/event-schemas/schema/m.room.join_rules.yaml b/data/event-schemas/schema/m.room.join_rules.yaml
+index b87e5b2..f1f45cb 100644
+--- a/data/event-schemas/schema/m.room.join_rules.yaml
++++ b/data/event-schemas/schema/m.room.join_rules.yaml
+@@ -63,6 +63,89 @@ properties:
+                 satisfy the condition and thus are permitted to join the `restricted`
+                 room.
+           required: ['type']
++      sender_key:
++        type: object
++        title: CrossSigningKey
++        description: |-
++          The sender's public Room Signing Key, signed by their master signing
++          key, in the same format as the cross-signing keys uploaded to the
++          [`/keys/device_signing/upload`](/client-server-api/#post_matrixclientv3keysdevice_signingupload)
++          endpoint.
++
++          This field is provided in order to simplify the process of connecting
++          the sender's master signing key to their Room Signing Key, particularly
++          in cases where the sender may no longer be in the room or may have even
++          deactivated their account.
++
++          Required when `join_rule` is `public` or `restricted`.
++        properties:
++          user_id:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++            description: The ID of the user the key belongs to.
++          usage:
++            type: array
++            description: What the key is used for.
++            items:
++              type: string
++              enum:
++                - room_signing
++          keys:
++            type: object
++            description: |-
++              The public key. The object must have exactly one property, whose name
++              is in the form `<algorithm>:<unpadded_base64_public_key>`, and whose
++              value is the unpadded base64 public key.
++            additionalProperties:
++              type: string
++            minProperties: 1
++            maxProperties: 1
++            example:
++              "ed25519:alice+base64+room+signing+key": "alice+base64+room+signing+key"
++          signatures:
++            type: object
++            title: Signatures
++            description: |-
++              Signatures of the key, calculated using the process described at
++              [Signing JSON](/appendices/#signing-json). Must include a signature
++              by the user's master signing key.
++            additionalProperties:
++              type: object
++              additionalProperties:
++                type: string
++        required:
++          - user_id
++          - usage
++          - keys
++      parent_event_id:
++        type: string
++        format: mx-event-id
++        pattern: "^\\$"
++        description: |-
++          The ID of the sender's cause-of-membership event: the `join` event or
++          `m.room.create` event that made the sender a member of the room.
++
++          Required when `join_rule` is `public` or `restricted`.
++      signatures:
++        type: object
++        title: Signatures
++        description: |-
++          A signature of the event's content by the sender's Room Signing Key,
++          under the sender's user ID, calculated using the process described at
++          [Signing JSON](/appendices/#signing-json).
++
++          Required when `join_rule` is `public` or `restricted`.
++        patternProperties:
++          "^@":
++            x-pattern-format: mx-user-id
++            type: object
++            additionalProperties:
++              type: string
++              format: mx-unpadded-base64
++        example:
++          "@alice:example.com":
++            "ed25519:alice+base64+room+signing+key": "room+signing+signature"
+     required:
+       - join_rule
+     type: object
+diff --git a/data/event-schemas/schema/m.room.member.yaml b/data/event-schemas/schema/m.room.member.yaml
+index 7be9c1c..4d2e707 100644
+--- a/data/event-schemas/schema/m.room.member.yaml
++++ b/data/event-schemas/schema/m.room.member.yaml
+@@ -120,6 +120,124 @@ properties:
+         required:
+           - display_name
+           - signed
++      sender_key:
++        type: object
++        title: CrossSigningKey
++        description: |-
++          The sender's public Room Signing Key, signed by their master signing
++          key, in the same format as the cross-signing keys uploaded to the
++          [`/keys/device_signing/upload`](/client-server-api/#post_matrixclientv3keysdevice_signingupload)
++          endpoint.
++
++          This field is provided in order to simplify the process of connecting
++          the sender's master signing key to their Room Signing Key, particularly
++          in cases where the sender may no longer be in the room or may have even
++          deactivated their account.
++
++          Required when `membership` is `invite` or `join`, unless the event is
++          an `invite` event created by the homeserver as the successor of an
++          `m.room.third_party_invite` event.
++        properties:
++          user_id:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++            description: The ID of the user the key belongs to.
++          usage:
++            type: array
++            description: What the key is used for.
++            items:
++              type: string
++              enum:
++                - room_signing
++          keys:
++            type: object
++            description: |-
++              The public key. The object must have exactly one property, whose name
++              is in the form `<algorithm>:<unpadded_base64_public_key>`, and whose
++              value is the unpadded base64 public key.
++            additionalProperties:
++              type: string
++            minProperties: 1
++            maxProperties: 1
++            example:
++              "ed25519:alice+base64+room+signing+key": "alice+base64+room+signing+key"
++          signatures:
++            type: object
++            title: Signatures
++            description: |-
++              Signatures of the key, calculated using the process described at
++              [Signing JSON](/appendices/#signing-json). Must include a signature
++              by the user's master signing key.
++            additionalProperties:
++              type: object
++              additionalProperties:
++                type: string
++        required:
++          - user_id
++          - usage
++          - keys
++      parent_event_id:
++        type: string
++        format: mx-event-id
++        pattern: "^\\$"
++        description: |-
++          The ID of the event which allowed this membership.
++
++          For an `invite` event sent directly by a user, this is the inviter's
++          cause-of-membership event: the `join` event or `m.room.create` event
++          that made the sender a member of the room.
++
++          For a `join` event, this is the `invite` event or
++          [`m.room.join_rules`](/client-server-api/#mroomjoin_rules) event that
++          allowed the user to join.
++
++          For an `invite` event created by the homeserver as the successor of an
++          `m.room.third_party_invite` event, this is the ID of the
++          `m.room.third_party_invite` event.
++
++          Required when `membership` is `invite` or `join`.
++      user_key:
++        type: string
++        format: mx-unpadded-base64
++        description: |-
++          The public part of the master signing key of the user whose membership
++          is being affected, encoded using unpadded base64.
++
++          Required when `membership` is `invite` or `join`, unless the event is
++          an `invite` event created by the homeserver as the successor of an
++          `m.room.third_party_invite` event.
++      room_root_key:
++        type: string
++        format: mx-unpadded-base64
++        description: |-
++          The public Room Root Key (RRK) of the room, encoded using unpadded
++          base64.
++
++          Required when `membership` is `invite` or `join`, unless the event is
++          an `invite` event created by the homeserver as the successor of an
++          `m.room.third_party_invite` event.
++      signatures:
++        type: object
++        title: Signatures
++        description: |-
++          A signature of the event's content by the sender's Room Signing Key,
++          under the sender's user ID, calculated using the process described at
++          [Signing JSON](/appendices/#signing-json).
++
++          Required when `membership` is `invite` or `join`, unless the event is
++          an `invite` event created by the homeserver as the successor of an
++          `m.room.third_party_invite` event.
++        patternProperties:
++          "^@":
++            x-pattern-format: mx-user-id
++            type: object
++            additionalProperties:
++              type: string
++              format: mx-unpadded-base64
++        example:
++          "@alice:example.com":
++            "ed25519:alice+base64+room+signing+key": "room+signing+signature"
+     required:
+       - membership
+     title: EventContent
+@@ -171,5 +289,17 @@ properties:
+             items:
+               $ref: "core-event-schema/stripped_state.yaml"
+             type: array
++          membership_events:
++            description: |-
++              If this is a `join` event for a restricted room based on membership
++              in another room, and that other room has a Room Root Key, then the
++              `unsigned` data must include this field: an array holding a chain of
++              stripped state events proving the user's possible membership in the
++              room specified in the join rule, starting with the
++              cause-of-membership event, and following `parent_event_id`s back to
++              the specified room's `m.room.create` event.
++            items:
++              $ref: "core-event-schema/stripped_state.yaml"
++            type: array
+ title: The current membership state of a user in the room.
+ type: object
+diff --git a/data/event-schemas/schema/m.room.third_party_invite.yaml b/data/event-schemas/schema/m.room.third_party_invite.yaml
+index 704e029..85be1c9 100644
+--- a/data/event-schemas/schema/m.room.third_party_invite.yaml
++++ b/data/event-schemas/schema/m.room.third_party_invite.yaml
+@@ -11,6 +11,83 @@ description: |-
+ properties:
+   content:
+     properties:
++      sender_key:
++        type: object
++        title: CrossSigningKey
++        description: |-
++          The sender's public Room Signing Key, signed by their master signing
++          key, in the same format as the cross-signing keys uploaded to the
++          [`/keys/device_signing/upload`](/client-server-api/#post_matrixclientv3keysdevice_signingupload)
++          endpoint.
++
++          This field is provided in order to simplify the process of connecting
++          the sender's master signing key to their Room Signing Key, particularly
++          in cases where the sender may no longer be in the room or may have even
++          deactivated their account.
++        properties:
++          user_id:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++            description: The ID of the user the key belongs to.
++          usage:
++            type: array
++            description: What the key is used for.
++            items:
++              type: string
++              enum:
++                - room_signing
++          keys:
++            type: object
++            description: |-
++              The public key. The object must have exactly one property, whose name
++              is in the form `<algorithm>:<unpadded_base64_public_key>`, and whose
++              value is the unpadded base64 public key.
++            additionalProperties:
++              type: string
++            minProperties: 1
++            maxProperties: 1
++            example:
++              "ed25519:alice+base64+room+signing+key": "alice+base64+room+signing+key"
++          signatures:
++            type: object
++            title: Signatures
++            description: |-
++              Signatures of the key, calculated using the process described at
++              [Signing JSON](/appendices/#signing-json). Must include a signature
++              by the user's master signing key.
++            additionalProperties:
++              type: object
++              additionalProperties:
++                type: string
++        required:
++          - user_id
++          - usage
++          - keys
++      parent_event_id:
++        type: string
++        format: mx-event-id
++        pattern: "^\\$"
++        description: |-
++          The ID of the sender's cause-of-membership event: the `join` event or
++          `m.room.create` event that made the sender a member of the room.
++      signatures:
++        type: object
++        title: Signatures
++        description: |-
++          A signature of the event's content by the sender's Room Signing Key,
++          under the sender's user ID, calculated using the process described at
++          [Signing JSON](/appendices/#signing-json).
++        patternProperties:
++          "^@":
++            x-pattern-format: mx-user-id
++            type: object
++            additionalProperties:
++              type: string
++              format: mx-unpadded-base64
++        example:
++          "@alice:example.com":
++            "ed25519:alice+base64+room+signing+key": "room+signing+signature"
+       display_name:
+         description: |-
+           A user-readable string which represents the user who has been invited.
+diff --git a/data/event-schemas/schema/m.space.child.yaml b/data/event-schemas/schema/m.space.child.yaml
+index befd7af..4fffa62 100644
+--- a/data/event-schemas/schema/m.space.child.yaml
++++ b/data/event-schemas/schema/m.space.child.yaml
+@@ -36,6 +36,91 @@ properties:
+           Optional (default `false`) flag to denote whether the child is "suggested" or of interest
+           to members of the space. This is primarily intended as a rendering hint for clients to
+           display the room differently, such as eagerly rendering them in the room list.
++      sender_key:
++        type: object
++        title: CrossSigningKey
++        description: |-
++          The sender's public Room Signing Key, signed by their master signing
++          key, in the same format as the cross-signing keys uploaded to the
++          [`/keys/device_signing/upload`](/client-server-api/#post_matrixclientv3keysdevice_signingupload)
++          endpoint.
++
++          This field is provided in order to simplify the process of connecting
++          the sender's master signing key to their Room Signing Key, particularly
++          in cases where the sender may no longer be in the room or may have even
++          deactivated their account.
++        properties:
++          user_id:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++            description: The ID of the user the key belongs to.
++          usage:
++            type: array
++            description: What the key is used for.
++            items:
++              type: string
++              enum:
++                - room_signing
++          keys:
++            type: object
++            description: |-
++              The public key. The object must have exactly one property, whose name
++              is in the form `<algorithm>:<unpadded_base64_public_key>`, and whose
++              value is the unpadded base64 public key.
++            additionalProperties:
++              type: string
++            minProperties: 1
++            maxProperties: 1
++            example:
++              "ed25519:alice+base64+room+signing+key": "alice+base64+room+signing+key"
++          signatures:
++            type: object
++            title: Signatures
++            description: |-
++              Signatures of the key, calculated using the process described at
++              [Signing JSON](/appendices/#signing-json). Must include a signature
++              by the user's master signing key.
++            additionalProperties:
++              type: object
++              additionalProperties:
++                type: string
++        required:
++          - user_id
++          - usage
++          - keys
++      parent_event_id:
++        type: string
++        format: mx-event-id
++        pattern: "^\\$"
++        description: |-
++          The ID of the sender's cause-of-membership event: the `join` event or
++          `m.room.create` event that made the sender a member of the space.
++      room_root_key:
++        type: string
++        format: mx-unpadded-base64
++        description: |-
++          The Room Root Key (RRK) of the child room, encoded using unpadded
++          base64. This is already provided by the child room's ID, which is the
++          `state_key` of the event; however, it is duplicated here so that it will
++          be included in the signed event content.
++      signatures:
++        type: object
++        title: Signatures
++        description: |-
++          A signature of the event's content by the sender's Room Signing Key,
++          under the sender's user ID, calculated using the process described at
++          [Signing JSON](/appendices/#signing-json).
++        patternProperties:
++          "^@":
++            x-pattern-format: mx-user-id
++            type: object
++            additionalProperties:
++              type: string
++              format: mx-unpadded-base64
++        example:
++          "@alice:example.com":
++            "ed25519:alice+base64+room+signing+key": "room+signing+signature"
+     required:
+       - via
+     type: object
