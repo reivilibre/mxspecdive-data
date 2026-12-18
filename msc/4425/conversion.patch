@@ -1,0 +1,146 @@
+diff --git a/data/api/client-server/authed-content-repo.yaml b/data/api/client-server/authed-content-repo.yaml
+index 4e3ede8..58b027b 100644
+--- a/data/api/client-server/authed-content-repo.yaml
++++ b/data/api/client-server/authed-content-repo.yaml
+@@ -334,6 +334,73 @@ paths:
+           $ref: '#/components/responses/notYetUploaded'
+       tags:
+         - Media
++  "/media/{serverName}/{mediaId}":
++    delete:
++      summary: Delete ephemeral media from the content repository.
++      description: |-
++        Deletes media which was uploaded as ephemeral, or flags it as deleted on
++        the server. Thumbnails of ephemeral media MUST be deleted at the same
++        time as the media object.
++
++        This endpoint requires authentication and is not available to guest
++        users, as guests cannot upload media. It may be rate limited.
++
++        The server MUST NOT send notifications to other servers or users when
++        media is deleted.
++
++        The endpoint is not strictly idempotent: a client can only be confident
++        that the media has been deleted if the server responds with a `200`
++        response, a `403` error, or a `404` error.
++      operationId: deleteMedia
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - $ref: '#/components/parameters/serverName'
++        - $ref: '#/components/parameters/mediaId'
++      responses:
++        "200":
++          description: The media was deleted or flagged as deleted on the server.
++          content:
++            application/json:
++              schema:
++                type: object
++              examples:
++                response:
++                  value: {}
++        "403":
++          description: |-
++            The media was not uploaded by the user, was not found, or is not
++            ephemeral. A [standard error response](/client-server-api/#standard-error-response)
++            will be returned with the `errcode` `M_FORBIDDEN`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "You do not have permission to delete this media"
++                  }
++        "404":
++          description: |-
++            The media was already deleted or was not found. A
++            [standard error response](/client-server-api/#standard-error-response)
++            will be returned with the `errcode` `M_NOT_FOUND`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Media not found"
++                  }
++        "429":
++          $ref: '#/components/responses/rateLimited'
++      tags:
++        - Media
+   /media/preview_url:
+     get:
+       x-addedInMatrixVersion: "1.11"
+diff --git a/data/api/client-server/content-repo.yaml b/data/api/client-server/content-repo.yaml
+index 82bd3c2..94ca79e 100644
+--- a/data/api/client-server/content-repo.yaml
++++ b/data/api/client-server/content-repo.yaml
+@@ -26,6 +26,7 @@ paths:
+       parameters:
+         - $ref: '#/components/parameters/contentType'
+         - $ref: '#/components/parameters/filename'
++        - $ref: '#/components/parameters/ephemeral'
+       requestBody:
+         $ref: '#/components/requestBodies/bytes'
+       responses:
+@@ -191,6 +192,8 @@ paths:
+       x-addedInMatrixVersion: "1.7"
+       security:
+         - accessTokenBearer: []
++      parameters:
++        - $ref: '#/components/parameters/ephemeral'
+       # empty json object
+       responses:
+         "200":
+@@ -720,6 +723,20 @@ components:
+       example: War and Peace.pdf
+       schema:
+         type: string
++    ephemeral:
++      in: query
++      name: ephemeral
++      required: false
++      description: |-
++        Whether the media is ephemeral, meaning that it can be deleted later by
++        its uploader via
++        [`DELETE /_matrix/client/v1/media/{serverName}/{mediaId}`](/client-server-api/#delete_matrixclientv1mediaservernamemediaid).
++
++        Defaults to `false` if not provided.
++      example: true
++      schema:
++        type: boolean
++        default: false
+     serverName:
+       in: path
+       name: serverName
+diff --git a/data/api/server-server/content_repository.yaml b/data/api/server-server/content_repository.yaml
+index 66439b7..2f56f8e 100644
+--- a/data/api/server-server/content_repository.yaml
++++ b/data/api/server-server/content_repository.yaml
+@@ -41,8 +41,8 @@ paths:
+                   delineating exactly two parts:
+ 
+                   The first part has a `Content-Type` header of `application/json`
+-                  and describes the media's metadata, if any. Currently, this will
+-                  always be an empty object.
++                  and describes the media's metadata, if any. It is `{"ephemeral": true}`
++                  if the media was uploaded as ephemeral, and an empty object otherwise.
+ 
+                   The second part is either:
+ 
+@@ -158,8 +158,8 @@ paths:
+                   delineating exactly two parts:
+ 
+                   The first part has a `Content-Type` header of `application/json`
+-                  and describes the media's metadata, if any. Currently, this will
+-                  always be an empty object.
++                  and describes the media's metadata, if any. It is `{"ephemeral": true}`
++                  if the media was uploaded as ephemeral, and an empty object otherwise.
+ 
+                   The second part is either:
+ 
