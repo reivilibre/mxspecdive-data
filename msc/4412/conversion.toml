@@ -1,0 +1,216 @@
+base_commit = "b82e21a5e4984b8bbda23fba0abc6bfa4884315a"
+patch_hash = "sha256:cb932d42a165c5d6e2f0eb5669dadf28bde7160868a3ef14f6288a7b0a505f75"
+notes = [
+    "The MSC builds on MSC4411 (widgets themselves: the widget state event and its `name`, `url` and `avatar_url` properties, and the replacement of its `waitForIframeLoad` property). MSC4411 is not in /work/spec yet, so `m.widget` in `data/event-schemas/` is a best-effort reconstruction of that event from the details this MSC gives; revisit it once MSC4411 is converted.",
+    "The MSC defines the widget API as JSON actions exchanged over `window.postMessage` between a widget iframe and its host, not as HTTP endpoints, and gives no HTTP paths. The three core actions are represented as three operations in `data/api/client-server/widget.yaml` (paths `/widget/<action>` under `/_matrix/client/v1`) so that they render as an API, but implementations use the action names, not these paths; the transport is described in a block on them.",
+    "The three operations are `operationId`s `notifyWidgetReady`, `requestWidgetCapabilities` and `updateWidgetCapabilities`. The `notify_ready` request and all responses use the shared `WidgetAction` definition (`data/api/client-server/definitions/widget_action.yaml`); the `request_capabilities` and `update_capabilities` requests inline the envelope so their own `request` properties (`capabilities`, `allowed`) are schema-addressable. The capability string format is a string schema (`WidgetCapability`) and the error object is `WidgetError`, referenced from `WidgetAction.response.error`.",
+    "The unstable prefix table in the MSC covers only the action names (`m.notify_ready`, `m.request_capabilities`, `m.update_capabilities`) and error codes (`m.unknown_action`, `m.missing_capability`, `m.invalid_request`, `m.unknown`), which are values of the `action` and `error.code` string fields rather than Matrix event types or event fields, so they have no schema entry and no `[[unstable]]` entries are given. While the MSC is in review implementations use `org.matrix.msc4412` in place of `m` in those values. The action envelope properties (`source`, `action`, `request_id`, `request`, `response`) and `uses_widget_api` are explicitly not prefixed.",
+    "The MSC does not give a wire path for the unstable form of the actions; the aliases use `/_matrix/client/unstable/org.matrix.msc4412/widget/<action>` by analogy with the stable path.",
+    "The MSC specifies the `m.widget` state event only by reference to MSC4411 plus the new `uses_widget_api` property; the descriptions of `name`, `url` and `avatar_url` and the event title are minimal. No `waitForIframeLoad` property was added, to match its removal.",
+    "No prose in `content/` was changed, so the widget API, its capabilities and its security rules are conveyed only by schema descriptions and the blocks below. There is no obvious place in the existing prose for a widget API module.",
+    "Behaviour rules with no schema place (action naming, the 10-second timeout, the postMessage transport rules, backwards compatibility with legacy widgets and the unstable-prefix note) are given as blocks on the relevant endpoint.",
+]
+
+[provenance]
+profile = "spec-conversion"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-18T12:22:19Z"
+
+[provenance.inputs]
+base = "b82e21a5e4984b8bbda23fba0abc6bfa4884315a"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:76a7e40c04045720aa9b7c20b948e1744c0652efeaf854ccbeda0e8862e93c5c"
+prompt = "sha256:ef74d29cb7c71f80c0b59c0c5f836a4deafc00316b37d3b387c2a55b0bd02dd1"
+
+[[alias]]
+method = "POST"
+stable_path = "/_matrix/client/v1/widget/notify_ready"
+unstable_path = "/_matrix/client/unstable/org.matrix.msc4412/widget/notify_ready"
+
+[[alias]]
+method = "POST"
+stable_path = "/_matrix/client/v1/widget/request_capabilities"
+unstable_path = "/_matrix/client/unstable/org.matrix.msc4412/widget/request_capabilities"
+
+[[alias]]
+method = "POST"
+stable_path = "/_matrix/client/v1/widget/update_capabilities"
+unstable_path = "/_matrix/client/unstable/org.matrix.msc4412/widget/update_capabilities"
+
+[[event_kind]]
+event = "m.widget"
+kind = "state"
+
+[[block]]
+text = """
+A widget and its host exchange JSON objects called actions using a request-response
+pattern over [`window.postMessage`](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage).
+This API covers actions; widgets themselves are defined elsewhere.
+
+Every request MUST be answered with exactly one response, even if it is just an
+acknowledgement (`response: {}`). Responses do not need to repeat the request, but
+MAY do so to help with debugging.
+
+Actions are expected to be answered quickly: only synchronous computations should be
+done between receiving a request and sending the response. If a response takes longer
+than 10 seconds the request is treated as failed and the communication is considered
+stalled; a response arriving after that is ignored."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "notifyWidgetReady"
+pointer = ""
+
+[[block]]
+text = """
+Each action is sent as the message of exactly one `postMessage` call, with the
+following rules:
+
+* The host MUST identify the widget a message came from using the `source` (the
+  widget's `Window` object) of the message event. The `origin` alone is not
+  sufficient, as multiple widgets may be hosted on the same origin.
+* The host MUST send each action only to the `Window` of the widget it is intended
+  for and MUST set the `targetOrigin` to the widget's origin. A `targetOrigin` of
+  `*` MUST NOT be used.
+* A response MUST only be sent to the `Window` the corresponding request was
+  received from.
+* The host MUST NOT send an action before it has received the first action from the
+  widget.
+* Widgets must likewise verify that the messages they receive come from their host,
+  using the `source` and `origin` of the message event.
+
+Error messages are sent to untrusted widgets and should not contain information the
+widget is not allowed to access."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "notifyWidgetReady"
+pointer = ""
+
+[[block]]
+text = """
+The action format is not compatible with legacy, unspecified widget implementations.
+The first action is always sent by the widget: legacy actions have an `api` property,
+while actions in this format have a `source` property instead. A widget MUST NOT
+switch between the two formats during its lifetime.
+
+A host can keep supporting legacy widgets either natively (by keeping its existing
+implementation in parallel and picking one based on the first action it receives,
+which is not recommended) or by loading legacy widgets through a compatibility
+wrapper widget that translates between the two formats. 12 months after hosts
+support this API, hosts are allowed to drop support for legacy widgets."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "notifyWidgetReady"
+pointer = ""
+
+[[block]]
+text = """
+Actions are not symmetric: the set of actions with `source: "host"` does not need to
+match the set with `source: "widget"`, and the same `action` can mean different things
+depending on `source`.
+
+The same name under two different namespaces (for example `m.send_event` and
+`org.example.mscXXXX.send_event`) are two independent actions with their own
+behaviour, modifiers and `capability_data` format. This is the only versioning
+mechanism of the widget API: actions do not carry a version and no further version
+negotiation is required.
+
+While an MSC is in review, implementations use the unstable prefix of the defining MSC
+in place of `m` for the action names and error codes it adds: for the actions in
+this API, `org.matrix.msc4412` in place of `m`. The action envelope properties
+(`source`, `action`, `request_id`, `request`, `response`) are not prefixed."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "notifyWidgetReady"
+pointer = "/requestBody/content/application~1json/schema/properties/action"
+
+[[block]]
+text = """
+A widget that uses the widget API MUST send `m.notify_ready` once it is ready to be
+displayed. The host always shows a loading state in place of the widget until it has
+received this action. This allows the widget to do work before being displayed, for
+example asking the host which theme or language to use, or fetching events. Widgets
+should only do initial loading before sending `m.notify_ready`; for longer load
+processes they should implement their own reactive loading visualisation. A client
+should time out and show an error if the widget fails to send this action; a timeout
+of 15 seconds is recommended."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "notifyWidgetReady"
+pointer = ""
+
+[[block]]
+text = """
+Capabilities are the permission system of the widget API. A widget MUST NOT send an
+action, and a host MUST NOT act on it, unless the host has granted the corresponding
+capability; the host answers such an action with an `m.missing_capability` error. A
+host MUST NOT send an action to a widget unless it has granted the corresponding
+capability.
+
+`m.notify_ready`, `m.request_capabilities` and `m.update_capabilities` are the core
+actions used during the lifetime of every widget and do not require a capability.
+All other actions are defined by other specifications and are gated by capabilities.
+
+The host acknowledges a request immediately; the acknowledgement only indicates that
+the capabilities were requested and does not imply that any were granted. A widget
+can only ever request more capabilities, not remove them; only the host can remove
+capabilities."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "requestWidgetCapabilities"
+pointer = ""
+
+[[block]]
+text = """
+A capability string has the form
+`<source>:<action>[.<modifier>][:<capability_data>]` and reads as "the `host` will
+send / the `widget` is allowed to send `action` actions of the variant `modifier`,
+constrained to `capability_data`". `source` is `widget` or `host`, `action` is the
+value of the `action` property, `modifier` is an optional descriptor for actions with
+a finite set of variants, and `capability_data` gives additional constraints in a
+format defined together with the modifier. `source`, `name` and `modifier` do not
+contain `.` or `:`; the `capability_data` is everything after the second `:` and can
+contain any character.
+
+Every capability maps to exactly one action, and an action can have multiple
+capabilities."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "requestWidgetCapabilities"
+pointer = "/requestBody/content/application~1json/schema/properties/request/properties/capabilities/items"
+
+[[block]]
+text = """
+The host decides which capabilities to grant by allowing some by default in specific
+cases, prompting the user, or remembering previously allowed capabilities. Clients
+SHOULD remember allowed capabilities so that users are not prompted again every time
+the widget starts.
+
+`allowed` is always the full list of capabilities the widget currently has, not only
+the changes: to grant more capabilities the host sends an update containing the
+previously allowed capabilities and the new ones; to remove capabilities it sends an
+update with a reduced list.
+
+From then on both sides MUST behave according to the list of allowed capabilities:
+the widget and the host stop sending actions that are not allowed, and the host
+answers any action that is not allowed with an `m.missing_capability` error. This can
+happen at any time, before or after `m.notify_ready`."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "updateWidgetCapabilities"
+pointer = ""
