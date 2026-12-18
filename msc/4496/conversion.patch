@@ -1,0 +1,1488 @@
+diff --git a/data/api/client-server/calendar.yaml b/data/api/client-server/calendar.yaml
+new file mode 100644
+index 0000000..1f77a16
+--- /dev/null
++++ b/data/api/client-server/calendar.yaml
+@@ -0,0 +1,192 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Client-Server Calendar API
++  version: 1.0.0
++paths:
++  "/user/{userId}/availability":
++    post:
++      summary: Query the availability of a user.
++      description: |-
++        Queries the availability of a user over a time range. The caller's
++        access is governed by the target user's
++        [`m.calendar.availability_policy`](/client-server-api/#mcalendaravailability_policy)
++        grant policy.
++      operationId: queryUserAvailability
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: userId
++          description: The user whose availability to query.
++          required: true
++          example: "@alice:example.com"
++          schema:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++      requestBody:
++        description: The time range to query.
++        required: true
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                range_start:
++                  type: string
++                  description: The start of the range to query, in UTC.
++                  example: "2026-07-01T00:00:00Z"
++                range_end:
++                  type: string
++                  description: The end of the range to query, in UTC.
++                  example: "2026-07-07T23:59:59Z"
++              required:
++                - range_start
++                - range_end
++              example: {
++                "range_start": "2026-07-01T00:00:00Z",
++                "range_end": "2026-07-07T23:59:59Z"
++              }
++      responses:
++        "200":
++          description: The availability of the user within the range.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  user_id:
++                    type: string
++                    format: mx-user-id
++                    pattern: "^@"
++                    description: The user whose availability is returned.
++                  range_start:
++                    type: string
++                    description: The start of the queried range, in UTC.
++                  range_end:
++                    type: string
++                    description: The end of the queried range, in UTC.
++                  busy:
++                    type: array
++                    description:
++                      The busy intervals within the range. Intervals carry a
++                      `title` only when the caller holds a Tier 2 grant.
++                    items:
++                      type: object
++                      title: AvailabilityBusyInterval
++                      properties:
++                        start:
++                          type: string
++                          description: The start of the interval, in UTC.
++                          example: "2026-07-01T07:00:00Z"
++                        end:
++                          type: string
++                          description: The end of the interval, in UTC.
++                          example: "2026-07-01T07:30:00Z"
++                        type:
++                          type: string
++                          enum:
++                            - BUSY
++                            - BUSY-UNAVAILABLE
++                            - BUSY-TENTATIVE
++                          description: |-
++                            The type of the busy interval, mirroring iCalendar
++                            FREEBUSY types (RFC 5545 §3.2.9).
++                        title:
++                          type: string
++                          description: |-
++                            The title of the event causing the interval. Only
++                            present when the caller holds a Tier 2 grant.
++                      required:
++                        - start
++                        - end
++                        - type
++                required:
++                  - user_id
++                  - range_start
++                  - range_end
++                  - busy
++              examples:
++                response:
++                  value: {
++                    "user_id": "@alice:example.com",
++                    "range_start": "2026-07-01T00:00:00Z",
++                    "range_end": "2026-07-07T23:59:59Z",
++                    "busy": [
++                      {
++                        "start": "2026-07-01T07:00:00Z",
++                        "end": "2026-07-01T07:30:00Z",
++                        "type": "BUSY"
++                      },
++                      {
++                        "start": "2026-07-03T08:00:00Z",
++                        "end": "2026-07-03T17:00:00Z",
++                        "type": "BUSY-UNAVAILABLE"
++                      }
++                    ]
++                  }
++        "400":
++          description: |-
++            The request was invalid, for example because the query range was
++            malformed or a timezone identifier was unknown.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_INVALID_PARAM",
++                    "error": "Invalid time range."
++                  }
++        "403":
++          description: |-
++            The caller does not hold an availability grant from the target
++            user (Tier 0).
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "No availability grant for this user."
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - User data
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8008
++      basePath:
++        default: /_matrix/client/v1
++components:
++  securitySchemes:
++    accessTokenBearer:
++      $ref: definitions/security.yaml#/accessTokenBearer
+diff --git a/data/api/client-server/profile.yaml b/data/api/client-server/profile.yaml
+index 61b2720..8f5283e 100644
+--- a/data/api/client-server/profile.yaml
++++ b/data/api/client-server/profile.yaml
+@@ -50,13 +50,14 @@ paths:
+         - in: path
+           name: keyName
+           description: The name of the profile field to set. This MUST be either
+-            `avatar_url`, `displayname`, `m.tz`, or a custom field following the
++            `avatar_url`, `displayname`, `m.tz`, `m.calendar.working_hours`, or a
++            custom field following the
+             [Common Namespaced Identifier Grammar](/appendices/#common-namespaced-identifier-grammar).
+           required: true
+           example: "displayname"
+           schema:
+             type: string
+-            pattern: '^(avatar_url|displayname|m\.tz|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
++            pattern: '^(avatar_url|displayname|m\.tz|m\.calendar\.working_hours|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
+       requestBody:
+         description: A JSON object containing the property whose name matches
+           the `keyName` specified in the URL. See `additionalProperties` for
+@@ -79,6 +80,12 @@ paths:
+                 Servers MAY choose to validate the value. Clients MUST expect unknown or invalid
+                 values.
+ 
++                For `m.calendar.working_hours`, the value MUST be an object with a
++                `windows` array following the schema of the
++                [`m.calendar.availability_window`](/client-server-api/#mcalendaravailability_window) event
++                content. Servers MAY choose to validate the value. Clients MUST expect
++                unknown or invalid values.
++
+                 For custom keys, any JSON type is allowed. Servers MAY not validate
+                 these values, but clients SHOULD follow the format defined for that key.
+               additionalProperties: true
+@@ -168,7 +175,7 @@ paths:
+           example: "displayname"
+           schema:
+             type: string
+-            pattern: '^(avatar_url|displayname|m\.tz|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
++            pattern: '^(avatar_url|displayname|m\.tz|m\.calendar\.working_hours|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
+       responses:
+         "200":
+           description: The profile field value was retrieved.
+@@ -227,7 +234,7 @@ paths:
+           example: "displayname"
+           schema:
+             type: string
+-            pattern: '^(avatar_url|displayname|m\.tz|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
++            pattern: '^(avatar_url|displayname|m\.tz|m\.calendar\.working_hours|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
+       responses:
+         "200":
+           description: The profile field was deleted or it doesn't exist.
+@@ -312,6 +319,56 @@ paths:
+                     x-addedInMatrixVersion: "1.16"
+                     type: string
+                     description: The user's time zone.
++                  m.calendar.working_hours:
++                    type: object
++                    description: |-
++                      The user's general working hours, in the same format as the
++                      `content` of an
++                      [`m.calendar.availability_window`](/client-server-api/#mcalendaravailability_window)
++                      state event.
++                    properties:
++                      windows:
++                        type: array
++                        description: The user's working-hours windows.
++                        items:
++                          type: object
++                          properties:
++                            days:
++                              type: array
++                              description: |-
++                                The days of the week to which this window applies,
++                                using iCalendar weekday abbreviations.
++                              items:
++                                type: string
++                                enum:
++                                  - MO
++                                  - TU
++                                  - WE
++                                  - TH
++                                  - FR
++                                  - SA
++                                  - SU
++                            start_time:
++                              type: string
++                              description: The local start time of the window, as `HH:MM`.
++                              example: "09:00"
++                            end_time:
++                              type: string
++                              description: The local end time of the window, as `HH:MM`.
++                              example: "17:00"
++                            timezone:
++                              type: string
++                              description: |-
++                                An IANA timezone identifier in which `start_time`
++                                and `end_time` are expressed.
++                              example: Europe/Berlin
++                          required:
++                            - days
++                            - start_time
++                            - end_time
++                            - timezone
++                      required:
++                        - windows
+                 additionalProperties:
+                   x-addedInMatrixVersion: "1.16"
+                   description: Additional profile fields.
+diff --git a/data/api/server-server/calendar.yaml b/data/api/server-server/calendar.yaml
+new file mode 100644
+index 0000000..1791452
+--- /dev/null
++++ b/data/api/server-server/calendar.yaml
+@@ -0,0 +1,182 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Federation Calendar API
++  version: 1.0.0
++paths:
++  "/user/{userId}/availability":
++    get:
++      summary: Query the availability of a user over federation.
++      description: |-
++        Federation version of the Client-Server
++        [`POST /_matrix/client/v1/user/{userId}/availability`](/client-server-api/#queryUserAvailability)
++        endpoint. The requesting homeserver proxies a client's availability
++        query to the target user's homeserver.
++      operationId: queryUserAvailability
++      security:
++        - signedRequest: []
++      parameters:
++        - in: path
++          name: userId
++          description: The user whose availability to query.
++          required: true
++          example: "@alice:example.com"
++          schema:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++        - in: query
++          name: start
++          description: The start of the range to query, in UTC.
++          required: true
++          example: "2026-07-01T00:00:00Z"
++          schema:
++            type: string
++        - in: query
++          name: end
++          description: The end of the range to query, in UTC.
++          required: true
++          example: "2026-07-07T23:59:59Z"
++          schema:
++            type: string
++      responses:
++        "200":
++          description: The availability of the user within the range.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  user_id:
++                    type: string
++                    format: mx-user-id
++                    pattern: "^@"
++                    description: The user whose availability is returned.
++                  range_start:
++                    type: string
++                    description: The start of the queried range, in UTC.
++                  range_end:
++                    type: string
++                    description: The end of the queried range, in UTC.
++                  busy:
++                    type: array
++                    description:
++                      The busy intervals within the range. Intervals carry a
++                      `title` only when the requesting user holds a Tier 2
++                      grant.
++                    items:
++                      type: object
++                      title: AvailabilityBusyInterval
++                      properties:
++                        start:
++                          type: string
++                          description: The start of the interval, in UTC.
++                          example: "2026-07-01T07:00:00Z"
++                        end:
++                          type: string
++                          description: The end of the interval, in UTC.
++                          example: "2026-07-01T07:30:00Z"
++                        type:
++                          type: string
++                          enum:
++                            - BUSY
++                            - BUSY-UNAVAILABLE
++                            - BUSY-TENTATIVE
++                          description: |-
++                            The type of the busy interval, mirroring iCalendar
++                            FREEBUSY types (RFC 5545 §3.2.9).
++                        title:
++                          type: string
++                          description: |-
++                            The title of the event causing the interval. Only
++                            present when the caller holds a Tier 2 grant.
++                      required:
++                        - start
++                        - end
++                        - type
++                required:
++                  - user_id
++                  - range_start
++                  - range_end
++                  - busy
++              examples:
++                response:
++                  value: {
++                    "user_id": "@alice:example.com",
++                    "range_start": "2026-07-01T00:00:00Z",
++                    "range_end": "2026-07-07T23:59:59Z",
++                    "busy": [
++                      {
++                        "start": "2026-07-01T07:00:00Z",
++                        "end": "2026-07-01T07:30:00Z",
++                        "type": "BUSY"
++                      },
++                      {
++                        "start": "2026-07-03T08:00:00Z",
++                        "end": "2026-07-03T17:00:00Z",
++                        "type": "BUSY-UNAVAILABLE"
++                      }
++                    ]
++                  }
++        "400":
++          description: |-
++            The request was invalid, for example because the range was malformed
++            or a timezone identifier was unknown.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_INVALID_PARAM",
++                    "error": "Invalid time range."
++                  }
++        "403":
++          description: |-
++            The caller does not hold an availability grant from the target
++            user (Tier 0).
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "No availability grant for this user."
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/rate_limited.yaml
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8448
++      basePath:
++        default: /_matrix/federation/v1
++components:
++  securitySchemes:
++    signedRequest:
++      $ref: definitions/security.yaml#/signedRequest
+diff --git a/data/api/server-server/query.yaml b/data/api/server-server/query.yaml
+index 4176373..50a86df 100644
+--- a/data/api/server-server/query.yaml
++++ b/data/api/server-server/query.yaml
+@@ -142,8 +142,9 @@ paths:
+             given field in the response. If not specified, the server MUST return the full,
+             public, profile for the user.
+ 
+-            Defined values are `displayname`, `avatar_url` and `m.tz`. In addition to these
+-            servers MAY allow users to set additional key/value pairs.
++            Defined values are `displayname`, `avatar_url`, `m.tz` and
++            `m.calendar.working_hours`. In addition to these servers MAY allow users to
++            set additional key/value pairs.
+           schema:
+             type: string
+       responses:
+@@ -184,6 +185,54 @@ paths:
+                       the [IANA Time Zone Database](https://www.iana.org/time-zones). Requesting
+                       servers MUST tolerate invalid or unknown values.
+                     x-addedInMatrixVersion: "1.16"
++                  m.calendar.working_hours:
++                    type: object
++                    description: |-
++                      The user's general working hours, in the same format as the
++                      `content` of an
++                      [`m.calendar.availability_window`](/client-server-api/#mcalendaravailability_window)
++                      state event. Requesting servers MUST tolerate invalid or unknown
++                      values.
++                    properties:
++                      windows:
++                        type: array
++                        description: The user's working-hours windows.
++                        items:
++                          type: object
++                          properties:
++                            days:
++                              type: array
++                              description: |-
++                                The days of the week to which this window applies,
++                                using iCalendar weekday abbreviations.
++                              items:
++                                type: string
++                                enum:
++                                  - MO
++                                  - TU
++                                  - WE
++                                  - TH
++                                  - FR
++                                  - SA
++                                  - SU
++                            start_time:
++                              type: string
++                              description: The local start time of the window, as `HH:MM`.
++                            end_time:
++                              type: string
++                              description: The local end time of the window, as `HH:MM`.
++                            timezone:
++                              type: string
++                              description: |-
++                                An IANA timezone identifier in which `start_time`
++                                and `end_time` are expressed.
++                          required:
++                            - days
++                            - start_time
++                            - end_time
++                            - timezone
++                      required:
++                        - windows
+                 additionalProperties:
+                   description: Additional profile fields.
+               examples:
+diff --git a/data/event-schemas/examples/m.calendar.availability_policy.yaml b/data/event-schemas/examples/m.calendar.availability_policy.yaml
+new file mode 100644
+index 0000000..af93794
+--- /dev/null
++++ b/data/event-schemas/examples/m.calendar.availability_policy.yaml
+@@ -0,0 +1,12 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.calendar.availability_policy",
++  "state_key": "",
++  "content": {
++    "default_tier": 0,
++    "grants": [
++      { "subject": "@bob:example.com", "tier": 1 },
++      { "subject": "*:trusted-corp.example", "tier": 2 }
++    ]
++  }
++}
+diff --git a/data/event-schemas/examples/m.calendar.availability_window.yaml b/data/event-schemas/examples/m.calendar.availability_window.yaml
+new file mode 100644
+index 0000000..9774ee3
+--- /dev/null
++++ b/data/event-schemas/examples/m.calendar.availability_window.yaml
+@@ -0,0 +1,15 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.calendar.availability_window",
++  "state_key": "",
++  "content": {
++    "windows": [
++      {
++        "days": ["MO", "TU", "WE", "TH", "FR"],
++        "start_time": "09:00",
++        "end_time": "17:00",
++        "timezone": "Europe/Berlin"
++      }
++    ]
++  }
++}
+diff --git a/data/event-schemas/examples/m.calendar.event$all_day.yaml b/data/event-schemas/examples/m.calendar.event$all_day.yaml
+new file mode 100644
+index 0000000..abd49bf
+--- /dev/null
++++ b/data/event-schemas/examples/m.calendar.event$all_day.yaml
+@@ -0,0 +1,21 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.calendar.event",
++  "content": {
++    "m.text": [
++      {
++        "body": "Company holiday – 2026-12-25",
++        "mimetype": "text/plain"
++      }
++    ],
++    "m.calendar.event": {
++      "uid": "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b",
++      "title": "Company holiday",
++      "start": { "date": "2026-12-25" },
++      "end": { "date": "2026-12-26" },
++      "all_day": true,
++      "status": "confirmed",
++      "transparency": "opaque"
++    }
++  }
++}
+diff --git a/data/event-schemas/examples/m.calendar.event$override.yaml b/data/event-schemas/examples/m.calendar.event$override.yaml
+new file mode 100644
+index 0000000..5a00d1e
+--- /dev/null
++++ b/data/event-schemas/examples/m.calendar.event$override.yaml
+@@ -0,0 +1,33 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.calendar.event",
++  "content": {
++    "m.relates_to": {
++      "rel_type": "m.calendar.override",
++      "event_id": "$original_event_id"
++    },
++    "m.text": [
++      {
++        "body": "Team standup – 2026-07-08 10:00–10:30 (Europe/Berlin)",
++        "mimetype": "text/plain"
++      }
++    ],
++    "m.calendar.event": {
++      "uid": "550e8400-e29b-41d4-a716-446655440000",
++      "recurrence_id": "2026-07-08T07:00:00Z",
++      "title": "Team standup",
++      "start": {
++        "utc": "2026-07-08T08:00:00Z",
++        "localtime": "2026-07-08T10:00:00",
++        "timezone": "Europe/Berlin"
++      },
++      "end": {
++        "utc": "2026-07-08T08:30:00Z",
++        "localtime": "2026-07-08T10:30:00",
++        "timezone": "Europe/Berlin"
++      },
++      "status": "confirmed",
++      "transparency": "opaque"
++    }
++  }
++}
+diff --git a/data/event-schemas/examples/m.calendar.event.yaml b/data/event-schemas/examples/m.calendar.event.yaml
+new file mode 100644
+index 0000000..70741f9
+--- /dev/null
++++ b/data/event-schemas/examples/m.calendar.event.yaml
+@@ -0,0 +1,51 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.calendar.event",
++  "content": {
++    "m.text": [
++      {
++        "body": "Team standup – 2026-07-01 09:00–09:30 (Europe/Berlin)",
++        "mimetype": "text/plain"
++      }
++    ],
++    "m.calendar.event": {
++      "uid": "550e8400-e29b-41d4-a716-446655440000",
++      "title": "Team standup",
++      "start": {
++        "utc": "2026-07-01T07:00:00Z",
++        "localtime": "2026-07-01T09:00:00",
++        "timezone": "Europe/Berlin"
++      },
++      "end": {
++        "utc": "2026-07-01T07:30:00Z",
++        "localtime": "2026-07-01T09:30:00",
++        "timezone": "Europe/Berlin"
++      },
++      "all_day": false,
++      "status": "confirmed",
++      "transparency": "opaque",
++      "description": "Daily sync with engineering team.",
++      "organizer": "@alice:example.com",
++      "location": {
++        "type": "physical",
++        "name": "Konferenzraum 3, Beispielstraße 1, 24943 Flensburg",
++        "uri": "geo:54.7833,9.4333"
++      },
++      "conference": {
++        "type": "m.rtc",
++        "application": "m.call",
++        "room_id": "!callroom:example.com",
++        "via": ["example.com", "matrix.org"],
++        "label": "Join call"
++      },
++      "recurrence": {
++        "rrule": {
++          "freq": "WEEKLY",
++          "byday": ["MO"],
++          "until": "2026-12-31"
++        },
++        "exdates": ["2026-08-05T07:00:00Z"]
++      }
++    }
++  }
++}
+diff --git a/data/event-schemas/examples/m.calendar.info.yaml b/data/event-schemas/examples/m.calendar.info.yaml
+new file mode 100644
+index 0000000..8924b36
+--- /dev/null
++++ b/data/event-schemas/examples/m.calendar.info.yaml
+@@ -0,0 +1,17 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.calendar.info",
++  "state_key": "",
++  "content": {
++    "m.text": [
++      {
++        "body": "Personal calendar",
++        "mimetype": "text/plain"
++      }
++    ],
++    "m.calendar.info": {
++      "color": "#3c82f6",
++      "timezone": "Europe/Berlin"
++    }
++  }
++}
+diff --git a/data/event-schemas/examples/m.calendar.invite.yaml b/data/event-schemas/examples/m.calendar.invite.yaml
+new file mode 100644
+index 0000000..5c4c187
+--- /dev/null
++++ b/data/event-schemas/examples/m.calendar.invite.yaml
+@@ -0,0 +1,24 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.calendar.invite",
++  "content": {
++    "m.text": [
++      {
++        "body": "You are invited to: Team standup\n2026-07-01 09:00–09:30 (Europe/Berlin)\nOrganised by @alice:example.com",
++        "mimetype": "text/plain"
++      }
++    ],
++    "m.calendar.invite": {
++      "uid": "550e8400-e29b-41d4-a716-446655440000",
++      "sequence": 0,
++      "method": "REQUEST",
++      "calendar_event": {
++        "title": "Team standup",
++        "start": { "utc": "2026-07-01T07:00:00Z", "localtime": "2026-07-01T09:00:00", "timezone": "Europe/Berlin" },
++        "end": { "utc": "2026-07-01T07:30:00Z", "localtime": "2026-07-01T09:30:00", "timezone": "Europe/Berlin" },
++        "organizer": "@alice:example.com",
++        "conference": { "type": "m.rtc", "application": "m.call", "room_id": "!callroom:example.com", "via": ["example.com"], "label": "Join call" }
++      }
++    }
++  }
++}
+diff --git a/data/event-schemas/examples/m.calendar.rsvp.yaml b/data/event-schemas/examples/m.calendar.rsvp.yaml
+new file mode 100644
+index 0000000..ef09778
+--- /dev/null
++++ b/data/event-schemas/examples/m.calendar.rsvp.yaml
+@@ -0,0 +1,22 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.calendar.rsvp",
++  "content": {
++    "m.text": [
++      {
++        "body": "Accepted: Team standup on 2026-07-01",
++        "mimetype": "text/plain"
++      }
++    ],
++    "m.calendar.rsvp": {
++      "uid": "550e8400-e29b-41d4-a716-446655440000",
++      "sequence": 0,
++      "partstat": "ACCEPTED",
++      "comment": "See you then!"
++    },
++    "m.relates_to": {
++      "rel_type": "m.reference",
++      "event_id": "$invite_event_id"
++    }
++  }
++}
+diff --git a/data/event-schemas/schema/calendar/conference.yaml b/data/event-schemas/schema/calendar/conference.yaml
+new file mode 100644
+index 0000000..50c000b
+--- /dev/null
++++ b/data/event-schemas/schema/calendar/conference.yaml
+@@ -0,0 +1,47 @@
++type: object
++title: CalendarConference
++description: |-
++  A Matrix-native video conference associated with a calendar event.
++properties:
++  type:
++    type: string
++    enum:
++      - m.rtc
++    description: |-
++      Marks this as a MatrixRTC conference.
++  application:
++    type: string
++    description: |-
++      The MatrixRTC application type, e.g. `m.call`. MatrixRTC may define
++      further application types in future.
++  room_id:
++    type: string
++    format: mx-room-id
++    pattern: "^!"
++    description: |-
++      The Matrix room ID of an active MatrixRTC-enabled room.
++  slot_id:
++    type: string
++    description: |-
++      The `state_key` of the `m.rtc.slot` state event identifying the specific
++      slot this event refers to. When omitted, the event refers to the room's
++      default slot.
++  via:
++    type: array
++    description: |-
++      The server names through which the room can be joined. Clients MUST
++      include at least one entry when constructing this block; a `conference`
++      block without a `via` array SHOULD be treated as unresolvable.
++    items:
++      type: string
++      format: mx-server-name
++  label:
++    type: string
++    description: |-
++      A free-form action string chosen by whoever authored the block
++      (e.g. "Join call"). It is not the room's name and MUST NOT be presented
++      to the user as the identity of the room being joined.
++required:
++  - type
++  - application
++  - room_id
+diff --git a/data/event-schemas/schema/calendar/location.yaml b/data/event-schemas/schema/calendar/location.yaml
+new file mode 100644
+index 0000000..08776a6
+--- /dev/null
++++ b/data/event-schemas/schema/calendar/location.yaml
+@@ -0,0 +1,27 @@
++type: object
++title: CalendarLocation
++description: |-
++  The location of an event, either a physical address or a virtual meeting URL.
++properties:
++  type:
++    type: string
++    enum:
++      - physical
++      - virtual
++    description: |-
++      Whether this is a physical location or a virtual one.
++  name:
++    type: string
++    description: |-
++      The human-readable name of the location. Maps to JSCalendar
++      `Location.name` and iCalendar `LOCATION`. REQUIRED when `location` is
++      present.
++  uri:
++    type: string
++    description: |-
++      The location as a URI. For `physical` locations this is a
++      [`geo:` URI (RFC 5870)](https://datatracker.ietf.org/doc/html/rfc5870);
++      for `virtual` locations it is a plain `https:` URL that the user follows
++      to join. Maps to JSCalendar `Location.coordinates`.
++required:
++  - name
+diff --git a/data/event-schemas/schema/calendar/recurrence.yaml b/data/event-schemas/schema/calendar/recurrence.yaml
+new file mode 100644
+index 0000000..d56e12c
+--- /dev/null
++++ b/data/event-schemas/schema/calendar/recurrence.yaml
+@@ -0,0 +1,49 @@
++type: object
++title: CalendarRecurrence
++description: |-
++  The recurrence rule of a recurring event.
++properties:
++  rrule:
++    type: object
++    title: RecurrenceRule
++    description: |-
++      A recurrence rule expressed as a structured JSON object following the
++      iCalendar RRULE grammar (RFC 5545 §3.3.10).
++    properties:
++      freq:
++        type: string
++        enum:
++          - SECONDLY
++          - MINUTELY
++          - HOURLY
++          - DAILY
++          - WEEKLY
++          - MONTHLY
++          - YEARLY
++        description: The recurrence frequency.
++      byday:
++        type: array
++        description: |-
++          The days of the week on which the event recurs.
++        items:
++          type: string
++          enum:
++            - MO
++            - TU
++            - WE
++            - TH
++            - FR
++            - SA
++            - SU
++      until:
++        type: string
++        description: |-
++          The date (or date-time) after which the event no longer recurs.
++    additionalProperties: true
++  exdates:
++    type: array
++    description: |-
++      The UTC start times of individual occurrences to exclude from the
++      recurrence.
++    items:
++      type: string
+diff --git a/data/event-schemas/schema/calendar/time.yaml b/data/event-schemas/schema/calendar/time.yaml
+new file mode 100644
+index 0000000..a0c8ebd
+--- /dev/null
++++ b/data/event-schemas/schema/calendar/time.yaml
+@@ -0,0 +1,31 @@
++type: object
++title: CalendarTime
++description: |-
++  A point in time in a calendar event. For timed events, `utc` and `localtime`
++  are given as ISO 8601 date-time strings, with `timezone` naming the IANA
++  timezone in which `localtime` is expressed. Named IANA timezone identifiers
++  MUST be used; numeric offsets alone are not acceptable. For all-day events,
++  only `date` is given.
++properties:
++  utc:
++    type: string
++    description: |-
++      The UTC time, formatted per ISO 8601.
++    example: "2026-07-01T07:00:00Z"
++  localtime:
++    type: string
++    description: |-
++      The local time in the named timezone, formatted per ISO 8601.
++    example: "2026-07-01T09:00:00"
++  timezone:
++    type: string
++    description: |-
++      The IANA timezone identifier for `localtime`. Implementations MUST
++      validate timezone identifiers against the IANA Time Zone Database and
++      reject unknown values.
++    example: "Europe/Berlin"
++  date:
++    type: string
++    description: |-
++      For all-day events, the date as an ISO 8601 date string.
++    example: "2026-12-25"
+diff --git a/data/event-schemas/schema/m.calendar.availability_policy.yaml b/data/event-schemas/schema/m.calendar.availability_policy.yaml
+new file mode 100644
+index 0000000..6186432
+--- /dev/null
++++ b/data/event-schemas/schema/m.calendar.availability_policy.yaml
+@@ -0,0 +1,69 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  The user's availability grant policy, stored as a state event in their
++  [`m.calendar`](/client-server-api/#types) room.
++properties:
++  content:
++    properties:
++      default_tier:
++        type: integer
++        enum:
++          - 0
++          - 1
++          - 2
++        description: |-
++          The availability tier that applies to callers who are not covered by
++          any grant in `grants`.
++
++          * `0`: No availability information is shared. Queries are rejected
++            with `M_FORBIDDEN`.
++          * `1`: Busy/free slot times only are shared (no event titles, no
++            attendee information).
++          * `2`: Event titles are shared in addition to busy intervals.
++
++          No tier shares attendee lists without a further explicit grant.
++      grants:
++        type: array
++        description: |-
++          Grants given to specific subjects. A subject matching a grant
++          receives at least the granted tier.
++        items:
++          type: object
++          title: AvailabilityGrant
++          properties:
++            subject:
++              type: string
++              description: |-
++                The subject of the grant: either a Matrix user ID, or a
++                `*:<server name>` wildcard matching every user on the given
++                homeserver.
++              example: "@bob:example.com"
++            tier:
++              type: integer
++              enum:
++                - 1
++                - 2
++              description: |-
++                The tier granted to the subject. `1` shares busy/free slot times
++                only; `2` also shares event titles.
++          required:
++            - subject
++            - tier
++    required:
++      - default_tier
++      - grants
++    type: object
++  state_key:
++    description: A zero-length string.
++    pattern: '^$'
++    type: string
++  type:
++    enum:
++      - m.calendar.availability_policy
++    type: string
++title: Availability policy
++type: object
+diff --git a/data/event-schemas/schema/m.calendar.availability_window.yaml b/data/event-schemas/schema/m.calendar.availability_window.yaml
+new file mode 100644
+index 0000000..f8c9776
+--- /dev/null
++++ b/data/event-schemas/schema/m.calendar.availability_window.yaml
+@@ -0,0 +1,69 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  The user's general working hours, stored as a state event in their
++  [`m.calendar`](/client-server-api/#types) room, so that scheduling assistants know when slots
++  are worth querying. Analogous to RFC 7953 `VAVAILABILITY`.
++properties:
++  content:
++    properties:
++      windows:
++        type: array
++        description: |-
++          The user's general working-hours windows.
++        items:
++          type: object
++          title: AvailabilityWindow
++          properties:
++            days:
++              type: array
++              description: |-
++                The days of the week to which this window applies, using
++                iCalendar weekday abbreviations.
++              items:
++                type: string
++                enum:
++                  - MO
++                  - TU
++                  - WE
++                  - TH
++                  - FR
++                  - SA
++                  - SU
++            start_time:
++              type: string
++              description: |-
++                The local start time of the window, as `HH:MM`.
++              example: "09:00"
++            end_time:
++              type: string
++              description: |-
++                The local end time of the window, as `HH:MM`.
++              example: "17:00"
++            timezone:
++              type: string
++              description: |-
++                An IANA timezone identifier in which `start_time` and `end_time`
++                are expressed.
++              example: Europe/Berlin
++          required:
++            - days
++            - start_time
++            - end_time
++            - timezone
++    required:
++      - windows
++    type: object
++  state_key:
++    description: A zero-length string.
++    pattern: '^$'
++    type: string
++  type:
++    enum:
++      - m.calendar.availability_window
++    type: string
++title: Availability window
++type: object
+diff --git a/data/event-schemas/schema/m.calendar.event.yaml b/data/event-schemas/schema/m.calendar.event.yaml
+new file mode 100644
+index 0000000..6412eb0
+--- /dev/null
++++ b/data/event-schemas/schema/m.calendar.event.yaml
+@@ -0,0 +1,124 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++description: |-
++  A calendar event, sent into a [calendar room](/client-server-api/#calendar-rooms)
++  as a timeline message event.
++properties:
++  content:
++    properties:
++      m.text:
++        $ref: components/m_text_content_block.yaml
++      m.calendar.event:
++        type: object
++        title: CalendarEventContent
++        description: |-
++          The calendar event data.
++        properties:
++          uid:
++            type: string
++            description: |-
++              A stable UUID v4 (RFC 4122) that persists across edits, recurrences
++              and CalDAV round-trips. Maps to the iCalendar `UID`.
++
++              Clients MUST scope `uid` uniqueness to the `sender` MXID: UIDs are
++              only globally meaningful in combination with the organiser's
++              identity.
++          title:
++            type: string
++            description: The event title.
++          start:
++            $ref: calendar/time.yaml
++          end:
++            $ref: calendar/time.yaml
++          all_day:
++            type: boolean
++            description: |-
++              If `true`, the event is an all-day event and `start`/`end` carry
++              date strings only. For all-day events, `end` is exclusive, following
++              iCalendar and JSCalendar convention.
++          status:
++            type: string
++            enum:
++              - confirmed
++              - tentative
++              - cancelled
++            description: |-
++              The event status. Maps to iCalendar `STATUS`.
++          transparency:
++            type: string
++            enum:
++              - opaque
++              - transparent
++            description: |-
++              `opaque` blocks availability; `transparent` does not. Maps to
++              iCalendar `TRANSP` and JSCalendar `freeBusyStatus`. Events with
++              `transparency: "transparent"` MUST NOT appear as `BUSY` in
++              availability query results.
++          description:
++            type: string
++            description: A free-text description of the event.
++          organizer:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++            description: The Matrix ID of the event organiser.
++          location:
++            anyOf:
++              - $ref: calendar/location.yaml
++              - type: "null"
++            description: |-
++              The event location, or `null` if the event has none.
++          conference:
++            anyOf:
++              - $ref: calendar/conference.yaml
++              - type: "null"
++            description: |-
++              A Matrix-native video conference associated with the event, or
++              `null` if there is none.
++          recurrence:
++            anyOf:
++              - $ref: calendar/recurrence.yaml
++              - type: "null"
++            description: |-
++              The recurrence rule of the event, or `null` if it does not recur.
++          recurrence_id:
++            type: string
++            description: |-
++              For an instance override, the original UTC start time of the
++              instance being overridden, matching JSCalendar's `recurrenceId`
++              semantics.
++        required:
++          - uid
++      m.relates_to:
++        type: object
++        description: |-
++          For an instance override, relates this event to the original recurring
++          event with `rel_type: m.calendar.override`.
++        properties:
++          rel_type:
++            type: string
++            description: |-
++              The relationship type. For instance overrides, this is
++              `m.calendar.override`.
++          event_id:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++            description: |-
++              The event ID of the original recurring event.
++        required:
++          - rel_type
++          - event_id
++    required:
++      - m.text
++      - m.calendar.event
++    type: object
++  type:
++    enum:
++      - m.calendar.event
++    type: string
++title: Calendar event
++type: object
+diff --git a/data/event-schemas/schema/m.calendar.info.yaml b/data/event-schemas/schema/m.calendar.info.yaml
+new file mode 100644
+index 0000000..1cdd665
+--- /dev/null
++++ b/data/event-schemas/schema/m.calendar.info.yaml
+@@ -0,0 +1,60 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  Calendar metadata for a [calendar room](/client-server-api/#calendar-rooms)
++  (a room with the `m.calendar` [room type](/client-server-api/#types)).
++properties:
++  content:
++    properties:
++      m.text:
++        $ref: components/m_text_content_block.yaml
++      m.calendar.info:
++        type: object
++        title: CalendarInfo
++        description: |-
++          Metadata about the calendar. MUST be present.
++        properties:
++          timezone:
++            type: string
++            description: |-
++              An IANA timezone identifier. Advisory only: the calendar's "home"
++              timezone, used by clients as the default timezone for newly authored
++              events and as the fallback timezone for rendering the calendar grid
++              and all-day event boundaries when the viewing user has expressed no
++              preference of their own.
++
++              It MUST NOT override the per-event `start`/`end` timezone of any
++              [`m.calendar.event`](/client-server-api/#mcalendarevent).
++
++              For shared or group calendars it represents the calendar's primary
++              locale (e.g. a team's main office); members in other timezones
++              SHOULD have times presented in their own local timezone regardless
++              of this value.
++          color:
++            type: string
++            pattern: '^#[0-9a-fA-F]{6}$'
++            description: |-
++              A suggested display colour as a `#rrggbb` hex string, carrying the
++              calendar owner's intent across clients (equivalent to the CalDAV
++              `calendar-color` property). Purely advisory: clients MAY let the
++              viewing user override it, and MUST cope with two calendars
++              declaring the same value by disambiguating in their own UI (for
++              example by reassigning one). Clients that do not support
++              per-calendar colouring MAY ignore it entirely.
++    required:
++      - m.text
++      - m.calendar.info
++    type: object
++  state_key:
++    description: A zero-length string.
++    pattern: '^$'
++    type: string
++  type:
++    enum:
++      - m.calendar.info
++    type: string
++title: Calendar info
++type: object
+diff --git a/data/event-schemas/schema/m.calendar.invite.yaml b/data/event-schemas/schema/m.calendar.invite.yaml
+new file mode 100644
+index 0000000..117d494
+--- /dev/null
++++ b/data/event-schemas/schema/m.calendar.invite.yaml
+@@ -0,0 +1,73 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++description: |-
++  A calendar invite, sent by an organiser into the shared room between the
++  organiser and the invitee (a DM room or any other shared room). Room timeline
++  events are the sole specified transport for invites.
++properties:
++  content:
++    properties:
++      m.text:
++        $ref: components/m_text_content_block.yaml
++      m.calendar.invite:
++        type: object
++        title: CalendarInviteContent
++        description: |-
++          The calendar invite data.
++        properties:
++          uid:
++            type: string
++            description: |-
++              The UUID of the calendar event being invited to. For
++              cross-ecosystem invites by email, the `uid` MUST be preserved
++              verbatim from the iCalendar `UID` to enable round-tripping.
++          sequence:
++            type: integer
++            description: |-
++              The revision of the invite, incremented with each revision of the
++              invite, matching iCalendar `SEQUENCE`.
++          method:
++            type: string
++            enum:
++              - REQUEST
++              - CANCEL
++              - COUNTER
++            description: |-
++              The scheduling method, mapping to iTIP (RFC 5546) scheduling
++              methods.
++          calendar_event:
++            type: object
++            title: CalendarInviteEvent
++            description: |-
++              A summary of the calendar event being invited to.
++            properties:
++              title:
++                type: string
++                description: The event title.
++              start:
++                $ref: calendar/time.yaml
++              end:
++                $ref: calendar/time.yaml
++              organizer:
++                type: string
++                format: mx-user-id
++                pattern: "^@"
++                description: The Matrix ID of the event organiser.
++              conference:
++                $ref: calendar/conference.yaml
++        required:
++          - uid
++          - method
++          - calendar_event
++    required:
++      - m.calendar.invite
++    type: object
++  type:
++    enum:
++      - m.calendar.invite
++    type: string
++title: Calendar invite
++type: object
+diff --git a/data/event-schemas/schema/m.calendar.rsvp.yaml b/data/event-schemas/schema/m.calendar.rsvp.yaml
+new file mode 100644
+index 0000000..da7cb00
+--- /dev/null
++++ b/data/event-schemas/schema/m.calendar.rsvp.yaml
+@@ -0,0 +1,70 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++description: |-
++  A reply to a calendar invite, sent by an invitee in the same room as the
++  invite and relating to it.
++properties:
++  content:
++    properties:
++      m.text:
++        $ref: components/m_text_content_block.yaml
++      m.calendar.rsvp:
++        type: object
++        title: CalendarRsvpContent
++        description: |-
++          The RSVP data.
++        properties:
++          uid:
++            type: string
++            description: The UUID of the calendar event being responded to.
++          sequence:
++            type: integer
++            description: |-
++              The revision of the invite being responded to, matching iCalendar
++              `SEQUENCE`.
++          partstat:
++            type: string
++            enum:
++              - ACCEPTED
++              - DECLINED
++              - TENTATIVE
++              - NEEDS-ACTION
++            description: |-
++              The participation status, following iTIP (RFC 5546).
++          comment:
++            type: string
++            description: An optional free-text comment to the organiser.
++        required:
++          - uid
++          - partstat
++      m.relates_to:
++        type: object
++        description: |-
++          Relates this RSVP to the invite being responded to.
++        properties:
++          rel_type:
++            type: string
++            enum:
++              - m.reference
++          event_id:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++            description: |-
++              The event ID of the invite being responded to.
++        required:
++          - rel_type
++          - event_id
++    required:
++      - m.calendar.rsvp
++      - m.relates_to
++    type: object
++  type:
++    enum:
++      - m.calendar.rsvp
++    type: string
++title: Calendar RSVP
++type: object
