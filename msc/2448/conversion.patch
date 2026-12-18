@@ -1,0 +1,381 @@
+diff --git a/data/api/client-server/authed-content-repo.yaml b/data/api/client-server/authed-content-repo.yaml
+index 4e3ede8..0a83828 100644
+--- a/data/api/client-server/authed-content-repo.yaml
++++ b/data/api/client-server/authed-content-repo.yaml
+@@ -399,6 +399,13 @@ paths:
+                     format: uri
+                     description: An [`mxc://` URI](/client-server-api/#matrix-content-mxc-uris) to
+                       the image. Omitted if there is no image.
++                  matrix:image:blurhash:
++                    type: string
++                    description: |-
++                      The [BlurHash](https://blurha.sh) representation of the image
++                      specified by `og:image`. Omitted if `og:image` is not present, or if
++                      a BlurHash could not be calculated for the image.
++                    example: "oyp8ky2BWn7VHEL"
+                 additionalProperties:
+                     description: |-
+                       Additional properties as per the [OpenGraph](https://ogp.me/) protocol.
+@@ -411,7 +418,8 @@ paths:
+                     "og:image:type": "image/png",
+                     "og:image:height": 48,
+                     "og:image:width": 48,
+-                    "matrix:image:size": 102400
++                    "matrix:image:size": 102400,
++                    "matrix:image:blurhash": "oyp8ky2BWn7VHEL"
+                   }
+         "403":
+           x-addedInMatrixVersion: "1.20"
+diff --git a/data/api/client-server/content-repo.yaml b/data/api/client-server/content-repo.yaml
+index 82bd3c2..959283a 100644
+--- a/data/api/client-server/content-repo.yaml
++++ b/data/api/client-server/content-repo.yaml
+@@ -26,6 +26,7 @@ paths:
+       parameters:
+         - $ref: '#/components/parameters/contentType'
+         - $ref: '#/components/parameters/filename'
++        - $ref: '#/components/parameters/generate_blurhash'
+       requestBody:
+         $ref: '#/components/requestBodies/bytes'
+       responses:
+@@ -45,10 +46,20 @@ paths:
+                     pattern: "^mxc:\\/\\/"
+                     description: The [`mxc://` URI](/client-server-api/#matrix-content-mxc-uris) to
+                       the uploaded content.
++                  blurhash:
++                    type: string
++                    description: |-
++                      The [BlurHash](https://blurha.sh) representation of the uploaded
++                      content, if one was generated.
++
++                      Only present if the request included `generate_blurhash=true` and the
++                      server was able to generate a BlurHash for the uploaded content.
++                    example: "LKO2?U%2Tw=w]~RB"
+               examples:
+                 response:
+                   value: {
+-                    "content_uri": "mxc://example.com/AQwafuaFswefuhsfAFAgsw"
++                    "content_uri": "mxc://example.com/AQwafuaFswefuhsfAFAgsw",
++                    "blurhash": "LKO2?U%2Tw=w]~RB"
+                   }
+         "403":
+           description: |-
+@@ -617,6 +628,13 @@ paths:
+                     format: uri
+                     description: An [`mxc://` URI](/client-server-api/#matrix-content-mxc-uris) to
+                       the image. Omitted if there is no image.
++                  matrix:image:blurhash:
++                    type: string
++                    description: |-
++                      The [BlurHash](https://blurha.sh) representation of the image
++                      specified by `og:image`. Omitted if `og:image` is not present, or if
++                      a BlurHash could not be calculated for the image.
++                    example: "oyp8ky2BWn7VHEL"
+                 additionalProperties:
+                     description: |-
+                       Additional properties as per the [OpenGraph](https://ogp.me/) protocol.
+@@ -629,7 +647,8 @@ paths:
+                     "og:image:type": "image/png",
+                     "og:image:height": 48,
+                     "og:image:width": 48,
+-                    "matrix:image:size": 102400
++                    "matrix:image:size": 102400,
++                    "matrix:image:blurhash": "oyp8ky2BWn7VHEL"
+                   }
+         "429":
+           $ref: '#/components/responses/rateLimited'
+@@ -720,6 +739,20 @@ components:
+       example: War and Peace.pdf
+       schema:
+         type: string
++    generate_blurhash:
++      in: query
++      name: generate_blurhash
++      required: false
++      description: |-
++        If `true`, the server SHOULD generate a [BlurHash](https://blurha.sh) of
++        the uploaded content and return it in the `blurhash` property of the
++        response, if it is able to do so.
++
++        Defaults to `false`.
++      example: true
++      schema:
++        type: boolean
++        default: false
+     serverName:
+       in: path
+       name: serverName
+diff --git a/data/api/client-server/profile.yaml b/data/api/client-server/profile.yaml
+index 61b2720..d70b0fd 100644
+--- a/data/api/client-server/profile.yaml
++++ b/data/api/client-server/profile.yaml
+@@ -308,6 +308,12 @@ paths:
+                     type: string
+                     description: The user's display name if they have set one, otherwise not
+                       present.
++                  blurhash:
++                    type: string
++                    description: |-
++                      The [BlurHash](https://blurha.sh) representation of the user's
++                      avatar, if they have set one. MUST be omitted if `avatar_url` is
++                      not present.
+                   m.tz:
+                     x-addedInMatrixVersion: "1.16"
+                     type: string
+@@ -321,6 +327,7 @@ paths:
+                     {
+                       "avatar_url": "mxc://matrix.org/SDGdghriugerRg",
+                       "displayname": "Alice Margatroid",
++                      "blurhash": "oyp8ky2BWn7VHEL",
+                       "m.tz": "Europe/London",
+                       "m.example_field": "custom_value",
+                     }
+diff --git a/data/api/server-server/query.yaml b/data/api/server-server/query.yaml
+index 4176373..8a4e1d8 100644
+--- a/data/api/server-server/query.yaml
++++ b/data/api/server-server/query.yaml
+@@ -178,6 +178,13 @@ paths:
+                       The avatar URL for the user's avatar. MUST either be omitted or set to
+                       `null` if the user does not have an avatar set.
+                     example: mxc://example.org/MyC00lAvatar
++                  blurhash:
++                    type: string
++                    description: |-
++                      The [BlurHash](https://blurha.sh) representation of the user's
++                      avatar, if they have set one. MUST be omitted if `avatar_url` is
++                      not present.
++                    example: oyp8ky2BWn7VHEL
+                   m.tz:
+                     type: string
+                     description: The name of the user's time zone. The name SHOULD be registered in
+@@ -190,7 +197,8 @@ paths:
+                 response:
+                   value: {
+                     "displayname": "John Doe",
+-                    "avatar_url": "mxc://example.org/MyC00lAvatar"
++                    "avatar_url": "mxc://example.org/MyC00lAvatar",
++                    "blurhash": "oyp8ky2BWn7VHEL"
+                   }
+         "403":
+           x-addedInMatrixVersion: "1.12"
+diff --git a/data/event-schemas/examples/m.room.avatar.yaml b/data/event-schemas/examples/m.room.avatar.yaml
+index cf0d17f..df130b5 100644
+--- a/data/event-schemas/examples/m.room.avatar.yaml
++++ b/data/event-schemas/examples/m.room.avatar.yaml
+@@ -7,7 +7,8 @@
+         "h": 398,
+         "w": 394,
+         "mimetype": "image/jpeg",
+-        "size": 31037
++        "size": 31037,
++        "blurhash": "JadR*.7kCMdnj"
+     },
+     "url": "mxc://example.org/JWEIFJgwEIhweiWJE"
+   }
+diff --git a/data/event-schemas/examples/m.room.member.yaml b/data/event-schemas/examples/m.room.member.yaml
+index 85e9a9e..bda1e6e 100644
+--- a/data/event-schemas/examples/m.room.member.yaml
++++ b/data/event-schemas/examples/m.room.member.yaml
+@@ -7,6 +7,7 @@
+     "membership": "join",
+     "avatar_url": "mxc://example.org/SEsfnsuifSDFSSEF",
+     "displayname": "Alice Margatroid",
++    "blurhash": "JadR*.7kCMdnj",
+     "reason": "Looking for support"
+   }
+ }
+diff --git a/data/event-schemas/examples/m.room.message$m.image.yaml b/data/event-schemas/examples/m.room.message$m.image.yaml
+index 3a9cd0b..47c403c 100644
+--- a/data/event-schemas/examples/m.room.message$m.image.yaml
++++ b/data/event-schemas/examples/m.room.message$m.image.yaml
+@@ -8,7 +8,8 @@
+         "w": 394,
+         "mimetype": "image/jpeg",
+         "size": 31037,
+-        "is_animated": false
++        "is_animated": false,
++        "blurhash": "JadR*.7kCMdnj"
+     },
+     "url": "mxc://example.org/JWEIFJgwEIhweiWJE",
+     "msgtype": "m.image"
+diff --git a/data/event-schemas/examples/m.room.message$m.video.yaml b/data/event-schemas/examples/m.room.message$m.video.yaml
+index 71f19a6..8d6e9e7 100644
+--- a/data/event-schemas/examples/m.room.message$m.video.yaml
++++ b/data/event-schemas/examples/m.room.message$m.video.yaml
+@@ -16,7 +16,8 @@
+       "h": 320,
+       "duration": 2140786,
+       "size": 1563685,
+-      "mimetype": "video/mp4"
++      "mimetype": "video/mp4",
++      "blurhash": "JadR*.7kCMdnj"
+     },
+     "msgtype": "m.video"
+   }
+diff --git a/data/event-schemas/examples/m.sticker.yaml b/data/event-schemas/examples/m.sticker.yaml
+index c06d8c0..2817b73 100644
+--- a/data/event-schemas/examples/m.sticker.yaml
++++ b/data/event-schemas/examples/m.sticker.yaml
+@@ -15,7 +15,8 @@
+       "h": 200,
+       "thumbnail_url": "mxc://matrix.org/sHhqkFCvSkFwtmvtETOtKnLP",
+       "w": 140,
+-      "size": 73602
++      "size": 73602,
++      "blurhash": "JadR*.7kCMdnj"
+     },
+     "url": "mxc://matrix.org/sHhqkFCvSkFwtmvtETOtKnLP"
+   }
+diff --git a/data/event-schemas/schema/core-event-schema/msgtype_infos/avatar_info.yaml b/data/event-schemas/schema/core-event-schema/msgtype_infos/avatar_info.yaml
+index e5e658b..cd4fdd9 100644
+--- a/data/event-schemas/schema/core-event-schema/msgtype_infos/avatar_info.yaml
++++ b/data/event-schemas/schema/core-event-schema/msgtype_infos/avatar_info.yaml
+@@ -28,5 +28,12 @@ properties:
+     allOf:
+       - $ref: thumbnail_info.yaml
+     description: Metadata about the image referred to in `thumbnail_url`.
++  blurhash:
++    description: |-
++      The [BlurHash](https://blurha.sh) representation of the image, for use as
++      a placeholder while the image is being loaded.
++
++      Clients SHOULD NOT render a BlurHash that is invalid.
++    type: string
+ title: AvatarInfo
+ type: object
+diff --git a/data/event-schemas/schema/core-event-schema/msgtype_infos/image_info.yaml b/data/event-schemas/schema/core-event-schema/msgtype_infos/image_info.yaml
+index c19eca1..26d59af 100644
+--- a/data/event-schemas/schema/core-event-schema/msgtype_infos/image_info.yaml
++++ b/data/event-schemas/schema/core-event-schema/msgtype_infos/image_info.yaml
+@@ -49,5 +49,12 @@ properties:
+       original image rather than a thumbnail if it is animated, but they SHOULD
+       NOT trust this flag.
+     type: boolean
++  blurhash:
++    description: |-
++      The [BlurHash](https://blurha.sh) representation of the image, for use as
++      a placeholder while the image is being loaded.
++
++      Clients SHOULD NOT render a BlurHash that is invalid.
++    type: string
+ title: ImageInfo
+ type: object
+diff --git a/data/event-schemas/schema/m.room.avatar.yaml b/data/event-schemas/schema/m.room.avatar.yaml
+index c641314..3bcd8a7 100644
+--- a/data/event-schemas/schema/m.room.avatar.yaml
++++ b/data/event-schemas/schema/m.room.avatar.yaml
+@@ -10,6 +10,16 @@ properties:
+       info:
+         allOf:
+           - $ref: core-event-schema/msgtype_infos/avatar_info.yaml
++          - type: object
++            properties:
++              blurhash:
++                description: |-
++                  The [BlurHash](https://blurha.sh) representation of the media
++                  pointed to by `url`, for use as a placeholder while the avatar is
++                  being loaded.
++
++                  Clients SHOULD NOT render a BlurHash that is invalid.
++                type: string
+         description: Metadata about the image referred to in `url`.
+       url:
+         description: |-
+diff --git a/data/event-schemas/schema/m.room.member.yaml b/data/event-schemas/schema/m.room.member.yaml
+index 7be9c1c..e6a5346 100644
+--- a/data/event-schemas/schema/m.room.member.yaml
++++ b/data/event-schemas/schema/m.room.member.yaml
+@@ -60,6 +60,14 @@ properties:
+         type:
+           - "string"
+           - "null"
++      blurhash:
++        description: |-
++          The [BlurHash](https://blurha.sh) representation of the avatar
++          referred to by `avatar_url`. MUST be omitted if `avatar_url` is not
++          present.
++
++          Clients SHOULD NOT render a BlurHash that is invalid.
++        type: string
+       membership:
+         description: The membership state of the user.
+         enum:
+diff --git a/data/event-schemas/schema/m.room.message$m.image.yaml b/data/event-schemas/schema/m.room.message$m.image.yaml
+index f36d5f7..a76de5e 100644
+--- a/data/event-schemas/schema/m.room.message$m.image.yaml
++++ b/data/event-schemas/schema/m.room.message$m.image.yaml
+@@ -34,6 +34,15 @@ properties:
+       info:
+         allOf:
+           - $ref: core-event-schema/msgtype_infos/image_info.yaml
++          - type: object
++            properties:
++              blurhash:
++                description: |-
++                  The [BlurHash](https://blurha.sh) representation of the image,
++                  for use as a placeholder while the image is being loaded.
++
++                  Clients SHOULD NOT render a BlurHash that is invalid.
++                type: string
+         description: Metadata about the image referred to in `url`.
+       msgtype:
+         enum:
+diff --git a/data/event-schemas/schema/m.room.message$m.video.yaml b/data/event-schemas/schema/m.room.message$m.video.yaml
+index 0f3c515..9fc3734 100644
+--- a/data/event-schemas/schema/m.room.message$m.video.yaml
++++ b/data/event-schemas/schema/m.room.message$m.video.yaml
+@@ -66,6 +66,13 @@ properties:
+             allOf:
+               - $ref: core-event-schema/msgtype_infos/thumbnail_info.yaml
+             description: Metadata about the image referred to in `thumbnail_url`.
++          blurhash:
++            description: |-
++              The [BlurHash](https://blurha.sh) representation of the video clip,
++              for use as a placeholder while the video is being loaded.
++
++              Clients SHOULD NOT render a BlurHash that is invalid.
++            type: string
+         title: VideoInfo
+         type: object
+       msgtype:
+diff --git a/data/event-schemas/schema/m.room.message.yaml b/data/event-schemas/schema/m.room.message.yaml
+index 561286a..a7c2afa 100644
+--- a/data/event-schemas/schema/m.room.message.yaml
++++ b/data/event-schemas/schema/m.room.message.yaml
+@@ -10,6 +10,16 @@ properties:
+       body:
+         description: The textual representation of this message.
+         type: string
++      info:
++        type: object
++        properties:
++          blurhash:
++            description: |-
++              The [BlurHash](https://blurha.sh) representation of the media,
++              for use as a placeholder while the media is being loaded.
++
++              Clients SHOULD NOT render a BlurHash that is invalid.
++            type: string
+       msgtype:
+         description: 'The type of message, e.g. `m.image`, `m.text`'
+         type: string
+diff --git a/data/event-schemas/schema/m.sticker.yaml b/data/event-schemas/schema/m.sticker.yaml
+index 48571cf..de8aab6 100644
+--- a/data/event-schemas/schema/m.sticker.yaml
++++ b/data/event-schemas/schema/m.sticker.yaml
+@@ -16,6 +16,15 @@ properties:
+       info:
+         allOf:
+           - $ref: core-event-schema/msgtype_infos/image_info.yaml
++          - type: object
++            properties:
++              blurhash:
++                description: |-
++                  The [BlurHash](https://blurha.sh) representation of the sticker
++                  image, for use as a placeholder while the image is being loaded.
++
++                  Clients SHOULD NOT render a BlurHash that is invalid.
++                type: string
+         description: |-
+           Metadata about the image referred to in `url` including a thumbnail
+           representation.
