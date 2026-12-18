@@ -1,0 +1,231 @@
+diff --git a/data/api/client-server/report_content.yaml b/data/api/client-server/report_content.yaml
+index c4c7e42..f36b583 100644
+--- a/data/api/client-server/report_content.yaml
++++ b/data/api/client-server/report_content.yaml
+@@ -112,6 +112,11 @@ paths:
+         event exists by timing the response. This is because only a report for an
+         existing event will require the homeserver to do further processing. To
+         combat this, homeservers MAY add a random delay when generating a response.
++
++        Reports may be addressed to the room's moderators instead of the homeserver
++        administrators with the `target` parameter. In that case the server delivers
++        the report as a [server notice](/client-server-api/#server-notices) to the
++        room's moderators only.
+       operationId: reportEvent
+       parameters:
+         - in: path
+@@ -140,6 +145,43 @@ paths:
+                 reason:
+                   type: string
+                   description: The reason the content is being reported.
++                target:
++                  type: string
++                  enum:
++                    - room_moderators
++                    - homeserver_admins
++                  description: |-
++                    Who the report is intended for: the room's moderators or the
++                    homeserver's administrators. If omitted or `homeserver_admins`,
++                    the report is handled by the homeserver administrators as usual.
++
++                    When `room_moderators` is given, the server sends an
++                    `m.server_notice.content_report` server notice to every moderator
++                    of the room on its own homeserver, and an
++                    `m.server_notice.content_report` [EDU](/server-server-api/#edus)
++                    to every other homeserver with at least one moderator in the room.
++
++                    A moderator is any user with a power level sufficient to both
++                    kick and ban other users in the room.
++
++                    When `room_moderators` is given, the server returns `404` with
++                    `M_NOT_FOUND` if `eventId` is not an event in `roomId`, if the
++                    reporting user is not a member of the room, or if the room has no
++                    moderators. Any `nature` that is not one of the known values is
++                    normalised to absent in the notices the server sends.
++                score:
++                  type: integer
++                  description: |-
++                    The reporter's rating of the reported content, where `-100` is the
++                    most offensive and `0` is inoffensive.
++                nature:
++                  type: string
++                  description: |-
++                    The kind of activity being reported, supplied by the reporting
++                    client to help moderator-side tools decide what to do.
++                  enum:
++                    - abuse.spam
++                    - abuse.moderation
+         required: true
+       security:
+         - accessTokenBearer: []
+diff --git a/data/api/server-server/definitions/event-schemas/m.server_notice.content_report.yaml b/data/api/server-server/definitions/event-schemas/m.server_notice.content_report.yaml
+new file mode 100644
+index 0000000..ce23080
+--- /dev/null
++++ b/data/api/server-server/definitions/event-schemas/m.server_notice.content_report.yaml
+@@ -0,0 +1,79 @@
++# Copyright 2020 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++type: object
++title: m.server_notice.content_report
++description: |-
++  An EDU notifying another homeserver that a user in a room has reported an
++  event to the room's moderators, so that the receiving homeserver can send a
++  server notice to its own moderators of that room.
++
++  The receiving homeserver should ignore the EDU if it is invalid as per the
++  usual [EDU](/server-server-api/#edus) rules, if the homeserver is not in
++  `room_id`, or if `event_id` is not an event in `room_id` or `reporter_id` is
++  not a member of `room_id`. Otherwise, it should send an
++  `m.server_notice.content_report` server notice to every moderator of the
++  room on its own homeserver.
++allOf:
++  - $ref: ../edu.yaml
++  - type: object
++    properties:
++      edu_type:
++        type: string
++        enum: ['m.server_notice.content_report']
++        description: The string `m.server_notice.content_report`
++        example: "m.server_notice.content_report"
++      content:
++        type: object
++        description: The content report.
++        title: Content Report
++        properties:
++          body:
++            type: string
++            description: A human-readable description of the report.
++            example: "User has reported content"
++          msgtype:
++            type: string
++            enum: ['m.server_notice.content_report']
++            description: The string `m.server_notice.content_report`.
++          room_id:
++            type: string
++            format: mx-room-id
++            description: The ID of the room being reported.
++            example: "!somewhere:matrix.org"
++          event_id:
++            type: string
++            format: mx-event-id
++            description: The ID of the event being reported.
++            example: "$reported_event:matrix.org"
++          reporter_id:
++            type: string
++            format: mx-user-id
++            description: The ID of the user reporting the event.
++            example: "@someone:matrix.org"
++          score:
++            type: integer
++            description: |-
++              The score to rate this content as where -100 is most offensive and 0
++              is inoffensive, as given by the reporting user.
++          reason:
++            type: string
++            description: The reason given by the reporting user.
++          nature:
++            type: string
++            enum:
++              - abuse.spam
++              - abuse.moderation
++            description: The type of activity being reported.
++        required: ['body', 'msgtype', 'room_id', 'event_id', 'reporter_id']
+diff --git a/data/event-schemas/examples/m.room.message$m.server_notice$content_report.yaml b/data/event-schemas/examples/m.room.message$m.server_notice$content_report.yaml
+new file mode 100644
+index 0000000..fa91c00
+--- /dev/null
++++ b/data/event-schemas/examples/m.room.message$m.server_notice$content_report.yaml
+@@ -0,0 +1,15 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.room.message",
++  "content": {
++    "body": "User has reported content",
++    "msgtype": "m.server_notice",
++    "server_notice_type": "m.server_notice.content_report",
++    "room_id": "!jEsUZKDJdhlrceRyVU:example.org",
++    "event_id": "$reported_event:example.org",
++    "reporter_id": "@someone:example.org",
++    "score": -100,
++    "reason": "this makes me sad",
++    "nature": "abuse.moderation"
++  }
++}
+diff --git a/data/event-schemas/schema/m.room.message$m.server_notice.yaml b/data/event-schemas/schema/m.room.message$m.server_notice.yaml
+index 9dcf435..f2c3e39 100644
+--- a/data/event-schemas/schema/m.room.message$m.server_notice.yaml
++++ b/data/event-schemas/schema/m.room.message$m.server_notice.yaml
+@@ -17,7 +17,14 @@ properties:
+       server_notice_type:
+         description: |-
+           The type of notice being represented.
++
++          `m.server_notice.content_report` means a user has reported some content
++          as bad (trolling, spam, abuse, etc.). Such notices are sent to the
++          moderators of the room containing the reported content.
+         type: string
++        enum:
++          - m.server_notice.usage_limit_reached
++          - m.server_notice.content_report
+       admin_contact:
+         description: |-
+           A URI giving a contact method for the server administrator. Required if the
+@@ -28,6 +35,45 @@ properties:
+           The kind of usage limit the server has exceeded. Required if the notice type is
+           `m.server_notice.usage_limit_reached`.
+         type: string
++      room_id:
++        description: |-
++          The ID of the room being reported. Required if the notice type is
++          `m.server_notice.content_report`.
++        type: string
++        format: mx-room-id
++        pattern: "^!"
++      event_id:
++        description: |-
++          The ID of the event being reported. Required if the notice type is
++          `m.server_notice.content_report`.
++        type: string
++        format: mx-event-id
++        pattern: "^\\$"
++      reporter_id:
++        description: |-
++          The ID of the user reporting the event. Required if the notice type is
++          `m.server_notice.content_report`.
++        type: string
++        format: mx-user-id
++        pattern: "^@"
++      score:
++        description: |-
++          The score to rate this content as where -100 is most offensive and 0 is
++          inoffensive, as given by the reporting user.
++        type: integer
++      reason:
++        description: |-
++          The reason given by the reporting user.
++        type: string
++      nature:
++        description: |-
++          The type of activity being reported. Designed to be filled by the
++          reporter's front-end and to aid moderator-side tools (e.g. bots) to make a
++          decision on the event.
++        enum:
++          - abuse.spam
++          - abuse.moderation
++        type: string
+     required:
+       - msgtype
+       - body
