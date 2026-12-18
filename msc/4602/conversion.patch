@@ -1,0 +1,302 @@
+diff --git a/content/client-server-api/modules/end_to_end_encryption.md b/content/client-server-api/modules/end_to_end_encryption.md
+index 2d3cc4e..096ecd5 100644
+--- a/content/client-server-api/modules/end_to_end_encryption.md
++++ b/content/client-server-api/modules/end_to_end_encryption.md
+@@ -1176,6 +1176,111 @@ user-signing keys.
+ 
+ {{% http-api spec="client-server" api="cross_signing" %}}
+ 
++##### Synchronized Trust-On-First-Use (TOFU) cross-signing {#synchronized-tofu-cross-signing}
++
++Clients SHOULD pin the cross-signing master keys of contacts, so that a
++change to a contact's master key (or a failure to retrieve it) is detected
++in the same way on all of the user's devices. This section specifies how
++clients synchronize such pins between devices and when they must warn the
++user.
++
++###### The pin store {#the-pin-store}
++
++The pin store is stored in the user's global [account data](#client-config)
++as an [`m.cross_signing.pins`](#mcross_signingpins) event. The content of
++that event is encrypted with a 256-bit symmetric key, using the
++[`m.secret_storage.v1.aes-hmac-sha2`](#msecret_storagev1aes-hmac-sha2)
++algorithm. The symmetric key is stored in [Secret Storage](#storage) under
++the name `m.cross_signing.pins_key` and is shared between the user's
++verified cross-signed devices via [Secret Sharing](#sharing), using
++`m.secret.request` and `m.secret.send` events identically to other
++secrets such as `m.cross_signing.user_signing`.
++
++The decrypted content of the `m.cross_signing.pins` event is a JSON object
++with a `master_key_pins` property, which is a map from the user ID of each
++pinned contact to an object with the following properties:
++
++* `hash`: the unpadded base64-encoded SHA-256 digest of the contact's
++  `master_key`, computed by removing the top-level `signatures` and
++  `unsigned` properties from the `CrossSigningKey` JSON object and encoding
++  it as [Canonical JSON](#canonical-json), identical to the input to
++  [Signing JSON](#signing-json). This is `null` (or absent) if the pin has
++  been invalidated by a same-generation conflict.
++* `gen` (required): the pin generation counter. Set to `1` when a contact
++  is automatically pinned on first contact, and incremented (`gen + 1`)
++  when the user explicitly acknowledges a key change or when merging
++  conflicting `hash` values at the same `gen`.
++
++{{% definition path="api/client-server/definitions/cross_signing_pins" %}}
++
++{{% event event="m.cross_signing.pins" %}}
++
++###### Pin bootstrap and automatic pinning
++
++Pinning is considered active on a device once it possesses
++`m.cross_signing.pins_key` (from Secret Storage or from an
++`m.secret.send` event) or observes `m.cross_signing.pins_key` or
++`m.cross_signing.pins` in global account data.
++
++When a verified cross-signed device has Secret Storage unlocked (during
++initial cross-signing setup or when unlocking Secret Storage on an
++existing account) and pinning is not yet active, the client MUST generate
++`m.cross_signing.pins_key` and store it in Secret Storage.
++
++Clients MUST NOT perform automatic pinning before both
++`m.cross_signing.pins_key` and any existing `m.cross_signing.pins` global
++account data are available and decrypted on the device (usually after
++initial bootstrap, or after device verification and an initial `/sync`
++have completed). Pinning earlier would treat already-pinned users as
++unseen and cause false merge conflicts. Because pinning or device
++verification may be enabled later in usage, once `m.cross_signing.pins_key`
++and `m.cross_signing.pins` become available, clients SHOULD initially pin
++any already locally cached `master_key`s for users not yet present in
++`master_key_pins`.
++
++Once ready, during normal operation:
++
++* Whenever the client first sees a `master_key` for a user (usually when
++  [`POST /_matrix/client/v3/keys/query`](#post_matrixclientv3keysquery)
++  is called) and that user is not yet in `master_key_pins`, the client
++  silently inserts an entry for that user with `hash` set to the hash of
++  the user's `master_key` and `gen` set to `1`, and uploads the updated
++  `m.cross_signing.pins`.
++* Automatic pinning MUST NEVER overwrite an existing entry in
++  `master_key_pins` or increment `gen`.
++
++Whenever a device receives `m.cross_signing.pins` from `/sync`, before
++replacing its locally cached `m.cross_signing.pins` event it MUST merge
++the incoming `master_key_pins` map with its cached `master_key_pins` map,
++per user ID:
++
++* If a user ID exists on only one side, keep that entry.
++* If one side has a higher `gen`, keep the higher-`gen` entry.
++* If both sides have the same `gen` and identical `hash`, keep that entry.
++* If both sides have the same `gen` and different `hash` values, produce
++  `{ "hash": null, "gen": gen + 1 }`.
++
++The client stores the merged event in its local account data cache and, if
++the merged `master_key_pins` map differs from the received
++`master_key_pins` map, uploads the merged `m.cross_signing.pins`. Even if
++two devices detect a conflict simultaneously and both upload
++`{ "hash": null, "gen": gen + 1 }`, they converge immediately on the next
++sync because their `gen` and `null` `hash` values now match.
++
++###### Mandatory warning rule
++
++When pinning is active on a device, the client MUST display a warning and
++require explicit acknowledgement before sending encrypted messages when
++the target user is present in `master_key_pins`, but their `master_key` is
++not signed by their `user_signing_key` or differs from the pinned `hash`.
++Pinning MUST also warn when the pin store itself is withheld or corrupted.
++
++Clients SHOULD allow the user to resolve a per-user warning either by
++out-of-band verification (signing with the `user_signing_key` and updating
++`master_key_pins[target_user_id]`) or by explicit acknowledgement, which
++updates `master_key_pins[target_user_id].hash` to the hash of the contact's
++current `master_key` and sets `gen` to `old_gen + 1`.
++
+ ##### QR codes
+ 
+ {{% added-in v="1.1" %}}
+diff --git a/content/client-server-api/modules/secrets.md b/content/client-server-api/modules/secrets.md
+index acb4d98..90c1fa1 100644
+--- a/content/client-server-api/modules/secrets.md
++++ b/content/client-server-api/modules/secrets.md
+@@ -306,6 +306,15 @@ Example:
+ }
+ ```
+ 
++#### Synchronized TOFU cross-signing pins
++
++The secret named `m.cross_signing.pins_key` holds the 256-bit symmetric key
++which encrypts the [`m.cross_signing.pins`](#mcross_signingpins) global
++account data event used by [synchronized Trust-On-First-Use (TOFU)
++cross-signing](#synchronized-tofu-cross-signing). Clients store it in Secret
++Storage and share it between the user's verified cross-signed devices in the
++same way as other secrets such as `m.cross_signing.user_signing`.
++
+ #### Sharing
+ 
+ To request a secret from other devices, a client sends an
+diff --git a/data/api/client-server/definitions/cross_signing_pins.yaml b/data/api/client-server/definitions/cross_signing_pins.yaml
+new file mode 100644
+index 0000000..8c52405
+--- /dev/null
++++ b/data/api/client-server/definitions/cross_signing_pins.yaml
+@@ -0,0 +1,63 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++type: object
++title: CrossSigningPins
++description: |-
++  The decrypted payload of the [`m.cross_signing.pins`](/client-server-api/#mcross_signingpins)
++  global account data event, which holds the cross-signing pin store for
++  [synchronized Trust-On-First-Use (TOFU) cross-signing](/client-server-api/#synchronized-tofu-cross-signing).
++properties:
++  master_key_pins:
++    type: object
++    description: |-
++      Map from the user ID of each pinned contact to the pin for that contact's
++      cross-signing master key.
++    patternProperties:
++      "^@":
++        x-pattern-format: mx-user-id
++        type: object
++        title: CrossSigningMasterKeyPin
++        description: |-
++          The pin for a contact's cross-signing master key.
++        properties:
++          hash:
++            type: [string, "null"]
++            description: |-
++              The [unpadded base64](/appendices/#unpadded-base64)-encoded SHA-256 digest
++              of the contact's `master_key` (a `CrossSigningKey` JSON object),
++              computed by removing the top-level `signatures` and `unsigned`
++              properties and encoding the result as [Canonical
++              JSON](/appendices/#canonical-json), identical to the input to [Signing
++              JSON](/appendices/#signing-json), or `null` (or absent) when the pin has been
++              invalidated by a same-generation conflict.
++            example: "SHA256_OF_CANONICAL_MASTER_KEY_JSON"
++          gen:
++            type: integer
++            format: int64
++            minimum: 1
++            description: |-
++              The pin generation counter. Set to `1` on automatic
++              first-contact pinning, and incremented (`gen + 1`) when the user
++              explicitly acknowledges a key change or when merging conflicting
++              `hash` values at the same `gen`.
++            example: 1
++        required:
++          - gen
++    example:
++      "@bob:example.com":
++        hash: "SHA256_OF_CANONICAL_MASTER_KEY_JSON"
++        gen: 1
++required:
++  - master_key_pins
+diff --git a/data/event-schemas/examples/m.cross_signing.pins.yaml b/data/event-schemas/examples/m.cross_signing.pins.yaml
+new file mode 100644
+index 0000000..f891114
+--- /dev/null
++++ b/data/event-schemas/examples/m.cross_signing.pins.yaml
+@@ -0,0 +1,11 @@
++{
++  "$ref": "core/event.json",
++  "type": "m.cross_signing.pins",
++  "content": {
++    "key_id_1": {
++      "iv": "IV",
++      "mac": "MAC",
++      "ciphertext": "CIPHERTEXT"
++    }
++  }
++}
+diff --git a/data/event-schemas/schema/m.cross_signing.pins.yaml b/data/event-schemas/schema/m.cross_signing.pins.yaml
+new file mode 100644
+index 0000000..52126c1
+--- /dev/null
++++ b/data/event-schemas/schema/m.cross_signing.pins.yaml
+@@ -0,0 +1,74 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++description: |-
++  Stores the encrypted cross-signing pin store in the user's global
++  [account data](/client-server-api/#client-config), for [synchronized
++  Trust-On-First-Use (TOFU) cross-signing](/client-server-api/#synchronized-tofu-cross-signing).
++
++  The content of the event is encrypted using the 256-bit symmetric key stored
++  in [Secret Storage](/client-server-api/#secret-storage) under the name
++  `m.cross_signing.pins_key` and shared with the user's verified cross-signed
++  devices via `m.secret.request` and `m.secret.send` events, in the same way as
++  other secrets such as `m.cross_signing.user_signing`. The encryption uses the
++  [`m.secret_storage.v1.aes-hmac-sha2`](/client-server-api/#msecret_storagev1aes-hmac-sha2)
++  algorithm.
++
++  The `content` of the event is an object with exactly one property, whose
++  name is the ID of the [Secret Storage](/client-server-api/#secret-storage)
++  key used to encrypt the store, and whose value is an
++  `AesHmacSha2EncryptedData` object with `iv`, `mac` and `ciphertext`
++  properties, as described in the
++  [`m.secret_storage.v1.aes-hmac-sha2`](/client-server-api/#msecret_storagev1aes-hmac-sha2)
++  section. The decrypted ciphertext is a JSON object with a `master_key_pins`
++  property, which is a map from the user ID of each pinned contact to an
++  object with `hash` and `gen` properties, as described in the [pin
++  store](/client-server-api/#the-pin-store) section.
++properties:
++  content:
++    type: object
++    description: |-
++      An object with exactly one property, whose name is the ID of the Secret
++      Storage key used to encrypt the pin store, and whose value is an
++      `AesHmacSha2EncryptedData` object.
++    additionalProperties:
++      type: object
++      title: AesHmacSha2EncryptedData
++      description: |-
++        The encrypted pin store, as formatted by the
++        [`m.secret_storage.v1.aes-hmac-sha2`](/client-server-api/#msecret_storagev1aes-hmac-sha2)
++        algorithm.
++      properties:
++        iv:
++          type: string
++          format: mx-unpadded-base64
++          description: |-
++            The 16-byte initialization vector, encoded as base64.
++          example: "IV"
++        mac:
++          type: string
++          format: mx-unpadded-base64
++          description: The MAC, encoded as base64.
++          example: "MAC"
++        ciphertext:
++          type: string
++          format: mx-unpadded-base64
++          description: The AES-CTR-encrypted data, encoded as base64.
++          example: "CIPHERTEXT"
++      required:
++        - iv
++        - mac
++        - ciphertext
++    example:
++      key_id_1:
++        iv: "IV"
++        mac: "MAC"
++        ciphertext: "CIPHERTEXT"
++  type:
++    enum:
++      - m.cross_signing.pins
++    type: string
++title: Cross-signing Pins
++type: object
