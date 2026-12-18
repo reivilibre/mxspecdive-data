@@ -1,0 +1,243 @@
+diff --git a/data/event-schemas/examples/m.image.yaml b/data/event-schemas/examples/m.image.yaml
+new file mode 100644
+index 0000000..c026af1
+--- /dev/null
++++ b/data/event-schemas/examples/m.image.yaml
+@@ -0,0 +1,48 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.image",
++  "content": {
++    "m.text": [
++      {
++        "body": "matrix.png (12 KB) https://example.org/_matrix/media/v3/download/example.org/abcd1234"
++      }
++    ],
++    "m.file": {
++      "url": "mxc://example.org/abcd1234",
++      "name": "matrix.png",
++      "mimetype": "image/png",
++      "size": 12345
++    },
++    "m.image_details": {
++      "width": 640,
++      "height": 480
++    },
++    "m.thumbnail": [
++      {
++        "m.file": {
++          "url": "mxc://example.org/efgh5678",
++          "mimetype": "image/jpeg",
++          "size": 123
++        },
++        "m.image_details": {
++          "width": 160,
++          "height": 120
++        }
++      }
++    ],
++    "m.caption": {
++      "m.text": [
++        {
++          "body": "Look at this cool Matrix logo"
++        }
++      ]
++    },
++    "m.alt_text": {
++      "m.text": [
++        {
++          "body": "matrix logo"
++        }
++      ]
++    }
++  }
++}
+diff --git a/data/event-schemas/schema/components/m_file_content_block.yaml b/data/event-schemas/schema/components/m_file_content_block.yaml
+new file mode 100644
+index 0000000..157f7d0
+--- /dev/null
++++ b/data/event-schemas/schema/components/m_file_content_block.yaml
+@@ -0,0 +1,27 @@
++title: FileContentBlock
++description: |-
++  A content block describing a file, which may be encrypted.
++type: object
++properties:
++  url:
++    description: |-
++      The URL (typically [`mxc://` URI](/client-server-api/#matrix-content-mxc-uris))
++      to the file. Required if the file is unencrypted.
++    type: string
++    format: mx-mxc-uri
++    pattern: "^mxc:\\/\\/"
++  file:
++    description: |-
++      An [EncryptedFile](/client-server-api/#definition-encryptedfile) structure.
++      Required if the file is encrypted.
++    title: EncryptedFile
++    type: object
++  name:
++    description: The original filename of the uploaded file.
++    type: string
++  mimetype:
++    description: The mimetype of the file, e.g. `image/png`.
++    type: string
++  size:
++    description: The size of the file in bytes.
++    type: integer
+diff --git a/data/event-schemas/schema/components/m_image_details.yaml b/data/event-schemas/schema/components/m_image_details.yaml
+new file mode 100644
+index 0000000..110321a
+--- /dev/null
++++ b/data/event-schemas/schema/components/m_image_details.yaml
+@@ -0,0 +1,21 @@
++title: ImageDetails
++description: |-
++  Image-specific metadata, such as the dimensions of the image.
++type: object
++properties:
++  width:
++    description: The width of the image in pixels.
++    type: integer
++  height:
++    description: The height of the image in pixels.
++    type: integer
++  m.sticker:
++    description: |-
++      If `true`, the client is intended to render the image as a sticker.
++      When rendering as a sticker, `m.caption` can be shown as a tooltip (or
++      similar) rather than inline with the image itself.
++      Defaults to `false`.
++    type: boolean
++required:
++  - width
++  - height
+diff --git a/data/event-schemas/schema/components/m_thumbnail.yaml b/data/event-schemas/schema/components/m_thumbnail.yaml
+new file mode 100644
+index 0000000..35de7c8
+--- /dev/null
++++ b/data/event-schemas/schema/components/m_thumbnail.yaml
+@@ -0,0 +1,20 @@
++title: Thumbnail
++description: |-
++  A content block describing a thumbnail of an image.
++type: object
++properties:
++  m.file:
++    title: ThumbnailFileContentBlock
++    description: |-
++      The file containing the thumbnail. `mimetype` MUST be present, while
++      `name` is optional.
++    allOf:
++      - $ref: m_file_content_block.yaml
++      - type: object
++        required:
++          - mimetype
++  m.image_details:
++    $ref: m_image_details.yaml
++required:
++  - m.file
++  - m.image_details
+diff --git a/data/event-schemas/schema/m.image.yaml b/data/event-schemas/schema/m.image.yaml
+new file mode 100644
+index 0000000..62d2e4f
+--- /dev/null
++++ b/data/event-schemas/schema/m.image.yaml
+@@ -0,0 +1,85 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++description: |-
++  Describes an image, such as a photo or a screenshot. This is the extensible
++  event equivalent of the [`m.image`](/client-server-api/#mimage) message type.
++
++  Senders include an `m.text` block as a fallback for clients which cannot
++  process images, and an `m.file` block containing the image itself. Senders can
++  add additional content blocks beyond those defined here, however receivers
++  which understand image events SHOULD NOT honour them.
++
++  Clients SHOULD keep images within a set of reasonable bounds when rendering
++  them, regardless of sender-supplied values. For example, keeping images at a
++  minimum size and within a maximum size. Clients SHOULD also assume that
++  sender-provided details about the file are false.
++
++  If a client does not support rendering images inline, the client would
++  instead typically represent the event as a plain file upload, then fall
++  further back to a plain text message.
++
++  The image, and any thumbnails, can be encrypted: the nested `m.file` blocks
++  support encryption.
++properties:
++  content:
++    properties:
++      m.text:
++        $ref: components/m_text_content_block.yaml
++      m.file:
++        $ref: components/m_file_content_block.yaml
++      m.image_details:
++        $ref: components/m_image_details.yaml
++      m.thumbnail:
++        type: array
++        description: |-
++          A list of thumbnails for the image, which can be used to show the image
++          in place of the original for bandwidth or size considerations. The array
++          is not ordered, though senders are encouraged to list smaller images (by
++          byte size) first.
++
++          Multiple formats may be supplied for the same dimensions; clients
++          SHOULD ensure they are capable of rendering a thumbnail's type before
++          picking it.
++        items:
++          $ref: components/m_thumbnail.yaml
++      m.caption:
++        title: CaptionContentBlock
++        type: object
++        description: |-
++          Text which should be shown above or below the image. Whether the
++          caption is shown above or below the image is left as an
++          implementation detail.
++        properties:
++          m.text:
++            $ref: components/m_text_content_block.yaml
++        required:
++          - m.text
++      m.alt_text:
++        title: AltTextContentBlock
++        type: object
++        description: |-
++          Alternative text for the image, for accessibility considerations.
++          Senders SHOULD only include a plain text representation in the nested
++          `m.text` block.
++
++          Clients SHOULD assume there is no alt text if no plain text
++          representation is present. In HTML, this value is supplied to the
++          `alt` attribute of an `img` node.
++        properties:
++          m.text:
++            $ref: components/m_text_content_block.yaml
++        required:
++          - m.text
++    required:
++      - m.text
++      - m.file
++    type: object
++  type:
++    enum:
++      - m.image
++    type: string
++title: Image
++type: object
+diff --git a/data/event-schemas/schema/m.sticker.yaml b/data/event-schemas/schema/m.sticker.yaml
+index 48571cf..b55038f 100644
+--- a/data/event-schemas/schema/m.sticker.yaml
++++ b/data/event-schemas/schema/m.sticker.yaml
+@@ -4,6 +4,7 @@ $schema: https://json-schema.org/draft/2020-12/schema
+ allOf:
+   - $ref: core-event-schema/room_event.yaml
+ description: This message represents a single sticker image.
++deprecated: true
+ properties:
+   content:
+     properties:
