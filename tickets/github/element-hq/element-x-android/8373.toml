@@ -1,0 +1,87 @@
+repository = "element-hq/element-x-android"
+number = 8373
+title = "Messages in the room left open are marked as read while the phone is locked, removing their notification (26.12.0)"
+url = "https://github.com/element-hq/element-x-android/issues/8373"
+state = "closed"
+labels = [
+    "A-Notifications",
+    "O-Occasional",
+    "S-Major",
+    "X-Regression",
+]
+author = "AlgoJerViA"
+created_at = "2026-12-10T19:21:07Z"
+updated_at = "2026-12-17T09:14:55Z"
+body = """
+### Steps to reproduce
+
+1. Use Element X Android 26.12.0 with notifications working (UnifiedPush/ntfy here, but the push provider should not matter).
+2. Open a room and stay at the bottom of the timeline.
+3. Lock the phone with that room still open and leave it untouched for a few minutes.
+4. Have another user send a message in that room.
+
+Control: do the same, but go back to the room list before locking the phone.
+
+### Outcome
+
+#### What did you expect?
+
+A notification for the new message that stays on the lock screen until I read or dismiss it. The room should stay unread.
+
+#### What happened instead?
+
+With the room left open, the notification is missing or disappears right away, and the room is marked as read although the phone was locked the whole time. With the room list open (control), the notification arrives and stays.
+
+This is new in 26.12.0. It happened many times on the day two phones were updated from 26.11.1, and both users noticed it independently.
+
+#### Server-side observations
+
+I run the homeserver, so I could follow each message through the logs:
+
+| Case | Phone silent before push | What the phone did after the push |
+|---|---|---|
+| Room open, locked | 313 s | syncs, sends `POST .../receipt/m.read/<event>` 2 s after the push |
+| Room open, locked | 266 s | same, 2 s after the push |
+| Room list open, locked (control) | 274 s | syncs, sends no receipt |
+
+Same room and same sender in all three cases. After each receipt the homeserver sends the usual counts-only push with a lower unread count.
+
+Looking back over the access logs: "phone silent for more than 120 s, woken by a push, sends `m.read` for another user's message within 3 s of its arrival" happened 0 times in two weeks on 26.11.1 (about 200 receipts from two phones) and 4 times on the first day with 26.12.0, before the controlled test above.
+
+#### Suspected cause
+
+I compared `v26.11.1..v26.12.0`. This is my reading of the code, not something I have verified in a debugger:
+
+- 1cc390a4c7 ("Animate timeline items without bouncing when they are resized") changed `scrollToBottom(force = true)` in `TimelineView.kt`. When the list is already at the bottom it now calls `onScrollFinishAt(0)` directly instead of `animateScrollToItem(0)`. That ends in `TimelinePresenter.sendReadReceiptIfNeeded` → `markAsRead`. Before, the receipt was only sent once the animated scroll had finished, which presumably never happened while the app was not visible.
+- The opportunistic sync after a push (`DefaultSyncOnNotifiableEvent`, `feature.syncOnPush`) sets `isSyncingNotificationEvent`, so `SyncOrchestrator` runs the sync service while the app is in the background, and the timeline of the room that was left open receives the new event.
+- Nothing on that path checks that the app is in the foreground.
+- Once the unread count drops, `LoggedInEventProcessor` calls `clearReadRoomsNotifications`, which removes the notification that was just shown.
+
+Workaround: leave the room (go back to the room list) before locking the phone. I have not tried turning off "Sync on push" in the developer options.
+
+### Your phone model
+
+Google Pixel 9 Pro. Also seen on a Fairphone 4.
+
+### Operating system version
+
+Android 17 (Pixel), Android 15 (Fairphone)
+
+### Application version and app store
+
+26.12.0. Not seen with 26.11.1.
+
+### Homeserver
+
+Synapse, self-hosted
+
+### Will you send logs?
+
+No
+
+### Will you submit a Pull Request?
+
+No
+"""
+
+[mentions]

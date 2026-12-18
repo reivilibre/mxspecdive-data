@@ -1,0 +1,314 @@
+repository = "element-hq/element-x-android"
+number = 8004
+title = "Element X shows unread indicators for profile updates due to `m.room.member` push rule"
+url = "https://github.com/element-hq/element-x-android/issues/8004"
+state = "open"
+labels = [
+    "A-Room List",
+    "O-Occasional",
+    "S-Minor",
+    "T-Defect",
+]
+author = "cleverer"
+created_at = "2026-10-25T17:16:10Z"
+updated_at = "2026-12-10T08:24:18Z"
+body = """
+Element X displays an unread indicator in the room list when a user's display name or avatar changes, even though no message has been sent.
+
+**Disabling the global `.m.rule.member_event` push rule fixes the issue; re-enabling it makes the issue return.** Element Web/Desktop does not show the same behaviour.
+
+I suspect the rule may have been configured or modified by a client I used previously, possibly Element Classic or an older version of Element Desktop/Web. I have not established which client originally set or modified it.
+
+### Steps to reproduce
+
+1. Navigate to the room list in Element X on Android or iOS.
+2. Update a user's display name or avatar from a different account, generating an `m.room.member` state event.
+3. Observe the room list.
+
+### Outcome
+
+#### What did you expect?
+
+Profile updates should not make a room appear unread when no new message has been received.
+
+#### What happened instead?
+The room displays an unread indicator. Opening the room clears it, but another profile update can make it reappear.
+
+
+### Investigation and findings
+
+This investigation was conducted extensively with the assistance of ChatGPT, including inspecting Matrix sync responses, Synapse logs, push-rule configuration, and Rust SDK source code.
+
+Confirmed findings:
+
+- The relevant events are `m.room.member` state events with `membership: "join"`. The sender and state key are the same, while the previous content differs in profile fields such as `avatar_url` or display name. These are profile updates, not new membership joins.
+- Synapse's `/sync` response reports `notification_count: 0` and `highlight_count: 0` for the affected rooms.
+- Disabling `.m.rule.member_event` prevents the indicator from reappearing. Re-enabling it reproduces the issue.
+- The same `.m.rule.member_event` configuration exists on my matrix.org account, where this behaviour does not occur.
+- Element Web's beta **New notifications settings** exposes a corresponding setting under **“Andere Dinge, an denen du interessiert sein könntest:” → “Neue Chataktivitäten, -aktualisierungen und -statusmeldungen”**.
+- Synapse logs confirmed receipt of the membership events but did not establish how the events were classified for unread indicators.
+
+### Push-rule configurations
+
+The following are the exact global push-rule configurations retrieved from the two accounts. Room-specific rules have been excluded, including rules that suppress notifications in individual rooms. All global rules and their original settings are retained.
+
+<details>
+<summary>Self-hosted Synapse — `@nicolas:damutten.ch`</summary>
+
+```json
+{
+  "global": {
+    "underride": [
+      {
+        "conditions": [
+          {
+            "kind": "event_match",
+            "key": "type",
+            "pattern": "m.call.invite"
+          }
+        ],
+        "actions": [
+          "notify",
+          {
+            "set_tweak": "sound",
+            "value": "ring"
+          },
+          {
+            "set_tweak": "highlight",
+            "value": false
+          }
+        ],
+        "rule_id": ".m.rule.call",
+        "default": true,
+        "enabled": true
+      },
+      {
+        "conditions": [
+          {
+            "kind": "event_match",
+            "key": "type",
+            "pattern": "m.room.encrypted"
+          },
+          {
+            "kind": "room_member_count",
+            "is": "2"
+          }
+        ],
+        "actions": [
+          "notify",
+          {
+            "set_tweak": "sound",
+            "value": "default"
+          },
+          {
+            "set_tweak": "highlight",
+            "value": false
+          }
+        ],
+        "rule_id": ".m.rule.encrypted_room_one_to_one",
+        "default": true,
+        "enabled": true
+      },
+      {
+        "conditions": [
+          {
+            "kind": "event_match",
+            "key": "type",
+            "pattern": "m.room.message"
+          },
+          {
+            "kind": "room_member_count",
+            "is": "2"
+          }
+        ],
+        "actions": [
+          "notify",
+          {
+            "set_tweak": "sound",
+            "value": "default"
+          },
+          {
+            "set_tweak": "highlight",
+            "value": false
+          }
+        ],
+        "rule_id": ".m.rule.room_one_to_one",
+        "default": true,
+        "enabled": true
+      },
+      {
+        "conditions": [
+          {
+            "kind": "event_match",
+            "key": "type",
+            "pattern": "m.room.message"
+          }
+        ],
+        "actions": [
+          "notify",
+          {
+            "set_tweak": "highlight",
+            "value": false
+          }
+        ],
+        "rule_id": ".m.rule.message",
+        "default": true,
+        "enabled": true
+      },
+      {
+        "conditions": [
+          {
+            "kind": "event_match",
+            "key": "type",
+            "pattern": "m.room.encrypted"
+          }
+        ],
+        "actions": [
+          "notify",
+          {
+            "set_tweak": "highlight",
+            "value": false
+          }
+        ],
+        "rule_id": ".m.rule.encrypted",
+        "default": true,
+        "enabled": true
+      },
+      {
+        "conditions": [
+          {
+            "kind": "event_match",
+            "key": "type",
+            "pattern": "im.vector.modular.widgets"
+          },
+          {
+            "kind": "event_match",
+            "key": "content.type",
+            "pattern": "jitsi"
+          },
+          {
+            "kind": "event_match",
+            "key": "state_key",
+            "pattern": "*"
+          }
+        ],
+        "actions": [
+          "notify",
+          {
+            "set_tweak": "highlight",
+            "value": false
+          }
+        ],
+        "rule_id": ".im.vector.jitsi",
+        "default": true,
+        "enabled": true
+      }
+    ],
+    "sender": [],
+    "room": [],
+    "postcontent": [],
+    "content": [
+      {
+        "actions": [
+          "notify",
+          {
+            "set_tweak": "highlight"
+          },
+          {
+            "set_tweak": "sound",
+            "value": "default"
+          }
+        ],
+        "rule_id": ".m.rule.contains_user_name",
+        "default": true,
+        "pattern": "nicolas",
+        "enabled": true
+      }
+    ],
+    "override": [
+      {
+        "conditions": [],
+        "actions": [],
+        "rule_id": ".m.rule.master",
+        "default": true,
+        "enabled": false
+      },
+      {
+        "conditions": [
+          {
+            "kind": "event_match",
+            "key": "content.msgtype",
+            "pattern": "m.notice"
+          }
+        ],
+        "actions": [
+          "dont_notify"
+        ],
+        "rule_id": ".m.rule.suppress_notices",
+        "default": true,
+        "enabled": false
+      },
+      {
+        "conditions": [
+          {
+            "kind": "event_match",
+            "key": "type",
+            "pattern": "m.room.member"
+          },
+          {
+            "kind": "event_match",
+            "key": "content.membership",
+            "pattern": "invite"
+          },
+          {
+            "kind": "event_match",
+            "key": "state_key",
+            "pattern": "@nicolas:damutten.ch"
+          }
+        ],
+        "actions": [
+          "notify",
+          {
+            "set_tweak": "highlight",
+            "value": false
+          },
+          {
+            "set_tweak": "sound",
+            "value": "default"
+          }
+        ],
+        "rule_id": ".m.rule.invite_for_me",
+        "default": true,
+        "enabled": true
+      },
+      {
+        "conditions": [
+          {
+            "kind": "event_match",
+            "key": "type",
+            "pattern": "m.room.member"
+          }
+        ],
+        "actions": [
+          "notify",
+          {
+            "set_tweak": "highlight",
+            "value": false
+          }
+        ],
+        "rule_id": ".m.rule.member_event",
+        "default": true,
+        "enabled": true
+      },
+      {
+        "conditions": [
+          {
+            "kind": "event_pro…"""
+
+[mentions]
+events = [
+    "m.call.invite",
+    "m.room.encrypted",
+    "m.room.member",
+    "m.room.message",
+]
