@@ -1,0 +1,690 @@
+diff --git a/data/api/client-server/definitions/client_event_without_room_id.yaml b/data/api/client-server/definitions/client_event_without_room_id.yaml
+index 37c7a06..4f39cfb 100644
+--- a/data/api/client-server/definitions/client_event_without_room_id.yaml
++++ b/data/api/client-server/definitions/client_event_without_room_id.yaml
+@@ -190,6 +190,11 @@ properties:
+         type: string
+         example: join
+         x-addedInMatrixVersion: "1.11"
++      server_domain:
++        description: |-
++          The domain of the server which sent the event, annotated by the local
++          homeserver once it has independently verified ownership of the domain.
++        type: string
+       sticky_duration_remaining_ms:
+         description: |
+           If the event is an unexpired [sticky event](/client-server-api/#sticky-events),
+diff --git a/data/api/server-server/examples/server_key_no_expiry.json b/data/api/server-server/examples/server_key_no_expiry.json
+new file mode 100644
+index 0000000..37f7aea
+--- /dev/null
++++ b/data/api/server-server/examples/server_key_no_expiry.json
+@@ -0,0 +1,19 @@
++{
++    "server_name": "example.org",
++    "verify_keys": {
++        "ed25519:abc123": {
++            "key": "VGhpcyBzaG91bGQgYmUgYSByZWFsIGVkMjU1MTkgcGF5bG9hZA"
++        }
++    },
++    "old_verify_keys": {
++        "ed25519:0ldk3y": {
++            "expired_ts": 1532645052628,
++            "key": "VGhpcyBzaG91bGQgYmUgeW91ciBvbGQga2V5J3MgZWQyNTUxOSBwYXlsb2FkLg"
++        }
++    },
++    "signatures": {
++        "example.org": {
++            "ed25519:auto2": "VGhpcyBzaG91bGQgYWN0dWFsbHkgYmUgYSBzaWduYXR1cmU"
++        }
++    }
++}
+diff --git a/data/api/server-server/keys_query_v3.yaml b/data/api/server-server/keys_query_v3.yaml
+new file mode 100644
+index 0000000..76ad266
+--- /dev/null
++++ b/data/api/server-server/keys_query_v3.yaml
+@@ -0,0 +1,87 @@
++# Copyright 2025 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Federation Key Exchange API
++  version: 1.0.0
++paths:
++  "/query/{serverName}":
++    get:
++      summary: Query for another server's keys
++      description: |-
++        Query for the keys a server advertises for its own server identity.
++
++        Unlike the `/_matrix/key/v2/query/{serverName}` API, `valid_until_ts` is
++        removed: keys are never time-bounded and revocation is explicit via DAG
++        state.
++
++        To verify domain ownership from an `m.server.participation` event:
++
++        1. The event must contain an `unverified_domain` property.
++        2. The event must be signed with the private key associated with the
++           public key found in the `state_key` (the auth rules also enforce that
++           the `state_key` is consistent with the origin server key).
++        3. The same public key is advertised in `/_matrix/key/v3/query` when
++           requested from the `unverified_domain`.
++
++        The server that performed verification of domain ownership may cache the
++        mapping, but may not wish to do so permanently, as the keys may be stolen
++        or revoked in the future.
++
++        The requested server should make sure to only admit ownership of keys for
++        which the requesting server can access through participation within a room
++        where the requested server is using said keys, so as not to leak
++        information about the server's participation within a room.
++      operationId: perspectivesKeyQueryV3
++      parameters:
++        - in: path
++          name: serverName
++          description: The [server name](/appendices/#server-name) to query.
++          required: true
++          example: matrix.org
++          schema:
++            type: string
++      responses:
++        "200":
++          description: |-
++            The keys for the server. The response does not include `valid_until_ts`.
++          content:
++            application/json:
++              schema:
++                type: object
++                description: Server keys
++                example: {
++                  "server_keys": [{
++                    "$ref": "examples/server_key_no_expiry.json"
++                  }]
++                }
++                properties:
++                  server_keys:
++                    type: array
++                    title: Server Keys
++                    description: The queried server's keys.
++                    items:
++                      $ref: "definitions/keys.yaml"
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8448
++      basePath:
++        default: /_matrix/key/v3
+diff --git a/data/api/server-server/participation.yaml b/data/api/server-server/participation.yaml
+new file mode 100644
+index 0000000..8840108
+--- /dev/null
++++ b/data/api/server-server/participation.yaml
+@@ -0,0 +1,443 @@
++# Copyright 2025 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Federation Server Participation API
++  version: 1.0.0
++paths:
++  "/make_participation/{roomId}/{userId}":
++    get:
++      summary: Get information required to request server participation in a room
++      description: |-
++        Asks the receiving server to return information that the sending server
++        will need to prepare an `m.server.participation` event to request to
++        participate in the room.
++
++        This handshake is largely the same as the [`/make_join`](/server-server-api/#joining-rooms)
++        and [`/make_knock`](/server-server-api/#knocking-rooms) handshakes. In room
++        versions that support server participation it is general to both
++        situations and supersedes their use: joins and knocks can be sent directly
++        where the server already has a participation of `accepted`.
++
++        The requested server should respond with 403 if the user is banned, or if
++        the user has not received an invitation when the join rule is `invite`.
++
++        Before signing the returned template and calling `/send_participation`,
++        the sending server MUST verify that:
++
++        * the `room_id` is equal to the `roomId` path parameter.
++        * both the `sender` and `state_key` are equal to the `userId` path parameter.
++        * the `type` of the event is `m.server.participation`.
++        * the `participation` field inside `content` is `requested`.
++
++        In case any of the above checks fail, the response MUST be treated as malformed and
++        discarded. The caller MAY try to request participation through another server.
++      operationId: makeParticipation
++      security:
++        - signedRequest: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room ID that server participation is being requested for.
++          required: true
++          example: "!abc123:matrix.org"
++          schema:
++            type: string
++        - in: path
++          name: userId
++          description: |-
++            The user ID on behalf of which the request is being made. This MUST be
++            a user ID on the origin server.
++          required: true
++          example: "@someone:example.org"
++          schema:
++            type: string
++        - in: query
++          name: ver
++          description: |-
++            The room versions the sending server has support for. Defaults
++            to `[1]`.
++          example:
++            - "1"
++            - "12"
++          schema:
++            type: array
++            items:
++              type: string
++      responses:
++        "200":
++          description: |-
++            A template to be used for the rest of the server participation
++            handshake. Note that events have a different format depending on the
++            room version - check the [room version specification](/rooms) for
++            precise event formats. **The response body here describes the common
++            event fields in more detail and may be missing other required fields
++            for a PDU.**
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  room_version:
++                    type: string
++                    description: |-
++                      The version of the room where the server is requesting to
++                      participate. If not provided, the room version is assumed to
++                      be either "1" or "2".
++                    example: "12"
++                  event:
++                    description: |-
++                      An unsigned template event. Note that events have a
++                      different format depending on the room version - check the
++                      [room version specification](/rooms) for precise event
++                      formats.
++                    type: object
++                    title: Event Template
++                    properties:
++                      sender:
++                        type: string
++                        description: The user ID of the requesting server's user.
++                        example: "@someone:example.org"
++                      origin:
++                        type: string
++                        description: The name of the requesting homeserver.
++                        example: matrix.org
++                      origin_server_ts:
++                        type: integer
++                        format: int64
++                        description: A timestamp added by the requesting homeserver.
++                        example: 1234567890
++                      type:
++                        type: string
++                        description: The value `m.server.participation`.
++                        example: m.server.participation
++                      state_key:
++                        type: string
++                        description: The base64-encoded public key of the requesting server.
++                        example: "VGhpcyBpcyBhIHNlcnZlciBrZXkgcGF5bG9hZA"
++                      content:
++                        type: object
++                        title: Participation Event Content
++                        description: The content of the event.
++                        example:
++                          participation: requested
++                          request_authorised_via_server: "VGhpcyBpcyBhbm90aGVyIHNlcnZlciBrZXkgcGF5bG9hZA"
++                        properties:
++                          participation:
++                            type: string
++                            description: The value `requested`.
++                            example: requested
++                          request_authorised_via_server:
++                            type: string
++                            description: |-
++                              The base64-encoded public key of the previously accepted
++                              server through which the request is being made.
++                            example: "VGhpcyBpcyBhbm90aGVyIHNlcnZlciBrZXkgcGF5bG9hZA"
++                        required:
++                          - participation
++                    required:
++                      - state_key
++                      - origin
++                      - origin_server_ts
++                      - type
++                      - content
++                      - sender
++                required:
++                  - room_version
++                  - event
++              examples:
++                response:
++                  value: {
++                    "room_version": "12",
++                    "event": {
++                      "room_id": "!Nhcu5BS-UMnFX7hBVfVSoXiD7OgH6iRT-xyIuqDnpYQ",
++                      "type": "m.server.participation",
++                      "state_key": "VGhpcyBpcyBhIHNlcnZlciBrZXkgcGF5bG9hZA",
++                      "origin": "example.org",
++                      "origin_server_ts": 1549041175876,
++                      "sender": "@someone:example.org",
++                      "content": {
++                        "participation": "requested",
++                        "request_authorised_via_server": "VGhpcyBpcyBhbm90aGVyIHNlcnZlciBrZXkgcGF5bG9hZA"
++                      }
++                    }
++                  }
++        "400":
++          description: |-
++            The request is invalid or the room the server is attempting to join has
++            a version that is not listed in the `ver` parameters.
++
++            The error should be passed through to clients so that they may give
++            better feedback to users.
++          content:
++            application/json:
++              schema:
++                allOf:
++                  - $ref: ../client-server/definitions/errors/error.yaml
++                  - type: object
++                    properties:
++                      room_version:
++                        type: string
++                        description: |-
++                          The version of the room. Required if the `errcode`
++                          is `M_INCOMPATIBLE_ROOM_VERSION`.
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_INCOMPATIBLE_ROOM_VERSION",
++                    "error": "Your homeserver does not support the features required to join this room",
++                    "room_version": "12"
++                  }
++        "403":
++          description: |-
++            The user is banned, or the user has not received an invitation when the
++            join rule is `invite`.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "You are not invited to this room"
++                  }
++        "404":
++          description: |-
++            The room that the server is attempting to request participation in is
++            unknown to the receiving server.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Unknown room"
++                  }
++  "/send_participation/{roomId}/{eventId}":
++    put:
++      summary: Submit a signed server participation event to a resident server
++      description: |-
++        Submits a signed `m.server.participation` event to the resident server for it
++        to accept into the room's graph. Note that events have a different format
++        depending on the room version - check the [room version specification](/rooms)
++        for precise event formats. **The request and response body here describe the
++        common event fields in more detail and may be missing other required fields
++        for a PDU.**
++
++        This endpoint is identical to `/send_join` except for the following:
++
++        * The resident server MUST verify that the `m.server.participation` event is
++          signed using the same server key found in the `state_key`.
++        * The resident server SHOULD verify that the requesting server is claiming
++          ownership of the provided server key in the `m.server.participation` event.
++        * The resident server SHOULD verify that the origin of the request is in
++          control of the `unverified_domain`.
++        * The resident server MUST add its own signature to the event using the key
++          matching the `request_authorised_via_server` property within the
++          `m.server.participation` event before sending or persisting the event to
++          other servers.
++      operationId: sendParticipation
++      security:
++        - signedRequest: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room ID that participation is being requested for.
++          required: true
++          example: "!abc123:matrix.org"
++          schema:
++            type: string
++        - in: path
++          name: eventId
++          description: The event ID for the participation event.
++          required: true
++          example: $abc123:example.org
++          schema:
++            type: string
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                sender:
++                  type: string
++                  description: The user ID of the user sending the event on behalf of the server.
++                  example: "@someone:example.org"
++                origin:
++                  type: string
++                  description: The name of the requesting homeserver.
++                  example: matrix.org
++                origin_server_ts:
++                  type: integer
++                  format: int64
++                  description: A timestamp added by the requesting homeserver.
++                  example: 1234567890
++                type:
++                  type: string
++                  description: The value `m.server.participation`.
++                  example: m.server.participation
++                state_key:
++                  type: string
++                  description: The base64-encoded public key of the requesting server.
++                  example: "VGhpcyBpcyBhIHNlcnZlciBrZXkgcGF5bG9hZA"
++                content:
++                  type: object
++                  title: Participation Event Content
++                  description: The content of the event.
++                  example:
++                    participation: requested
++                  properties:
++                    unverified_domain:
++                      type: string
++                      description: The unverified domain advertised by the server.
++                      example: example.org
++                    participation:
++                      type: string
++                      description: The requested participation state.
++                      example: requested
++                    request_authorised_via_server:
++                      type: string
++                      description: |-
++                        The base64-encoded public key of the previously accepted
++                        server through which the request is being made.
++                      example: "VGhpcyBpcyBhbm90aGVyIHNlcnZlciBrZXkgcGF5bG9hZA"
++                    reason:
++                      type: string
++                      description: An optional reason for the request.
++                      example: Joining the room to participate in the conversation
++                  required:
++                    - participation
++              required:
++                - state_key
++                - sender
++                - origin
++                - origin_server_ts
++                - type
++                - content
++            example: {
++              "type": "m.server.participation",
++              "state_key": "VGhpcyBpcyBhIHNlcnZlciBrZXkgcGF5bG9hZA",
++              "origin": "example.org",
++              "origin_server_ts": 1549041175876,
++              "sender": "@someone:example.org",
++              "content": {
++                  "unverified_domain": "example.org",
++                  "participation": "requested",
++                  "request_authorised_via_server": "VGhpcyBpcyBhbm90aGVyIHNlcnZlciBrZXkgcGF5bG9hZA"
++              }
++            }
++        required: true
++      responses:
++        "200":
++          description: The participation event has been accepted into the room.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  auth_chain:
++                    type: array
++                    description: |-
++                      All events in the auth chain for the new participation event, as
++                      well as those in the auth chains for any events returned in
++                      `state`.
++
++                      Note that events have a different format depending on the room
++                      version - check the [room version specification](/rooms) for
++                      precise event formats.
++                    items:
++                      type: object
++                      title: PDU
++                      properties: {}
++                  state:
++                    type: array
++                    description: |-
++                      The resolved current room state prior to the participation event.
++                    items:
++                      type: object
++                      title: PDU
++                      properties: {}
++                  event:
++                    type: object
++                    title: SignedParticipationEvent
++                    description: |-
++                      The participation event sent to other servers by the resident
++                      server, including a signature from the resident server.
++                    properties: {}
++                required:
++                  - auth_chain
++                  - state
++        "400":
++          description: |-
++            The request is invalid in some way.
++
++            The error should be passed through to clients so that they may give
++            better feedback to users.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_INVALID_PARAM",
++                    "error": "Not a participation event."
++                  }
++        "403":
++          description: |-
++            The server is not permitted to request participation in the room.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "You are not permitted to participate in this room"
++                  }
++        "404":
++          description: |-
++            The room that the server is attempting to request participation in is
++            unknown to the receiving server.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Unknown room"
++                  }
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8448
++      basePath:
++        default: /_matrix/federation/v1
++components:
++  securitySchemes:
++    signedRequest:
++      $ref: definitions/security.yaml#/signedRequest
+diff --git a/data/event-schemas/examples/m.server.participation.yaml b/data/event-schemas/examples/m.server.participation.yaml
+new file mode 100644
+index 0000000..39c265b
+--- /dev/null
++++ b/data/event-schemas/examples/m.server.participation.yaml
+@@ -0,0 +1,11 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.server.participation",
++  "state_key": "VGhpcyBpcyBhIHNlcnZlciBrZXkgcGF5bG9hZA",
++  "content": {
++    "unverified_domain": "example.org",
++    "participation": "requested",
++    "request_authorised_via_server": "VGhpcyBpcyBhbm90aGVyIHNlcnZlciBrZXkgcGF5bG9hZA",
++    "reason": "Joining the room to participate in the conversation"
++  }
++}
+diff --git a/data/event-schemas/schema/m.room.power_levels.yaml b/data/event-schemas/schema/m.room.power_levels.yaml
+index 22a6aa0..4f6ba3e 100644
+--- a/data/event-schemas/schema/m.room.power_levels.yaml
++++ b/data/event-schemas/schema/m.room.power_levels.yaml
+@@ -50,6 +50,9 @@ description: |-
+ properties:
+   content:
+     properties:
++      accept:
++        description: The level required to accept a server's request to participate in the room. Defaults to 100 if unspecified.
++        type: integer
+       ban:
+         description: The level required to ban a user. Defaults to 50 if unspecified.
+         type: integer
+diff --git a/data/event-schemas/schema/m.server.participation.yaml b/data/event-schemas/schema/m.server.participation.yaml
+new file mode 100644
+index 0000000..b006301
+--- /dev/null
++++ b/data/event-schemas/schema/m.server.participation.yaml
+@@ -0,0 +1,70 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  Records the participation of a server, identified by its long-lived ed25519
++  server key, in the room. The `state_key` is the base64-encoded public key of
++  the server.
++
++  Servers MUST NOT send any events to the room until their own participation
++  has either been accepted or revoked. Only servers whose participation is
++  `accepted` may authorise events in the room.
++properties:
++  content:
++    properties:
++      unverified_domain:
++        description: |-
++          The domain of the server. This is not an attestation that ownership of
++          the domain has been verified by the sender of the event. Its primary
++          purpose is to provide routing.
++
++          This property is protected from redaction. It is optional, as it may be
++          desirable to hide the domain when setting the server's participation to
++          `revoked`, particularly in the event of attempted impersonation or an
++          abusive domain name.
++        type: string
++      participation:
++        description: |-
++          The participation state of the server. This property is protected from
++          redaction.
++
++          `requested` introduces the server key to the room and requests
++          permission to participate. `accepted` permits the server to begin
++          participating in the room. `revoked` signals that the key can no longer
++          be used to authorise events within the room.
++        enum:
++          - requested
++          - accepted
++          - revoked
++        type: string
++      request_authorised_via_server:
++        description: |-
++          The base64-encoded public key of a previously `accepted` server, used to
++          identify the server through which the request to participate was made. A
++          `requested` participation event MUST be cosigned by this server key in
++          order to be authorizable, and the resident server MUST add its own
++          signature using this key before sending or persisting the event to other
++          servers.
++
++          Despite its name, this property holds the authorising server's public key
++          (the same form as the `state_key`), not a server name.
++        type: string
++      reason:
++        description: |-
++          An optional explanation of why the server has been revoked or has
++          requested to participate.
++        type: string
++    required:
++      - participation
++    type: object
++  state_key:
++    description: The base64-encoded ed25519 public key of the server.
++    type: string
++  type:
++    enum:
++      - m.server.participation
++    type: string
++title: The participation of a server in the room.
++type: object
