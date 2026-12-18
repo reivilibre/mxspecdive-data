@@ -1,0 +1,319 @@
+base_commit = "b82e21a5e4984b8bbda23fba0abc6bfa4884315a"
+patch_hash = "sha256:87a1fba36e6ea0f61fc13fa170a66bf37836fa0b0b9345f8e6a4923e6c7c5c12"
+alias = []
+notes = [
+    "MSC4075 introduces no new endpoints and no changes to existing event schemas, so there are no [[alias]] entries and no edits to existing schemas.",
+    "The MSC gives unstable identifiers for the new push rule IDs (.m.rule.rtc.invite_for_me and .m.rule.rtc.invite_for_room), but [[unstable]] only covers event types, event fields and endpoints, so those are described in the push.md blocks instead.",
+    "The MSC lists slot_id, sender_ts, lifetime, m.mentions and sticky_key as required on m.rtc.invite, but also says an invite may be withdrawn by sending another m.rtc.invite with the same sticky_key and otherwise empty content. The schema keeps all five required as stated and the withdrawal case is left as a gap.",
+    "The MSC lists m.relates_to and sticky_key as required on m.rtc.decline.",
+    "The concrete push rule definitions (conditions and actions, including the 'ring' sound tweak) are given in the push.md blocks rather than in a schema, since default rules are described by prose and examples in this repository rather than by a schema.",
+    "The 'Exemplary invite flows' section of the MSC is illustrative only and has not been converted.",
+    "No changes were made to sticky_events.md or the ephemeral map algorithm itself; the MSC only requires that clients apply them to m.rtc.invite and m.rtc.decline.",
+]
+
+[provenance]
+profile = "spec-conversion"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-18T13:01:04Z"
+
+[provenance.inputs]
+base = "b82e21a5e4984b8bbda23fba0abc6bfa4884315a"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:c685c02806a1d435ae5bdedeed958a8b74300545a7384c33ce6258a052ffb59c"
+prompt = "sha256:ef74d29cb7c71f80c0b59c0c5f836a4deafc00316b37d3b387c2a55b0bd02dd1"
+
+[[unstable]]
+unstable = "org.matrix.msc4310.rtc.decline"
+
+[unstable.anchor]
+event = "m.rtc.decline"
+pointer = ""
+
+[[unstable]]
+unstable = "org.matrix.msc4075.rtc.notification"
+
+[unstable.anchor]
+event = "m.rtc.invite"
+pointer = ""
+
+[[event_kind]]
+event = "m.rtc.decline"
+kind = "message"
+
+[[event_kind]]
+event = "m.rtc.invite"
+kind = "message"
+
+[[block]]
+text = """
+Clients MUST also send [`m.rtc.invite`](#mrtcinvite) and [`m.rtc.decline`](#mrtcdecline)
+events as [sticky events](#sticky-events), and MUST implement the
+[ephemeral map algorithm](#building-ephemeral-state-like-maps) to construct a
+state-like store of `m.rtc.invite` and `m.rtc.decline` events.
+
+The sticky durations of `m.rtc.invite` events, of [`m.rtc.member`](#mrtcmember)
+events which accept an invite, and of `m.rtc.decline` events which decline an
+invite SHOULD NOT be smaller than the invite's `lifetime`. The sticky duration
+of a leaving `m.rtc.member` event MUST be large enough to replace the
+corresponding joining member event in the ephemeral map.
+
+Both `m.rtc.invite` and `m.rtc.decline` events MUST be sent encrypted when the
+room is encrypted."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/matrixrtc.md"
+heading = "client-behaviour"
+prefix = """
+ents.
+
+###### Client Behaviour
+
+"""
+exact = "Clients MUST send [`m.rtc.member`](#mrtcmember) events as [sticky events](#sticky-events)."
+suffix = """
+
+The RECOMMENDED sticky duration"""
+start = 4481
+
+[[block]]
+text = """
+#### Invite activeness
+
+For a particular user, an [`m.rtc.invite`](#mrtcinvite) event is always in
+exactly one of two states: active or inactive. Active invites are "live" and MAY
+be acted upon by senders or receivers, whereas inactive invites SHOULD be
+ignored. The view of an invite's state can differ between senders and receivers
+depending on which users the invite was targeted at and which of them have
+already acted on it.
+
+A user receiving an `m.rtc.invite` event is targeted by the invite if and only if
+the `sender` is not the same user as the recipient, and `m.mentions` either
+contains the receiving user in `user_ids` or has `room` set to `true` (and the
+sender has sufficient power level to trigger a `room` notification at the time
+the invite is received).
+
+A user that was targeted by an invite has _not_ yet acted on the invite if and
+only if all of the following requirements are met:
+
+- There is no [`m.rtc.member`](#mrtcmember) event sent by the user in the
+  ephemeral map that has a membership of `join` for the slot.
+- If there is an `m.rtc.member` event sent by the user in the ephemeral map that
+  has a membership of `leave` for the slot, its `origin_server_ts` is less than
+  the `origin_server_ts` of the invite event.
+- There is no [`m.rtc.decline`](#mrtcdecline) event sent by the user in the
+  ephemeral map that references the invite event.
+
+Clients MUST consider an invite active only if all of the following conditions
+hold:
+
+- An [`m.rtc.slot`](#mrtcslot) event with `state_key` equal to `slot_id` and
+  `status` set to `open` exists in the state of the room where the invite was
+  sent.
+- The `lifetime` of the invite, as measured from `sender_ts`, has not elapsed.
+  If `sender_ts` is later than `origin_server_ts`, the `lifetime` SHOULD be
+  measured from `origin_server_ts` instead. Regardless of the basis for
+  measuring, the remaining lifetime MUST be capped at 2 minutes.
+- The invite is the current invite entry in the ephemeral map for the sender
+  and slot, and is not a withdrawal (that is, an invite event whose `content` is
+  empty except for `sticky_key`).
+- If the client is the receiver of the invite, the client's current user is
+  targeted by the invite and has not yet acted on it.
+- If the client is the sender of the invite, there are targeted room members who
+  have not yet acted on the invite.
+
+If any of these conditions is not met, clients MUST consider the invite
+inactive."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/matrixrtc.md"
+heading = "matrixrtc-membership"
+prefix = """
+ership {#matrixrtc-membership}
+
+"""
+exact = "Membership in slots is expressed via [`m.rtc.member`](#mrtcmember) message events."
+suffix = """
+
+
+###### Client Behaviour
+
+Clien"""
+start = 4372
+
+[[block]]
+text = """
+#### Sending and receiving invites
+
+##### Sending invites
+
+To prevent duplicate invitations, senders SHOULD NOT emit invites when another
+active invite exists for the same slot and the same set of targeted users.
+Additionally, clients MAY emit invites automatically when joining a slot but
+SHOULD only do so when no other user is currently joined to the slot.
+
+An existing invite MAY be withdrawn by sending another [`m.rtc.invite`](#mrtcinvite)
+event with the same `sticky_key` and an otherwise empty content, and with the
+same or a larger sticky duration. Alternatively, the event MAY be redacted,
+which removes it from the ephemeral map of sticky events.
+
+To prevent stale invitations, clients SHOULD withdraw previously sent
+invitations when the slot is closed, or when the inviter themselves leaves the
+slot with no other members currently joined to the slot.
+
+##### Receiving invites
+
+When an active invite is received, the receiving client has three options:
+
+1. It can accept the invite by joining the slot with an appropriate
+   [`m.rtc.member`](#mrtcmember) event. The invite becomes inactive due to the
+   presence of the sticky join event.
+2. It can decline the invite by sending an [`m.rtc.decline`](#mrtcdecline)
+   event. The invite becomes inactive due to the presence of the sticky decline
+   event.
+3. It can ignore the event by doing nothing. The invite remains active until
+   the user accepts or declines it on another device, or until its `lifetime`
+   has elapsed.
+
+To prevent duplicate invitations, receivers SHOULD ignore or coalesce invites
+to a given slot from different members if the invites are active at the same
+time."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/matrixrtc.md"
+heading = "client-behaviour"
+prefix = """
+yed events](#delayed-events) to
+"""
+exact = """implement a "dead man's switch". This means scheduling the leaving [`m.rtc.member`](#mrtcmember)"""
+suffix = """
+
+event as a delayed event with a"""
+start = 8849
+
+[[block]]
+text = '''
+<a id="_m_rule_rtc_invite_for_me"></a> **`.m.rule.rtc.invite_for_me`**
+
+Matches any [`m.rtc.invite`](/client-server-api/#mrtcinvite) event which
+contains the user's Matrix ID in the list of `user_ids` under `m.mentions`.
+
+This is an `override` rule and is inserted before `.m.rule.is_user_mention`.
+
+Definition:
+
+```json
+{
+    "rule_id": ".m.rule.rtc.invite_for_me",
+    "default": true,
+    "enabled": true,
+    "conditions": [
+        {
+            "kind": "event_property_is",
+            "key": "type",
+            "value": "m.rtc.invite"
+        },
+        {
+            "kind": "event_property_contains",
+            "key": "content.m\\.mentions.user_ids",
+            "value": "[the user's Matrix ID]"
+        }
+    ],
+    "actions": [
+        "notify",
+        {
+            "set_tweak": "sound",
+            "value": "ring"
+        }
+    ]
+}
+```'''
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/push.md"
+heading = "default-override-rules"
+prefix = """
+n`**
+
+{{% added-in v="1.7" %}}
+
+"""
+exact = "Matches any message which contains the user's Matrix ID in the list of `user_ids`"
+suffix = """
+
+under the `m.mentions` property"""
+start = 18520
+
+[[block]]
+text = '''
+<a id="_m_rule_rtc_invite_for_room"></a> **`.m.rule.rtc.invite_for_room`**
+
+Matches any [`m.rtc.invite`](/client-server-api/#mrtcinvite) event with the
+`room` property of `m.mentions` set to `true`, provided that the sender has the
+proper power level to trigger a room notification at the time the invite is
+received.
+
+This is an `override` rule and is inserted before `.m.rule.is_room_mention`.
+
+Definition:
+
+```json
+{
+    "rule_id": ".m.rule.rtc.invite_for_room",
+    "default": true,
+    "enabled": true,
+    "conditions": [
+        {
+            "kind": "event_property_is",
+            "key": "type",
+            "value": "m.rtc.invite"
+        },
+        {
+            "kind": "event_property_is",
+            "key": "content.m\\.mentions.room",
+            "value": true
+        },
+        {
+            "kind": "sender_notification_permission",
+            "key": "room"
+        }
+    ],
+    "actions": [
+        "notify",
+        {
+            "set_tweak": "sound",
+            "value": "ring"
+        }
+    ]
+}
+```
+
+The placement of these rules means that muting a room via a user-defined
+`override` rule with a condition on `room_id` and empty `actions` silences
+MatrixRTC invites, while mentions-only rooms still notify for
+`m.rtc.invite` events which include the user in `m.mentions`. In rooms that are
+neither muted nor mentions-only, `m.rtc.invite` events only notify if the user
+is included in the mentions.
+
+In encrypted rooms the server cannot apply these rules because `m.rtc.invite`
+events are encrypted; clients need to reapply push rules after decrypting, as
+they already do for other events.'''
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/push.md"
+heading = "default-override-rules"
+prefix = """
+n`**
+
+{{% added-in v="1.7" %}}
+
+"""
+exact = "Matches any message from a sender with the proper power level with the `room`"
+suffix = """
+
+property of the `m.mentions` pr"""
+start = 19220
