@@ -1,0 +1,163 @@
+diff --git a/data/api/server-server/keys_query.yaml b/data/api/server-server/keys_query.yaml
+index 02d3156..d356ba9 100644
+--- a/data/api/server-server/keys_query.yaml
++++ b/data/api/server-server/keys_query.yaml
+@@ -54,10 +54,18 @@ paths:
+                 $ref: definitions/keys_query_response.yaml
+   /query:
+     post:
++      deprecated: true
+       summary: Query for several server's keys
+       description: |-
+         Query for keys from multiple servers in a batch format. The receiving (notary)
+         server must sign the keys returned by the queried servers.
++
++        {{% boxes/note %}}
++        Deprecated in favour of
++        [`POST /_matrix/key/v3/query`](/server-server-api/#post_matrixkeyv3query).
++        Notary servers SHOULD continue to support this endpoint, but MAY apply
++        mitigation techniques to prevent service overload.
++        {{% /boxes/note %}}
+       operationId: bulkPerspectivesKeyQuery
+       requestBody:
+         content:
+diff --git a/data/api/server-server/keys_query_v3.yaml b/data/api/server-server/keys_query_v3.yaml
+new file mode 100644
+index 0000000..5d3ae5d
+--- /dev/null
++++ b/data/api/server-server/keys_query_v3.yaml
+@@ -0,0 +1,134 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Federation Key Exchange API
++  version: 1.0.0
++paths:
++  /query:
++    post:
++      summary: Query for several servers' keys
++      description: |-
++        Query for keys from multiple servers in a batch format. The receiving
++        (notary) server must sign the keys returned by the queried servers.
++
++        Unlike [`POST /_matrix/key/v2/query`](/server-server-api/#post_matrixkeyv2query),
++        this endpoint is authenticated and may be rate-limited.
++      operationId: bulkPerspectivesKeyQueryV3
++      security:
++        - signedRequest: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              example: {
++                "server_keys": {
++                  "example.org": {
++                    "ed25519:abc123": {
++                      "minimum_valid_until_ts": 1234567890
++                    }
++                  }
++                }
++              }
++              properties:
++                server_keys:
++                  type: object
++                  description: |-
++                    The query criteria. The outer `string` key on the object is the
++                    server name (eg: `matrix.org`). The inner `string` key is the
++                    Key ID to query for the particular server. If no key IDs are given
++                    to be queried, the notary server should query for all keys. If no
++                    servers are given, the notary server must return an empty `server_keys`
++                    array in the response.
++
++                    The notary server may return multiple keys regardless of the Key IDs
++                    given.
++
++                    Requesting servers MUST NOT ask for more than 4096 unique server
++                    names, and MUST NOT ask for more than 16384 total key IDs in a
++                    single request.
++                  maxProperties: 4096
++                  additionalProperties:
++                    type: object
++                    description: The server names to query.
++                    additionalProperties:
++                      type: object
++                      title: Query Criteria
++                      description: The server key IDs to query.
++                      properties:
++                        minimum_valid_until_ts:
++                          type: integer
++                          format: int64
++                          description: |-
++                            A millisecond POSIX timestamp. The returned keys
++                            SHOULD be valid until at least this timestamp.
++
++                            If not supplied, the notary server MUST use the
++                            current time.
++                          example: 1234567890
++              required:
++                - server_keys
++      responses:
++        "200":
++          description: |-
++            The keys for the queried servers, signed by the notary server. Servers which
++            are offline and have no cached keys will not be included in the result. This
++            may result in an empty array.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/keys_query_response.yaml
++        "413":
++          description: |-
++            The request asked for too many server names or key IDs. A [standard
++            error response](/server-server-api/#standard-error-response) will be
++            returned with the `errcode` `M_TOO_LARGE`.
++          content:
++            application/json:
++              schema:
++                # XXX: We should move error definitions into a more generic place.
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_TOO_LARGE",
++                    "error": "Too many server names or key IDs requested"
++                  }
++        "429":
++          $ref: '#/components/responses/rateLimited'
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8448
++      basePath:
++        default: /_matrix/key/v3
++components:
++  securitySchemes:
++    signedRequest:
++      $ref: definitions/security.yaml#/signedRequest
++  responses:
++    rateLimited:
++      description: This request was rate-limited.
++      content:
++        application/json:
++          schema:
++            # XXX: We should move error definitions into a more generic place.
++            $ref: ../client-server/definitions/errors/rate_limited.yaml
