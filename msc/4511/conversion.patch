@@ -1,0 +1,802 @@
+diff --git a/data/api/server-server/definitions/event_id_list.yaml b/data/api/server-server/definitions/event_id_list.yaml
+new file mode 100644
+index 0000000..c6e1bf0
+--- /dev/null
++++ b/data/api/server-server/definitions/event_id_list.yaml
+@@ -0,0 +1,23 @@
++# Copyright 2025 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++type: array
++title: EventIdList
++description: An ordered list of event IDs.
++items:
++  type: string
++  format: mx-event-id
++  pattern: "^\\$"
++example:
++  - $event_one:example.org
++  - $event_two:example.org
+diff --git a/data/api/server-server/topology_query.yaml b/data/api/server-server/topology_query.yaml
+new file mode 100644
+index 0000000..64d318a
+--- /dev/null
++++ b/data/api/server-server/topology_query.yaml
+@@ -0,0 +1,767 @@
++# Copyright 2025 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Federation Topology Query API
++  version: 1.0.0
++paths:
++  "/topology_query":
++    post:
++      summary: Query bounded metadata about the room DAG
++      description: |-
++        Walks the room's directed acyclic graph (DAG) from one or more starting
++        events and returns sparse metadata about the events it visits, without
++        returning the full events.
++
++        The requesting homeserver chooses which edge types to follow, how deep to
++        recurse, which bounded graph facts to compute, and exactly which metadata
++        fields it wants back. The returned metadata is a hint: truth requires
++        fetching and verifying the full events (see:
++        [`POST /_matrix/federation/v1/event`](/server-server-api/#get_matrixfederationv1eventeventid)),
++        unless the room version provides Merkleized topology proofs.
++
++        This endpoint applies to room versions 3 and later in a hint-only capacity.
++        Servers MUST reject requests for older room versions (1 and 2) with
++        `M_UNSUPPORTED_ROOM_VERSION`.
++
++        ## Query shape
++
++        The request fields are:
++
++        - `room_id`: the room being queried.
++        - `start_event_ids`: event IDs to start from. Each MUST be a well-formed
++          event ID; malformed event IDs cause the request to fail with
++          `M_INVALID_PARAM` before any event lookup. If the number of entries
++          exceeds the responding server's effective maximum start-event count, the
++          server MUST reject the request with `M_INVALID_PARAM` before performing
++          any event lookup, authorization check, or graph traversal; this rejection
++          produces no partial response and therefore has no `limited` flag.
++        - `edge_types`: one or more of `prev_events` or `auth_events`.
++          Unrecognized entries cause the request to fail with `M_INVALID_PARAM`,
++          because silently ignoring them would change traversal semantics without
++          the requester knowing.
++        - `max_depth`, `max_event_records`, `max_nodes_visited` and
++          `max_compute_event_pairs`: optional positive integer limits. If present
++          they MUST be positive integers (`0`, negative values and non-integers
++          cause the request to fail with `M_INVALID_PARAM`). Omitting a limit uses
++          the server's configured default. A request limit larger than the server's
++          configured maximum is clamped to that maximum rather than rejected;
++          clamping by itself does not set `limited`. There is no request syntax for
++          unlimited traversal. The effective limit is the lower of the requested
++          limit and the server's configured local limit.
++        - `fields`: the exact metadata fields requested. The list MUST NOT contain
++          duplicate field names; a server MUST reject a request with duplicate
++          entries with `M_INVALID_PARAM` before traversal. Unrecognized field names
++          are ignored (which is indistinguishable from the server declining to
++          disclose a known field), so the field set is forward-extensible. A room
++          version or extension MAY define additional queryable fields.
++        - `compute`: optional graph facts to compute over the same bounded
++          traversal. If `compute` is present, `compute_event_pairs` MUST also be
++          present and non-empty. If the server does not support computed graph
++          queries at all, it MUST reject any request containing `compute` with
++          `M_UNRECOGNIZED`. If the server does support computed graph queries,
++          unrecognized `compute` names cause the request to fail with
++          `M_INVALID_PARAM`.
++        - `compute_event_pairs`: ordered two-element lists of event IDs that each
++          computed graph fact operates on. If present without `compute`, malformed
++          (not exactly two event IDs), or containing malformed event IDs, the server
++          MUST reject the request with `M_INVALID_PARAM`. If the number of entries
++          exceeds the effective `max_compute_event_pairs` limit, the server MUST
++          reject the request with `M_INVALID_PARAM` before performing any event
++          lookup, authorization check, graph traversal, or computed query
++          processing; this rejection produces no partial response and therefore has
++          no `limited` flag.
++
++        Omitting an optional limit uses the server's configured default, which may
++        be lower than its configured maximum.
++
++        ## Queryable fields
++
++        The initial dense response fields available for the `events` rows are:
++
++        - `event_id`: the event ID for the returned metadata row. This field is
++          always returned.
++        - `room_id`: the room the event belongs to. This is always the requested
++          room, since wrong-room events are never returned as records; it is a
++          queryable field so that room versions with split canonicalization can
++          prove it.
++        - `prev_events`: known previous-event edges.
++        - `auth_events`: known auth-event edges.
++        - `origin`: the best known origin server for the event.
++        - `origin_server_ts`: the event timestamp, if known.
++        - `depth`: the event depth, if known.
++        - `rejected`: whether the responding server has locally rejected the event,
++          if known.
++        - `soft_failed`: whether the responding server has locally soft-failed the
++          event, if known.
++
++        The `rejected` and `soft_failed` fields describe the responding server's
++        local event-processing result. They are hints only, may differ between
++        servers, and are not independently provable event metadata.
++
++        The initial sparse response fields returned as sidecar maps are:
++
++        - `edge_errors`: non-followed edge targets keyed first by source event ID,
++          then by edge type, then by target event ID to reason code. A server MUST
++          omit `edge_errors` unless it is requested in `fields`.
++        - `proofs`: Merkle proof material, only for room versions which opt into
++          split canonicalization. Requested via the `proof` field name.
++
++        ## Response encoding
++
++        To minimize parser allocations and uncompressed payload size, the response
++        encodes dense event metadata as `event_fields` plus `events`, not as
++        per-event objects. `event_fields` is a list of field names and each entry in
++        `events` is a list of values corresponding positionally to those names.
++        `event_fields` MUST include `event_id` and each field name, including
++        `event_id`, MUST appear at most once in `event_fields`. An event entry MUST
++        have exactly the same length as `event_fields`.
++
++        If a server does not know a dense value, does not store it efficiently, or
++        is not willing to disclose it to the requester, it returns `null` in that
++        field position for the affected event. Dense fields that are unavailable
++        for every returned event MAY be omitted entirely from `event_fields`,
++        except for `event_id`. Servers MUST NOT rely on per-event object-key
++        omission semantics in `events`.
++
++        Fields expected to be highly sparse or bulky, such as `proof` and
++        `edge_errors`, are returned in sidecar maps (`proofs` and `edge_errors`)
++        keyed by `event_id` rather than in the positional `events` rows. A server
++        MUST only include a sidecar map if the corresponding logical field was
++        requested in `fields` (e.g. `proof` for `proofs`), and MUST only include
++        entries for events with applicable data to return. A requester MUST ignore
++        unrecognized field names while preserving positional alignment for fields
++        it understands.
++
++        ## Traversal
++
++        Traversal is breadth-first. The starting events are included in the
++        response at recursion depth `0`. Events reached by following one requested
++        edge are at depth `1`, and so on.
++
++        Each event ID is visited at most once, even if it is reachable through
++        multiple paths or multiple edge types: an already-seen event is not queued
++        again, which also prevents cycles from causing repeated work.
++
++        Within the same recursion depth, events MUST be processed in bytewise
++        lexicographic order by the UTF-8 encoding of the event ID string. This gives
++        stable results when a response is limited.
++
++        The server applies limits in this order:
++
++        1. Reject malformed request fields before traversal.
++        2. Reject requests with more than the effective maximum number of start
++           events before looking up any events.
++        3. Stop before returning more than the effective maximum event record
++           count.
++        4. Do not follow edges past the requested or server-configured recursion
++           depth.
++        5. Stop queueing or inspecting new events before visiting more than the
++           effective maximum number of distinct events.
++        6. Stop before exceeding the server's response-size or processing-time
++           limits.
++
++        If any limit, visibility check, wrong-room event, unknown event,
++        response-size cap or timeout prevents the server from returning data it
++        otherwise would have walked, it sets `limited` to `true`. If several
++        conditions apply, `limited` is still just `true`.
++
++        Servers SHOULD maintain indexes for `prev_events`, `auth_events` and known
++        forward extremities per room. Forward extremities are not returned by this
++        endpoint.
++
++        ## Edge errors
++
++        When requested via `fields`, a server MAY include `edge_errors` explaining
++        why certain edge targets were not followed. The initial reason codes are:
++
++        - `wrong_room`: the target event is known to belong to a different room.
++
++        The server MUST NOT include the other room's ID or any metadata from the
++        wrong-room event. A server MUST only apply the `wrong_room` label if it
++        would be allowed to serve the target event to the requester under the
++        target event's own room's authorization and history-visibility rules;
++        otherwise the edge target is treated as unknown and omitted. Unknown,
++        inaccessible and hidden events are omitted rather than labelled, because
++        distinguishing those cases can reveal room state or history-visibility
++        information.
++
++        ## Computed graph queries
++
++        Responding servers MAY support small computed graph queries in addition to
++        raw metadata fields, bounded by the same recursion, record, time,
++        authorization and room-boundary limits as normal traversal.
++
++        Servers MUST enforce a request-wide aggregate work budget covering raw
++        traversal and all computed graph query processing. At minimum this budget
++        MUST include the effective `max_nodes_visited` cap and a processing-time
++        limit; implementations SHOULD account for local storage work such as
++        database reads. Raw traversal and computed queries consume the same
++        request-wide `max_nodes_visited` budget, which is not reset when computed
++        query processing begins. The effective cap is the lower of
++        `max_nodes_visited` and the server's local limit.
++
++        When more than one `compute_event_pairs` entry is supplied, the server MUST
++        process pairs in request order. If the remaining budget is exhausted before
++        a pair's result can be determined, that pair's affected computed result is
++        `null`, any later affected results are also `null`, and the server sets
++        `limited` to `true`. If a request-wide time or local work budget is
++        exhausted after processing has started, the server returns the partial
++        response it can produce, sets affected computed results to `null`, and sets
++        `limited` to `true`.
++
++        The initial computed query names are:
++
++        - `common_ancestor`: given two event IDs, return the nearest event ID
++          reachable from both. Distance is measured as the sum of directed hops
++          from each start event to the ancestor. If the search is limited before a
++          common ancestor is found, the result is `null`; the server MUST NOT
++          return a partial local ancestor as if it were final. If multiple
++          ancestors tie for the minimal combined hop distance, the server MUST
++          return the bytewise lexicographically lowest event ID.
++        - `hop_distance`: given two event IDs, return the shortest directed hop
++          distance from the first event to the second event following the selected
++          edge types. If no directed path is found within the effective recursion
++          limit, the result is `null`. If the search is limited (for example by
++          `max_nodes_visited`, processing-time or response-size limits) before a
++          result can be determined, the result is `null` and the server MUST set
++          `limited` to `true`.
++
++        Future computed query names or query-language extensions MUST specify their
++        inputs, outputs, limit behaviour, authorization behaviour and deterministic
++        ordering; extensions that introduce arbitrary predicates, recursive rule
++        evaluation, joins over arbitrary event fields or a general-purpose query
++        language MUST also define hard evaluation budgets and truncation behaviour.
++
++        Computed queries only walk events which belong to the requested room and
++        are visible to the requester. Hidden history-visibility branches are pruned,
++        not replaced with opaque markers. If pruning affects the answer, the server
++        sets `limited` to `true`.
++
++        The `computed` object maps each requested compute name to a list of results
++        aligned with `compute_event_pairs`, computed independently for each pair. If
++        either event in a pair is unknown, wrong-room or not visible to the
++        requester, the result for that pair is `null` and `limited` is set to
++        `true`.
++
++        These results are hints. They MUST NOT be used as proof that two branches
++        are authentically related without fetching and verifying the relevant
++        events, unless the room version provides Merkleized topology proofs for the
++        path.
++
++        ## Limits
++
++        Responding servers MUST enforce local limits regardless of what the
++        requester asks for. The effective limit is the lower of the requester's
++        limit and the server's configured local limit; if the requester omits an
++        optional limit, the server's configured local default applies. At minimum,
++        implementations MUST enforce limits on: maximum recursion depth; maximum
++        returned event records; maximum distinct events visited while serving raw or
++        computed graph queries; maximum number of computed graph query pairs; maximum
++        number of start events; maximum response body size; maximum processing time;
++        and request rate per origin server.
++
++        Implementations SHOULD use conservative defaults no higher than:
++
++        - `max_depth`: 500;
++        - `max_event_records`: 1000;
++        - `max_nodes_visited`: 5000;
++        - `max_compute_event_pairs`: 20;
++        - maximum start events: 20;
++        - maximum response body size: 1 MiB;
++        - maximum processing time: 3 seconds.
++
++        Implementations MAY use lower local defaults or absolute maxima. If a
++        response is truncated because of an effective limit, the server sets
++        `limited` to `true`.
++
++        ## Authorization
++
++        The responding server MUST only return sparse metadata which the requesting
++        server is allowed to learn over federation. This endpoint MUST NOT bypass
++        normal room access checks, membership checks, or history visibility policy.
++
++        For every start event and every event discovered during traversal, the
++        responding server MUST validate that the event belongs to the requested
++        `room_id` before returning metadata for it or following its edges. Unknown
++        events and wrong-room events are omitted from the response as event
++        records. If `edge_errors` was requested, the server MAY label a known
++        wrong-room edge target as `wrong_room` on the source event, subject to the
++        disclosure restriction above, but MUST NOT follow that edge or return
++        metadata from the wrong-room event. If any requested or discovered event is
++        omitted for being unknown, wrong-room or not visible to the requester, the
++        response MUST set `limited` to `true`.
++
++        The responding server MUST NOT return event metadata if it would not be
++        allowed to serve the corresponding full event to the requester. For
++        example, an invited server should only receive metadata that would already
++        be visible through invite-stripped state or other invite-legal federation
++        flows, and a non-joined server should not get private room metadata merely
++        because it knows an event ID.
++
++        Where the relevant historical state is known, visibility SHOULD be
++        evaluated at the event being queried, not only against current room state.
++        If the responding server cannot reconstruct the relevant historical state,
++        it may fall back to current room policy only when that fallback is at least
++        as restrictive as the known historical policy; otherwise it should omit the
++        event.
++
++        If the requester is not allowed to access the room at all, for example
++        because no user on the requesting server is joined or otherwise permitted by
++        the room's federation rules, the server MUST reject the request with
++        `M_FORBIDDEN`. If the requester is allowed to access the room but some
++        branches, events or fields are not visible, the server omits those branches,
++        events or fields and sets `limited` to `true`. Hidden branches are not
++        replaced with opaque markers, because such markers would still leak graph
++        shape.
++
++        ## Error codes
++
++        - `M_FORBIDDEN`: the requester is not allowed to access the room at all.
++        - `M_INVALID_PARAM`: malformed request fields (duplicate `fields` entries,
++          unrecognized `edge_types`, malformed event IDs, invalid limits,
++          `compute_event_pairs` issues, unrecognized `compute` names on a supporting
++          server), or too many start events or computed query pairs.
++        - `M_UNRECOGNIZED`: the request contains `compute` and the server does not
++          support computed graph queries.
++        - `M_UNSUPPORTED_ROOM_VERSION`: the queried room version is 1 or 2.
++      operationId: topologyQuery
++      security:
++        - signedRequest: []
++      requestBody:
++        required: true
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                room_id:
++                  type: string
++                  format: mx-room-id
++                  pattern: "^!"
++                  description: The room ID being queried.
++                  example: "!room:example.org"
++                start_event_ids:
++                  description: Event IDs to start the traversal from.
++                  allOf:
++                    - $ref: definitions/event_id_list.yaml
++                  example:
++                    - $missing_event_A
++                    - $missing_event_B
++                edge_types:
++                  type: array
++                  minItems: 1
++                  items:
++                    type: string
++                    enum:
++                      - prev_events
++                      - auth_events
++                  description: |-
++                    The edge types to follow while walking the room DAG. One or more
++                    of `prev_events` or `auth_events`. Unrecognized entries cause the
++                    request to fail with `M_INVALID_PARAM`.
++                  example:
++                    - prev_events
++                max_depth:
++                  type: integer
++                  minimum: 1
++                  description: |-
++                    The maximum number of recursive hops requested. Omitting the limit
++                    uses the server's configured default.
++                  example: 50
++                max_event_records:
++                  type: integer
++                  minimum: 1
++                  description: |-
++                    The maximum number of event records to return. Omitting the limit
++                    uses the server's configured default.
++                  example: 1000
++                max_nodes_visited:
++                  type: integer
++                  minimum: 1
++                  description: |-
++                    The maximum number of distinct events to visit while serving raw
++                    traversal and all computed graph query pairs in the request.
++                    Omitting the limit uses the server's configured default.
++                  example: 5000
++                max_compute_event_pairs:
++                  type: integer
++                  minimum: 1
++                  description: |-
++                    The maximum number of event ID pairs accepted in
++                    `compute_event_pairs`. Omitting the limit uses the server's
++                    configured default.
++                  example: 10
++                fields:
++                  type: array
++                  items:
++                    type: string
++                  description: |-
++                    The exact metadata fields requested. The initial dense fields are
++                    `event_id`, `room_id`, `prev_events`, `auth_events`, `origin`,
++                    `origin_server_ts`, `depth`, `rejected` and `soft_failed`. The
++                    initial sidecar fields are `edge_errors` and `proof`. The list MUST
++                    NOT contain duplicate field names. Unrecognized field names MUST be
++                    ignored unless a room version or extension specifies otherwise.
++                  example:
++                    - prev_events
++                    - origin
++                    - edge_errors
++                compute:
++                  type: array
++                  items:
++                    type: string
++                  description: |-
++                    Graph facts to compute over the same bounded traversal. The initial
++                    compute names are `common_ancestor` and `hop_distance`. If present,
++                    `compute_event_pairs` MUST also be present and non-empty.
++                    Unrecognized names cause the request to fail with
++                    `M_INVALID_PARAM` if the server supports computed graph queries;
++                    servers which do not support computed graph queries MUST reject any
++                    request containing this field with `M_UNRECOGNIZED`.
++                  example:
++                    - common_ancestor
++                    - hop_distance
++                compute_event_pairs:
++                  type: array
++                  items:
++                    description: An ordered pair of event IDs.
++                    allOf:
++                      - $ref: definitions/event_id_list.yaml
++                    minItems: 2
++                    maxItems: 2
++                  description: |-
++                    Ordered event ID pairs that each computed graph fact operates on.
++                    Each entry is a two-element list of event IDs. MUST be present and
++                    non-empty if `compute` is present. If present without `compute`,
++                    malformed, or containing malformed event IDs, the server MUST reject
++                    the request with `M_INVALID_PARAM`.
++                  example:
++                    - - $missing_event_A
++                      - $prev_1
++              required:
++                - room_id
++                - start_event_ids
++                - edge_types
++                - fields
++            example:
++              room_id: "!room:example.org"
++              start_event_ids:
++                - $missing_event_A
++                - $missing_event_B
++              edge_types:
++                - prev_events
++              max_depth: 50
++              max_event_records: 1000
++              max_nodes_visited: 5000
++              max_compute_event_pairs: 10
++              fields:
++                - prev_events
++                - origin
++                - edge_errors
++              compute:
++                - common_ancestor
++                - hop_distance
++              compute_event_pairs:
++                - - $missing_event_A
++                  - $prev_1
++      responses:
++        "200":
++          description: |-
++            Sparse metadata about the events visited during the bounded traversal,
++            plus any requested computed graph facts.
++
++            `event_fields` lists the field names and each entry in `events` is a list
++            of values corresponding positionally to those names. A server returns
++            `null` in a field position if it does not know a dense value, does not
++            store it efficiently, or is not willing to disclose it. `event_fields`
++            MUST include `event_id`, and each field name MUST appear at most once. An
++            event entry MUST have exactly the same length as `event_fields`.
++
++            `limited` is `true` if any limit, visibility check, wrong-room event,
++            unknown event, response-size cap or timeout prevented the server from
++            returning data it otherwise would have walked.
++
++            `edge_errors` and `proofs` are sidecar maps keyed by `event_id`, included
++            only if the corresponding field (`edge_errors` or `proof`) was requested.
++            `computed` maps each requested compute name to a list of results aligned
++            with `compute_event_pairs`.
++
++            The returned metadata is a hint, not a replacement for fetching and
++            verifying events.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  event_fields:
++                    type: array
++                    items:
++                      type: string
++                    description: |-
++                      The field names that positionally correspond to the values in each
++                      entry of `events`. MUST include `event_id`, and each field name
++                      MUST appear at most once.
++                    example:
++                      - event_id
++                      - prev_events
++                      - origin
++                  events:
++                    type: array
++                    items:
++                      type: array
++                      items: {}
++                    description: |-
++                      The metadata rows, one per returned event. Each entry is a list of
++                      values corresponding positionally to `event_fields` and MUST have
++                      exactly the same length as `event_fields`. A value is `null` if the
++                      server does not know it, does not store it efficiently, or is not
++                      willing to disclose it.
++                    example:
++                      - - $missing_event_A
++                        - [$prev_1, $prev_2]
++                        - example.org
++                      - - $missing_event_B
++                        - [$prev_1]
++                        - elsewhere.example
++                      - - $prev_1
++                        - [$prev_0]
++                        - example.org
++                  edge_errors:
++                    type: object
++                    description: |-
++                      Non-followed edge targets, only included if `edge_errors` was
++                      requested in `fields`. Keyed first by source event ID, then by edge
++                      type, then by target event ID to reason code. The initial reason
++                      code is `wrong_room`.
++                    additionalProperties:
++                      type: object
++                      additionalProperties:
++                        type: object
++                        additionalProperties:
++                          type: string
++                    example:
++                      $missing_event_A:
++                        prev_events:
++                          $foreign_event: wrong_room
++                  computed:
++                    type: object
++                    description: |-
++                      Computed graph query results, if `compute` was requested. Maps each
++                      requested compute name to a list of results aligned with
++                      `compute_event_pairs`. A result is `null` if it could not be
++                      determined or the search was limited.
++                    additionalProperties:
++                      type: array
++                      items: {}
++                    example:
++                      common_ancestor:
++                        - $prev_1
++                      hop_distance:
++                        - 1
++                  proofs:
++                    type: object
++                    description: |-
++                      Merkle proof material, only included if `proof` was requested in
++                      `fields` and the queried room version supports split
++                      canonicalization. Keyed by event ID. Each entry maps proven fields
++                      to their Merkle paths (`leaf_paths`), provides any required
++                      top-level component hashes (`top_level_hashes`) needed to
++                      reconstruct `event_root`, and includes the origin server's
++                      signatures.
++                    additionalProperties:
++                      type: object
++                      properties:
++                        leaf_paths:
++                          type: object
++                          description: |-
++                            Maps each proven field name to its Merkle path, a list of
++                            sibling hashes with a side (`left` or `right`). The path for
++                            top-level components such as `prev_events`, `auth_events`,
++                            `content` and `other_signed_fields` is empty.
++                          additionalProperties:
++                            type: array
++                            items:
++                              type: object
++                              properties:
++                                side:
++                                  type: string
++                                  enum:
++                                    - left
++                                    - right
++                                hash:
++                                  type: string
++                                  description: A base64url-encoded SHA3-256 hash.
++                              required:
++                                - side
++                                - hash
++                        top_level_hashes:
++                          type: object
++                          description: |-
++                            Top-level component hashes needed to reconstruct
++                            `event_root` which are not reconstructed from a proof in the
++                            same response. MUST contain every such component hash.
++                          additionalProperties:
++                            type: string
++                          example:
++                            auth_events_hash: base64url_sha3_256_hash
++                            content_hash: base64url_sha3_256_hash
++                            other_signed_fields_hash: base64url_sha3_256_hash
++                        signatures:
++                          type: object
++                          description: |-
++                            Signatures covering the signed envelope containing
++                            `event_root`, keyed by server name then by key ID.
++                          additionalProperties:
++                            type: object
++                            additionalProperties:
++                              type: string
++                          example:
++                            example.org:
++                              ed25519:key: signature_base64
++                      required:
++                        - leaf_paths
++                        - top_level_hashes
++                    example:
++                      $missing_event_A:
++                        leaf_paths:
++                          prev_events: []
++                          origin_server_ts:
++                            - side: left
++                              hash: base64url_sha3_256_hash
++                            - side: right
++                              hash: base64url_sha3_256_hash
++                            - side: right
++                              hash: base64url_sha3_256_hash
++                        top_level_hashes:
++                          auth_events_hash: base64url_sha3_256_hash
++                          content_hash: base64url_sha3_256_hash
++                          other_signed_fields_hash: base64url_sha3_256_hash
++                        signatures:
++                          example.org:
++                            ed25519:key: signature_base64
++                  limited:
++                    type: boolean
++                    description: |-
++                      Whether any limit, visibility check, wrong-room event, unknown
++                      event, response-size cap or timeout prevented the server from
++                      returning data it otherwise would have walked.
++                    example: true
++                required:
++                  - event_fields
++                  - events
++              examples:
++                response:
++                  value:
++                    event_fields:
++                      - event_id
++                      - prev_events
++                      - origin
++                    events:
++                      - - $missing_event_A
++                        - [$prev_1, $prev_2]
++                        - example.org
++                      - - $missing_event_B
++                        - [$prev_1]
++                        - elsewhere.example
++                      - - $prev_1
++                        - [$prev_0]
++                        - example.org
++                    edge_errors:
++                      $missing_event_A:
++                        prev_events:
++                          $foreign_event: wrong_room
++                    computed:
++                      common_ancestor:
++                        - $prev_1
++                      hop_distance:
++                        - 1
++                    limited: true
++                with_proofs:
++                  value:
++                    event_fields:
++                      - event_id
++                      - prev_events
++                    events:
++                      - - $missing_event_A
++                        - [$prev_1, $prev_2]
++                    proofs:
++                      $missing_event_A:
++                        leaf_paths:
++                          prev_events: []
++                          origin_server_ts:
++                            - side: left
++                              hash: base64url_sha3_256_hash
++                            - side: right
++                              hash: base64url_sha3_256_hash
++                            - side: right
++                              hash: base64url_sha3_256_hash
++                        top_level_hashes:
++                          auth_events_hash: base64url_sha3_256_hash
++                          content_hash: base64url_sha3_256_hash
++                          other_signed_fields_hash: base64url_sha3_256_hash
++                        signatures:
++                          example.org:
++                            ed25519:key: signature_base64
++                    limited: false
++        "400":
++          description: |-
++            The request was malformed or exceeded a request-wide limit which is
++            rejected before traversal (malformed fields, duplicate `fields` entries,
++            unrecognized `edge_types`, malformed event IDs, invalid limits, or too
++            many start events or computed query pairs). `errcode` is
++            `M_INVALID_PARAM`, `M_UNRECOGNIZED`, or `M_UNSUPPORTED_ROOM_VERSION`.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                invalid_param:
++                  value:
++                    errcode: M_INVALID_PARAM
++                    error: Duplicate entry in fields.
++                unsupported_room_version:
++                  value:
++                    errcode: M_UNSUPPORTED_ROOM_VERSION
++                    error: Room version 1 is not supported by this endpoint.
++        "403":
++          description: |-
++            The requester is not allowed to access the room at all, for example
++            because no user on the requesting server is joined or otherwise permitted
++            by the room's federation rules.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                forbidden:
++                  value:
++                    errcode: M_FORBIDDEN
++                    error: Requester is not allowed to access this room.
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8448
++      basePath:
++        default: /_matrix/federation/v1
++components:
++  securitySchemes:
++    signedRequest:
++      $ref: definitions/security.yaml#/signedRequest

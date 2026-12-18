@@ -1,0 +1,570 @@
+msc = 4511
+base_commit = "42b1e7091ffdfdbb3ef26f1a9aed5c4ffca58f54"
+patch_hash = "sha256:1b7489a44d323f8a11ae56cddcdbe80e9eafeaaccb895b40f6d208835f238606"
+
+[[change]]
+change = "endpoint-added"
+api = "server-server"
+operation_id = "topologyQuery"
+method = "POST"
+path = "/_matrix/federation/v1/topology_query"
+route = "/api/federation/v1/topology_query"
+file = "data/api/server-server/topology_query.yaml"
+operation_json = '''
+{
+  "description": "Walks the room's directed acyclic graph (DAG) from one or more starting\nevents and returns sparse metadata about the events it visits, without\nreturning the full events.\n\nThe requesting homeserver chooses which edge types to follow, how deep to\nrecurse, which bounded graph facts to compute, and exactly which metadata\nfields it wants back. The returned metadata is a hint: truth requires\nfetching and verifying the full events (see:\n[`POST /_matrix/federation/v1/event`](/server-server-api/#get_matrixfederationv1eventeventid)),\nunless the room version provides Merkleized topology proofs.\n\nThis endpoint applies to room versions 3 and later in a hint-only capacity.\nServers MUST reject requests for older room versions (1 and 2) with\n`M_UNSUPPORTED_ROOM_VERSION`.\n\n## Query shape\n\nThe request fields are:\n\n- `room_id`: the room being queried.\n- `start_event_ids`: event IDs to start from. Each MUST be a well-formed\n  event ID; malformed event IDs cause the request to fail with\n  `M_INVALID_PARAM` before any event lookup. If the number of entries\n  exceeds the responding server's effective maximum start-event count, the\n  server MUST reject the request with `M_INVALID_PARAM` before performing\n  any event lookup, authorization check, or graph traversal; this rejection\n  produces no partial response and therefore has no `limited` flag.\n- `edge_types`: one or more of `prev_events` or `auth_events`.\n  Unrecognized entries cause the request to fail with `M_INVALID_PARAM`,\n  because silently ignoring them would change traversal semantics without\n  the requester knowing.\n- `max_depth`, `max_event_records`, `max_nodes_visited` and\n  `max_compute_event_pairs`: optional positive integer limits. If present\n  they MUST be positive integers (`0`, negative values and non-integers\n  cause the request to fail with `M_INVALID_PARAM`). Omitting a limit uses\n  the server's configured default. A request limit larger than the server's\n  configured maximum is clamped to that maximum rather than rejected;\n  clamping by itself does not set `limited`. There is no request syntax for\n  unlimited traversal. The effective limit is the lower of the requested\n  limit and the server's configured local limit.\n- `fields`: the exact metadata fields requested. The list MUST NOT contain\n  duplicate field names; a server MUST reject a request with duplicate\n  entries with `M_INVALID_PARAM` before traversal. Unrecognized field names\n  are ignored (which is indistinguishable from the server declining to\n  disclose a known field), so the field set is forward-extensible. A room\n  version or extension MAY define additional queryable fields.\n- `compute`: optional graph facts to compute over the same bounded\n  traversal. If `compute` is present, `compute_event_pairs` MUST also be\n  present and non-empty. If the server does not support computed graph\n  queries at all, it MUST reject any request containing `compute` with\n  `M_UNRECOGNIZED`. If the server does support computed graph queries,\n  unrecognized `compute` names cause the request to fail with\n  `M_INVALID_PARAM`.\n- `compute_event_pairs`: ordered two-element lists of event IDs that each\n  computed graph fact operates on. If present without `compute`, malformed\n  (not exactly two event IDs), or containing malformed event IDs, the server\n  MUST reject the request with `M_INVALID_PARAM`. If the number of entries\n  exceeds the effective `max_compute_event_pairs` limit, the server MUST\n  reject the request with `M_INVALID_PARAM` before performing any event\n  lookup, authorization check, graph traversal, or computed query\n  processing; this rejection produces no partial response and therefore has\n  no `limited` flag.\n\nOmitting an optional limit uses the server's configured default, which may\nbe lower than its configured maximum.\n\n## Queryable fields\n\nThe initial dense response fields available for the `events` rows are:\n\n- `event_id`: the event ID for the returned metadata row. This field is\n  always returned.\n- `room_id`: the room the event belongs to. This is always the requested\n  room, since wrong-room events are never returned as records; it is a\n  queryable field so that room versions with split canonicalization can\n  prove it.\n- `prev_events`: known previous-event edges.\n- `auth_events`: known auth-event edges.\n- `origin`: the best known origin server for the event.\n- `origin_server_ts`: the event timestamp, if known.\n- `depth`: the event depth, if known.\n- `rejected`: whether the responding server has locally rejected the event,\n  if known.\n- `soft_failed`: whether the responding server has locally soft-failed the\n  event, if known.\n\nThe `rejected` and `soft_failed` fields describe the responding server's\nlocal event-processing result. They are hints only, may differ between\nservers, and are not independently provable event metadata.\n\nThe initial sparse response fields returned as sidecar maps are:\n\n- `edge_errors`: non-followed edge targets keyed first by source event ID,\n  then by edge type, then by target event ID to reason code. A server MUST\n  omit `edge_errors` unless it is requested in `fields`.\n- `proofs`: Merkle proof material, only for room versions which opt into\n  split canonicalization. Requested via the `proof` field name.\n\n## Response encoding\n\nTo minimize parser allocations and uncompressed payload size, the response\nencodes dense event metadata as `event_fields` plus `events`, not as\nper-event objects. `event_fields` is a list of field names and each entry in\n`events` is a list of values corresponding positionally to those names.\n`event_fields` MUST include `event_id` and each field name, including\n`event_id`, MUST appear at most once in `event_fields`. An event entry MUST\nhave exactly the same length as `event_fields`.\n\nIf a server does not know a dense value, does not store it efficiently, or\nis not willing to disclose it to the requester, it returns `null` in that\nfield position for the affected event. Dense fields that are unavailable\nfor every returned event MAY be omitted entirely from `event_fields`,\nexcept for `event_id`. Servers MUST NOT rely on per-event object-key\nomission semantics in `events`.\n\nFields expected to be highly sparse or bulky, such as `proof` and\n`edge_errors`, are returned in sidecar maps (`proofs` and `edge_errors`)\nkeyed by `event_id` rather than in the positional `events` rows. A server\nMUST only include a sidecar map if the corresponding logical field was\nrequested in `fields` (e.g. `proof` for `proofs`), and MUST only include\nentries for events with applicable data to return. A requester MUST ignore\nunrecognized field names while preserving positional alignment for fields\nit understands.\n\n## Traversal\n\nTraversal is breadth-first. The starting events are included in the\nresponse at recursion depth `0`. Events reached by following one requested\nedge are at depth `1`, and so on.\n\nEach event ID is visited at most once, even if it is reachable through\nmultiple paths or multiple edge types: an already-seen event is not queued\nagain, which also prevents cycles from causing repeated work.\n\nWithin the same recursion depth, events MUST be processed in bytewise\nlexicographic order by the UTF-8 encoding of the event ID string. This gives\nstable results when a response is limited.\n\nThe server applies limits in this order:\n\n1. Reject malformed request fields before traversal.\n2. Reject requests with more than the effective maximum number of start\n   events before looking up any events.\n3. Stop before returning more than the effective maximum event record\n   count.\n4. Do not follow edges past the requested or server-configured recursion\n   depth.\n5. Stop queueing or inspecting new events before visiting more than the\n   effective maximum number of distinct events.\n6. Stop before exceeding the server's response-size or processing-time\n   limits.\n\nIf any limit, visibility check, wrong-room event, unknown event,\nresponse-size cap or timeout prevents the server from returning data it\notherwise would have walked, it sets `limited` to `true`. If several\nconditions apply, `limited` is still just `true`.\n\nServers SHOULD maintain indexes for `prev_events`, `auth_events` and known\nforward extremities per room. Forward extremities are not returned by this\nendpoint.\n\n## Edge errors\n\nWhen requested via `fields`, a server MAY include `edge_errors` explaining\nwhy certain edge targets were not followed. The initial reason codes are:\n\n- `wrong_room`: the target event is known to belong to a different room.\n\nThe server MUST NOT include the other room's ID or any metadata from the\nwrong-room event. A server MUST only apply the `wrong_room` label if it\nwould be allowed to serve the target event to the requester under the\ntarget event's own room's authorization and history-visibility rules;\notherwise the edge target is treated as unknown and omitted. Unknown,\ninaccessible and hidden events are omitted rather than labelled, because\ndistinguishing those cases can reveal room state or history-visibility\ninformation.\n\n## Computed graph queries\n\nResponding servers MAY support small computed graph queries in addition to\nraw metadata fields, bounded by the same recursion, record, time,\nauthorization and room-boundary limits as normal traversal.\n\nServers MUST enforce a request-wide aggregate work budget covering raw\ntraversal and all computed graph query processing. At minimum this budget\nMUST include the effective `max_nodes_visited` cap and a processing-time\nlimit; implementations SHOULD account for local storage work such as\ndatabase reads. Raw traversal and computed queries consume the same\nrequest-wide `max_nodes_visited` budget, which is not reset when computed\nquery processing begins. The effective cap is the lower of\n`max_nodes_visited` and the server's local limit.\n\nWhen more than one `compute_event_pairs` entry is supplied, the server MUST\nprocess pairs in request order. If the remaining budget is exhausted before\na pair's result can be determined, that pair's affected computed result is\n`null`, any later affected results are also `null`, and the server sets\n`limited` to `true`. If a request-wide time or local work budget is\nexhausted after processing has started, the server returns the partial\nresponse it can produce, sets affected computed results to `null`, and sets\n`limited` to `true`.\n\nThe initial computed query names are:\n\n- `common_ancestor`: given two event IDs, return the nearest event ID\n  reachable from both. Distance is measured as the sum of directed hops\n  from each start event to the ancestor. If the search is limited before a\n  common ancestor is found, the result is `null`; the server MUST NOT\n  return a partial local ancestor as if it were final. If multiple\n  ancestors tie for the minimal combined hop distance, the server MUST\n  return the bytewise lexicographically lowest event ID.\n- `hop_distance`: given two event IDs, return the shortest directed hop\n  distance from the first event to the second event following the selected\n  edge types. If no directed path is found within the effective recursion\n  limit, the result is `null`. If the search is limited (for example by\n  `max_nodes_visited`, processing-time or response-size limits) before a\n  result can be determined, the result is `null` and the server MUST set\n  `limited` to `true`.\n\nFuture computed query names or query-language extensions MUST specify their\ninputs, outputs, limit behaviour, authorization behaviour and deterministic\nordering; extensions that introduce arbitrary predicates, recursive rule\nevaluation, joins over arbitrary event fields or a general-purpose query\nlanguage MUST also define hard evaluation budgets and truncation behaviour.\n\nComputed queries only walk events which belong to the requested room and\nare visible to the requester. Hidden history-visibility branches are pruned,\nnot replaced with opaque markers. If pruning affects the answer, the server\nsets `limited` to `true`.\n\nThe `computed` object maps each requested compute name to a list of results\naligned with `compute_event_pairs`, computed independently for each pair. If\neither event in a pair is unknown, wrong-room or not visible to the\nrequester, the result for that pair is `null` and `limited` is set to\n`true`.\n\nThese results are hints. They MUST NOT be used as proof that two branches\nare authentically related without fetching and verifying the relevant\nevents, unless the room version provides Merkleized topology proofs for the\npath.\n\n## Limits\n\nResponding servers MUST enforce local limits regardless of what the\nrequester asks for. The effective limit is the lower of the requester's\nlimit and the server's configured local limit; if the requester omits an\noptional limit, the server's configured local default applies. At minimum,\nimplementations MUST enforce limits on: maximum recursion depth; maximum\nreturned event records; maximum distinct events visited while serving raw or\ncomputed graph queries; maximum number of computed graph query pairs; maximum\nnumber of start events; maximum response body size; maximum processing time;\nand request rate per origin server.\n\nImplementations SHOULD use conservative defaults no higher than:\n\n- `max_depth`: 500;\n- `max_event_records`: 1000;\n- `max_nodes_visited`: 5000;\n- `max_compute_event_pairs`: 20;\n- maximum start events: 20;\n- maximum response body size: 1 MiB;\n- maximum processing time: 3 seconds.\n\nImplementations MAY use lower local defaults or absolute maxima. If a\nresponse is truncated because of an effective limit, the server sets\n`limited` to `true`.\n\n## Authorization\n\nThe responding server MUST only return sparse metadata which the requesting\nserver is allowed to learn over federation. This endpoint MUST NOT bypass\nnormal room access checks, membership checks, or history visibility policy.\n\nFor every start event and every event discovered during traversal, the\nresponding server MUST validate that the event belongs to the requested\n`room_id` before returning metadata for it or following its edges. Unknown\nevents and wrong-room events are omitted from the response as event\nrecords. If `edge_errors` was requested, the server MAY label a known\nwrong-room edge target as `wrong_room` on the source event, subject to the\ndisclosure restriction above, but MUST NOT follow that edge or return\nmetadata from the wrong-room event. If any requested or discovered event is\nomitted for being unknown, wrong-room or not visible to the requester, the\nresponse MUST set `limited` to `true`.\n\nThe responding server MUST NOT return event metadata if it would not be\nallowed to serve the corresponding full event to the requester. For\nexample, an invited server should only receive metadata that would already\nbe visible through invite-stripped state or other invite-legal federation\nflows, and a non-joined server should not get private room metadata merely\nbecause it knows an event ID.\n\nWhere the relevant historical state is known, visibility SHOULD be\nevaluated at the event being queried, not only against current room state.\nIf the responding server cannot reconstruct the relevant historical state,\nit may fall back to current room policy only when that fallback is at least\nas restrictive as the known historical policy; otherwise it should omit the\nevent.\n\nIf the requester is not allowed to access the room at all, for example\nbecause no user on the requesting server is joined or otherwise permitted by\nthe room's federation rules, the server MUST reject the request with\n`M_FORBIDDEN`. If the requester is allowed to access the room but some\nbranches, events or fields are not visible, the server omits those branches,\nevents or fields and sets `limited` to `true`. Hidden branches are not\nreplaced with opaque markers, because such markers would still leak graph\nshape.\n\n## Error codes\n\n- `M_FORBIDDEN`: the requester is not allowed to access the room at all.\n- `M_INVALID_PARAM`: malformed request fields (duplicate `fields` entries,\n  unrecognized `edge_types`, malformed event IDs, invalid limits,\n  `compute_event_pairs` issues, unrecognized `compute` names on a supporting\n  server), or too many start events or computed query pairs.\n- `M_UNRECOGNIZED`: the request contains `compute` and the server does not\n  support computed graph queries.\n- `M_UNSUPPORTED_ROOM_VERSION`: the queried room version is 1 or 2.",
+  "operationId": "topologyQuery",
+  "requestBody": {
+    "content": {
+      "application/json": {
+        "example": {
+          "compute": [
+            "common_ancestor",
+            "hop_distance"
+          ],
+          "compute_event_pairs": [
+            [
+              "$missing_event_A",
+              "$prev_1"
+            ]
+          ],
+          "edge_types": [
+            "prev_events"
+          ],
+          "fields": [
+            "prev_events",
+            "origin",
+            "edge_errors"
+          ],
+          "max_compute_event_pairs": 10,
+          "max_depth": 50,
+          "max_event_records": 1000,
+          "max_nodes_visited": 5000,
+          "room_id": "!room:example.org",
+          "start_event_ids": [
+            "$missing_event_A",
+            "$missing_event_B"
+          ]
+        },
+        "schema": {
+          "properties": {
+            "compute": {
+              "description": "Graph facts to compute over the same bounded traversal. The initial\ncompute names are `common_ancestor` and `hop_distance`. If present,\n`compute_event_pairs` MUST also be present and non-empty.\nUnrecognized names cause the request to fail with\n`M_INVALID_PARAM` if the server supports computed graph queries;\nservers which do not support computed graph queries MUST reject any\nrequest containing this field with `M_UNRECOGNIZED`.",
+              "example": [
+                "common_ancestor",
+                "hop_distance"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "compute_event_pairs": {
+              "description": "Ordered event ID pairs that each computed graph fact operates on.\nEach entry is a two-element list of event IDs. MUST be present and\nnon-empty if `compute` is present. If present without `compute`,\nmalformed, or containing malformed event IDs, the server MUST reject\nthe request with `M_INVALID_PARAM`.",
+              "example": [
+                [
+                  "$missing_event_A",
+                  "$prev_1"
+                ]
+              ],
+              "items": {
+                "allOf": [
+                  {
+                    "description": "An ordered list of event IDs.",
+                    "example": [
+                      "$event_one:example.org",
+                      "$event_two:example.org"
+                    ],
+                    "items": {
+                      "format": "mx-event-id",
+                      "pattern": "^\\$",
+                      "type": "string"
+                    },
+                    "title": "EventIdList",
+                    "type": "array"
+                  }
+                ],
+                "description": "An ordered pair of event IDs.",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              "type": "array"
+            },
+            "edge_types": {
+              "description": "The edge types to follow while walking the room DAG. One or more\nof `prev_events` or `auth_events`. Unrecognized entries cause the\nrequest to fail with `M_INVALID_PARAM`.",
+              "example": [
+                "prev_events"
+              ],
+              "items": {
+                "enum": [
+                  "prev_events",
+                  "auth_events"
+                ],
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "fields": {
+              "description": "The exact metadata fields requested. The initial dense fields are\n`event_id`, `room_id`, `prev_events`, `auth_events`, `origin`,\n`origin_server_ts`, `depth`, `rejected` and `soft_failed`. The\ninitial sidecar fields are `edge_errors` and `proof`. The list MUST\nNOT contain duplicate field names. Unrecognized field names MUST be\nignored unless a room version or extension specifies otherwise.",
+              "example": [
+                "prev_events",
+                "origin",
+                "edge_errors"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "max_compute_event_pairs": {
+              "description": "The maximum number of event ID pairs accepted in\n`compute_event_pairs`. Omitting the limit uses the server's\nconfigured default.",
+              "example": 10,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "max_depth": {
+              "description": "The maximum number of recursive hops requested. Omitting the limit\nuses the server's configured default.",
+              "example": 50,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "max_event_records": {
+              "description": "The maximum number of event records to return. Omitting the limit\nuses the server's configured default.",
+              "example": 1000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "max_nodes_visited": {
+              "description": "The maximum number of distinct events to visit while serving raw\ntraversal and all computed graph query pairs in the request.\nOmitting the limit uses the server's configured default.",
+              "example": 5000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "room_id": {
+              "description": "The room ID being queried.",
+              "example": "!room:example.org",
+              "format": "mx-room-id",
+              "pattern": "^!",
+              "type": "string"
+            },
+            "start_event_ids": {
+              "allOf": [
+                {
+                  "description": "An ordered list of event IDs.",
+                  "example": [
+                    "$event_one:example.org",
+                    "$event_two:example.org"
+                  ],
+                  "items": {
+                    "format": "mx-event-id",
+                    "pattern": "^\\$",
+                    "type": "string"
+                  },
+                  "title": "EventIdList",
+                  "type": "array"
+                }
+              ],
+              "description": "Event IDs to start the traversal from.",
+              "example": [
+                "$missing_event_A",
+                "$missing_event_B"
+              ]
+            }
+          },
+          "required": [
+            "room_id",
+            "start_event_ids",
+            "edge_types",
+            "fields"
+          ],
+          "type": "object"
+        }
+      }
+    },
+    "required": true
+  },
+  "responses": {
+    "200": {
+      "content": {
+        "application/json": {
+          "examples": {
+            "response": {
+              "value": {
+                "computed": {
+                  "common_ancestor": [
+                    "$prev_1"
+                  ],
+                  "hop_distance": [
+                    1
+                  ]
+                },
+                "edge_errors": {
+                  "$missing_event_A": {
+                    "prev_events": {
+                      "$foreign_event": "wrong_room"
+                    }
+                  }
+                },
+                "event_fields": [
+                  "event_id",
+                  "prev_events",
+                  "origin"
+                ],
+                "events": [
+                  [
+                    "$missing_event_A",
+                    [
+                      "$prev_1",
+                      "$prev_2"
+                    ],
+                    "example.org"
+                  ],
+                  [
+                    "$missing_event_B",
+                    [
+                      "$prev_1"
+                    ],
+                    "elsewhere.example"
+                  ],
+                  [
+                    "$prev_1",
+                    [
+                      "$prev_0"
+                    ],
+                    "example.org"
+                  ]
+                ],
+                "limited": true
+              }
+            },
+            "with_proofs": {
+              "value": {
+                "event_fields": [
+                  "event_id",
+                  "prev_events"
+                ],
+                "events": [
+                  [
+                    "$missing_event_A",
+                    [
+                      "$prev_1",
+                      "$prev_2"
+                    ]
+                  ]
+                ],
+                "limited": false,
+                "proofs": {
+                  "$missing_event_A": {
+                    "leaf_paths": {
+                      "origin_server_ts": [
+                        {
+                          "hash": "base64url_sha3_256_hash",
+                          "side": "left"
+                        },
+                        {
+                          "hash": "base64url_sha3_256_hash",
+                          "side": "right"
+                        },
+                        {
+                          "hash": "base64url_sha3_256_hash",
+                          "side": "right"
+                        }
+                      ],
+                      "prev_events": []
+                    },
+                    "signatures": {
+                      "example.org": {
+                        "ed25519:key": "signature_base64"
+                      }
+                    },
+                    "top_level_hashes": {
+                      "auth_events_hash": "base64url_sha3_256_hash",
+                      "content_hash": "base64url_sha3_256_hash",
+                      "other_signed_fields_hash": "base64url_sha3_256_hash"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "schema": {
+            "properties": {
+              "computed": {
+                "additionalProperties": {
+                  "items": {},
+                  "type": "array"
+                },
+                "description": "Computed graph query results, if `compute` was requested. Maps each\nrequested compute name to a list of results aligned with\n`compute_event_pairs`. A result is `null` if it could not be\ndetermined or the search was limited.",
+                "example": {
+                  "common_ancestor": [
+                    "$prev_1"
+                  ],
+                  "hop_distance": [
+                    1
+                  ]
+                },
+                "type": "object"
+              },
+              "edge_errors": {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "type": "object"
+                },
+                "description": "Non-followed edge targets, only included if `edge_errors` was\nrequested in `fields`. Keyed first by source event ID, then by edge\ntype, then by target event ID to reason code. The initial reason\ncode is `wrong_room`.",
+                "example": {
+                  "$missing_event_A": {
+                    "prev_events": {
+                      "$foreign_event": "wrong_room"
+                    }
+                  }
+                },
+                "type": "object"
+              },
+              "event_fields": {
+                "description": "The field names that positionally correspond to the values in each\nentry of `events`. MUST include `event_id`, and each field name\nMUST appear at most once.",
+                "example": [
+                  "event_id",
+                  "prev_events",
+                  "origin"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "events": {
+                "description": "The metadata rows, one per returned event. Each entry is a list of\nvalues corresponding positionally to `event_fields` and MUST have\nexactly the same length as `event_fields`. A value is `null` if the\nserver does not know it, does not store it efficiently, or is not\nwilling to disclose it.",
+                "example": [
+                  [
+                    "$missing_event_A",
+                    [
+                      "$prev_1",
+                      "$prev_2"
+                    ],
+                    "example.org"
+                  ],
+                  [
+                    "$missing_event_B",
+                    [
+                      "$prev_1"
+                    ],
+                    "elsewhere.example"
+                  ],
+                  [
+                    "$prev_1",
+                    [
+                      "$prev_0"
+                    ],
+                    "example.org"
+                  ]
+                ],
+                "items": {
+                  "items": {},
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "limited": {
+                "description": "Whether any limit, visibility check, wrong-room event, unknown\nevent, response-size cap or timeout prevented the server from\nreturning data it otherwise would have walked.",
+                "example": true,
+                "type": "boolean"
+              },
+              "proofs": {
+                "additionalProperties": {
+                  "properties": {
+                    "leaf_paths": {
+                      "additionalProperties": {
+                        "items": {
+                          "properties": {
+                            "hash": {
+                              "description": "A base64url-encoded SHA3-256 hash.",
+                              "type": "string"
+                            },
+                            "side": {
+                              "enum": [
+                                "left",
+                                "right"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "side",
+                            "hash"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "description": "Maps each proven field name to its Merkle path, a list of\nsibling hashes with a side (`left` or `right`). The path for\ntop-level components such as `prev_events`, `auth_events`,\n`content` and `other_signed_fields` is empty.",
+                      "type": "object"
+                    },
+                    "signatures": {
+                      "additionalProperties": {
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      "description": "Signatures covering the signed envelope containing\n`event_root`, keyed by server name then by key ID.",
+                      "example": {
+                        "example.org": {
+                          "ed25519:key": "signature_base64"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "top_level_hashes": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Top-level component hashes needed to reconstruct\n`event_root` which are not reconstructed from a proof in the\nsame response. MUST contain every such component hash.",
+                      "example": {
+                        "auth_events_hash": "base64url_sha3_256_hash",
+                        "content_hash": "base64url_sha3_256_hash",
+                        "other_signed_fields_hash": "base64url_sha3_256_hash"
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "leaf_paths",
+                    "top_level_hashes"
+                  ],
+                  "type": "object"
+                },
+                "description": "Merkle proof material, only included if `proof` was requested in\n`fields` and the queried room version supports split\ncanonicalization. Keyed by event ID. Each entry maps proven fields\nto their Merkle paths (`leaf_paths`), provides any required\ntop-level component hashes (`top_level_hashes`) needed to\nreconstruct `event_root`, and includes the origin server's\nsignatures.",
+                "example": {
+                  "$missing_event_A": {
+                    "leaf_paths": {
+                      "origin_server_ts": [
+                        {
+                          "hash": "base64url_sha3_256_hash",
+                          "side": "left"
+                        },
+                        {
+                          "hash": "base64url_sha3_256_hash",
+                          "side": "right"
+                        },
+                        {
+                          "hash": "base64url_sha3_256_hash",
+                          "side": "right"
+                        }
+                      ],
+                      "prev_events": []
+                    },
+                    "signatures": {
+                      "example.org": {
+                        "ed25519:key": "signature_base64"
+                      }
+                    },
+                    "top_level_hashes": {
+                      "auth_events_hash": "base64url_sha3_256_hash",
+                      "content_hash": "base64url_sha3_256_hash",
+                      "other_signed_fields_hash": "base64url_sha3_256_hash"
+                    }
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "event_fields",
+              "events"
+            ],
+            "type": "object"
+          }
+        }
+      },
+      "description": "Sparse metadata about the events visited during the bounded traversal,\nplus any requested computed graph facts.\n\n`event_fields` lists the field names and each entry in `events` is a list\nof values corresponding positionally to those names. A server returns\n`null` in a field position if it does not know a dense value, does not\nstore it efficiently, or is not willing to disclose it. `event_fields`\nMUST include `event_id`, and each field name MUST appear at most once. An\nevent entry MUST have exactly the same length as `event_fields`.\n\n`limited` is `true` if any limit, visibility check, wrong-room event,\nunknown event, response-size cap or timeout prevented the server from\nreturning data it otherwise would have walked.\n\n`edge_errors` and `proofs` are sidecar maps keyed by `event_id`, included\nonly if the corresponding field (`edge_errors` or `proof`) was requested.\n`computed` maps each requested compute name to a list of results aligned\nwith `compute_event_pairs`.\n\nThe returned metadata is a hint, not a replacement for fetching and\nverifying events."
+    },
+    "400": {
+      "content": {
+        "application/json": {
+          "examples": {
+            "invalid_param": {
+              "value": {
+                "errcode": "M_INVALID_PARAM",
+                "error": "Duplicate entry in fields."
+              }
+            },
+            "unsupported_room_version": {
+              "value": {
+                "errcode": "M_UNSUPPORTED_ROOM_VERSION",
+                "error": "Room version 1 is not supported by this endpoint."
+              }
+            }
+          },
+          "schema": {
+            "description": "A Matrix-level Error",
+            "properties": {
+              "errcode": {
+                "description": "An error code.",
+                "example": "M_UNKNOWN",
+                "type": "string"
+              },
+              "error": {
+                "description": "A human-readable error message.",
+                "example": "An unknown error occurred",
+                "type": "string"
+              }
+            },
+            "required": [
+              "errcode"
+            ],
+            "title": "Error",
+            "type": "object"
+          }
+        }
+      },
+      "description": "The request was malformed or exceeded a request-wide limit which is\nrejected before traversal (malformed fields, duplicate `fields` entries,\nunrecognized `edge_types`, malformed event IDs, invalid limits, or too\nmany start events or computed query pairs). `errcode` is\n`M_INVALID_PARAM`, `M_UNRECOGNIZED`, or `M_UNSUPPORTED_ROOM_VERSION`."
+    },
+    "403": {
+      "content": {
+        "application/json": {
+          "examples": {
+            "forbidden": {
+              "value": {
+                "errcode": "M_FORBIDDEN",
+                "error": "Requester is not allowed to access this room."
+              }
+            }
+          },
+          "schema": {
+            "description": "A Matrix-level Error",
+            "properties": {
+              "errcode": {
+                "description": "An error code.",
+                "example": "M_UNKNOWN",
+                "type": "string"
+              },
+              "error": {
+                "description": "A human-readable error message.",
+                "example": "An unknown error occurred",
+                "type": "string"
+              }
+            },
+            "required": [
+              "errcode"
+            ],
+            "title": "Error",
+            "type": "object"
+          }
+        }
+      },
+      "description": "The requester is not allowed to access the room at all, for example\nbecause no user on the requesting server is joined or otherwise permitted\nby the room's federation rules."
+    }
+  },
+  "security": [
+    {
+      "signedRequest": []
+    }
+  ],
+  "summary": "Query bounded metadata about the room DAG"
+}'''
