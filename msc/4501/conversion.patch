@@ -1,0 +1,649 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..765a7ef 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -3912,6 +3912,9 @@ In this specification the following room types are specified:
+ 
+ * [`m.space`](#spaces)
+ * [`m.policy`](#moderation-policy-lists) {{% added-in v="1.20" %}}
++* [`m.social.profile`](#profile-rooms), a room representing a single user's
++  social-media profile, and
++* [`m.social.group`](#group-rooms), a room representing a shared group or page.
+ 
+ Unspecified room types are permitted through the use of
+ [Namespaced Identifiers](/appendices/#common-namespaced-identifier-grammar).
+@@ -4395,6 +4398,7 @@ that profile.
+ | [Server Administration](#server-administration)            | Optional  | Optional | Optional | Optional | Optional |
+ | [Server Notices](#server-notices)                          | Optional  | Optional | Optional | Optional | Optional |
+ | [Server Side Search](#server-side-search)                  | Optional  | Optional | Optional | Optional | Optional |
++| [Social Media](#social-media)                              | Optional  | Optional | Optional | Optional | Optional |
+ | [Spaces](#spaces)                                          | Optional  | Optional | Optional | Optional | Optional |
+ | [Sticker Messages](#sticker-messages)                      | Optional  | Optional | Optional | Optional | Optional |
+ | [Sticky Events](#sticky-events)                            | Optional  | Optional | Optional | Optional | Optional |
+@@ -4498,3 +4502,4 @@ systems.
+ {{% cs-module name="Delayed Events" filename="delayed_events" %}}
+ {{% cs-module name="Sticky Events" filename="sticky_events" %}}
+ {{% cs-module name="Real-Time Communication (MatrixRTC)" filename="matrixrtc" %}}
++{{% cs-module name="Social Media" filename="social_media" %}}
+diff --git a/content/client-server-api/modules/social_media.md b/content/client-server-api/modules/social_media.md
+new file mode 100644
+index 0000000..0a33c16
+--- /dev/null
++++ b/content/client-server-api/modules/social_media.md
+@@ -0,0 +1,418 @@
++### Social Media
++
++This module defines a set of conventions intended to be the common ground any
++Matrix client can build a social-media-style application on top of: personal
++profile rooms and group rooms, posts, cross-room post references, and
++conventions for liking and reposting.
++
++#### Profile rooms
++
++A profile room represents a single person's social-media profile: a place
++other users join to see that person's posts and interact with them. It is
++identified by the [`m.social.profile` room type](#types), set via the `type`
++field of the room's `m.room.create` event content.
++
++```json
++{
++  "creator": "@alice:example.org",
++  "room_version": "11",
++  "type": "m.social.profile"
++}
++```
++
++A profile room's display name, avatar, and topic are set with the ordinary
++[`m.room.name`](#mroomname), [`m.room.avatar`](#mroomavatar), and
++[`m.room.topic`](#mroomtopic) state events, same as any other room. There is
++no new state event for a "profile bio" or similar: the room's existing
++metadata *is* the profile's metadata.
++
++A profile room additionally carries an
++[`m.social.profile_user_id`](#msocialprofile_user_id) state event, which
++identifies the single Matrix user the room is a profile *of*:
++
++```json
++{
++  "type": "m.social.profile_user_id",
++  "state_key": "",
++  "content": {
++    "user_id": "@alice:example.org"
++  }
++}
++```
++
++The event always uses an empty `state_key`, so a room can hold exactly one
++`m.social.profile_user_id` at a time and can never simultaneously claim to
++belong to two different users.
++
++Because `m.social.profile_user_id` is not one of the state events a default
++[`m.room.power_levels`](#mroompower_levels) event gives its own override for,
++it falls back to `state_default`, which defaults to 50 ("Moderator"). Clients
++creating a profile room SHOULD therefore explicitly set a power level
++requirement for `m.social.profile_user_id` in the room's initial
++`m.room.power_levels` `events` override, at or above the level of the intended
++owner (typically 100), separately from `state_default`:
++
++```json
++{
++  "type": "m.room.power_levels",
++  "state_key": "",
++  "content": {
++    "events": {
++      "m.social.profile_user_id": 100
++    }
++  }
++}
++```
++
++This lets a profile have moderators (for example at power level 50, able to
++redact posts or ban abusive members) without those moderators being able to
++reassign the profile away from its actual owner.
++
++`m.social.profile_user_id` is self-asserted; see [Security
++considerations](#social-media-security-considerations) for how a client can
++corroborate it.
++
++{{% event event="m.social.profile_user_id" %}}
++
++#### Group rooms
++
++A group room represents a shared social-media space where multiple people post
++and interact with each other's posts, with no single owner implied. It is
++identified by the [`m.social.group` room type](#types), using the same
++mechanism as profile rooms:
++
++```json
++{
++  "creator": "@alice:example.org",
++  "room_version": "11",
++  "type": "m.social.group"
++}
++```
++
++As with profile rooms, `m.room.name`, `m.room.avatar`, and `m.room.topic`
++carry the group's displayed metadata, and posting and moderation permissions
++are governed by ordinary power levels.
++
++#### Following
++
++Matrix's own room membership is used to represent "following": joining a
++profile or group room *is* following it, with no separate follow or
++subscription event. A room's member count is therefore also its follower
++count.
++
++For a profile room, clients SHOULD subtract the profile's own owner (its
++creator) from the displayed follower count, so the owner is not counted as
++following themself just by being a member of their own profile room. Group
++rooms have no single owner, so no such subtraction applies.
++
++#### Profile and group discoverability
++
++A user's profile room is advertised with the `m.social.profile_room` [profile
++field](#profiles), whose value is a block naming the room ID of the user's
++profile room and, optionally, the servers to try when resolving it:
++
++```json
++PUT /_matrix/client/v3/profile/{userId}/m.social.profile_room
++
++{
++  "m.social.profile_room": {
++    "room_id": "!theirprofileroom:example.org",
++    "via": ["example.org"]
++  }
++}
++```
++
++The `room_id` field is mandatory. The `via` field is optional (RECOMMENDED),
++and is a list of servers to try when resolving `room_id`, using the same
++convention as [`m.space.child`](#mspacechild) (see
++[Routing](/appendices/#routing)).
++
++A room being of type `m.social.profile` does not by itself mean it is "the"
++official profile of its creator. `m.social.profile_room` (set on the candidate
++user's own account) and [`m.social.profile_user_id`](#msocialprofile_user_id)
++(set on the room state) are the authoritative signals a client should use to
++decide whether a room is user X's current profile, ideally checked together.
++A profile-typed room's `type` and `m.room.create` `creator` are only a weaker,
++best-effort fallback signal.
++
++To discover new profiles and groups more generally, profile and group rooms
++can be published to a server's [room directory](#published-room-directory)
++like any other publishable room, and found via the existing directory search
++endpoint's `filter.room_types` field, using `"m.social.profile"` or
++`"m.social.group"` as the room type.
++
++#### Posts
++
++A post is an [`m.social.post`](#msocialpost) event, for a piece of
++social-media content submitted to a profile or group room, as distinct from a
++message sent in an ordinary Matrix room. Its content is structurally identical
++to `m.room.message`: the same `msgtype`, `body`, `formatted_body`, media
++fields, and so on. It is not a new content schema, only a different top-level
++event `type`.
++
++Replies to a post use the existing [`m.thread`](#threading) relation
++(`m.relates_to` with `rel_type: "m.thread"`), exactly as they would for a
++threaded reply to any other event. This module does not define a separate
++"comment" event type.
++
++{{% event event="m.social.post" %}}
++
++#### Cross-room post references
++
++A post can reference another post in a different room, whether it is
++reposting it or cross-posting a reply into the replying user's own profile. Its
++content then includes an `m.social.relates_to` block, with a `rel_type` field
++naming the relationship, the same field name Matrix's own `m.relates_to` uses
++for the same purpose.
++
++`m.social.relates_to` is a distinctly named block, not the real
++`m.relates_to`: it carries none of that mechanism's server-side aggregation,
++bundling or thread-rollup behaviour, only the identifier-naming convention.
++Implementations MUST NOT assume `m.social.relates_to.rel_type` behaves like
++`m.relates_to.rel_type` beyond naming an identifier.
++
++Its fields are:
++
++**Mandatory:**
++
++- `rel_type`: `m.social.repost` or `m.social.reply`.
++- `event_id`: the referenced post's event ID.
++- `room_id`: the room the referenced post was sent in.
++- `sender`: the Matrix ID of the referenced post's author.
++
++**Optional:**
++
++- `content` (RECOMMENDED): a full copy of the referenced post's entire
++  `content` at reference time. It MUST NOT be present alongside
++  `content_inline: true`.
++- `content_inline` (boolean): set in place of `content` when the outer event's
++  own `content` is already an identical duplicate of the referenced post. Only
++  meaningful for `rel_type: "m.social.repost"`; MUST NOT be set for
++  `rel_type: "m.social.reply"`.
++- `displayname`: a snapshot of the referenced post's author's display name at
++  reference time. Clients MUST fall back to the bare `sender` Matrix ID when
++  it is absent.
++- `via` (RECOMMENDED): a list of servers to try when resolving `room_id`, using
++  the same convention as [`m.space.child`](#mspacechild) (see
++  [Routing](/appendices/#routing)).
++
++Clients SHOULD still attempt to resolve the live referenced event (via
++`event_id` and `room_id`, routed through `via` when present) where
++accessible, and SHOULD fall back to the embedded copy when it is not
++reachable, or to a bare placeholder linking to the event when no embedded
++copy was sent.
++
++##### Quote posts and reposts
++
++A repost uses `rel_type: "m.social.repost"`. A quote-post is a repost with the
++reposting user's own added commentary in the outer post's `body`, with the
++quoted post held entirely inside `m.social.relates_to`:
++
++```json
++{
++  "type": "m.social.post",
++  "content": {
++    "msgtype": "m.text",
++    "body": "This is exactly what I was talking about:",
++    "m.social.relates_to": {
++      "rel_type": "m.social.repost",
++      "event_id": "$original:example.org",
++      "room_id": "!originalroom:example.org",
++      "via": ["example.org"],
++      "sender": "@bob:example.org",
++      "displayname": "Bob",
++      "content": {
++        "msgtype": "m.text",
++        "body": "This is the original post being reposted"
++      }
++    }
++  }
++}
++```
++
++A plain repost is a repost with no added commentary. Rather than an empty or
++absent outer `body`, the outer `body` MUST contain only a permalink: a
++`matrix.to` URI or a `matrix:` URI pointing at the same event referenced by
++`m.social.relates_to`. Both URI forms support the same `via` routing parameter
++as `m.social.relates_to`'s own `via` field; the permalink SHOULD include it.
++
++```json
++{
++  "type": "m.social.post",
++  "content": {
++    "msgtype": "m.text",
++    "body": "https://matrix.to/#/!originalroom:example.org/$original:example.org?via=example.org",
++    "m.social.relates_to": {
++      "rel_type": "m.social.repost",
++      "event_id": "$original:example.org",
++      "room_id": "!originalroom:example.org",
++      "via": ["example.org"],
++      "sender": "@bob:example.org",
++      "content": {
++        "msgtype": "m.text",
++        "body": "This is the original post being reposted"
++      }
++    }
++  }
++}
++```
++
++A client detects a plain repost by checking whether `content_inline` is `true`,
++or whether `body` (trimmed) parses as a permalink matching `m.social.relates_to`'s
++`room_id` and `event_id`; otherwise it is a quote-post.
++
++##### Cross-posted replies
++
++A reply to a post in a thread uses the ordinary `m.thread` relation within the
++room it is replying in. To also surface that same reply in the replying user's
++own profile feed, the replying client additionally posts an ordinary
++`m.social.post` into the replier's own profile room, with an
++`m.social.relates_to` block using `rel_type: "m.social.reply"` and pointing at
++the post being replied to. Unlike a repost, the outer `body` is always the
++reply's own real text.
++
++```json
++{
++  "type": "m.social.post",
++  "content": {
++    "msgtype": "m.text",
++    "body": "Completely agree with this!",
++    "m.social.relates_to": {
++      "rel_type": "m.social.reply",
++      "event_id": "$original:example.org",
++      "room_id": "!originalroom:example.org",
++      "via": ["example.org"],
++      "sender": "@bob:example.org",
++      "displayname": "Bob",
++      "content": {
++        "msgtype": "m.text",
++        "body": "This is the post being replied to"
++      }
++    }
++  }
++}
++```
++
++This event is a copy posted purely for feed visibility, not the real
++in-thread reply, so clients MUST NOT rely on it for thread aggregation,
++reaction counts, or anything else that depends on the actual in-room relation.
++
++#### Liking
++
++Posts can be reacted to with any [`m.reaction`](#mreaction) event, the same as
++messages in any other Matrix room. Clients SHOULD treat an `m.reaction` whose
++`key` is "👍" as a "like".
++
++#### Repost counts
++
++When sending a post with `m.social.relates_to` of `rel_type: "m.social.repost"`
++(in either the permalink or `content_inline` form), clients SHOULD (but are
++not required to) additionally send an `m.reaction` with `key: "🔁"` annotating
++the referenced event. This is only possible where the reposting user has
++permission to react in the referenced event's room; where they do not, the
++reaction is not sent.
++
++#### Feeds
++
++A "feed" is a client-side construction, not a new room or event type. A client
++builds a user's feed by walking every room the user has joined that is of type
++`m.social.profile` or `m.social.group`, and merging their `m.social.post`
++events (and `m.room.message` events, see [Client backwards
++compatibility](#client-backwards-compatibility)) into a single timeline sorted
++by timestamp.
++
++Clients MAY additionally let a user opt in to including other, non-social-typed
++rooms in their feed. This is a client-local preference, not a protocol-level
++concept.
++
++#### Client backwards compatibility
++
++Profile and group rooms are ordinary rooms that any Matrix client, compliant
++with these conventions or not, can join and post `m.room.message` events into.
++To preserve interoperability during rollout, this section defines conventions
++for how a compliant client treats `m.room.message` events found in profile and
++group rooms.
++
++##### Handling `m.room.message` in social rooms
++
++To avoid a hard cutover, this section defines three phases for how a compliant
++client treats `m.room.message` events in `m.social.profile` and
++`m.social.group` rooms:
++
++- **Phase 1 (initial rollout).** Compliant clients render `m.room.message` and
++  `m.social.post` identically in the feed. When composing a post, clients
++  default to sending `m.room.message`, with an option to send `m.social.post`
++  instead.
++- **Phase 2 (majority adoption).** Once a majority of active Matrix users
++  report using a compliant client, clients SHOULD switch their default posting
++  behaviour to send `m.social.post`, with an option to fall back to
++  `m.room.message`. Both event types are still rendered identically.
++- **Phase 3 (post-migration).** Once a majority of posts sent by compliant
++  clients use `m.social.post`, clients can treat `m.room.message` as no longer
++  representing a post at all.
++
++The majority thresholds above are not tied to a concrete, measurable metric.
++
++##### Using a separate `m.room.message` body for social clients
++
++Two optional content fields are defined on any `m.room.message` event,
++alongside the ordinary `body` and `formatted_body`:
++
++- `m.social.body` MUST only be set when `body` is also present.
++- `m.social.formatted_body` MUST only be set when `formatted_body` (and
++  `format`) is also present.
++
++A compliant social client SHOULD render `m.social.body` and
++`m.social.formatted_body` in place of `body` and `formatted_body` when
++displaying the event as a post. A non-compliant client ignores these fields and
++renders `body` and `formatted_body` as it would for any other message.
++
++`m.social.body` and `m.social.formatted_body` MUST NOT be set on
++`m.social.post` events.
++
++##### Reposting with inline content
++
++As an alternative to the permalink form of a repost, an implementation may set
++`content_inline: true` and omit `relates_to.content` when it already builds the
++outer event's own `content` as a duplicate of the referenced post:
++
++```json
++{
++  "type": "m.room.message",
++  "content": {
++    "msgtype": "m.text",
++    "body": "This is the original post being reposted",
++    "m.social.relates_to": {
++      "rel_type": "m.social.repost",
++      "event_id": "$original:example.org",
++      "room_id": "!originalroom:example.org",
++      "via": ["example.org"],
++      "sender": "@bob:example.org",
++      "content_inline": true
++    }
++  }
++}
++```
++
++This MUST NOT carry reposting-user commentary: a repost with its own added
++text MUST use the `content` copy form instead. A compliant client rendering
++the duplicated content SHOULD render the whole thing, attachment included, and
++where `m.social.body` and `m.social.formatted_body` are present on the outer
++event, those are treated as the duplicated content's actual text.
++
++#### Security considerations {id="social-media-security-considerations"}
++
++- **`m.social.profile_room` and `m.social.profile_user_id` are self-asserted
++  claims.** The strongest corroboration these conventions offer is checking
++  that the two agree in both directions: the room's `m.social.profile_user_id`
++  names a user whose own `m.social.profile_room`'s `room_id` points back at
++  that same room.
++- **Reposts and cross-posted replies can misrepresent the referenced post.**
++  The embedded `content`, `sender`, and `displayname` are a snapshot taken at
++  reference time and are not tied to the live referenced event. Clients SHOULD
++  indicate when a live referenced event can no longer be found or has been
++  redacted, and SHOULD verify the embedded content and sender against the live
++  original where it is accessible.
++- **Public, joinable profile and group rooms carry the same abuse surface as
++  any public Matrix room today.** These conventions introduce no new
++  client-server or server-server API surface.
+diff --git a/data/event-schemas/examples/m.social.post.yaml b/data/event-schemas/examples/m.social.post.yaml
+new file mode 100644
+index 0000000..f262cbb
+--- /dev/null
++++ b/data/event-schemas/examples/m.social.post.yaml
+@@ -0,0 +1,8 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.social.post",
++  "content": {
++    "msgtype": "m.text",
++    "body": "Hello, Social Matrix!"
++  }
++}
+diff --git a/data/event-schemas/examples/m.social.profile_user_id.yaml b/data/event-schemas/examples/m.social.profile_user_id.yaml
+new file mode 100644
+index 0000000..8d90215
+--- /dev/null
++++ b/data/event-schemas/examples/m.social.profile_user_id.yaml
+@@ -0,0 +1,8 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.social.profile_user_id",
++  "state_key": "",
++  "content": {
++    "user_id": "@alice:example.org"
++  }
++}
+diff --git a/data/event-schemas/schema/m.room.message.yaml b/data/event-schemas/schema/m.room.message.yaml
+index 561286a..7f3655d 100644
+--- a/data/event-schemas/schema/m.room.message.yaml
++++ b/data/event-schemas/schema/m.room.message.yaml
+@@ -13,6 +13,94 @@ properties:
+       msgtype:
+         description: 'The type of message, e.g. `m.image`, `m.text`'
+         type: string
++      m.social.body:
++        description: |-
++          An alternative plain-text `body` for social-media clients.
++
++          This field MUST only be set when `body` is also present. It MUST NOT be
++          set on `m.social.post` events.
++
++          A client which supports social-media conventions SHOULD render
++          `m.social.body` in place of `body` when displaying the event as a post.
++          A client with no knowledge of those conventions ignores the field and
++          renders `body` as it would for any other message.
++        type: string
++      m.social.formatted_body:
++        description: |-
++          An alternative formatted `formatted_body` for social-media clients.
++
++          This field MUST only be set when `formatted_body` (and `format`) is also
++          present. It MUST NOT be set on `m.social.post` events.
++
++          A client which supports social-media conventions SHOULD render
++          `m.social.formatted_body` in place of `formatted_body` when displaying
++          the event as a post.
++        type: string
++      m.social.relates_to:
++        description: |-
++          A reference to a post in another room, such as a repost or a
++          cross-posted reply.
++
++          This is a distinct block from `m.relates_to`, and carries none of that
++          mechanism's server-side aggregation, bundling or thread-rollup behaviour.
++        type: object
++        title: m.social.relates_to
++        properties:
++          rel_type:
++            type: string
++            enum:
++              - m.social.repost
++              - m.social.reply
++            description: |-
++              The type of the relationship: `m.social.repost` for a repost or
++              quote-post, or `m.social.reply` for a cross-posted reply.
++          event_id:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++            description: The event ID of the referenced post.
++          room_id:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++            description: The room the referenced post was sent in.
++          sender:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++            description: The Matrix ID of the referenced post's author.
++          content:
++            type: object
++            description: |-
++              A full copy of the referenced post's entire `content` at reference
++              time.
++
++              This MUST NOT be present alongside `content_inline: true`.
++          content_inline:
++            type: boolean
++            description: |-
++              Set in place of `content` when the outer event's own `content` is
++              already an identical duplicate of the referenced post.
++
++              Only meaningful for `rel_type: "m.social.repost"`, and MUST NOT be
++              set for `rel_type: "m.social.reply"`.
++          displayname:
++            type: string
++            description: |-
++              A snapshot of the referenced post's author's display name at
++              reference time.
++          via:
++            type: array
++            items:
++              type: string
++            description: |-
++              A list of servers to try when resolving `room_id`, following the
++              same convention as `m.space.child`. See [Routing](/appendices/#routing).
++        required:
++          - rel_type
++          - event_id
++          - room_id
++          - sender
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.social.post.yaml b/data/event-schemas/schema/m.social.post.yaml
+new file mode 100644
+index 0000000..f5fc564
+--- /dev/null
++++ b/data/event-schemas/schema/m.social.post.yaml
+@@ -0,0 +1,28 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++description: |-
++  A piece of social-media content submitted to a profile or group room.
++
++  Its `content` is structurally identical to `m.room.message`: the same
++  `msgtype`, `body`, `formatted_body`, media fields and so on. It is not a new
++  content schema, only a different top-level event `type`, so existing
++  message-handling code can be reused for posts.
++
++  The `m.social.body` and `m.social.formatted_body` fields MUST NOT be set on
++  `m.social.post` events.
++properties:
++  content:
++    allOf:
++      - $ref: m.room.message.yaml#/properties/content
++    description: |-
++      Structurally identical to the `content` of an `m.room.message` event.
++      The `m.social.body` and `m.social.formatted_body` fields MUST NOT be set.
++  type:
++    enum:
++      - m.social.post
++    type: string
++title: Social post
++type: object
+diff --git a/data/event-schemas/schema/m.social.profile_user_id.yaml b/data/event-schemas/schema/m.social.profile_user_id.yaml
+new file mode 100644
+index 0000000..2d17392
+--- /dev/null
++++ b/data/event-schemas/schema/m.social.profile_user_id.yaml
+@@ -0,0 +1,31 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  Identifies the single Matrix user that a profile room is a profile *of*.
++
++  The event always uses an empty `state_key`, so a room has at most one
++  `m.social.profile_user_id` at a time.
++properties:
++  content:
++    properties:
++      user_id:
++        description: The Matrix ID of the user whose profile this room represents.
++        type: string
++        format: mx-user-id
++        pattern: "^@"
++    required:
++      - user_id
++    type: object
++  state_key:
++    description: A zero-length string.
++    pattern: '^$'
++    type: string
++  type:
++    enum:
++      - m.social.profile_user_id
++    type: string
++title: Profile room owner
++type: object
