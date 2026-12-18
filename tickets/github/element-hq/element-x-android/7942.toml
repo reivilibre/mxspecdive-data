@@ -1,0 +1,78 @@
+repository = "element-hq/element-x-android"
+number = 7942
+title = "Japanese poll crash like #7596 (a11y_polls_percent_of_total), and downloadStrings.sh's placeholder check can't fail the sync"
+url = "https://github.com/element-hq/element-x-android/issues/7942"
+state = "open"
+labels = [
+    "O-Uncommon",
+    "S-Major",
+    "T-Defect",
+    "z-Crash",
+]
+author = "munimv2"
+created_at = "2026-10-15T16:08:25Z"
+updated_at = "2026-11-17T07:38:07Z"
+body = """
+### Steps to reproduce
+
+1. Set the device language to Japanese.
+2. Open a room with a poll whose results are shown and that has at least one vote (same setup as #7596).
+
+The Japanese `a11y_polls_percent_of_total` in `features/poll/api/src/main/res/values-ja/translations.xml` (develop, f62f5be) is:
+
+```
+総投票数うち%1$d% パーセント
+```
+
+`PollAnswerView` formats it with `pluralStringResource(R.plurals.a11y_polls_percent_of_total, percent, percent)` when `showVotes` is true and `votesCount != 0`. The `% パ` after `%1$d` isn't a valid conversion.
+
+Why the check added in #7612 didn't stop it: `checkForbiddenTerms.py` does flag this string (`Invalid placeholder "%"`), but `tools/localazy/downloadStrings.sh` can't fail on it:
+
+- `checkForbiddenTerms` runs in a `bash -c` child started by `xargs` (lines 120 and 124), so `forbiddenTermsResult=...` (line 95) is set in that child only. The parent's check at line 127 always sees 0.
+- The function returns 0 either way (its last command is the `if` with the assignment), so `xargs` exits 0 as well.
+
+So `sync-localazy.yml` (`downloadStrings.sh --all`) prints the error and then "Success!".
+
+### Outcome
+
+#### What did you expect?
+
+The poll renders, and the sync fails when `checkForbiddenTerms.py` finds an invalid placeholder.
+
+#### What happened instead?
+
+Reading the code, `pluralStringResource` should throw `java.util.UnknownFormatConversionException` for Japanese users, the same crash as #7596. I haven't run it on a device.
+
+Possible fixes:
+- Japanese text on Localazy: drop the stray `%` (`%1$d パーセント`) or escape it (`%1$d%%`). I haven't touched Localazy.
+- `downloadStrings.sh`: end `checkForbiddenTerms` with `return $status`, and in the parent use `... | xargs -L1 -P0 bash -c 'checkForbiddenTerms "$@"' _ || forbiddenTermsResult=1` for both calls (`xargs` exits 123 when a child fails; the `||` keeps `set -e` from stopping the script before line 127). Other strings the script already flags may then show up too.
+
+This was found by an open census of translations that crash Android apps (https://github.com/munimtechnologies/android-translation-crash-census). The census and this report were made with AI agents (Claude). I read the strings, the script and the call site on develop. I didn't run the sync script or the app.
+
+MV2 of Munim, Inc.
+
+### Your phone model
+
+_No response_
+
+### Operating system version
+
+_No response_
+
+### Application version and app store
+
+develop at f62f5be (read in source, not run)
+
+### Homeserver
+
+_No response_
+
+### Will you send logs?
+
+No
+
+### Will you submit a Pull Request?
+
+No"""
+
+[mentions]

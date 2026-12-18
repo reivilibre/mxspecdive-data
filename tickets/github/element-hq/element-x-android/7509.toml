@@ -1,0 +1,62 @@
+repository = "element-hq/element-x-android"
+number = 7509
+title = "Crash at startup after upgrading from an older version: SQLDelight migrations never run (`SqlCipherDriverFactory.onUpgrade` does not call `super`)"
+url = "https://github.com/element-hq/element-x-android/issues/7509"
+state = "closed"
+labels = []
+author = "jeheja"
+created_at = "2026-08-22T15:01:04Z"
+updated_at = "2026-08-26T11:54:50Z"
+body = """
+### Steps to reproduce
+
+1. Install an older build whose session database predates migrations 9–11 (e.g. the 25.05.4 release APK).
+2. Launch it once (the session database is created at schema level 9). Signing in is not required.
+3. Install a current build over it (reproduced with builds of v26.08.2 and of today's `develop` — `libraries/encrypted-db` is unmodified in our fork).
+4. Launch.
+
+### Outcome
+
+**What did you expect?**
+The session database is migrated (migrations 9, 10, 11) and the app starts.
+
+**What happened instead?**
+Crash before the login screen, 100 % reproducible:
+```
+android.database.sqlite.SQLiteException: no such column: SessionData.position (code 1): , while compiling: SELECT SessionData.userId, ... SessionData.position, SessionData.lastUsageIndex, ... FROM SessionData ORDER BY lastUsageIndex DESC
+    at net.zetetic.database.sqlcipher.SQLiteConnection.nativePrepareStatement(Native Method)
+    ...
+    at app.cash.sqldelight.driver.android.AndroidSqliteDriver.executeQuery
+    at io.element.android.features.migration.impl.migrations.AppMigration02.migrate
+    at io.element.android.features.migration.impl.MigrationPresenter$present$1$1.invokeSuspend
+```
+
+**Cause.** `libraries/encrypted-db/src/main/kotlin/io/element/encrypteddb/SqlCipherDriverFactory.kt` overrides `AndroidSqliteDriver.Callback.onUpgrade` to invoke the re-key callback (since #6774) but never calls `super.onUpgrade(db, oldVersion, newVersion)`, which is what runs `schema.migrate()`. So no `.sqm` migration is ever executed on upgrade, while SQLite's `user_version` is still bumped afterwards — the database then *claims* to be current with the old schema, so a later fixed build does not retry the migration either. Users updating monthly rarely hit this (they had migrations 9/10 applied by earlier callback implementations), but anyone skipping a few releases does, and every future migration will crash upgrading users.
+
+**Fix.** Call `super.onUpgrade(db, oldVersion, newVersion)` before the re-key callback. Verified on device: 25.05.4 → patched build starts and migrates correctly. PR follows.
+
+### Your phone model
+
+Pixel 8 Pro
+
+### Operating system version
+
+Android 17
+
+### Application version and app store
+
+Fork build of v26.08.2 (jeheja/feral-android, `libraries/encrypted-db` unmodified); also present in develop @ 477aa36640
+
+### Homeserver
+
+feralisme.fr (Synapse)
+
+### Will you send logs?
+
+No (stack trace above)
+
+### Will you submit a Pull Request?
+
+Yes"""
+
+[mentions]

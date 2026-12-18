@@ -1,0 +1,144 @@
+repository = "element-hq/element-x-android"
+number = 7992
+title = "ANR: main thread blocked by CRL verification monitor held during HTTP I/O"
+url = "https://github.com/element-hq/element-x-android/issues/7992"
+state = "closed"
+labels = [
+    "O-Uncommon",
+    "S-Major",
+    "T-Defect",
+]
+author = "PekhterevOleg"
+created_at = "2026-10-23T10:26:14Z"
+updated_at = "2026-10-28T11:01:09Z"
+body = """
+### Steps to reproduce
+
+1. Use Element X Android 26.10.0 on a Samsung Galaxy S24 Ultra (SM-S928B), Android 16.
+2. Use the application normally and open an encrypted room bridged from a Telegram channel.
+3. Intermittently the entire UI stops responding. Android eventually reports an input-dispatch ANR.
+
+Reproduction is intermittent, not deterministic. The issue occurs on both mobile data and Wi-Fi. Opening the bridged room is an observed trigger, not evidence that the room contents cause the ANR. Historical traces also show other entry points, including SpaceRoomList.paginate and Encryption.userIdentity.
+
+### Outcome
+
+#### What did you expect?
+
+Certificate revocation checks and waits for concurrent verification must not block the Android main thread. When CRL HTTP I/O is slow or unavailable, the UI should remain responsive, including access to cached rooms and messages.
+
+#### What happened instead?
+
+The main thread blocks while acquiring a sun.security.provider.certpath.URICertStore monitor. Another thread holds that same monitor while waiting for blocking HTTP I/O to fetch a CRL. Android reports "Input dispatching timed out" (approximately 10 seconds for a MotionEvent).
+
+Twenty historical Element X ANR process sections from October 22–23 and two separate live ANR reproductions on October 23 (14:20 and 14:58 +0500) show the same pattern: 22 sections in total. The owning thread is in network I/O in all 22.
+
+A live ANR shows the main thread entering through ThreadListService.paginate while notification fetching owns the monitor. Another independently captured ANR shows Encryption.userIdentity as the main-thread entry point. This is not limited to pagination.
+
+
+### Confirmed live ANR and monitor owner
+
+Timestamp: 2026-10-23 14:20:26.421630134 +0500 (09:20:26 UTC). PID 29946. Intermediate stack frames and R8 mapping IDs omitted.
+
+```text
+"main" prio=5 tid=1 Blocked
+  at sun.security.provider.certpath.URICertStore.engineGetCRLs
+  - waiting to lock <0x0679d745> (a sun.security.provider.certpath.URICertStore)
+    held by thread 59
+  at java.security.cert.CertStore.getCRLs
+  at sun.security.provider.certpath.DistributionPointFetcher.getCRLs
+  at sun.security.provider.certpath.RevocationChecker.checkCRLs
+  at java.security.cert.CertPathValidator.validate
+  at android.sec.enterprise.certificate.DelegatingCertPathValidator.engineValidate
+  at org.rustls.platformverifier.CertificateVerifier.verifyCertificateChain
+  at org.matrix.rustcomponents.sdk.UniffiLib.ffi_matrix_sdk_ffi_rust_future_poll_void
+  at org.matrix.rustcomponents.sdk.ThreadListService$paginate$3.invoke
+  at org.matrix.rustcomponents.sdk.Matrix_sdk_ffiKt.uniffiRustCallAsync
+  at kotlinx.coroutines.DispatchedTask.run
+  at androidx.compose.ui.platform.AndroidUiDispatcher.performTrampolineDispatch
+  at app.cash.molecule.AndroidUiDispatcher$dispatchCallback$1.run
+  at android.os.Handler.handleCallback
+  at android.os.Looper.loop
+```
+
+Same monitor owner:
+
+```text
+"DefaultDispatcher-worker-7" daemon prio=5 tid=59 Native
+  at java.net.SocketInputStream.socketRead0
+  at com.android.okhttp.internal.http.Http1xStream.readResponseHeaders
+  at com.android.okhttp.internal.huc.HttpURLConnectionImpl.getInputStream
+  at sun.security.provider.certpath.URICertStore.engineGetCRLs(URICertStore.java:396)
+  - locked <0x0679d745> (a sun.security.provider.certpath.URICertStore)
+  at sun.security.provider.certpath.RevocationChecker.checkCRLs
+  at java.security.cert.CertPathValidator.validate
+  at org.rustls.platformverifier.CertificateVerifier.verifyCertificateChain
+  at org.matrix.rustcomponents.sdk.UniffiLib.ffi_matrix_sdk_ffi_rust_future_poll_rust_buffer
+  at org.matrix.rustcomponents.sdk.NotificationClient$getNotifications$3.invoke
+  at org.matrix.rustcomponents.sdk.Matrix_sdk_ffiKt.uniffiRustCallAsync
+  at kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.run
+```
+
+Related log: Long monitor contention with the same owner for 68.509 s (14:21:16.971 +0500). This is another thread's wait, not a measurement of main-thread wait.
+
+### Independent reproduction: Encryption.userIdentity
+
+2026-10-23 14:58:03.336274040 +0500 (09:58:03 UTC), PID 30338; input-dispatch ANR (MotionEvent 10001 ms). The preserved ANR, not the restarted process, is the source of the stacks.
+
+```text
+"main" prio=5 tid=1 Blocked
+  at sun.security.provider.certpath.URICertStore.engineGetCRLs
+  - waiting to lock <0x02792dfa> (a sun.security.provider.certpath.URICertStore)
+    held by thread 62
+  at sun.security.provider.certpath.RevocationChecker.checkCRLs
+  at java.security.cert.CertPathValidator.validate
+  at org.rustls.platformverifier.CertificateVerifier.verifyCertificateChain
+  at org.matrix.rustcomponents.sdk.UniffiLib.ffi_matrix_sdk_ffi_rust_future_poll_rust_buffer
+  at org.matrix.rustcomponents.sdk.Encryption$userIdentity$3.invoke
+  at org.matrix.rustcomponents.sdk.Matrix_sdk_ffiKt.uniffiRustCallAsync
+  at kotlinx.coroutines.DispatchedTask.run
+  at androidx.compose.ui.platform.AndroidUiDispatcher.performTrampolineDispatch
+  at app.cash.molecule.AndroidUiDispatcher$dispatchCallback$1.run
+  at android.os.Looper.loop
+
+"Thread-26" prio=5 tid=62 Native
+  at java.net.SocketInputStream.socketRead0
+  at com.android.okhttp.internal.http.Http1xStream.readResponseHeaders
+  at com.android.okhttp.internal.huc.HttpURLConnectionImpl.getInputStream
+  at sun.security.provider.certpath.URICertStore.engineGetCRLs(URICertStore.java:396)
+  - locked <0x02792dfa> (a sun.security.provider.certpath.URICertStore)
+  at sun.security.provider.certpath.RevocationChecker.checkCRLs
+  at java.security.cert.CertPathValidator.validate
+  at org.rustls.platformverifier.CertificateVerifier.verifyCertificateChain
+```
+
+There is no evidence of damaged encryption keys. Encryption.userIdentity is an entry point into TLS verification in this trace, not an observed cryptographic failure.
+
+### Network context and limits
+
+The homeserver leaf's CRL distribution point is http://yr2.c.lencr.org/11.crl. At ~14:22–14:23 +0500, requests from the phone's ADB shell UID to a DNS-selected CDN address returned no HTTP bytes during a bounded ~13-second test. The same Host/path via another CDN address returned a complete HTTP 200 CRL; a later retry to the first address succeeded. A control HTTP hostname also failed in that window. Earlier phone tests, including requests over mobile data, succeeded.
+
+These observations indicate transient network trouble, but do not locate it or prove a Let's Encrypt-specific outage. The exact URL used by the blocked Java object was not extracted; the leaf CRL URL is a candidate, not a captured HTTP Host. ADB shell routing may differ from the app's Java HTTP stack or per-app network routing. The main-thread CRL monitor wait is independently established by matching ANR stacks.
+
+### Related work
+
+- https://github.com/rustls/rustls-platform-verifier/issues/256
+- https://github.com/element-hq/element-x-android/pull/7791
+- https://github.com/element-hq/element-x-android/pull/7817
+- https://github.com/element-hq/element-x-android/pull/7830
+- https://github.com/element-hq/element-x-android/pull/7901
+
+These PRs are already in 26.10.0; this report does not ask to reapply them. In tag v26.10.0 (and develop as checked), RustThreadsListService.paginate() calls inner.paginate() without switching dispatchers inside the method. The observed call executes on the main dispatcher. PR #7901 addresses fetching/mapping thread items, but does not wrap this pagination call.
+
+Could the remaining FFI entry points, including pagination and identity lookup, be made main-safe, or could certificate verification be isolated from the UI thread? Moving notification fetching alone cannot prevent the shared-monitor wait if a main-thread SDK call enters revocation checking at the same time.
+
+No TLS/revocation checks were disabled, no app data was cleared, and sessions/E2EE keys remained intact.
+
+### Your phone model
+
+Samsung Galaxy S24 Ultra (SM-S928B)
+
+### Operating system version
+
+Android 16, build S92…"""
+
+[mentions]

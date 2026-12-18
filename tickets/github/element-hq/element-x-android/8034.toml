@@ -1,0 +1,65 @@
+repository = "element-hq/element-x-android"
+number = 8034
+title = "`hideKeyboardAndAwaitAnimation()` replaces Compose’s window insets listener, so `imePadding()` stops receiving updates for the rest of the Activity"
+url = "https://github.com/element-hq/element-x-android/issues/8034"
+state = "open"
+labels = []
+author = "interruptor"
+created_at = "2026-10-29T14:34:00Z"
+updated_at = "2026-10-29T14:34:00Z"
+body = """
+### Steps to reproduce
+
+1. Start the app, enter any room, and focus the composer until the keyboard appears, then rotate into landscape. The composer sits flush against the keyboard (screenshot A).
+2. Rotate back into portrait, open the room list, tap “+”, search for a user, and choose the result. Selecting it calls `View.hideKeyboardAndAwaitAnimation()` inside `StartChatView`. Close the “Start a chat with this new contact?” sheet and exit the “Start chat” screen.
+3. Re-enter the room, focus the composer again, and rotate to landscape.
+
+Screenshot A (step 1):
+
+![Screenshot A: composer right above the keyboard](https://raw.githubusercontent.com/int-tech-systems/element-x-android/issue-assets/keyboard-helper-insets-a-fresh-process.png)
+
+Screenshot B (step 3):
+
+![Screenshot B: composer below the top bar, space over the keyboard](https://raw.githubusercontent.com/int-tech-systems/element-x-android/issue-assets/keyboard-helper-insets-b-after-helper.png)
+
+### Outcome
+
+- **Expected:** Identical layout to the one from step 1.
+- **Actual:** The composer ends up under the top bar, with a wide empty gap above the keyboard (screenshot B). The IME inset captured in portrait remains applied. From then on, any Compose code that depends on window insets (`imePadding()`, `systemBarsPadding()`, `WindowInsets.isImeVisible`) no longer receives non-animated updates for the remainder of the Activity’s lifetime. Keyboard show and hide animations still appear correct, because `WindowInsetsAnimationCompat.Callback.onProgress` continues to refresh the insets throughout the animation and thereby masks the underlying defect.
+
+**Cause:**
+In `libraries/androidutils/.../ui/View.kt` the API 30+ path inside `hideKeyboardAndAwaitAnimation()` installs `setOnApplyWindowInsetsListener { ... }` on its receiver view, then later clears it via `setOnApplyWindowInsetsListener(null)` after the IME hides. The only caller passes `LocalView.current` (the `AndroidComposeView`). Compose registers its own listener on that exact view with `ViewCompat.setOnApplyWindowInsetsListener` (`WindowInsetsHolder` / `InsetsListener`), and `ViewCompat` occupies the same platform listener slot. Consequently the helper overwrites Compose’s listener and then removes it. Compose re-registers the listener only once the final `WindowInsets` consumer leaves the composition, an event that never occurs while the app remains open.
+
+**Suggested fix:**
+Do not modify the view’s insets listener. Two candidate approaches:
+- Await `WindowInsets.isImeVisible` becoming false from the Compose side (`snapshotFlow` with a timeout), or
+- Attach a `ViewTreeObserver.OnPreDrawListener` and inspect `ViewCompat.getRootWindowInsets(view)?.isVisible(ime())`.
+
+We hit this while working on #1464 and applied the first option in that change.
+
+### Your phone model
+
+Android Emulator, 1080×2340 at 440 dpi
+
+### Operating system version
+
+Android 14 (API 34)
+
+### Application version and app store
+
+26.10.1 built from source (tag v26.10.1, fdroid debug), Compose BOM 2026.09.00
+
+### Homeserver
+
+private Synapse (not relevant)
+
+### Will you send logs?
+
+No, UI-only and reproducible with the steps above
+
+### Will you submit a Pull Request?
+
+Yes
+"""
+
+[mentions]

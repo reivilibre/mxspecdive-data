@@ -1,0 +1,160 @@
+repository = "element-hq/element-x-android"
+number = 7848
+title = "Opening a room containing an m.sticker kills the app with SIGSYS (seccomp, statx) on Android 9 / 32-bit ARM"
+url = "https://github.com/element-hq/element-x-android/issues/7848"
+state = "closed"
+labels = [
+    "O-Uncommon",
+    "S-Major",
+    "X-Needs-Rust",
+]
+author = "t-v"
+created_at = "2026-10-03T18:20:23Z"
+updated_at = "2026-10-13T13:51:36Z"
+body = """
+### Steps to reproduce
+
+1. Use a device running **Android 9 (API 28) on 32-bit ARM (`armeabi-v7a`)**.
+2. Open any room — **encryption is irrelevant, an unencrypted room reproduces it**.
+3. Have any client send a single **`m.sticker`** event into that room. Any sticker works; a **136-byte 64×64 PNG** is enough.
+4. Open that room in Element X.
+
+The process is killed the instant the timeline renders. The room then becomes permanently unopenable — the only way back in is to have the sticker redacted.
+
+### Outcome
+
+#### What did you expect?
+
+The room opens and the sticker renders, or at worst fails to render gracefully.
+
+#### What happened instead?
+
+The app dies instantly with a native `SIGSYS` from seccomp. No crash dialog, no ANR, no Java exception, no `FATAL EXCEPTION` in logcat — the launcher simply reappears.
+
+Because it is a **native** crash below the JVM, it produces **no Java stack trace and no Play Console report**, which is likely why this has gone unreported despite being 100% reproducible.
+
+The cause is that Element X calls **`statx`** (ARM syscall 397) while rendering an `m.sticker`. Android 9 does not allowlist `statx`, so seccomp-bpf traps it with a fatal `SIGSYS`. Full evidence below.
+
+### Your phone model
+
+Samsung SM-T380 (`gta2swifi`)
+
+### Operating system version
+
+Android 9 (API 28), `armeabi-v7a`, kernel Linux 3.18.120
+Build fingerprint: `samsung/gta2swifidx/gta2swifi:9/PPR1.180610.011/T380DXS4CUD3:user/release-keys`
+
+### Application version and app store
+
+Element X 26.09.2 (versionCode 202609020), Google Play.
+Note this device is inside the declared support range — the APK's `minSdk` is 24.
+
+### Homeserver
+
+Synapse (self-hosted), room version 10, unencrypted. Not server-specific — see the controlled pair below, where a locally generated 136-byte PNG crashes.
+
+### Will you send logs?
+
+No
+
+A rageshake would not capture this: the crash is a native `SIGSYS` and `adb logcat` holds nothing beyond the fatal line. The actual evidence is the tombstone, included in full below.
+
+### Will you submit a Pull Request?
+
+No
+
+Happy to run any diagnostic or test build against the affected device, though — it is still available.
+
+---
+
+## The crash
+
+Verbatim from `adb shell dumpsys dropbox --print`. **13 separate crashes are banked on this device and all 13 are identical** apart from one register.
+
+```
+Process: io.element.android.x
+PID: 27527
+Package: io.element.android.x v202609020 (26.09.2)
+Foreground: Yes
+Build: samsung/gta2swifidx/gta2swifi:9/PPR1.180610.011/T380DXS4CUD3:user/release-keys
+
+ABI: 'arm'
+pid: 27527, tid: 20080, name: DefaultDispatch  >>> io.element.android.x <<<
+signal 31 (SIGSYS), code 1 (SYS_SECCOMP), fault addr --------
+Cause: seccomp prevented call to disallowed arm system call 397
+    r0  00000117  r1  82195747  r2  00001000  r3  000007ff
+    r4  7d5d40c8  r5  7d5d4380  r6  7d5d41e8  r7  0000018d
+    r8  00001000  r9  82195747  r10 6a922de8  r11 00000117
+    ip  7d5d4098  sp  7d5d4088  lr  83da5753  pc  a9d8cf50
+
+backtrace:
+    #00 pc 00019f50  /system/lib/libc.so (syscall+32)
+    #01 pc 022ab74f  .../split_config.armeabi_v7a.apk (offset 0x34000)
+    #02 pc 022ab59d  .../split_config.armeabi_v7a.apk (offset 0x34000)
+    #03 pc 022ab679  .../split_config.armeabi_v7a.apk (offset 0x34000)
+    #04 pc 022ab521  .../split_config.armeabi_v7a.apk (offset 0x34000)
+    #05 pc 022a9da1  .../split_config.armeabi_v7a.apk (offset 0x34000)
+    #06 pc 022aa6db  .../split_config.armeabi_v7a.apk (offset 0x34000)
+    #07 pc 00b051e3  .../split_config.armeabi_v7a.apk (offset 0x34000)
+    #08 pc 00cce963  .../split_config.armeabi_v7a.apk (offset 0x34000)
+    #09 pc 00cb3f91  .../split_config.armeabi_v7a.apk (offset 0x34000)
+    #10 pc 0106c447  .../split_config.armeabi_v7a.apk (offset 0x34000)
+    #11 pc 00dced9b  .../split_config.armeabi_v7a.apk (offset 0x34000)
+    #12 pc 02500c77  .../split_config.armeabi_v7a.apk (offset 0x34000)
+    #13 pc 02506775  .../split_config.armeabi_v7a.apk (offset 0x34000)
+    #14 pc 00fd66c7  .../split_config.armeabi_v7a.apk (ffi_matrix_sdk_ffi_rust_future_poll_u64+14)
+    #15 pc 00013028  .../split_config.armeabi_v7a.apk (offset 0x14000)
+    #16 pc 00011c74  .../split_config.armeabi_v7a.apk (offset 0x14000)
+    #17 pc 000122a4  .../split_config.armeabi_v7a.apk (ffi_call+20)
+    #18 pc 00007688  .../split_config.armeabi_v7a.apk (offset 0x14000)
+    #19 pc 00012370  .../split_config.armeabi_v7a.apk (offset 0x14000)
+    #20 pc 000130b0  .../split_config.armeabi_v7a.apk (offset 0x14000)
+    #21 pc 00448017  .../oat/arm/base.odex (org.matrix.rustcomponents.sdk.UniffiLib.ffi_matrix_sdk_ffi_rust_future_poll_i8 [DEDUPED]+126)
+    #22 pc 00410175  /system/lib/libart.so (art_quick_invoke_stub_internal+68)
+    ...
+    #29 pc 00c1fe02  .../oat/arm/base.vdex (org.matrix.rustcomponents.sdk.Client$awaitRoomRemoteEcho$3.invoke+40)
+    ...
+    #34 pc 00e2457d  .../oat/arm/base.odex (org.matrix.rustcomponents.sdk.Matrix_sdk_ffiKt.uniffiRustCallAsync+2236)
+    #35 pc 00e232c1  .../oat/arm/base.odex (org.matrix.rustcomponents.sdk.Matrix_sdk_ffiKt$uniffiRustCallAsync$1.invokeSuspend+112)
+    #36 pc 00ae4b27  .../oat/arm/base.odex (kotlin.coroutines.jvm.internal.BaseContinuationImpl.resumeWith+94)
+    #37 pc 00d4d047  .../oat/arm/base.odex (kotlinx.coroutines.DispatchedTask.run+2198)
+    #39 pc 00dad86f  .../oat/arm/base.odex (kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.run+3310)
+```
+
+> Frames #21 and #29 are DEX-symbol approximations — #21 is explicitly `[DEDUPED]`, so the symbol is shared across identical method bodies. Please treat those two names as indicative rather than exact. Frames #01–#13 are unsymbolicated because the release `.so` is stripped.
+
+## Decoding the syscall
+
+ARM syscall **397** is **`statx`** (`arch/arm/tools/syscall.tbl`: `397 common statx sys_statx`), confirmed independently by `r7 = 0x18d = 397`.
+
+The argument registers are the useful part, and they are identical across **all 13 crashes** except one:
+
+| Reg | Value | `statx` parameter | Meaning |
+|---|---|---|---|
+| `r0` | *varies* — `0x4f`, `0x52`, `0x69`, `0x117`, … | `dirfd` | **an already-open file descriptor** |
+| `r1` | `0x82…747` | `pathname` | empty string |
+| `r2` | `0x1000` — **constant** | `flags` | `AT_EMPTY_PATH` |
+| `r3` | `0x7ff` — **constant** | `mask` | `STATX_BASIC_STATS` |
+| `r4` | stack | `statxbuf` | output buffer |
+
+`statx(fd, "", AT_EMPTY_PATH, STATX_BASIC_STATS, &buf)` is **`fstat()` on an open file descriptor**. Flags and mask never change and only the fd does, so this is a single code path being hit repeatedly on different files — the signature of a `File::metadata()`-style call.
+
+Frame #00 is libc's **generic `syscall()` wrapper**, not a libc `fstat`/`stat` function. The syscall number was therefore supplied by the caller: this is a **raw syscall issued from Rust code inside the bundled native library**, not something bionic did. Candidates worth checking are `std::fs` and any dependency that issues syscalls directly, e.g. `rustix`.
+
+## Why the usual `ENOSYS` fallback doesn't save it
+
+This is the crux.
+
+- This device's kernel is **Linux 3.18**. `statx` landed in **4.11**, so syscall 397 genuinely does not exist here. Normally that yields `-ENOSYS`, and every sane `statx` user falls back to `fstat`/`fstatat` on `ENOSYS`.
+- But **Android 9's seccomp-bpf policy traps non-allowlisted syscalls with `SCMP_ACT_TRAP`**, delivering a fatal `SIGSYS` *before* the kernel can return an errno. I checked `/system/etc/seccomp_policy/*.policy` on the device: **`statx` appears in none of them.**
+
+So the process dies at the syscall instruction and **the `ENOSYS` fallback is unreachable**. Note this also means a runtime availability probe cannot work — the probe itself is fatal. Only a compile-time cut or a `SIGSYS` handler can avoid it.
+
+Android allowlisted `statx` from **Android 10**, which is why this is invisible on newer devices and on `arm64`.
+
+## The controlled experiment
+
+To isolate which event provokes it, four rooms were created on one acc…"""
+
+[mentions]
+events = ["m.sticker"]

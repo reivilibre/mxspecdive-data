@@ -1,0 +1,105 @@
+repository = "element-hq/element-x-android"
+number = 8118
+title = "Element Call leaves the call after a 401 on the delayed-event restart when two token refreshes race (OIDC/MAS)"
+url = "https://github.com/element-hq/element-x-android/issues/8118"
+state = "open"
+labels = []
+author = "ivohtr"
+created_at = "2026-11-06T09:48:57Z"
+updated_at = "2026-11-06T09:48:57Z"
+body = """
+### Steps to reproduce
+
+1. 1:1 Element Call (MatrixRTC, LiveKit) between two Element X Android 26.10.1 users on a homeserver with MAS
+   (OIDC-native auth, default access-token TTL of 300 s).
+2. Stay in the call until the access token of one of the clients expires (~5 min after its last refresh).
+
+Server-side timeline (UTC, from Synapse / MAS / lk-jwt-service / LiveKit logs; IDs replaced by placeholders, user A is
+the one whose call ended):
+
+```
+09:13:15.488  user A  PUT  .../state/org.matrix.msc3401.call.member/_@userA:example.org_DEVA_m.call?org.matrix.msc4140.delay=3600000   200
+09:13:15.710  lk-jwt-service: scheduling delayed event job  delay_id=DELAY_A
+09:13:16.019  LiveKit: user A participant active  /  lk-jwt-service job: WaitingForInitialConnect -> Connected
+              (call runs normally, audio both ways)
+09:18:16.163  user A  POST /_matrix/client/unstable/org.matrix.msc4140/delayed_events/DELAY_A   401 "Token is not active"
+09:18:16.435  MAS     POST /oauth2/token (refresh)  200   UA: Element X/26.10.1 (samsung SM-F976B; Android 17; ...)
+09:18:16.725  MAS     POST /oauth2/token (refresh)  200   same UA, ~300 ms later - a second refresh
+09:18:16.752  user A  POST /_matrix/client/unstable/org.matrix.msc4140/delayed_events/DELAY_A   401 "Token is not active"
+09:18:16.860  LiveKit: user A participant closing  reason=CLIENT_REQUEST_LEAVE, isExpectedToResume=false
+09:18:16.917  lk-jwt-service job: Connected -> Disconnected  event=ParticipantDisconnectedIntentionally
+09:18:16.965  lk-jwt-service  POST .../delayed_events/DELAY_A/send   200
+09:18:17.039  LiveKit: user B participant closing  reason=CLIENT_REQUEST_LEAVE  (call ended because A left)
+```
+
+For comparison, user B's client hit the same expiry 7 s earlier and survived: a single refresh, then the retry
+succeeded.
+
+```
+09:18:09.093  user B  POST .../delayed_events/DELAY_B   401 "Token is not active"
+09:18:09.343  MAS     POST /oauth2/token (refresh)  200   (only one)
+09:18:09.376  user B  POST .../delayed_events/DELAY_B   200
+```
+
+### Outcome
+
+#### What did you expect?
+
+The call continues. The client refreshes its access token once and retries the delayed-event restart. A failed
+restart should not end the call, especially since:
+- the membership event was sent with a 1-hour delay (`delay=3600000`), so a restart 5 minutes in is far from urgent;
+- the delayed leave has already been delegated to lk-jwt-service (`/get_token` with the delay ID), which keeps it
+  alive while the participant is connected to LiveKit and sends it on `participant_left`.
+
+#### What happened instead?
+
+User A's client refreshed the access token **twice in ~300 ms**. The retry of the delayed-event restart then went
+out with the token that had already been superseded by the second refresh, got 401 again, and the client left the
+call on its own (`CLIENT_REQUEST_LEAVE`, `ParticipantDisconnectedIntentionally`), 5:00 after joining. The other
+participant's call ended 0.2 s later.
+
+It looks like two problems on the client side:
+1. concurrent token refreshes are not serialised (cf. #3028 — similar race, there it led to logouts), so a request can
+   be retried with a token that is no longer valid;
+2. a 401 on the delayed-event restart is treated as fatal for the call membership instead of
+   refresh-and-retry (or relying on the delegated delayed leave).
+
+Not every call is affected: other calls with the same two phones lasted 15-25 minutes without a drop.
+
+Side note, probably unrelated: every join also produces two `POST /delegate_delayed_leave` to lk-jwt-service 0.7.0
+that are rejected with 400 (`error reading body err=EOF while parsing a value at line 1 column 0` — empty body), and a
+`POST /_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave` to the homeserver that returns
+404. The delegation via `/get_token` works.
+
+### Your phone model
+
+Samsung SM-F976B (both participants)
+
+### Operating system version
+
+Android 17
+
+### Application version and app store
+
+Element X 26.10.1 (from the User-Agent; app store not recorded)
+
+### Homeserver
+
+Self-hosted ESS Community 26.9.3: Synapse, MAS 1.25.1, lk-jwt-service 0.7.0, LiveKit 1.13.7.
+Server-side mitigation applied afterwards: MAS `experimental.access_token_ttl` raised from 300 to 3600 s.
+
+### Will you send logs?
+
+No — server-side logs above; we can try to send a rageshake if it happens again.
+
+### Are you willing to provide a PR?
+
+No
+"""
+
+[mentions]
+mscs = [
+    3401,
+    4140,
+    4195,
+]

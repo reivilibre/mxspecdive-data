@@ -1,0 +1,54 @@
+repository = "element-hq/element-x-android"
+number = 7955
+title = "New account login (26.09.3+): login client and final client share the store → duplicate key backup and lost cross-signing keys"
+url = "https://github.com/element-hq/element-x-android/issues/7955"
+state = "closed"
+labels = [
+    "O-Frequent",
+    "S-Critical",
+    "T-Defect",
+]
+author = "JFrumen"
+created_at = "2026-10-16T17:45:04Z"
+updated_at = "2026-10-29T12:30:04Z"
+body = """
+### Summary
+
+Since 26.09.3, the first login of an account in Element X Android often leaves broken encryption: a duplicate key backup ("Something went wrong" when generating the recovery key) and/or lost cross-signing private keys ("Your key storage is out of sync", which entering the recovery key does not fix; only "Reset identity" does).
+
+### Cause (from the 26.09.4 source and server logs)
+
+`RustMatrixAuthenticationService.finalizeClientCreation()` (#7591) calls `clear()` on the client used for the OAuth login and immediately builds the final client on the same session paths. The comment there says the two SQLite stores "must never be opened at the same time", but the login client's SDK initialization task (cross-signing bootstrap, `Backups`, `Recovery::setup`; built with `autoEnableCrossSigning(true)`, `autoEnableBackups(true)`, `CrossProcessLockConfig.SingleProcess`) keeps running after `close()`.
+
+Server access logs show two TCP connections with the same access token right after login:
+- the login client: `whoami`, `keys/query`, `keys/upload`, `keys/device_signing/upload`, backup checks and `POST room_keys/version` (it never syncs);
+- the final client: sliding sync, its own backup checks and `POST room_keys/version`.
+
+Effects we observed (millisecond timestamps):
+1. Both clients find no backup and create one (`POST /room_keys/version` twice within ~1 ms). The app keeps the key of only one; if it is the older version, `PUT room_keys/keys` gets 403 and "Generate recovery key" fails. If the visible client's create failed, `Recovery::enable` returns `BackupExistsOnServer` → "Something went wrong" until the app is force-stopped.
+2. Only the login client bootstraps cross-signing, ~50 ms after the final client has opened the store. If the final client's first `keys/query` already sees the new public keys, the private keys are missing afterwards → "Your key storage is out of sync"; secret storage then lacks `m.cross_signing.*`.
+
+Happened on every new account we created (~15 accounts, Play Store and F-Droid builds of 26.09.4, Galaxy S21 Ultra / Z Fold4 / Tab S2, Pixel 7a, Galaxy A71). It did not happen before because accounts that already had cross-signing and a backup (created by another client) don't go through the bootstrap.
+
+### Steps to reproduce
+
+1. Homeserver with MAS (OIDC), registration enabled.
+2. In Element X: Create account (or first sign-in to an account without cross-signing/backup).
+3. Back in the app: Get recovery key → Generate.
+
+### Expected
+One key backup, cross-signing keys held by the final client, recovery key generated, no "out of sync".
+
+### Suggested fix
+Wait for (or cancel) the login client's encryption tasks before `close()`, or don't run the SDK initialization on the login client at all and let the final client bootstrap.
+
+### Workaround (server side, for other admins)
+A reverse proxy that, for a duplicate backup POST, forwards only the request from the connection that sliding-syncs, and holds Element X's `keys/device_signing/upload` for 3 s so the final client's first `keys/query` runs before the keys exist. With it, 4/4 new accounts ended with one backup, complete secret storage and a working recovery key.
+
+### Related, separate observation
+User verification steps are only sent when the encryption sliding-sync long-poll returns (30 s), so each SAS step can wait up to 30 s and flows hit the 60 s inactivity timeout (see also #6968). Shortening that long-poll server-side to 5 s made verification complete in ~10 s.
+
+Version: Element X 26.09.4 (Play Store and F-Droid). Homeserver: Synapse 1.163, MAS 1.27, simplified sliding sync.
+"""
+
+[mentions]

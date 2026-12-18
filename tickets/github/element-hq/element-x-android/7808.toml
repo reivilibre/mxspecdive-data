@@ -1,0 +1,72 @@
+repository = "element-hq/element-x-android"
+number = 7808
+title = "Maestro (local): `createRoom` to matrix.org sometimes gets no response, failing room and DM creation in ~30% of runs"
+url = "https://github.com/element-hq/element-x-android/issues/7808"
+state = "closed"
+labels = []
+author = "andreBurnt"
+created_at = "2026-09-28T22:07:50Z"
+updated_at = "2026-09-30T12:25:36Z"
+body = """
+### Steps to reproduce
+
+1. Any `Maestro (local)` run on an in-repo PR (runs listed below).
+2. `tests/roomList/createAndDeleteRoom.yaml` taps "Create". `createAndDeleteDM.yaml` sends the invite.
+3. In roughly 3 runs out of 10, the next step fails. In the room flow that is the 30 s `extendedWaitUntil` on "Invite people". In the DM flow it is the tap on "maestroelement2".
+
+The `test-results` artifact of each run has the app's `device-logcat.txt`. The Rust SDK's HTTP trace in it shows what the app was waiting for.
+
+- Room creation, runs with the 30 s wait: failed 8 of 27 (09-24 1/1, 09-25 0/6, 09-28 7/20). In all 8, `POST https://matrix-client.matrix.org/_matrix/client/v3/createRoom` was sent once (`num_attempt=1`). It had no response when the log ends, 32.8 to 33.8 s later. Other requests to the same host got responses in that window. The screenshot at the 30 s mark (`step-169-assertCondition-Invite_people.png`) shows the "Creating room…" dialog still spinning.
+- Room creation, passing runs: the same request got its response in 1.4 to 2.9 s (18 runs).
+- DM step, same runs (the DM flow has no added wait): failed 7 of 19, with the tap giving up at ~17 s. In all 7, the room created earlier in the run got its response in 1.4 to 2.8 s. The DM's own `createRoom` then had no response when the log ends, 19.5 to 20.4 s after it was sent. When the DM step passed (11 runs), that request got its response in 1.9 to 3.5 s.
+- For comparison, before the 30 s wait (09-18 to 09-24, excluding `ci/try-fixing-maestro-again`), the room creation step failed 24 of 83 times. Each time the tap on "Search for someone" gave up at ~17 s. On `ci/try-fixing-maestro-again`, two of the three runs with a 60 s wait on that step failed at the 60 s mark (the third passed it in under a second).
+
+Example, run 36392033582 (`device-logcat.txt`):
+
+```
+09-28 08:55:58.687 matrix_sdk::http_client: Serializing request request_type="ruma_client_api::room::create_room::v3::Request" ... RequestConfig { timeout: Some(30s), read_timeout: 60s, retry_limit: 3 } request_id="REQ-126"
+09-28 08:55:58.688 matrix_sdk::http_client::native: Sending request num_attempt=1 ... request_id="REQ-126" method=POST uri="https://matrix-client.matrix.org/_matrix/client/v3/createRoom"
+09-28 08:56:08.425 matrix_sdk::http_client: Got response ... conn_id="encryption"
+09-28 08:56:26.100 matrix_sdk::http_client: Got response ... conn_id="room-list"
+(no response or second attempt for REQ-126 - logcat ends 08:56:32.523, 33.8 s after the send)
+```
+
+Runs (each at `https://github.com/element-hq/element-x-android/actions/runs/<id>`):
+- room creation, no response: 36021891932 (on the branch that added the wait, before merge), 36392033582, 36393053322, 36400142720, 36406954042, 36411412920, 36430862304, 36431237636
+- DM creation, no response: 36391936950, 36391985453, 36404476752, 36410352360, 36417472969, 36426655818, 36430036326
+- both steps passed, responses in 1.6-2.4 s: 36108470059, 36162104835, 36363905290
+
+The artifacts expire 5 days after each run. The oldest one (36021891932) goes on 09-29, the 09-28 ones on 10-03.
+
+### Outcome
+
+#### What did you expect?
+
+`createRoom` either gets a response within a few seconds, or times out and is retried per its request config (`timeout: 30s`, `retry_limit: 3`). Then the flow continues or shows an error.
+
+#### What happened instead?
+
+In the failing runs the request was still unanswered well past the 1.4-3.5 s the passing runs took, with the "Creating room…" dialog still up. The 30 s wait in the flow does not help those runs, because at the 30 s mark the request is still open.
+
+One question I can't answer from the outside. In the 8 room-creation failures the log runs 32.8 to 33.8 s past the send, longer than the configured 30 s timeout. There is no timeout error and no `num_attempt=2`. The backoff in `crates/matrix-sdk/src/http_client/native.rs` starts at 500 ms, so I expected a second attempt around 30.5 s. Either the timeout didn't fire for this request, or the retry happens and isn't in the capture. That might also show whether the request is held on the matrix.org side or in the client (I can't tell). I don't know whether real users hit this outside CI.
+
+### Your phone model
+n/a (CI: reactivecircus/android-emulator-runner, pixel_7_pro, API 33, x86_64, google_apis)
+
+### Operating system version
+n/a
+
+### Application version and app store
+CI builds of each PR's head (`:app:assembleGplayDebug`), for the pull_request runs listed above
+
+### Homeserver
+matrix.org (the CI test account)
+
+### Will you send logs?
+No (the run artifacts linked above contain them)
+
+### Will you submit a Pull Request?
+No
+"""
+
+[mentions]

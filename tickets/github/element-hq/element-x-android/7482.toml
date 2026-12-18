@@ -1,0 +1,83 @@
+repository = "element-hq/element-x-android"
+number = 7482
+title = "Account provisioning deep link is silently ignored when it cold-starts the app"
+url = "https://github.com/element-hq/element-x-android/issues/7482"
+state = "closed"
+labels = [
+    "A-Navigation",
+    "A-Permalink",
+    "O-Occasional",
+    "S-Major",
+    "T-Defect",
+]
+author = "ara4n"
+created_at = "2026-08-19T20:57:20Z"
+updated_at = "2026-08-20T15:24:32Z"
+body = '''
+(filed by claude):
+
+### Steps to reproduce
+
+1. Have Element X installed with **no session** (fresh install, or all accounts signed out), and the app **not running** (swipe it away / `am force-stop`).
+2. Open an account-provisioning link, e.g. tap it in an email, or:
+   ```
+   adb shell am start -a android.intent.action.VIEW \
+     -d "https://mobile.element.io/element/?account_provider=example.com&login_hint=mxid:@alice:example.com"
+   ```
+3. The app cold-starts… onto the plain onboarding screen. `account_provider` and `login_hint` are gone. Nothing is logged about the link.
+4. Now repeat with the app already **warm** (onboarding screen showing) — the same link works: the "Sign in to example.com" confirmation appears and MAS receives the login hint.
+
+### Outcome
+
+#### What did you expect?
+
+The provisioning link should drive the sign-in flow regardless of whether it cold-starts the app. Cold start is arguably the *primary* case for these links — the user has just installed the app from the email/QR instructions and taps the link; the app is essentially never already running at that point.
+
+#### What happened instead?
+
+At cold start the login params are silently dropped and the user lands on default onboarding. No warning or log line indicates the link was ignored (the `Timber.w` branches in `onLoginLink` are not hit — see below).
+
+#### Why (code analysis, `develop` @ a1e86ad499)
+
+Two independent writers race to set the root nav target at cold start:
+
+1. **Intent path**: `MainActivity.onMainNodeInit` → `MainNode.handleIntent` → `waitForChildAttached<RootFlowNode>().handleIntent(intent)` → `onLoginLink(params)` → (no sessions) → `switchToNotLoggedInFlow(params)` → `backstack.safeRoot(NavTarget.NotLoggedInFlow(params))`.
+2. **Nav-state path**: `RootFlowNode.onBuilt` → `observeNavState` — the first emission is `LoggedInState.NotLoggedIn` → `switchToNotLoggedInFlow(null)` → `backstack.safeRoot(NavTarget.NotLoggedInFlow(null))`.
+
+`BackstackExt.safeRoot` only skips the `NewRoot` when the *identical* target is already in the stack — but `NotLoggedInFlow(params)` and `NotLoggedInFlow(null)` are different data-class values, so neither call dedupes against the other. Whichever runs **last** wins:
+
+- **Cold start**: the intent path typically completes first (it starts as soon as the node attaches), then the nav-state emission lands and replaces the root with `NotLoggedInFlow(null)` — the params are wiped. The drop is silent because `onLoginLink` itself succeeded; its result is clobbered afterwards.
+- **Warm start** (`onNewIntent`): nav state settled long ago, only the intent path runs → works.
+
+In our automated testing the cold-start ordering lost the params consistently.
+
+#### Suggested direction
+
+Make the default `NotLoggedIn` navigation yield to a pending/handled launch intent — e.g. defer the initial `observeNavState` root-switch until the launch intent has been resolved, or make `switchToNotLoggedInFlow(null)` a no-op when the current root is already a `NotLoggedInFlow` carrying params.
+
+### Your phone model
+
+Android emulator (arm64), two devices
+
+### Operating system version
+
+Android (emulator system image)
+
+### Application version and app store
+
+Debug build of `develop` (a1e86ad499), also reproduced on builds including #7404. The affected code path is unmodified mainline (`RootFlowNode` / `MainActivity` / `MainNode`).
+
+### Homeserver
+
+Local ESS (Synapse + matrix-authentication-service) — found by an automated cross-client E2EE test rig, which now works around it by only firing the link at a warm app.
+
+### Will you send logs?
+
+No (nothing relevant is logged — the drop is silent, which is part of the problem).
+
+### Will you submit a Pull Request?
+
+No
+'''
+
+[mentions]

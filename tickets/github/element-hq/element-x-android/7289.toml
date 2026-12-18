@@ -1,0 +1,131 @@
+repository = "element-hq/element-x-android"
+number = 7289
+title = "Custom map_style_url from .well-known is broken: MapTiler API key is appended unconditionally"
+url = "https://github.com/element-hq/element-x-android/issues/7289"
+state = "closed"
+labels = ["T-Defect"]
+author = "Norrodar"
+created_at = "2026-07-28T20:55:26Z"
+updated_at = "2026-08-12T13:09:08Z"
+body = """
+### Steps to reproduce
+
+1. Serve a `m.tile_server` block from `/.well-known/matrix/client`, as read since
+   #6886:
+
+```json
+   "m.tile_server": {
+     "map_style_url": "https://api.maptiler.com/maps/streets-v2/style.json?key=YOUR_KEY"
+   }
+```
+
+2. Sign in to Element X Android with an account on that homeserver
+3. Open a shared location from the timeline (tap the preview to go fullscreen)
+
+### Outcome
+
+**Expected:** the fullscreen map renders using the configured style.
+
+**What happened:** the map area is black. Only the MapLibre logo, the (i) button
+and the locate button render; the attribution dialog lists nothing but
+"MapLibre Android", i.e. no style was loaded at all.
+
+The static preview in the timeline still renders correctly — see below for why
+those two differ.
+
+### Cause
+
+`MapTilerTileServerStyleUriBuilder.build()` appends the API key outside the
+`if/else`, so it is added to the custom URL as well:
+
+`features/location/api/src/main/kotlin/io/element/android/features/location/api/internal/MapTilerTileServerStyleUriBuilder.kt`
+
+```kotlin
+return buildString {
+    if (customMapStyleUrl.isNullOrBlank()) {
+        val mapId = if (darkMode) darkMapId else lightMapId
+        append("$baseUrl/$mapId/style.json")
+    } else {
+        append(customMapStyleUrl)
+    }
+    append("?key=$apiKey")   // <-- also applied to customMapStyleUrl
+}
+```
+
+A custom URL that already carries its own key therefore becomes:
+
+```
+https://api.maptiler.com/maps/streets-v2/style.json?key=YOUR_KEY?key=<build-key>
+```
+
+The second `?` does not start a new query string, so the value of `key` is
+literally `YOUR_KEY?key=<build-key>` — an invalid key. MapTiler rejects it,
+MapLibre loads no style, and the result is a black surface.
+
+The existing unit tests pin this behaviour in
+`MapTilerTileServerStyleUriBuilderTest.kt`:
+`"https://custom.url/style.json"` is expected to produce
+`"https://custom.url/style.json?key=anApiKey"`.
+
+### Suggested fix
+
+Move `append("?key=$apiKey")` into the `isNullOrBlank()` branch, so the key is
+only added to URLs the app builds itself, and update the two custom-URL tests
+accordingly.
+
+Note this also means that today a custom style is always requested with the
+app's built-in key rather than the operator's — so a style private to the
+operator's own MapTiler account cannot work even without the double-`?` issue.
+
+### Workaround
+
+Appending a dangling parameter absorbs the injected key, since `?` is legal
+inside a query value:
+
+```
+https://api.maptiler.com/maps/streets-v2/style.json?key=YOUR_KEY&x=
+```
+
+This yields `...?key=YOUR_KEY&x=?key=<build-key>`, which MapTiler parses
+correctly. Element Web, which consumes `map_style_url` verbatim, keeps working.
+
+### Related: static previews ignore the custom style entirely
+
+`MapTilerStaticMapUrlBuilder.build()` in the same package does not take
+`customMapStyleUrl` as a parameter at all and reads only `BuildConfig.MAPTILER_*`.
+Timeline preview images are therefore always fetched from the built-in MapTiler
+account, including the shared coordinates, regardless of `m.tile_server`. Happy
+to file that separately if preferred — it seems worth its own issue, since it
+partly defeats the purpose of letting operators point at their own tile server.
+
+### Versions
+
+- Element X Android: 26.07.1 (Google Pixel Fold, Android 17)
+- Synapse: 1.157.2
+- Deployment: self-hosted
+
+### Your phone model
+
+Google Pixel Fold
+
+### Operating system version
+
+Android 17
+
+### Application version and app store
+
+Element X 26.07.1
+
+### Homeserver
+
+_No response_
+
+### Will you send logs?
+
+No
+
+### Will you submit a Pull Request?
+
+No"""
+
+[mentions]
