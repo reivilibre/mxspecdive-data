@@ -1,0 +1,355 @@
+diff --git a/content/client-server-api/modules/guest_access.md b/content/client-server-api/modules/guest_access.md
+index bbe0c83..29561d2 100644
+--- a/content/client-server-api/modules/guest_access.md
++++ b/content/client-server-api/modules/guest_access.md
+@@ -91,6 +91,11 @@ for [MatrixRTC](#matrixrtc):
+ 
+ * {{% added-in v="1.20" %}} [GET /rtc/transports](#get_matrixclientv1rtctransports)
+ 
++The following API endpoints are allowed to be accessed by guest accounts
++for reporting content:
++
++* [POST /safety/report/{txnId}](#post_matrixclientv1safetyreporttxnid)
++
+ #### Server behaviour
+ 
+ Servers MUST only allow guest users to join rooms if the
+diff --git a/content/client-server-api/modules/report_content.md b/content/client-server-api/modules/report_content.md
+index ab0e011..f72641c 100644
+--- a/content/client-server-api/modules/report_content.md
++++ b/content/client-server-api/modules/report_content.md
+@@ -9,8 +9,52 @@ review. This module defines a way for users to report content.
+ 
+ {{% http-api spec="client-server" api="report_content" %}}
+ 
++The room, event, and user reporting endpoints are deprecated in favour of the
++generic `POST /_matrix/client/v1/safety/report/{txnId}` endpoint, which covers a
++broader range of reportable entities.
++
++Reports submitted to the generic endpoint have a `type`, which selects the
++fields carried by the request body. Currently, only the `complaint` type is
++specified. Future proposals may add other types, such as an `appeal` type.
++
++Complaint reports require a `regarding` field identifying the entity the
++complaint is about (a user ID, event ID, room ID, room alias, server name
++prefixed with `server:`, MXC URI, the string `m.system` for complaints about the
++reporting system itself, or a common namespaced identifier), and a `harm` field
++naming the type of harm being reported. The `harm` values are defined by
++MSC4456. A `description` may be supplied, and is required if the harm is a
++"General/Other" identifier, starts with `m.other`, or is a custom identifier.
++
++When a report is accepted, the server responds with a `report_id` identifying
++the report within the homeserver's system. It currently has no use, and clients
++may discard it.
++
+ #### Server behaviour
+ 
++The generic report endpoint MUST be available to [guest users](#guest-access).
++
++Servers reject reports with `M_INVALID_PARAM` if the `type` or `harm` is unknown
++to them. Servers MUST support the `complaint` type and all specified harm
++identifiers, but are not required to support unstable ones.
++
++The generic report endpoint may fail with the following error codes:
++
++* `M_LIMIT_EXCEEDED` (429) if the caller is rate limited.
++* `M_BAD_JSON` (400) if a required field is missing, notably the `type`, or if a
++  field is too long or too short.
++* `M_INVALID_PARAM` (400) if the `type` or `harm` is unknown to the server.
++* `M_NOT_FOUND` (404) if the reported identifier does not exist or is unknown.
++  Servers MUST NOT return this error for `m.system` complaints.
++* `M_FORBIDDEN` (403) if the caller cannot file the report, for example because
++  the server has banned them from filing reports or because they do not have
++  visibility on the reported entity.
++
++Servers MAY use `M_NOT_FOUND` and `M_FORBIDDEN`. The remaining error codes MUST
++only be returned in applicable cases. This is to allow servers to suit their own
++regulatory requirements and needs: for example, a server might validate that a
++reported event is visible to the reporter, but choose not to return an error if
++it is not, flagging the report internally instead.
++
+ Servers are free to handle the reported content however they desire.
+ This may be a dedicated room to alert server administrators to the
+ reported content or some other mechanism for notifying the appropriate
+diff --git a/data/api/client-server/report_content.yaml b/data/api/client-server/report_content.yaml
+index c4c7e42..e52a8d4 100644
+--- a/data/api/client-server/report_content.yaml
++++ b/data/api/client-server/report_content.yaml
+@@ -19,6 +19,7 @@ paths:
+   "/rooms/{roomId}/report":
+     post:
+       x-addedInMatrixVersion: "1.13"
++      deprecated: true
+       summary: Report a room as inappropriate.
+       description: |-
+         Reports a room as inappropriate to the server, which may then notify
+@@ -26,6 +27,10 @@ paths:
+         implementations. The caller is not required to be joined to the room to
+         report it.
+ 
++        This endpoint is deprecated in favour of the generic
++        [`POST /_matrix/client/v1/safety/report/{txnId}`](/client-server-api/#post_matrixclientv1safetyreporttxnid)
++        endpoint.
++
+         Clients could infer whether a reported room exists based on the 404 response.
+         Homeservers that wish to conceal this information MAY return 200 responses
+         regardless of the existence of the reported room.
+@@ -98,12 +103,17 @@ paths:
+         - Reporting content
+   "/rooms/{roomId}/report/{eventId}":
+     post:
++      deprecated: true
+       summary: Report an event in a joined room as inappropriate.
+       description: |-
+         Reports an event as inappropriate to the server, which may then notify
+         the appropriate people. The caller must be joined to the room to report
+         it.
+ 
++        This endpoint is deprecated in favour of the generic
++        [`POST /_matrix/client/v1/safety/report/{txnId}`](/client-server-api/#post_matrixclientv1safetyreporttxnid)
++        endpoint.
++
+         Clients could infer whether a reported event or room exists based on the 404
+         response. Homeservers that wish to conceal this information MAY return 200
+         responses regardless of the existence of the reported event or room.
+@@ -182,6 +192,7 @@ paths:
+   "/users/{userId}/report":
+     post:
+       x-addedInMatrixVersion: "1.14"
++      deprecated: true
+       summary: Report a user as inappropriate.
+       description: |-
+         Reports a user as inappropriate to the server, which may then notify
+@@ -189,6 +200,10 @@ paths:
+         implementations. The caller is not required to be joined to any rooms
+         that the reported user is joined to.
+ 
++        This endpoint is deprecated in favour of the generic
++        [`POST /_matrix/client/v1/safety/report/{txnId}`](/client-server-api/#post_matrixclientv1safetyreporttxnid)
++        endpoint.
++
+         Clients may wish to [ignore](/client-server-api/#ignoring-users) users after reporting them.
+ 
+         Clients could infer whether a reported user exists based on the 404 response.
+@@ -260,6 +275,212 @@ paths:
+                 $ref: definitions/errors/rate_limited.yaml
+       tags:
+         - Reporting content
++  "/v1/safety/report/{txnId}":
++    post:
++      summary: Report content, a user, or another entity as inappropriate.
++      description: |-
++        Reports an entity as inappropriate to the server, which may then notify
++        the appropriate people. How such information is delivered is left up to
++        implementations. The caller is not required to be joined to the room
++        containing the reported entity, or to any room the reported user is
++        joined to.
++
++        This endpoint is a generic replacement for the room, event, and user
++        reporting endpoints, and supports reporting additional entities such as
++        room aliases, server names, media, the reporting system itself, and
++        common namespaced identifiers. The type of report is selected by the
++        required `type` field of the request body. Currently, only `complaint`
++        reports are specified; other report types may be added by future
++        proposals.
++
++        The endpoint is available to [guest users](/client-server-api/#guest-access).
++
++        Clients could infer whether a reported entity exists based on the 404
++        response. Homeservers that wish to conceal this information MAY return 200
++        responses regardless of the existence of the reported entity.
++
++        Furthermore, it might be possible for clients to deduce whether a reported
++        entity exists by timing the response. This is because only a report for an
++        existing entity will require the homeserver to do further processing. To
++        combat this, homeservers MAY add a random delay when generating a response.
++      operationId: reportEntity
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: txnId
++          description: |-
++            The [transaction ID](/client-server-api/#transaction-identifiers) for this request. Clients should generate an
++            ID unique across requests with the same access token; it will be
++            used by the server to ensure idempotency of requests.
++          required: true
++          example: "35"
++          schema:
++            type: string
++      requestBody:
++        required: true
++        content:
++          application/json:
++            schema:
++              type: object
++              example: {
++                "type": "complaint",
++                "regarding": "@someguy:example.com",
++                "harm": "m.spam",
++                "description": "This user is spamming"
++              }
++              properties:
++                type:
++                  type: string
++                  description: |-
++                    The type of report being submitted. Currently, only `complaint`
++                    is specified. Other types may be added by future proposals.
++                  example: complaint
++                regarding:
++                  type: string
++                  description: |-
++                    The *primary* identifier the complaint is regarding. Currently,
++                    this can be one of the following:
++
++                    * A user ID
++                    * An event ID
++                    * A room ID
++                    * A room alias (note that room ID reports are more reliable
++                      because aliases can drift between rooms)
++                    * A server name (prefixed with `server:` to distinguish it from
++                      a namespaced identifier below)
++                    * An MXC URI (media URI)
++                    * The string `m.system` to denote a complaint regarding the
++                      reporting system itself
++                    * A [common namespaced identifier](/appendices/#common-namespaced-identifier-grammar)
++
++                    The identifiers are structured so that the server can identify
++                    each one individually. For example, a server knows that it is
++                    dealing with a user report if `regarding` starts with `@`.
++
++                    REQUIRED.
++                  example: "@someguy:example.com"
++                harm:
++                  type: string
++                  description: |-
++                    The type of harm being reported in this complaint. Currently,
++                    the available harms are defined by
++                    [MSC4456](https://github.com/matrix-org/matrix-spec-proposals/pull/4456).
++                    A future proposal is expected to advertise which custom harms
++                    (if any) the server supports. Servers reject the request if the
++                    harm identifier is unknown.
++
++                    This is the reporter's opinion and is not necessarily fact.
++
++                    REQUIRED.
++                  example: m.spam
++                description:
++                  type: string
++                  description: |-
++                    The text the user supplied to support this complaint. The input
++                    field presented to the user SHOULD ask them to *briefly*
++                    describe the content or harm caused.
++
++                    Cannot exceed 1024 bytes (before trimming whitespace).
++
++                    REQUIRED if `harm` is for a "General/Other" identifier, starts
++                    with `m.other`, or is a custom identifier. OPTIONAL otherwise.
++                    When provided, cannot be an empty string after trimming
++                    whitespace. Custom identifiers have a required `description`
++                    because the server/client cannot reasonably determine how
++                    self-describing the identifier is.
++                  example: This user is spamming
++              required:
++                - type
++            examples:
++              complaint:
++                value: {
++                  "type": "complaint",
++                  "regarding": "@someguy:example.com",
++                  "harm": "m.spam",
++                  "description": "This user is spamming"
++                }
++      responses:
++        "200":
++          description: The report was accepted by the server.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  report_id:
++                    type: string
++                    description: |-
++                      An [opaque identifier](/appendices/#opaque-identifiers) to
++                      uniquely represent this report in the homeserver's system.
++                      It currently has no use, and clients may discard it.
++                    example: report-12345
++                required:
++                  - report_id
++              examples:
++                response:
++                  value: {
++                    "report_id": "report-12345"
++                  }
++        "400":
++          description: |-
++            The request was malformed, or a required field was missing, or a
++            field was too long or too short. Alternatively, the `type` or `harm`
++            is unknown to the server.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                bad_json:
++                  value: {
++                    "errcode": "M_BAD_JSON",
++                    "error": "Missing required field 'regarding'."
++                  }
++                invalid_param:
++                  value: {
++                    "errcode": "M_INVALID_PARAM",
++                    "error": "Unknown harm 'm.unknown'."
++                  }
++        "403":
++          description: |-
++            The caller cannot file this report. For example, the server has banned
++            the caller from filing reports, or has determined that the caller does
++            not have visibility on the reported entity.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "You are not allowed to file this report."
++                  }
++        "404":
++          description: |-
++            The server cannot process the report because the reported identifier
++            does not exist or is unknown.
++
++            Servers MUST NOT return this error for `m.system` complaints.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "The reported entity was not found."
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - Reporting content
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+@@ -271,7 +492,7 @@ servers:
+       hostname:
+         default: localhost:8008
+       basePath:
+-        default: /_matrix/client/v3
++        default: /_matrix/client
+ components:
+   securitySchemes:
+     accessTokenBearer:
