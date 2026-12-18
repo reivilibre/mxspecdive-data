@@ -1,0 +1,423 @@
+diff --git a/data/api/client-server/rooms.yaml b/data/api/client-server/rooms.yaml
+index bc6da67..44c436d 100644
+--- a/data/api/client-server/rooms.yaml
++++ b/data/api/client-server/rooms.yaml
+@@ -163,9 +163,29 @@ paths:
+             type: string
+             format: mx-room-id
+             pattern: "^!"
++        - in: header
++          name: If-None-Match
++          description: |-
++            The 32-byte state accumulator digest the client already holds
++            for the room's current state. If the server's own digest for the
++            room state matches, it responds `304 Not Modified`.
++          required: false
++          example: 99d3ed0ae604d2fb5849f7280062e27ecea4425b64b25190e067e3d6a755680c
++          schema:
++            type: string
+       responses:
+         "200":
+           description: The current state of the room
++          headers:
++            ETag:
++              description: |-
++                The 32-byte state accumulator digest of the room's current
++                state. Servers SHOULD include this header on `200 OK`
++                responses so that conditional requests using `If-None-Match`
++                can be answered with `304 Not Modified`.
++              schema:
++                type: string
++                example: 99d3ed0ae604d2fb5849f7280062e27ecea4425b64b25190e067e3d6a755680c
+           content:
+             application/json:
+               schema:
+@@ -198,6 +218,11 @@ paths:
+                       "$ref": "../../event-schemas/examples/m.room.power_levels.yaml"
+                     }
+                   ]
++        "304":
++          description: |-
++            The room state has not changed: the client's `If-None-Match`
++            accumulator digest matches the server's own digest for the room's
++            current state. No body is returned.
+         "403":
+           description: |
+             You aren't a member of the room and weren't previously a member of the room.
+diff --git a/data/api/server-server/events.yaml b/data/api/server-server/events.yaml
+index 1795f0a..ccfde52 100644
+--- a/data/api/server-server/events.yaml
++++ b/data/api/server-server/events.yaml
+@@ -38,8 +38,30 @@ paths:
+           example: $helloworld:matrix.org
+           schema:
+             type: string
++        - in: header
++          name: If-None-Match
++          description: |-
++            The 32-byte state accumulator digest the requester already holds
++            for the room state at `event_id`. If the receiving server's own
++            digest for the same event matches, it responds `304 Not Modified`.
++            This parameter is optional; servers not implementing state
++            accumulators ignore it.
++          required: false
++          example: 99d3ed0ae604d2fb5849f7280062e27ecea4425b64b25190e067e3d6a755680c
++          schema:
++            type: string
+       responses:
+         "200":
++          headers:
++            ETag:
++              description: |-
++                The 32-byte state accumulator digest of the room state at
++                `event_id`. Servers SHOULD include this header on `200 OK`
++                responses so that conditional requests using `If-None-Match`
++                can be answered with `304 Not Modified`.
++              schema:
++                type: string
++                example: 99d3ed0ae604d2fb5849f7280062e27ecea4425b64b25190e067e3d6a755680c
+           description: |-
+             The fully resolved state for the room, prior to considering any state
+             changes induced by the requested event. Includes the authorisation
+@@ -85,6 +107,11 @@ paths:
+                 required:
+                   - auth_chain
+                   - pdus
++        "304":
++          description: |-
++            The state at the requested event has not changed: the requester's
++            `If-None-Match` accumulator digest matches the server's own digest
++            for that event. No body is returned.
+   "/state_ids/{roomId}":
+     get:
+       summary: Get all the state event IDs of a given room
+@@ -110,8 +137,30 @@ paths:
+           example: $helloworld:matrix.org
+           schema:
+             type: string
++        - in: header
++          name: If-None-Match
++          description: |-
++            The 32-byte state accumulator digest the requester already holds
++            for the room state at `event_id`. If the receiving server's own
++            digest for the same event matches, it responds `304 Not Modified`.
++            This parameter is optional; servers not implementing state
++            accumulators ignore it.
++          required: false
++          example: 99d3ed0ae604d2fb5849f7280062e27ecea4425b64b25190e067e3d6a755680c
++          schema:
++            type: string
+       responses:
+         "200":
++          headers:
++            ETag:
++              description: |-
++                The 32-byte state accumulator digest of the room state at
++                `event_id`. Servers SHOULD include this header on `200 OK`
++                responses so that conditional requests using `If-None-Match`
++                can be answered with `304 Not Modified`.
++              schema:
++                type: string
++                example: 99d3ed0ae604d2fb5849f7280062e27ecea4425b64b25190e067e3d6a755680c
+           description: |-
+             The fully resolved state for the room, prior to considering any state
+             changes induced by the requested event. Includes the authorisation
+@@ -140,6 +189,11 @@ paths:
+                 required:
+                   - auth_chain_ids
+                   - pdu_ids
++        "304":
++          description: |-
++            The state at the requested event has not changed: the requester's
++            `If-None-Match` accumulator digest matches the server's own digest
++            for that event. No body is returned.
+         "403":
+           description: |-
+             The requesting host is not in the room, or is excluded from the room via `m.room.server_acl`.
+diff --git a/data/api/server-server/state_accumulator.yaml b/data/api/server-server/state_accumulator.yaml
+new file mode 100644
+index 0000000..32155fd
+--- /dev/null
++++ b/data/api/server-server/state_accumulator.yaml
+@@ -0,0 +1,151 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Federation State Accumulator API
++  version: 1.0.0
++paths:
++  "/state_accumulator/{roomId}":
++    get:
++      summary: Get the state accumulator of a room at an event
++      description: |-
++        Returns the raw `LtHash16` lattice of the room's resolved state immediately
++        **after** the event given by `event_id` is applied.
++
++        The lattice is 2048 bytes, interpreted as 1024 little-endian unsigned 16-bit
++        lanes. Each entry of the resolved state map (a `(type, state_key)` pair and
++        its `event_id`) is encoded as
++        `len(type) || type || len(state_key) || state_key || event_id`, where each
++        `len()` is an unsigned 16-bit little-endian byte count of the UTF-8 field
++        that follows and `event_id` is appended raw with no length prefix. The
++        encoded entry, prefixed with the domain separation tag
++        `msc4500_lthash16\x00`, is expanded to 2048 bytes with `SHAKE256`, and the
++        lattice is the lane-wise wrapping sum of the expansions of all state entries
++        (the empty state is 2048 zero bytes). Entries bind the `event_id` only, never
++        event content.
++
++        The receiver MUST verify that `BLAKE2b-256(lattice)` equals `digest` before
++        using the lattice; a mismatch indicates the response is malformed or tampered
++        with, and MUST be discarded.
++
++        Servers implementing this endpoint SHOULD rate-limit requests per peer per
++        room.
++
++        A homeserver MUST NEVER use a remotely received accumulator digest as a
++        source of truth for constructing, modifying, or authorising state; local
++        state resolution remains the sole authoritative driver of state convergence.
++      operationId: getStateAccumulator
++      security:
++        - signedRequest: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room ID to get the state accumulator for.
++          required: true
++          example: "!abc123:matrix.org"
++          schema:
++            type: string
++        - in: query
++          name: event_id
++          description: |-
++            An event ID in the room whose post-event state accumulator is requested.
++          required: true
++          example: $sample_pduid_abc123def456
++          schema:
++            type: string
++      responses:
++        "200":
++          description: |-
++            The raw lattice of the resolved room state immediately after the
++            requested event.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  event_id:
++                    type: string
++                    description: The event ID the accumulator was evaluated at.
++                    example: $sample_pduid_abc123def456
++                  algorithm:
++                    type: string
++                    description: The accumulator algorithm used.
++                    enum:
++                      - lthash16
++                  lattice:
++                    type: string
++                    description: |-
++                      The 2048-byte lattice, encoded as unpadded base64url.
++                    example: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
++                  n_state_events:
++                    type: integer
++                    description: |-
++                      The exact number of elements in the room's resolved state map
++                      at that point.
++                    example: 2
++                  digest:
++                    type: string
++                    description: |-
++                      The 64-character hex-encoded `BLAKE2b-256` digest of `lattice`.
++                    example: 99d3ed0ae604d2fb5849f7280062e27ecea4425b64b25190e067e3d6a755680c
++                required:
++                  - event_id
++                  - algorithm
++                  - lattice
++                  - n_state_events
++                  - digest
++        "403":
++          description: |-
++            The requesting server is not a participant in the room, or is excluded
++            from the room via `m.room.server_acl`.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "You do not have permission to access the state accumulator for this room."
++                  }
++        "404":
++          description: |-
++            The server does not hold resolved PDU state at the given event (for
++            example an unknown event, an outlier, or purged history).
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Could not find resolved state at event $sample_pduid_abc123def456"
++                  }
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8448
++      basePath:
++        default: /_matrix/federation/v1
++components:
++  securitySchemes:
++    signedRequest:
++      $ref: definitions/security.yaml#/signedRequest
+diff --git a/data/api/server-server/transactions.yaml b/data/api/server-server/transactions.yaml
+index 4837755..98368a7 100644
+--- a/data/api/server-server/transactions.yaml
++++ b/data/api/server-server/transactions.yaml
+@@ -29,6 +29,22 @@ paths:
+ 
+         Note that events have a different format depending on the room version - check
+         the [room version specification](/rooms) for precise event formats.
++
++        If the transaction body contains a `state_hashes` dictionary, the receiving
++        server compares each digest against its own local state accumulator at the
++        same DAG point. A mismatch does not block the PDU: it is still processed
++        under standard rules, and the mismatch is reported in the PDU's entry in the
++        `pdus` response object as `state_hash_mismatch`. Servers SHOULD log a warning
++        about a detected state split and SHOULD deduplicate mismatch handling per
++        room, for example with a cooldown period. Homeservers operating under
++        partial state MUST silently defer hash validation for that room. If the
++        receiver cannot validate the hashes readily, it MUST defer the verification
++        pipeline.
++
++        A homeserver MUST NEVER use a remotely received digest as a source of truth
++        for constructing, modifying, or authorising state; local state resolution
++        remains the sole authoritative driver of state convergence. The digests are
++        diagnostic only.
+       operationId: sendTransaction
+       security:
+         - signedRequest: []
+@@ -55,7 +71,57 @@ paths:
+                         messages to be sent. Must not include more than 100 EDUs.
+                       items:
+                         $ref: definitions/edu_with_example.yaml
+-              type: object
++                    state_hashes:
++                      type: object
++                      description: |-
++                        Maps the IDs of the PDUs included in the transaction to the
++                        state accumulator digests of the room's resolved state around
++                        each PDU. The values represent the sending server's local
++                        resolved state, not necessarily the origin server's.
++                      patternProperties:
++                        "^\\$":
++                          x-pattern-format: mx-event-id
++                          type: object
++                          title: PDU State Hashes
++                          description: The room state digests around a PDU.
++                          properties:
++                            before:
++                              type: string
++                              description: |-
++                                The 32-byte `BLAKE2b-256` digest of the room state's
++                                `LtHash16` accumulator evaluated exactly at the PDU's
++                                `prev_events`, excluding and preceding the PDU.
++                                When the PDU lists multiple `prev_events`, this is the
++                                state resolution (v2) of the states at each of those
++                                events.
++                              pattern: "^[0-9a-f]{64}$"
++                              example: a85dfe1d480705482f37d582ffa27611117b577f8734532a5a6379bc666b2104
++                            after:
++                              type: string
++                              description: |-
++                                The 32-byte `BLAKE2b-256` digest of the room state's
++                                `LtHash16` accumulator after the PDU is applied. For
++                                non-state events this is identical to `before`.
++                              pattern: "^[0-9a-f]{64}$"
++                              example: a85dfe1d480705482f37d582ffa27611117b577f8734532a5a6379bc666b2104
++                            n_before:
++                              type: integer
++                              description: |-
++                                The exact number of elements in the room's resolved
++                                state map at the `before` DAG point.
++                              example: 2
++                            n_after:
++                              type: integer
++                              description: |-
++                                The exact number of elements in the room's resolved
++                                state map at the `after` DAG point. Identical to
++                                `n_before` for non-state events.
++                              example: 2
++                          required:
++                            - before
++                            - after
++                            - n_before
++                            - n_after
+         required: true
+       responses:
+         "200":
+@@ -87,6 +153,30 @@ paths:
+                               A human readable description about what went wrong in processing this PDU.
+                               If no error is present, the PDU can be considered successfully handled.
+                             example: You are not allowed to send a message to this room.
++                          state_hash_mismatch:
++                            type: object
++                            description: |-
++                              Present when the `state_hashes` digest sent for this
++                              PDU did not match the receiver's own accumulator digest
++                              at the same DAG point.
++                            properties:
++                              expected_after:
++                                type: string
++                                description: |-
++                                  The 32-byte `BLAKE2b-256` digest the receiver
++                                  computed for the PDU's `after` state.
++                                pattern: "^[0-9a-f]{64}$"
++                                example: b85dfe1d480705482f37d582ffa27611117b577f8734532a5a6379bc666b2104
++                              received_after:
++                                type: string
++                                description: |-
++                                  The `after` digest the sender transmitted for
++                                  this PDU.
++                                pattern: "^[0-9a-f]{64}$"
++                                example: a85dfe1d480705482f37d582ffa27611117b577f8734532a5a6379bc666b2104
++                            required:
++                              - expected_after
++                              - received_after
+                 required:
+                   - pdus
+               examples:
+@@ -95,7 +185,11 @@ paths:
+                     "pdus": {
+                       "$successful_event:example.org": {},
+                       "$failed_event:example.org": {
+-                        "error": "You are not allowed to send a message to this room."
++                        "error": "You are not allowed to send a message to this room.",
++                        "state_hash_mismatch": {
++                          "expected_after": "b85dfe1d480705482f37d582ffa27611117b577f8734532a5a6379bc666b2104",
++                          "received_after": "a85dfe1d480705482f37d582ffa27611117b577f8734532a5a6379bc666b2104"
++                        }
+                       }
+                     }
+                   }

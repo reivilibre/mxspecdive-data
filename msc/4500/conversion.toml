@@ -1,0 +1,134 @@
+base_commit = "42b1e7091ffdfdbb3ef26f1a9aed5c4ffca58f54"
+patch_hash = "sha256:3089ae66611f31347f6c392ec1dc9c52822701b3fb6af0dd1fe74b621beb3f8d"
+notes = [
+    "The MSC gives the new endpoint only under the unstable prefix `/_matrix/federation/unstable/tk.nutra.msc4500/state_accumulator/{room_id}`. Its stable path is written as `/_matrix/federation/v1/state_accumulator/{roomId}` following the endpoint definition heading and the camelCase style of the neighbouring files.",
+    "The `state_hashes` transaction key is given the unstable name `tk.nutra.msc4500.state_hashes`.",
+    "No `event_id` field in `state_hashes` entries and no response field for the unstable alias of the `state_hash_mismatch` object are specified by the MSC, so none were added. The `state_hashes` entry shape and the `state_hash_mismatch` shape are documented in the schemas' `description` fields only.",
+    "The `lattice` algorithm rules (SHAKE256 expansion with the `msc4500_lthash16` followed by a NUL byte domain tag, lane-wise 16-bit wrapping addition/subtraction, BLAKE2b-256 collapse, 2048 zero bytes for empty state) and the digest verification requirement are described in the new endpoint's `description`, as the MSC does not put a formal algorithm block anywhere in the prose.",
+    "The test vectors and the implementation notes on local storage, state-group identity, deduplication and state-resolution short-circuiting are informational and not expressed in schemas or blocks.",
+    "The references to the partial state proposal (MSC3706) and to the future event-set reconciliation proposal (MSCXXXX) were not converted; partial-state handling is recorded as a behaviour rule in the `sendTransaction` description and block.",
+    "The rate-limiting guidance for the new endpoint (burst ~30, sustained ~1/second) is a SHOULD and is recorded as a note in the endpoint description; the schemas have no rate-limit fields.",
+    "The MSC does not define a `304 Not Modified` response body for the state endpoints; the `304` response is declared with a description only.",
+    "The `If-None-Match` request parameter and `ETag` response header added to the existing state endpoints carry the 64-character hex digest as an unquoted string, since the MSC does not specify an ETag syntax.",
+    "No new event types, no event fields and no room-version changes are proposed, so no event schema was changed.",
+    "The suggestion that servers log an error or warning, trigger `get_missing_events` or bisect, and rate-limit automated remediation is described as a SHOULD in the `sendTransaction` block; the choice of remediation remains implementation-defined.",
+]
+
+[provenance]
+profile = "spec-conversion"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-18T15:40:14Z"
+
+[provenance.inputs]
+base = "42b1e7091ffdfdbb3ef26f1a9aed5c4ffca58f54"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:21c4b66ee3624bec1ae6036512f346ee9aac10e8411529e293b4d4380902005c"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[alias]]
+method = "GET"
+stable_path = "/_matrix/federation/v1/state_accumulator/{roomId}"
+unstable_path = "/_matrix/federation/unstable/tk.nutra.msc4500/state_accumulator/{room_id}"
+
+[[unstable]]
+unstable = "tk.nutra.msc4500.state_hashes"
+
+[unstable.anchor]
+api = "server-server"
+operation_id = "sendTransaction"
+pointer = "/requestBody/content/application~1json/schema/allOf/1/properties/state_hashes"
+
+[[block]]
+text = """
+The values represent the sending server's local resolved state, not necessarily
+the origin server's: a relaying server forwards its own view. When a PDU lists
+multiple `prev_events`, `before` is the digest of the resolved state produced by
+applying state resolution (v2) across the states at each of those events. If
+the sender does not know about a PDU in the given `prev_events`, it MUST omit
+that PDU from the dictionary.
+
+On receiving the dictionary, a server compares each digest with the digest of
+its own local accumulator at the same DAG point. A mismatch does not block the
+PDU: it is still processed under standard rules, and the mismatch is reported in
+that PDU's result object as `state_hash_mismatch`. Servers SHOULD log an error or
+warning about the split and SHOULD deduplicate mismatch handling per room over a
+cooldown period. Homeservers operating under partial state MUST silently defer
+hash validation for that room until its state is fully synchronised. If the
+receiver cannot validate the digests readily (for example from a cache or point
+lookup), it MUST defer the verification pipeline.
+
+A homeserver MUST NEVER use a remotely received digest as a source of truth for
+constructing, modifying, or authorising state; local state resolution remains
+the sole authoritative driver of state convergence. The `n_before` and
+`n_after` fields are diagnostic only and MUST NOT be used as a validation
+shortcut; digest comparison is the sole equality check."""
+
+[block.anchor]
+kind = "schema"
+api = "server-server"
+operation_id = "sendTransaction"
+pointer = "/requestBody/content/application~1json/schema/allOf/1/properties/state_hashes"
+
+[[block]]
+text = """
+Because the state digests are attached to the transaction rather than to
+individual PDUs, they only survive the direct origin-to-first-hop transmission."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "transactions"
+prefix = """
+y are not globally-meaningful.
+
+"""
+exact = """
+Transactions are limited in size; they can have at most 50 PDUs and 100
+EDUs."""
+suffix = """
+
+
+{{% http-api spec="server-serv"""
+start = 19430
+
+[[block]]
+text = """
+Servers SHOULD include the state accumulator digest for the requested event as
+an `ETag` header on `200 OK` responses. Requesters SHOULD include the 32-byte
+digest they already hold in the `If-None-Match` header; if it matches the
+server's own digest for that event, the server responds `304 Not Modified`
+without materialising the room state."""
+
+[block.anchor]
+kind = "schema"
+api = "server-server"
+operation_id = "getRoomState"
+pointer = ""
+
+[[block]]
+text = """
+Servers SHOULD include the state accumulator digest for the requested event as
+an `ETag` header on `200 OK` responses. Requesters SHOULD include the 32-byte
+digest they already hold in the `If-None-Match` header; if it matches the
+server's own digest for that event, the server responds `304 Not Modified`
+without materialising the room state."""
+
+[block.anchor]
+kind = "schema"
+api = "server-server"
+operation_id = "getRoomStateIds"
+pointer = ""
+
+[[block]]
+text = """
+Servers SHOULD include the state accumulator digest for the room's current state
+as an `ETag` header on `200 OK` responses. Clients SHOULD include the 32-byte
+digest they already hold in the `If-None-Match` header; if it matches the
+server's own digest for that state, the server responds `304 Not Modified`
+without materialising the room state."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getRoomState"
+pointer = ""
