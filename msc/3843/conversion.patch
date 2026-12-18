@@ -1,0 +1,154 @@
+diff --git a/data/api/server-server/room_report.yaml b/data/api/server-server/room_report.yaml
+new file mode 100644
+index 0000000..0318295
+--- /dev/null
++++ b/data/api/server-server/room_report.yaml
+@@ -0,0 +1,148 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Federation Room Reporting API
++  version: 1.0.0
++paths:
++  "/rooms/{roomId}/report/{eventId}":
++    post:
++      summary: Report an event in a room as inappropriate.
++      description: |-
++        Reports content in a room to the server, mirroring the Client-Server API's
++        [report event](/client-server-api/#post_matrixclientv3roomsroomidreporteventid) endpoint.
++
++        To report a whole room, the `m.room.create` event of the room should be
++        referenced. To report a user within the context of the room, the
++        `m.room.member` event for that user should be referenced. Otherwise, the
++        event ID of the potentially objectionable content should be used to report
++        that content.
++
++        The original reporter is intentionally not sent over federation. However,
++        as the request is authenticated using the calling server's name, it may
++        still be possible to identify the original reporter.
++
++        The content being reported *should* originate from the server it is being
++        reported to, but that is not a requirement. It may be valid to notify other
++        homeservers that there is spam in a room to help all affected users, for
++        example.
++
++        How the report is handled is left as an implementation detail. Homeservers
++        might wish to add the record to their existing reports table or system, or
++        create a new handling pipeline for it.
++
++        When to call this endpoint is also left as an implementation detail: it
++        may not be desirable for all Client-Server API report calls to be proxied
++        over federation.
++
++        Servers are strongly encouraged to rate limit the number of reports which
++        come in, for example by limiting servers to 10 reports per minute.
++
++        Servers should be cautious about hooking up automated responses to reported
++        content. Without the context of who made the report, a single reporter
++        could easily trip an automated response of spam handling or deactivation.
++      operationId: reportEvent
++      security:
++        - signedRequest: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room in which the event being reported is located.
++          required: true
++          example: "!bad:example.org"
++          schema:
++            type: string
++        - in: path
++          name: eventId
++          description: |-
++            The event being reported. This is the `m.room.create` event to report a
++            whole room, the `m.room.member` event to report a user within the context
++            of the room, or the event ID of the content being reported otherwise.
++          required: true
++          example: $spammyspam
++          schema:
++            type: string
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              example: {
++                "reason": "This message is spam"
++              }
++              properties:
++                reason:
++                  type: string
++                  description: |-
++                    The reason the content is being reported. This cannot be blank,
++                    unlike in the Client-Server API.
++              required:
++                - reason
++        required: true
++      responses:
++        "200":
++          description: The report was received.
++          content:
++            application/json:
++              schema:
++                type: object
++              examples:
++                response:
++                  value: {}
++        "400":
++          description: |-
++            The report was not accepted.
++
++            Error codes include:
++            * `M_UNACTIONABLE` - The server will not act on the given report. This can
++              be returned for content which did not originate from the receiving
++              server, or for all reports if the server does not wish to handle
++              federated reports at all.
++          content:
++            application/json:
++              schema:
++                # XXX: We should move error definitions into a more generic place.
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_UNACTIONABLE",
++                    "error": "This server does not handle reports for this content."
++                  }
++        "429":
++          $ref: '#/components/responses/rateLimited'
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8448
++      basePath:
++        default: /_matrix/federation/v1
++components:
++  securitySchemes:
++    signedRequest:
++      $ref: definitions/security.yaml#/signedRequest
++  responses:
++    rateLimited:
++      description: This request was rate-limited.
++      content:
++        application/json:
++          schema:
++            # XXX: We should move error definitions into a more generic place.
++            $ref: ../client-server/definitions/errors/rate_limited.yaml
