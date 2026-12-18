@@ -1,0 +1,233 @@
+diff --git a/content/client-server-api/modules/push.md b/content/client-server-api/modules/push.md
+index 3484dfc..b46bc48 100644
+--- a/content/client-server-api/modules/push.md
++++ b/content/client-server-api/modules/push.md
+@@ -397,6 +397,11 @@ This matches the current number of members in the room. Parameters:
+     count is strictly less than the given number and so forth. If no
+     prefix is present, this parameter defaults to `==`.
+ 
++**`direct_message`**
++
++This matches events sent in rooms listed in the user's [`m.direct`](#m_direct)
++account data. This condition has no parameters.
++
+ **`sender_notification_permission`**
+ 
+ This takes into account the current power levels in the room, ensuring
+@@ -739,6 +744,13 @@ Definition:
+ 
+ **`.m.rule.encrypted_room_one_to_one`**
+ 
++{{% boxes/warning %}}
++This rule is deprecated in favour of
++[`.m.rule.encrypted_direct`](#mruleencrypted_direct). If both this rule and
++`.m.rule.encrypted_direct` are present, this rule should be ignored and
++`.m.rule.encrypted_direct` should take precedence.
++{{% /boxes/warning %}}
++
+ Matches any encrypted event sent in a room with exactly two members.
+ Unlike other push rules, this rule cannot be matched against the content
+ of the event by nature of it being encrypted. This causes the rule to be
+@@ -775,6 +787,13 @@ Definition:
+ 
+ **`.m.rule.room_one_to_one`**
+ 
++{{% boxes/warning %}}
++This rule is deprecated in favour of
++[`.m.rule.direct`](#mruledirect). If both this rule and `.m.rule.direct` are
++present, this rule should be ignored and `.m.rule.direct` should take
++precedence.
++{{% /boxes/warning %}}
++
+ Matches any message sent in a room with exactly two members.
+ 
+ Definition:
+@@ -805,6 +824,75 @@ Definition:
+ }
+ ```
+ 
++**`.m.rule.direct`**
++
++Matches any message sent in a room listed in the user's `m.direct` account
++data, regardless of the room's member count. Replaces the deprecated
++`.m.rule.room_one_to_one` rule, and takes precedence over it when both are
++present.
++
++Definition:
++
++```json
++{
++    "rule_id": ".m.rule.direct",
++    "default": true,
++    "enabled": true,
++    "conditions": [
++        {
++            "kind": "direct_message"
++        },
++        {
++            "kind": "event_match",
++            "key": "type",
++            "pattern": "m.room.message"
++        }
++    ],
++    "actions": [
++        "notify",
++        {
++            "set_tweak": "sound",
++            "value": "default"
++        }
++    ]
++}
++```
++
++**`.m.rule.encrypted_direct`**
++
++Matches any encrypted event sent in a room listed in the user's `m.direct`
++account data, regardless of the room's member count. Unlike other push rules,
++this rule cannot be matched against the content of the event by nature of it
++being encrypted. Replaces the deprecated `.m.rule.encrypted_room_one_to_one`
++rule, and takes precedence over it when both are present.
++
++Definition:
++
++```json
++{
++    "rule_id": ".m.rule.encrypted_direct",
++    "default": true,
++    "enabled": true,
++    "conditions": [
++        {
++            "kind": "direct_message"
++        },
++        {
++            "kind": "event_match",
++            "key": "type",
++            "pattern": "m.room.encrypted"
++        }
++    ],
++    "actions": [
++        "notify",
++        {
++            "set_tweak": "sound",
++            "value": "default"
++        }
++    ]
++}
++```
++
+ **`.m.rule.message`**
+ 
+ Matches all chat messages.
+diff --git a/data/api/client-server/definitions/push_condition.yaml b/data/api/client-server/definitions/push_condition.yaml
+index 1e7a858..974f9e5 100644
+--- a/data/api/client-server/definitions/push_condition.yaml
++++ b/data/api/client-server/definitions/push_condition.yaml
+@@ -20,6 +20,10 @@ properties:
+     description: |-
+       The kind of condition to apply. See [conditions](/client-server-api/#conditions-1) for
+       more information on the allowed kinds and how they work.
++      In addition to `event_match`, `event_property_is`, `event_property_contains`,
++      `contains_display_name`, `room_member_count`, and `sender_notification_permission`,
++      the `direct_message` condition takes no parameters and matches events sent in
++      rooms listed in the user's `m.direct` account data.
+   key:
+     type: string
+     description: |-
+diff --git a/data/api/client-server/definitions/push_ruleset.yaml b/data/api/client-server/definitions/push_ruleset.yaml
+index 980c915..57d8593 100644
+--- a/data/api/client-server/definitions/push_ruleset.yaml
++++ b/data/api/client-server/definitions/push_ruleset.yaml
+@@ -118,8 +118,7 @@ example: {
+       ],
+       "conditions": [
+         {
+-          "kind": "room_member_count",
+-          "is": "2"
++          "kind": "direct_message"
+         },
+         {
+           "kind": "event_match",
+@@ -129,7 +128,33 @@ example: {
+       ],
+       "default": true,
+       "enabled": true,
+-      "rule_id": ".m.rule.room_one_to_one"
++      "rule_id": ".m.rule.direct"
++    },
++    {
++      "actions": [
++        "notify",
++        {
++          "set_tweak": "sound",
++          "value": "default"
++        },
++        {
++          "set_tweak": "highlight",
++          "value": false
++        }
++      ],
++      "conditions": [
++        {
++          "kind": "direct_message"
++        },
++        {
++          "kind": "event_match",
++          "key": "type",
++          "pattern": "m.room.encrypted"
++        }
++      ],
++      "default": true,
++      "enabled": true,
++      "rule_id": ".m.rule.encrypted_direct"
+     },
+     {
+       "actions": [
+diff --git a/data/event-schemas/examples/m.push_rules.yaml b/data/event-schemas/examples/m.push_rules.yaml
+index 6e6b41a..97f6dfd 100644
+--- a/data/event-schemas/examples/m.push_rules.yaml
++++ b/data/event-schemas/examples/m.push_rules.yaml
+@@ -87,8 +87,7 @@
+           ],
+           "conditions": [
+             {
+-              "kind": "room_member_count",
+-              "is": "2"
++              "kind": "direct_message"
+             },
+             {
+               "kind": "event_match",
+@@ -98,7 +97,33 @@
+           ],
+           "default": true,
+           "enabled": true,
+-          "rule_id": ".m.rule.room_one_to_one"
++          "rule_id": ".m.rule.direct"
++        },
++        {
++          "actions": [
++            "notify",
++            {
++              "set_tweak": "sound",
++              "value": "default"
++            },
++            {
++              "set_tweak": "highlight",
++              "value": false
++            }
++          ],
++          "conditions": [
++            {
++              "kind": "direct_message"
++            },
++            {
++              "kind": "event_match",
++              "key": "type",
++              "pattern": "m.room.encrypted"
++            }
++          ],
++          "default": true,
++          "enabled": true,
++          "rule_id": ".m.rule.encrypted_direct"
+         },
+         {
+           "actions": [
