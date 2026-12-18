@@ -1,0 +1,329 @@
+diff --git a/data/api/client-server/delayed_events.yaml b/data/api/client-server/delayed_events.yaml
+index 28d9949..9639b4e 100644
+--- a/data/api/client-server/delayed_events.yaml
++++ b/data/api/client-server/delayed_events.yaml
+@@ -205,6 +205,155 @@ paths:
+                   }
+       tags:
+         - Delayed events
++  "/v1/delayed_events":
++    get:
++      summary: List delayed events.
++      description: |-
++        Lists delayed events owned by the requesting user, with support for filtering and
++        pagination.
++
++        Delayed events are returned in ascending chronological order of their intended send
++        time, which is calculated as `delayed_since_ts` plus `delay_ms`. When `dir=b` is
++        supplied, they are returned in reverse chronological order instead.
++
++        Results MAY include delayed events that have already been finalised (that is, sent
++        or cancelled), as well as delayed events that are still scheduled. Use the `status`
++        filter to restrict the results to delayed events in a particular state.
++      operationId: getDelayedEvents
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: query
++          name: from
++          description: |-
++            A pagination token returned from a previous call to this endpoint, as the
++            `next_batch` property of the response. When not provided, the server starts
++            paginating from the first delayed event in the requested order.
++          example: b12345
++          schema:
++            type: string
++        - in: query
++          name: dir
++          description: |-
++            The direction in which to return delayed events. `f` (the default) returns
++            delayed events in ascending chronological order of their intended send time;
++            `b` returns them in reverse chronological order.
++          example: f
++          schema:
++            type: string
++            enum:
++              - f
++              - b
++        - in: query
++          name: from_ts
++          description: |-
++            Optional Unix timestamp specifying the start of the time range of intended send
++            times to return delayed events for. If unspecified, the lower end of the time
++            range is unbounded.
++          example: 1721732853000
++          schema:
++            type: integer
++            format: int64
++        - in: query
++          name: to_ts
++          description: |-
++            Optional Unix timestamp specifying the end of the time range of intended send
++            times to return delayed events for. If unspecified, the upper end of the time
++            range is unbounded.
++          example: 1721732858785
++          schema:
++            type: integer
++            format: int64
++        - in: query
++          name: room_id
++          description: |-
++            If present, return only delayed events that were scheduled to be sent into the
++            room with this ID.
++          example: "!roomid:example.com"
++          schema:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++        - in: query
++          name: type
++          description: |-
++            If present, return only delayed events of this event type.
++          example: m.room.message
++          schema:
++            type: string
++        - in: query
++          name: status
++          description: |-
++            If present, return only delayed events in this state.
++          example: scheduled
++          schema:
++            type: string
++            enum:
++              - scheduled
++              - sent
++              - cancelled
++              - failed
++      responses:
++        "200":
++          description: |-
++            A list of delayed events owned by the requesting user, matching the filter
++            criteria if any were supplied.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  delayed_events:
++                    type: array
++                    description: |-
++                      The delayed events owned by the requesting user, in the order
++                      determined by `dir`.
++                    items:
++                      $ref: '#/components/schemas/DelayedEventDetails'
++                  next_batch:
++                    type: string
++                    description: |-
++                      A token to supply to `from` to retrieve the next page of results.
++                      Not present when there are no further results.
++                required:
++                  - delayed_events
++              examples:
++                response:
++                  value: {
++                    "delayed_events": [
++                      {
++                        "delay_id": "1234567890",
++                        "room_id": "!636q39766251:example.com",
++                        "type": "m.room.message",
++                        "delay_ms": 60000,
++                        "delayed_since_ts": 1758546000000,
++                        "content": {
++                          "msgtype": "m.text",
++                          "body": "hello"
++                        }
++                      }
++                    ],
++                    "next_batch": "b12345"
++                  }
++        "400":
++          description: |-
++            The request is invalid. A [standard error response](/client-server-api/#standard-error-response)
++            will be returned. If any query parameter is set to an unsupported value, the
++            `errcode` is `M_INVALID_PARAM`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_INVALID_PARAM",
++                    "error": "Unknown status value."
++                  }
++        "429":
++          $ref: '#/components/responses/rateLimited'
++      tags:
++        - Delayed events
+   "/v1/delayed_events/{delayId}":
+     get:
+       x-addedInMatrixVersion: "1.20"
+@@ -222,82 +371,7 @@ paths:
+           content:
+             application/json:
+               schema:
+-                type: object
+-                properties:
+-                  delay_id:
+-                    type: string
+-                    description: The identifier of the delayed event.
+-                  room_id:
+-                    type: string
+-                    format: mx-room-id
+-                    pattern: "^!"
+-                    description: |-
+-                      The [room ID](/appendices/#room-ids) of the room that the delayed event
+-                      was scheduled to be sent in.
+-                  type:
+-                    type: string
+-                    description: The event type of the delayed event.
+-                  state_key:
+-                    type: string
+-                    description: |-
+-                      The state key of the delayed event if it is a state event. Absent
+-                      otherwise.
+-                  delay_ms:
+-                    type: integer
+-                    format: int64
+-                    description: |-
+-                      The delay in milliseconds as supplied when scheduling the delayed event
+-                      via the `delay_ms` request property of
+-                      [`PUT /rooms/{roomId}/delayed_event/{eventType}/{txnId}`](/client-server-api/#put_matrixclientv3roomsroomiddelayed_eventeventtypetxnid).
+-                  delayed_since_ts:
+-                    type: integer
+-                    format: int64
+-                    description: |-
+-                      The timestamp (in milliseconds since the unix epoch) when the delayed event
+-                      was scheduled or last restarted.
+-                  content:
+-                    type: object
+-                    description: |-
+-                      The content of the delayed event as supplied when scheduling the delayed
+-                      event via the `content` request property of
+-                      [`PUT /rooms/{roomId}/delayed_event/{eventType}/{txnId}`](/client-server-api/#put_matrixclientv3roomsroomiddelayed_eventeventtypetxnid).
+-                  finalised:
+-                    type: object
+-                    title: DelayedEventFinalisation
+-                    description: |-
+-                      If the delayed event has been sent or cancelled, details of how this happened.
+-                      Otherwise, absent.
+-                    properties:
+-                      error:
+-                        allOf:
+-                          - $ref: definitions/errors/error.yaml
+-                        description: |-
+-                          If the delayed event was cancelled due to an error when trying to send it,
+-                          the [standard error response](/client-server-api/#standard-error-response)
+-                          of the error that prevented the delayed event from being sent. Otherwise,
+-                          absent.
+-                      event_id:
+-                        type: string
+-                        format: mx-event-id
+-                        pattern: "^\\$"
+-                        description: |-
+-                          If the delayed event was sent, the [event ID](/appendices/#event-ids) of the event.
+-                          Otherwise, absent.
+-                      finalised_ts:
+-                        type: integer
+-                        format: int64
+-                        description: |-
+-                          The timestamp (in milliseconds since the unix epoch) when the delayed event was
+-                          sent or cancelled.
+-                    required:
+-                      - finalised_ts
+-                required:
+-                  - delay_id
+-                  - room_id
+-                  - type
+-                  - delay_ms
+-                  - delayed_since_ts
+-                  - content
++                $ref: '#/components/schemas/DelayedEventDetails'
+               examples:
+                 response:
+                   value: {
+@@ -469,6 +543,84 @@ components:
+   securitySchemes:
+     accessTokenBearer:
+       $ref: definitions/security.yaml#/accessTokenBearer
++  schemas:
++    DelayedEventDetails:
++      type: object
++      properties:
++        delay_id:
++          type: string
++          description: The identifier of the delayed event.
++        room_id:
++          type: string
++          format: mx-room-id
++          pattern: "^!"
++          description: |-
++            The [room ID](/appendices/#room-ids) of the room that the delayed event
++            was scheduled to be sent in.
++        type:
++          type: string
++          description: The event type of the delayed event.
++        state_key:
++          type: string
++          description: |-
++            The state key of the delayed event if it is a state event. Absent
++            otherwise.
++        delay_ms:
++          type: integer
++          format: int64
++          description: |-
++            The delay in milliseconds as supplied when scheduling the delayed event
++            via the `delay_ms` request property of
++            [`PUT /rooms/{roomId}/delayed_event/{eventType}/{txnId}`](/client-server-api/#put_matrixclientv3roomsroomiddelayed_eventeventtypetxnid).
++        delayed_since_ts:
++          type: integer
++          format: int64
++          description: |-
++            The timestamp (in milliseconds since the unix epoch) when the delayed event
++            was scheduled or last restarted.
++        content:
++          type: object
++          description: |-
++            The content of the delayed event as supplied when scheduling the delayed
++            event via the `content` request property of
++            [`PUT /rooms/{roomId}/delayed_event/{eventType}/{txnId}`](/client-server-api/#put_matrixclientv3roomsroomiddelayed_eventeventtypetxnid).
++        finalised:
++          type: object
++          title: DelayedEventFinalisation
++          description: |-
++            If the delayed event has been sent or cancelled, details of how this happened.
++            Otherwise, absent.
++          properties:
++            error:
++              allOf:
++                - $ref: definitions/errors/error.yaml
++              description: |-
++                If the delayed event was cancelled due to an error when trying to send it,
++                the [standard error response](/client-server-api/#standard-error-response)
++                of the error that prevented the delayed event from being sent. Otherwise,
++                absent.
++            event_id:
++              type: string
++              format: mx-event-id
++              pattern: "^\\$"
++              description: |-
++                If the delayed event was sent, the [event ID](/appendices/#event-ids) of the event.
++                Otherwise, absent.
++            finalised_ts:
++              type: integer
++              format: int64
++              description: |-
++                The timestamp (in milliseconds since the unix epoch) when the delayed event was
++                sent or cancelled.
++          required:
++            - finalised_ts
++      required:
++        - delay_id
++        - room_id
++        - type
++        - delay_ms
++        - delayed_since_ts
++        - content
+   parameters:
+     delayId:
+       in: path
