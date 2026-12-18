@@ -1,0 +1,200 @@
+diff --git a/data/api/server-server/space_hierarchy.yaml b/data/api/server-server/space_hierarchy.yaml
+index adc2c3e..08fe890 100644
+--- a/data/api/server-server/space_hierarchy.yaml
++++ b/data/api/server-server/space_hierarchy.yaml
+@@ -50,6 +50,38 @@ paths:
+           example: true
+           schema:
+             type: boolean
++        - in: query
++          name: additional_state
++          description: |-
++            Optional state events to return in addition to the default response
++            fields.
++
++            The value is a JSON object of the form `{"type": "m.room.avatar",
++            "state_key": ""}`, and may be repeated to request multiple state events.
++            `state_key` may be omitted to request all state events of the given `type`.
++
++            If the value cannot be parsed as JSON, the homeserver MUST respond with an
++            `M_NOT_JSON` error. If the parsed JSON is otherwise invalid (e.g. missing a
++            `type` field), the homeserver MAY respond with an `M_INVALID_PARAM` error.
++          schema:
++            type: array
++            items:
++              type: object
++              title: AdditionalStateRequest
++              properties:
++                type:
++                  type: string
++                  description: The type of the state event to request.
++                state_key:
++                  type: string
++                  description: |-
++                    The `state_key` of the state event to request. If omitted, all
++                    state events of the given `type` are requested.
++              required:
++                - type
++            example:
++              - type: m.room.avatar
++                state_key: ""
+       responses:
+         "200":
+           description: The space room and its children.
+@@ -84,6 +116,18 @@ paths:
+                                       description: The `origin_server_ts` for the event.
+                                   required:
+                                     - origin_server_ts
++                          additional_state:
++                            type: array
++                            description: |-
++                              State events from the room which match the requested
++                              `additional_state` and are public as defined by the room's
++                              [`m.public_state`](/client-server-api/#mpublic_state) state event,
++                              as known to the responding homeserver.
++
++                              State events that do not exist and state events that are not
++                              public are omitted, with no difference between the two cases.
++                            items:
++                              $ref: ../../event-schemas/schema/core-event-schema/stripped_state.yaml
+                           room_type:
+                             x-addedInMatrixVersion: "1.4" # Extends room_summary.yaml
+                           encryption:
+@@ -103,6 +147,19 @@ paths:
+                         - type: object
+                           title: SpaceHierarchyChildRoomsChunk
+                           properties:
++                            additional_state:
++                              type: array
++                              description: |-
++                                State events from the room which match the requested
++                                `additional_state` and are public as defined by the
++                                room's [`m.public_state`](/client-server-api/#mpublic_state)
++                                state event, as known to the responding homeserver.
++
++                                State events that do not exist and state events that are
++                                not public are omitted, with no difference between the two
++                                cases.
++                              items:
++                                $ref: ../../event-schemas/schema/core-event-schema/stripped_state.yaml
+                             room_type:
+                               x-addedInMatrixVersion: "1.4" # Extends room_summary.yaml
+                             encryption:
+@@ -150,6 +207,24 @@ paths:
+                           "sender": "@alice:example.org",
+                           "origin_server_ts": 1629413349153
+                         }
++                      ],
++                      "additional_state": [
++                        {
++                          "type": "m.room.topic",
++                          "state_key": "",
++                          "sender": "@alice:example.org",
++                          "content": {
++                            "topic": "A space for friends"
++                          }
++                        },
++                        {
++                          "type": "com.example.some_state",
++                          "state_key": "my_state_key",
++                          "sender": "@bob:example.com",
++                          "content": {
++                            "foo": "bar"
++                          }
++                        }
+                       ]
+                     },
+                     "inaccessible_children": [
+@@ -182,6 +257,16 @@ paths:
+                             "sender": "@alice:example.org",
+                             "origin_server_ts": 1629422222222
+                           }
++                        ],
++                        "additional_state": [
++                          {
++                            "type": "m.room.topic",
++                            "state_key": "",
++                            "sender": "@alice:example.com",
++                            "content": {
++                              "topic": "This is a child room"
++                            }
++                          }
+                         ]
+                       }
+                     ]
+diff --git a/data/event-schemas/examples/m.public_state.yaml b/data/event-schemas/examples/m.public_state.yaml
+new file mode 100644
+index 0000000..5af4338
+--- /dev/null
++++ b/data/event-schemas/examples/m.public_state.yaml
+@@ -0,0 +1,13 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.public_state",
++  "state_key": "",
++  "content": {
++    "public_state": {
++      "m.room.topic": {
++        "state_keys": [""]
++      },
++      "com.example.some_state": {}
++    }
++  }
++}
+diff --git a/data/event-schemas/schema/m.public_state.yaml b/data/event-schemas/schema/m.public_state.yaml
+new file mode 100644
+index 0000000..2015dc2
+--- /dev/null
++++ b/data/event-schemas/schema/m.public_state.yaml
+@@ -0,0 +1,51 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  Defines which state events of the room the room is willing to share publicly,
++  for example with homeservers that are not in the room.
++
++  The content maps state event types to an object. If a state event type is not
++  present in `public_state`, events of that type are assumed not to be public.
++
++  By default, the power level required to send this event is 100.
++properties:
++  content:
++    properties:
++      public_state:
++        type: object
++        title: PublicState
++        description: |-
++          A map of state event types which the room is willing to share to an
++          object.
++
++          If the object has a `state_keys` field, only the state events of that
++          type whose `state_key` is listed are public. If `state_keys` is
++          omitted, all state events of that type are public.
++        additionalProperties:
++          type: object
++          title: PublicStateEventType
++          properties:
++            state_keys:
++              type: array
++              description: |-
++                The `state_key`s of the state events of this type which are
++                public.
++
++                If this field is omitted, all state events of this type are
++                public.
++              items:
++                type: string
++    type: object
++  state_key:
++    description: A zero-length string.
++    pattern: '^$'
++    type: string
++  type:
++    enum:
++      - m.public_state
++    type: string
++title: Public room state
++type: object
