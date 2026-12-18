@@ -1,0 +1,94 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 929
+title = "Synapse Admin API"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/929"
+state = "closed"
+labels = []
+author = "stoically"
+created_at = "2022-08-05T23:35:35Z"
+updated_at = "2024-02-02T13:03:55Z"
+body = '''
+**Is your feature request related to a problem? Please describe.**
+I found myself implementing a synapse admin struct based on the `synapse-admin-api` crate types, that allows me to do admin API requests, a second time already in private projects. 
+
+**Describe the solution you'd like**
+I feel like that synapse admin API requests could be a good fit for the `Client`, behind a feature gate such as `synapse-admin`.
+
+**Describe alternatives you've considered**
+I could publish my own crate, but keeping up with the fast moving ruma/sdk ecosystem can be challenging.
+
+**Notes**
+
+<details>
+<summary>Just because I found it mildly tricky, I leave the code to do a shared secret registration here</summary>
+
+Requires https://github.com/ruma/synapse-admin-api/pull/15
+
+```rust
+
+impl Synapse {
+    pub fn new(config: Config) -> Self {
+        Self { config }
+    }
+
+    pub async fn register_with_shared_secret(
+        &self,
+    ) -> Result<synapse_admin_api::register_users::shared_secret_register::v1::Response> {
+        let reqwest_client = reqwest::Client::builder().build()?;
+
+        let url = self.config.matrix.url.join("/_synapse/admin/v1/register")?;
+
+        let synapse_admin_api::register_users::shared_secret_register_nonce::v1::Response {
+            nonce,
+            ..
+        } = reqwest_client.get(url.clone()).send().await?.json().await?;
+
+        let username = self.config.matrix.user_id.localpart();
+        let admin = true;
+
+        let mut mac =
+            HmacSha1::new_from_slice(self.config.synapse.registration_shared_secret.as_bytes())?;
+        mac.update(nonce.as_bytes());
+        mac.update(b"\x00");
+        mac.update(username.as_bytes());
+        mac.update(b"\x00");
+        mac.update(self.config.matrix.password.as_bytes());
+        mac.update(b"\x00");
+        mac.update(
+            {
+                if admin {
+                    "admin"
+                } else {
+                    "notadmin"
+                }
+            }
+            .as_bytes(),
+        );
+        let mac = mac.finalize();
+        let mac = hex::encode(mac.into_bytes());
+
+        let request = synapse_admin_api::register_users::shared_secret_register::v1::Request::new(
+            &nonce,
+            username,
+            &self.config.matrix.displayname,
+            &self.config.matrix.password,
+            admin,
+            &mac,
+        );
+
+        let response = reqwest_client
+            .post(url)
+            .json(&request)
+            .send()
+            .await?
+            .json()
+            .await?;
+
+        Ok(response)
+    }
+}
+```
+
+</details>'''
+
+[mentions]

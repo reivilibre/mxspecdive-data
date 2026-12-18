@@ -1,0 +1,53 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 2535
+title = "Computing latest_event is slow (on Android at least)"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/2535"
+state = "closed"
+labels = []
+author = "ganfra"
+created_at = "2023-09-11T09:09:31Z"
+updated_at = "2023-10-09T09:41:34Z"
+body = """
+I've been tracking down performance on the `RoomList` screen, and I've figured out that computing the `latest_event` is kind of slow, either calling it directly or when it's computing from `RoomInfo`.
+The most impactful method is the fetching of the `room_member` of the sender, called from `EventTimelineItem::from_latest_event`.
+
+```
+async fn latest_timeline_item(&self) -> Option<EventTimelineItem> {
+        let latest_event = self.latest_event()?;
+        EventTimelineItem::from_latest_event(self.client(), self.room_id(), latest_event).await
+    }
+```
+
+```
+pub async fn get_member(&self, user_id: &UserId) -> StoreResult<Option<RoomMember>> {
+        trace!("Fetching member event");
+        let Some(raw_event) = self.store.get_member_event(self.room_id(), user_id).await? else {
+            debug!("Member event not found in state store");
+            return Ok(None);
+        };
+
+        trace!("Deserializing member event");
+        let event = raw_event.deserialize()?;
+
+        trace!("Fetching presence event");
+        let presence =
+            self.store.get_presence_event(user_id).await?.and_then(|e| e.deserialize().ok());
+
+        trace!("Fetching profile");
+        let profile = self.store.get_profile(self.room_id(), user_id).await?;
+
+        let display_names = [event.display_name().to_owned()];
+        let room_info = self.member_room_info(&display_names).await?;
+
+        trace!("Got all member information");
+        let member_info = MemberInfo { event, profile, presence };
+        Ok(Some(RoomMember::from_parts(member_info, &room_info)))
+    }
+
+```
+
+We can see `get_member` is fetching a lot of data from the db, where on the RoomList we only need the sender `display_name`. 
+
+Can we try to optimise this? """
+
+[mentions]

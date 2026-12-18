@@ -1,0 +1,43 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 3057
+title = "Indexed DB performance is slow because of large values"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/3057"
+state = "closed"
+labels = []
+author = "andybalaam"
+created_at = "2024-01-26T09:58:22Z"
+updated_at = "2024-01-31T12:29:33Z"
+body = """
+We've noticed Element Web R is a little slow at some operations (e.g. [resetting key backup](https://github.com/element-hq/element-web/issues/26892), [exporting keys](https://github.com/matrix-org/matrix-rust-sdk/issues/2914), [importing keys](https://github.com/vector-im/element-web/issues/26692), migrating Element R schemata, upgrading from legacy to rust crypo).
+
+We tracked the worst slowdowns to slow operations on the `inbound_group_sessions2` store in Indexed DB.
+
+I did some research and discovered that there are some rules of thumb we can use to have faster performance in Indexed DB: [keep your Indexed DB keys and values small if you want good performance!](https://www.artificialworlds.net/blog/2024/01/24/keep-your-indexed-db-keys-and-values-small-if-you-want-good-performance/) and [don’t store arrays of numbers in Indexed DB – use base64 instead](https://www.artificialworlds.net/blog/2024/01/25/dont-store-arrays-of-numbers-in-indexed-db-use-base64-instead/).
+
+So, we should apply these rules to our Indexed DB stores, starting with `inbound_group_sessions2`.
+
+Currently, serializing an `InboundGroupSession` looks like:
+
+* `matrix_sdk_store_encryption::StoreCipher::encrypt_value_typed` -> `EncryptedValue`
+* `matrix_sdk_store_encryption::StoreCipher::encrypt_value` -> `Vec<u8>` (serialized EncryptedValue)
+* `matrix_sdk_indexeddb::crypto_store::indexeddb_serializer::IndexeddbSerializer::serialize_value_as_bytes` -> `Vec<u8>` (serialized EncryptedValue)
+* `matrix_sdk_indexeddb::crypto_store::IndexeddbCryptoStore::serialize_inbound_group_session` -> `JsValue` (created from an InboundGroupSessionIndexedDbObject that has the `Vec<u8>` (serialized EncryptedValue) as a property)
+
+There are two ways we can improve this:
+
+1. Avoid double-serializing: currently the session is a serialized `InboundGroupSessionIndexedDbObject` that contains a serialized `EncryptedValue`. This makes the resulting object stored in IndexedDb much larger than it needs to be.
+2. Avoid use of arrays of ints in the values we store. Instead, encode them as base64 strings.
+
+So I propose to change serializing `InboundGroupSession` to something like:
+
+* `matrix_sdk_store_encryption::StoreCipher::encrypt_value_base64_typed` -> `EncryptedValueBase64` (same as `EncryptedValue` except it contains `String`s instead of `Vec<u8>` and `[u8; N]`).
+* `matrix_sdk_indexeddb::crypto_store::indexeddb_serializer::IndexeddbSerializer::maybe_encrypt_value` -> `MaybeEncrypted` (not-serialized wrapper around `EncryptedValue` representing the fact that in some cases we don't encrypt.)
+* `matrix_sdk_indexeddb::crypto_store::IndexeddbCryptoStore::serialize_inbound_group_session` -> `JsValue` (created from an InboundGroupSessionIndexedDbObject that has the `MaybeEncrypted` as a property)
+
+This will make the values we store much smaller because it avoids double-encoding, and it uses base64 instead of arrays of ints. Both of these should provide good performance improvements.
+
+Of course, we will need a migration from the old schema to the new one.
+
+In addition, since we are changing the schema, I plan to include other changes that make us compatible with future planned changes for [Resetting key backup #26892](https://github.com/element-hq/element-web/issues/26892)."""
+
+[mentions]

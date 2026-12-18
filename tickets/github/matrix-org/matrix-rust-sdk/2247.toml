@@ -1,0 +1,41 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 2247
+title = "`SlidingSync.is_syncing` is not reliable"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/2247"
+state = "closed"
+labels = []
+author = "jmartinesp"
+created_at = "2023-07-10T10:36:45Z"
+updated_at = "2023-07-17T14:46:09Z"
+body = """
+We had an error in Element X Android where we left a test line calling `roomListService.sync()` an extra time and we started seeing several issues:
+
+- Very long times to load the room list.
+- The timeline updates unreliably.
+- Invites don't disappear from the invite list when they are accepted.
+
+It seemed weird, because we had checks to prevent several sync loops from being created:
+
+```kotlin
+fun startSync() = runCatching {
+    if (!roomListService.isSyncing()) {
+        roomListService.sync()
+    }
+}
+```
+
+But it turns out this `isSyncing()` call is not reliable: it's just [a shorthand](https://github.com/matrix-org/matrix-rust-sdk/blob/main/bindings/matrix-sdk-ffi/src/room_list.rs#L130) for checking if the internal state of the room list is either running or being set up.
+
+However, given how this state is updated in an asynchronous way here: https://github.com/matrix-org/matrix-rust-sdk/blob/89aa2916c7b6137a27da50f8fc8c4462575f8ca5/crates/matrix-sdk-ui/src/room_list_service/mod.rs#L209
+
+It can happen that it returns false for some time, while the room list is actually being set up, and then a new sync loop is created. That's exactly what we saw in our logs:
+
+```
+2023-07-10 11:24:52.241  7115-7115  RustSyncService           io....nt.android.x.debug  D  Start sync - 1
+2023-07-10 11:24:52.263  7115-7115  RustSyncService           io....nt.android.x.debug  D  Start sync - 2
+2023-07-10 11:24:54.126  7115-7115  RustSyncService           io....nt.android.x.debug  D  Start sync - 3
+```
+
+Also, does it make sense that we can actually start several sync loops? Is there some use case for that, or should that fail at the SDK level?"""
+
+[mentions]

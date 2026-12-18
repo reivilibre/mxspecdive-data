@@ -1,0 +1,118 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 1911
+title = "[meta] Room List API"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/1911"
+state = "closed"
+labels = []
+author = "Hywan"
+created_at = "2023-05-11T13:45:27Z"
+updated_at = "2023-08-10T06:29:57Z"
+body = """
+* Epic, https://github.com/vector-im/internal-planning/issues/405
+
+![output](https://github.com/matrix-org/matrix-rust-sdk/assets/946104/e0dc67c7-531a-4f47-b1ef-a269e46c6de3)
+
+<p align="center"><small>Image generated with <a href="https://deepai.org/machine-learning-model/text2img">DeepAI</a></small></p>
+
+We want to provide a `RoomList` API inside `matrix-sdk`. The goal is to provide an abstraction on top of  `SlidingSync` for classical usages of it, for example in common clients (ElementX, Fractal etc.). This can also be used by bots and so on.
+
+This meta issue provides a list of issues to achieve this goal.
+
+## Step 1, the foundation
+
+The idea is the following. It happens in 2 phases:
+
+1. `RoomList` will create one `all_rooms` list, with `Selective` mode and `timeline_limit = 0`, and a range of 20/30 rooms, so that we can sync a small room list, with no timeline but at least their names,
+2. Once 1 is sent, i.e. once this `all_rooms` has received a response, we change its mode to `Growing` with a batch of 100, still with `timeline_limit = 0`, and it will sync all rooms, one after the other:
+    1. At the same time, we create a new `visible_rooms` list, with `Selective` mode and `timeline_limit = 1`
+    2. At the same time, we will also add two more lists: one for spaces, one for invites.
+
+Right now, it's not possible to change the mode of a list. But nothing is difficult: it's a matter of resetting it, and exposing a setter for the mode.
+
+This workflow above avoids to merge multiple lists together, as described in #1644 and as done right now by ElementX iOS, which can be very tricky and error-prone.
+
+**Main PRs are**:
+
+- [x] #1953
+
+* [x] Add ability to change the mode of a `SlidingSyncList` on-the-fly.
+  * [x] The `SlidingSyncMode` should hold the `batch_size` and `maximum_number_of_rooms_to_fetch` for `Growing` and `Paging`, instead of passing it to the list builder:
+    * [x] #1941
+  * [x] Then, we can change the sync mode on-the-fly more easily as a simple 
+`SlidingSyncList::set_mode(SlidingSyncMode)` method will be enough to re-configure the list with all the data it needs.
+    * [x] #1942
+* [x] Create the `crates/matrix-sdk-ui/src/room_list.rs` module. It's outside the `crates/matrix-sdk/src/sliding_sync/` module on purpose.
+* [x] Forward the observable `room_list` from a particular list to `RoomList` (i.e. it will be from `all_rooms`).
+* [x] Expose a proper observable `room_list` to the public which is a “duplicate” of the previous list above, because it can be filtered. Maybe, let's take time to think about a `FilteredObservable` type, or a `FilteredSubscriber`, or something like this. This will allow to support fuzzy search. The general idea is to have a “source of truth `room_list`” and a “public `room_list`” that can be filtered
+* [x] Accept inputs from the client:
+  * ~Update the timeline_limit _maybe_~ (not necessary)
+  * [x] Update the range
+  * ~Update the batch size _maybe_~ (not necessary)
+  * [x] Update the required state
+  * [x] Update the filters
+  * ~Be able to register observers for: `state`, `maximum_number_of_rooms`, `room_list` diffs etc.~ (not necessary)
+  * [x] Get a `SlidingSyncRoom`
+  * [x] Be able to notify when a room is opened or closed, i.e. we need to subscribe/unsubscribe from that room
+    * [x] #2069
+* [x] Add unit tests.
+* [x] Add integration tests.
+
+## Step 2, moaaar features
+
+* [x] Add the `invite` list (need to define what it is)
+  * [x] https://github.com/matrix-org/matrix-rust-sdk/pull/2094
+* [x] Add fuzzy search
+  * Use https://github.com/lotabout/fuzzy-matcher
+  * [x] https://github.com/matrix-org/matrix-rust-sdk/pull/2335
+* [x] Ensure the room has at least one visible event in its timeline when the room appears in the search result
+* [x] Add a way to attach other info to the room, like red and green indicators, see https://github.com/vector-im/internal-planning/issues/327
+  * [x] Support unread notifications count
+    * [x] #2069
+* [x] Add more `Room` API, as defined in https://github.com/vector-im/element-x-ios/blob/develop/ElementX/Sources/Services/Room/RoomProxy.swift#L66
+  * [x] #2054
+* [x] Ensure extensions are correctly defined, https://github.com/matrix-org/matrix-rust-sdk/issues/1911#issuecomment-1580705695
+  * [x] #2054
+* [x] Provide a Service on top of `RoomList`:
+  * [x] https://github.com/matrix-org/matrix-rust-sdk/pull/2128
+
+## Step 3, the clean up and appendix tasks
+
+* [x] Write `RoomList` FFI bindings
+  * [x] #2035
+* [x] https://github.com/matrix-org/matrix-rust-sdk/issues/1977
+* [x] https://github.com/matrix-org/matrix-rust-sdk/issues/1911#issuecomment-1565974067
+* [x] https://github.com/matrix-org/matrix-rust-sdk/issues/1911#issuecomment-1580705695
+* [x] https://github.com/matrix-org/matrix-rust-sdk/pull/2097
+* [x] https://github.com/matrix-org/matrix-rust-sdk/pull/2103/
+* [x] https://github.com/matrix-org/matrix-rust-sdk/issues/1911#issuecomment-1600400134
+* [x] https://github.com/matrix-org/matrix-rust-sdk/issues/1911#issuecomment-1600412152
+  * [x] https://github.com/matrix-org/matrix-rust-sdk/pull/2152
+* [x] Remove the `bindings/matrix-sdk-ffi/src/sliding_sync.rs` module, as we no longer need to provide and to maintain bindings for the moment
+  * [x] https://github.com/matrix-org/matrix-rust-sdk/pull/2222
+
+## Step 4, make `RoomList` fasteeeer
+
+`RoomList` is fast, but sometimes we see some “slowness”. They might not be related to `RoomList` itself, but I think this issue is a good place to reference them and to explain them, as the root is this new `RoomList` API.
+
+* `Room::latest_event()` needs to build a `Timeline` to get the latest event. It's the second `Timeline` that `Room` builds: the first one is `Room::timeline()`. It seems really suboptimal to do so. #2085 explains how storing the room's display name and the room's latest event directly inside `RoomInfo` would have a twofold advantage:
+  - [x] Make `Room::latest_event()` faster, thus removing the need to build an intermediate sneaky `Timeline` just for that (bonus: it also removes a crash in ElementX when they build this SDK in debug mode, hello `rustc` bug :-]),
+  - [x] We can finally turn on the Sliding Sync cache inside `RoomList`.
+* `Room::timeline()` builds a new `Timeline` as we said at the previous item. Sometimes, `TimelineBuilder::build` can take times to finish because it retries to decrypt event.
+* We also want to reduce the number of `VectorDiff` we send to the user. When a room goes ouf of range, it becomes `Invalidated`, then once its synced again, it becomes `Filled` again. The problem is that the client app have to create a new `Room` everytime, which is expensive because of the points above.
+  * Short-term solutions are:
+    - [x] #2147 
+    - [x] #2163 
+  * Real, clean solutions are:
+    - [x] Make `Room::latest_event` fast (depends on #2085)
+    - [x] Remove the cache in `RoomListService` (revert #2163). Why? Because the cache will keep `Room`s even if the user has left them. That's not annoying for the moment as it's an “edge case”, it rarely happens, but we want something clean, remember :-)? We need a cache to avoid re-creating `Timeline`s everytime, which can be slow, hence using the `RingBuffer` I've recently introduced (#2154), so that we keep track/a cache of the latest most used rooms.
+    - [x] Reset the `SlidingSyncList::room_list`'s capacity to a smaller value (partially revert #2147)
+      - [x] https://github.com/matrix-org/matrix-rust-sdk/pull/2332
+    - [x] Remove `RoomListEntry::Invalidate` ⚠️. Either we represent the fact that the room list entry is no more synced, or we simply don't care. The client app doesn't need this information, the SDK doesn't need this information neither, let's see if bots might need it?
+    - [x] Implement a new `eyeball::Subscriber` that does “batch updates”
+      - [x] https://codeberg.org/jplatte/async-rx/pulls/1
+      - [x] https://github.com/matrix-org/matrix-rust-sdk/pull/2322
+    - [x] Make `Room` very cheap to build
+
+Here are the list of extra issues we …"""
+
+[mentions]
