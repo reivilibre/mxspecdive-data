@@ -1,0 +1,187 @@
+diff --git a/data/event-schemas/examples/m.response.status.yaml b/data/event-schemas/examples/m.response.status.yaml
+new file mode 100644
+index 0000000..63de74a
+--- /dev/null
++++ b/data/event-schemas/examples/m.response.status.yaml
+@@ -0,0 +1,20 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.response.status",
++  "content": {
++    "m.response.status": {
++      "from_device": "EIOBTSKYJR",
++      "status": "error",
++      "messages": [ {
++        "type": "error",
++        "m.text": [ {
++          "body": "Unknown event type m.pizza"
++        } ]
++      } ]
++    },
++    "m.relates_to": {
++      "rel_type": "m.reference",
++      "event_id": "$some_event_id"
++    }
++  }
++}
+diff --git a/data/event-schemas/schema/components/request_status_content.yaml b/data/event-schemas/schema/components/request_status_content.yaml
+new file mode 100644
+index 0000000..6d4c177
+--- /dev/null
++++ b/data/event-schemas/schema/components/request_status_content.yaml
+@@ -0,0 +1,43 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++type: object
++title: RequestStatusContentBlock
++description: |-
++  Requests the processing status of the event it is contained in from other
++  clients.
++
++  Clients MAY add this content block as a top-level property in the `content`
++  of any event they send. Clients which receive an event containing this
++  content block MAY respond to it with an `m.response.status` event, provided
++  `to_device` is either absent or identical to their own device ID. Clients
++  are not required to respond and MAY ignore the request.
++
++  Clients can check whether a request has expired using `lifetime`,
++  `origin_server_ts` and their local clock. Once a request has expired, clients
++  SHOULD refrain from sending `m.response.status` events for it and ignore any
++  new `m.response.status` events they receive from other clients.
++
++  Communicating the processing status via room events reveals client
++  capabilities to all room participants. Clients are not required to respond
++  to status requests and MAY simply ignore them.
++properties:
++  from_device:
++    type: string
++    description: |-
++      The sending device's device ID. Allows recipients to optionally submit
++      their responses privately via to-device messages.
++  to_device:
++    type: string
++    description: |-
++      The receiving device's device ID. Should be set when the sender wants to
++      address a specific receiving device only.
++  lifetime:
++    type: integer
++    description: |-
++      The duration in milliseconds during which the sender will consider
++      responses to this request. Prevents meaningless delayed responses when
++      new or previously disconnected devices encounter requests on older
++      events.
++required:
++  - from_device
+diff --git a/data/event-schemas/schema/core-event-schema/event.yaml b/data/event-schemas/schema/core-event-schema/event.yaml
+index 291187e..d5ace80 100644
+--- a/data/event-schemas/schema/core-event-schema/event.yaml
++++ b/data/event-schemas/schema/core-event-schema/event.yaml
+@@ -6,6 +6,9 @@ properties:
+     description: The fields in this object will vary depending on the type of event.
+       When interacting with the REST API, this is the HTTP body.
+     type: object
++    properties:
++      m.request.status:
++        $ref: ../components/request_status_content.yaml
+   type:
+     description: The type of event, as defined by [the event type specification](/client-server-api/#types-of-room-events).
+     type: string
+diff --git a/data/event-schemas/schema/m.response.status.yaml b/data/event-schemas/schema/m.response.status.yaml
+new file mode 100644
+index 0000000..f763570
+--- /dev/null
++++ b/data/event-schemas/schema/m.response.status.yaml
+@@ -0,0 +1,92 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++description: |-
++  Sent by a client in response to an event containing an `m.request.status`
++  content block, reporting whether the sending client has understood and
++  successfully processed that event.
++
++  The event's `content` may contain further properties based on the type of
++  the event being responded to.
++
++  What constitutes successful processing is not strictly defined and depends
++  on the type of event and the receiving client.
++
++  Communicating the processing status via room events reveals client
++  capabilities to all room participants.
++properties:
++  content:
++    properties:
++      m.response.status:
++        type: object
++        title: ResponseStatusContentBlock
++        description: |-
++          Reports the processing status of the event that this event relates
++          to.
++        properties:
++          from_device:
++            type: string
++            description: |-
++              The sending device's device ID. Helps clients identify the
++              remote echo of their own responses.
++          status:
++            type: string
++            description: |-
++              Whether the sending device has understood and successfully
++              processed the event.
++            enum:
++              - success
++              - error
++          messages:
++            type: array
++            description: |-
++              Optional messages to help recipients understand the `status`.
++            items:
++              type: object
++              title: StatusMessage
++              properties:
++                type:
++                  type: string
++                  description: The message category.
++                  enum:
++                    - info
++                    - warning
++                    - error
++                m.text:
++                  $ref: components/m_text_content_block.yaml
++              required:
++                - type
++                - m.text
++        required:
++          - from_device
++          - status
++      m.relates_to:
++        description: |-
++          Indicates the event whose processing status is being reported, and
++          the type of relationship.
++        type: object
++        title: ResponseStatusRelatesTo
++        properties:
++          rel_type:
++            type: string
++            enum:
++              - m.reference
++          event_id:
++            type: string
++            description: |-
++              The event ID of the event whose processing status is being
++              reported. This is the event containing the `m.request.status`
++              content block.
++            example: "$some_event_id"
++        required:
++          - rel_type
++          - event_id
++    type: object
++  type:
++    enum:
++      - m.response.status
++    type: string
++title: ResponseProcessingStatus
++type: object
