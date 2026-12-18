@@ -4,7 +4,7 @@ tags:
 - msc_conversion
 ---
 matrix-spec conversion conventions:
-- Mixed-version OpenAPI files (e.g. delayed_events.yaml, admin.yaml) set servers.variables.basePath.default: /_matrix/client and prefix each paths key with /v3/... or /v4/.... Rendering builds endpoint = basePath + path, so keeping old anchors requires the same concatenated path.
-- API files render only via an explicit `{{% http-api spec="client-server" api="<file>" %}}` shortcode in content/ (frozen in these tasks); putting new paths in the same file as the existing endpoints (e.g. account-data.yaml) is the way to get them rendered.
-- Account data: endpoints in data/api/client-server/account-data.yaml (global + room-scoped); sync account_data entries use data/api/client-server/definitions/event_batch.yaml.
-- Dumping/validating: scripts/dump-openapi.py discovers all *.yaml in data/api/client-server; check-openapi-sources.py resolves $ref inside example values too, so changing a shared event schema's required fields can break examples.
+- Shared event-schema fragments live in data/event-schemas/ (not schema/): moderation_policy_rule.yaml is `$ref`d by all three m.policy.rule.{user,room,server} content schemas, so it is shared: new fields there apply to all rules (describe "only used in m.policy.rule.user" if the MSC scopes them). Properties are not closed by default in event schemas, so no additionalProperties changes are needed.
+- Event sub-variant examples live beside the base example as `m.<event>$<variant>.yaml` with `"$ref": "<event>.yaml"` (or core/state_event.json); e.g. m.room.member$third_party_invite.yaml, m.policy.rule.user$remote_network.yaml. check-event-schema-examples.py strips `$...` to find the schema.
+- Validation: from /work/spec run `python3 scripts/check-json-schemas.py`, `check-event-schema-examples.py`, `check-openapi-sources.py` (all exit 0; output is huge, redirect to logs).
+- Docs anchors used in descriptions: /appendices/#common-namespaced-identifier-grammar (Common Namespaced Identifier Grammar, 255 chars max, reverse-DNS), /appendices#glob-style-matching.
