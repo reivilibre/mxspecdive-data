@@ -1,0 +1,705 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-18T00:49:32Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:29f97879d9608ad5e58efcf4056b6d913ad9420d40823ea099ba09d1a286b852"
+prompt = "sha256:8e62619eb416eb61884c2f20c93660273bd771a6b78e989e4d0290d881d3aea6"
+
+[[ambiguity]]
+id = "auth-metadata-missing-device-endpoint-only-in-grant-types"
+title = "Support check relies on `grant_types_supported` but not on `device_authorization_endpoint` being present"
+category = "unclear-wording"
+severity = "low"
+description = "Step 1 of the existing device's checks and the context text define availability as `urn:ietf:params:oauth:grant-type:device_code` being in `grant_types_supported`. Step 2 then tells the new device to POST to `device_authorization_endpoint` from the metadata. The metadata's `device_authorization_endpoint` is not clearly mandated by the `grant_types_supported` value alone in the OpenAPI description (the RFC 8628 discovery convention is separate from RFC 8414), and the MSC does not say what to do if the grant type is listed but the endpoint is absent or the metadata fetch fails."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "1-homeserver-discovery-and-available-protocols"
+prefix = "`m.device_authorization_grant`, "
+exact = """
+meaning the homeserver supports the
+`urn:ietf:params:oauth:grant-type:device_code` grant type."""
+suffix = """
+
+
+If that grant type is availabl"""
+start = 8727
+
+[ambiguity.advice]
+text = "Treat the protocol as available only if the metadata is fetchable, `grant_types_supported` contains the device code grant AND `device_authorization_endpoint` is a valid `https` URL. If any check fails after `m.login.protocol` has been sent, send `m.login.failure` with `m.unsupported_protocol` (or a generic fallback) rather than guessing an endpoint."
+
+[[ambiguity]]
+id = "base-url-well-known-discovery"
+title = "`base_url` is called authoritative for login but may not be the client-server base URL the spec defines"
+category = "contradiction"
+severity = "medium"
+description = "The MSC says the `base_url` in `m.login.protocols` is the base URL from `.well-known` (link `[base URL]` points at the GET /.well-known/matrix/client definition) and is 'authoritative for the login', while the example is `https://matrix-client.matrix.org` with no discovery path and the new device is told to call `GET /_matrix/client/v1/auth_metadata` on that URL directly. A homeserver that serves clients through a different host from the homeserver, or that uses delegated authorisation server metadata, would give different results. The new device never runs `.well-known` discovery on the homeserver, and it is not said whether it should."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "1-homeserver-discovery-and-available-protocols"
+prefix = """
+ging the sequence of messages.
+
+"""
+exact = """
+The `base_url` in the `m.login.protocols` message is authoritative for the login. The base URL from the QR code
+identifies the rendezvous server for [MSC4388], and the two are not required to be the same."""
+suffix = """
+
+
+If the new device generated th"""
+start = 7989
+
+[ambiguity.advice]
+text = "New devices should use the `base_url` exactly as the HTTP origin for `GET /_matrix/client/v1/auth_metadata`, falling back to `.well-known` discovery only if that request fails with 404 or a non-Matrix response. Existing devices should send the URL that serves the client-server API (the `m.homeserver.base_url` value), without a trailing slash. Never derive the homeserver from the rendezvous base URL."
+
+[[ambiguity]]
+id = "content-type-and-json-encoding-of-messages"
+title = "Wire format and encoding of secure-channel messages is not defined in this MSC"
+category = "missing-schema"
+severity = "low"
+description = "The message reference shows JSON objects but does not say how they are serialised into the MSC4388 secure channel (UTF-8 JSON? canonical JSON? size limit?), nor whether the `type` field is the only discriminator. The example in the sequence diagram shows `SecureSend({...})` and `SecureReceive()` returning an object. Since the messages carry private keys and device IDs, canonicalisation matters for compatibility between implementations."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "message-reference"
+prefix = """
+ end
+```
+
+## Message reference
+
+"""
+exact = "These are the messages that are exchanged between the devices via the secure channel to negotiate the sign in and set up"
+suffix = """
+
+of E2EE.
+
+Clients MUST ignore a"""
+start = 35262
+
+[ambiguity.advice]
+text = "Serialise as UTF-8 JSON matching the Matrix canonical JSON rules where the secure channel requires it, and parse leniently (ignore unknown fields and unknown values per the MSC's own rule). Apply a maximum message size when receiving and reject oversized messages with a generic failure. Follow MSC4388 for the exact transport framing."
+
+[[ambiguity]]
+id = "cross-signing-upload-signature-format"
+title = "`/keys/upload` example combines device key and self-signing signature without specifying the signature algorithm or failure handling"
+category = "unclear-wording"
+severity = "low"
+description = "Step 3 shows a `/keys/upload` request 'with one additional signature from the self-signing key' and the example places the self-signing signature (`ed25519:<SSK public key>`) in the device's `signatures` alongside the device's own signature. The prose does not state that the existing device must have signed the new device's device key with the SSK beforehand (it cannot: the device key is generated by the new device after secrets are shared) or that the new device creates this signature. It also does not say what the new device does if the upload fails (retry, revoke device?) or whether the cross-signing keys should be uploaded to `/keys/device_signing/upload` if the server lacks them."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "3-new-device-cross-signs-itself-and-uploads-device-keys"
+prefix = """
+ompting the
+user to verify it.
+
+"""
+exact = "The request looks just like any other `/keys/upload` request, but with one additional signature from the self-signing"
+suffix = """
+
+key, as follows:
+
+```http
+POST """
+start = 32685
+
+[ambiguity.advice]
+text = "The new device should generate its device keys, sign them with its own device key and with the SSK private key (using key ID `ed25519:<SSK public key>`), and upload both in one `/keys/upload`. Do not upload cross-signing keys to `/keys/device_signing/upload` from the new device: the homeserver already has the public keys. On upload failure, retry with backoff; if it still fails, tell the user E2EE is not set up on this device and allow re-verification."
+
+[[ambiguity]]
+id = "declined-message-not-in-failure-reasons"
+title = "`m.login.declined` is a separate message type rather than a failure reason, and the new device never sends it to the homeserver's `access_denied`"
+category = "unclear-wording"
+severity = "low"
+description = "The sequence diagram shows the new device sending `m.login.declined` to the existing device when the homeserver's token endpoint returns `access_denied` (the user denied consent on the homeserver's page). Every other error condition uses `m.login.failure` with a reason, and the `m.login.failure` reasons list has no `declined` entry, while `m.login.declined` has no fields and no specified recipient-side behaviour. It is also unclear whether `m.login.declined` can be sent by the existing device at all, since its table says 'Sent by: new device'. The existing device has no defined action on receiving it."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "mlogindeclined"
+prefix = """
+
+|Field|Type||
+|--- |--- |--- |
+"""
+exact = "|`type`|required `string`|`m.login.declined`|"
+suffix = """
+
+
+Example:
+
+```json
+{
+    "type""""
+start = 41024
+
+[ambiguity.advice]
+text = "Send `m.login.declined` exactly as in the diagram when the token endpoint returns `access_denied`, and have the existing device treat both `m.login.declined` and `m.login.failure` (with any reason) as the end of the flow, showing a suitable message to the user. Do not invent an `m.declined` failure reason. Since the message carries no fields, do not rely on it for diagnostics."
+
+[[ambiguity]]
+id = "device-id-check-before-verification-uri"
+title = "device_id is validated before the user has consented, contrary to the OAuth flow"
+category = "contradiction"
+severity = "medium"
+description = "Step 4 has the existing device reject the flow with `m.device_already_exists` if `GET /_matrix/client/v3/devices/<device_id>` does not return 404, and the new device is expected to pick the `device_id` and put it in its OAuth scope before the consent URL is opened. A user who is signed in on an existing device and re-runs QR sign-in on a device that already holds a session (or chose a fixed device ID), or where the same ID is already allocated, hits an error before they can consent. In the OAuth 2.0 API the `urn:matrix:client:device:<device_id>` scope is a request to allocate the ID; it is not specified what the homeserver does when the ID already exists for the user, and this MSC turns that unspecified server behaviour into a client-side failure."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "4-existing-device-checks-protocol-and-device_id-and-accepts-protocol-to-use"
+prefix = """
+
+If the protocol is acceptable, """
+exact = """
+the existing device then asserts that there is no existing device corresponding to the
+`device_id` from the `m.login.protocol` message. It does so by calling"""
+suffix = """
+
+[GET /_matrix/client/v3/devices"""
+start = 22958
+
+[ambiguity.advice]
+text = "Treat the 404 assertion as a pre-flight check only: on a 200, fail with `m.device_already_exists` but offer the user the choice to sign out the existing device or to retry with a freshly generated random ID. New devices should generate a fresh, random `device_id` per login and should not reuse an existing local session's ID. Implementers of the existing device may prefer to warn rather than hard-fail when the user explicitly confirms they are re-authenticating an existing device."
+
+[[ambiguity]]
+id = "failure-reason-stops-flow"
+title = "No statement that `m.login.failure` terminates the flow"
+category = "undefined-behaviour"
+severity = "low"
+description = "Step 2 says the new device sends `m.login.failure` and 'stop', but elsewhere the MSC only says a failure is sent. It is not stated whether the sender and receiver should close the rendezvous session, whether the existing device should cancel its polling or browser, or whether a failure can be followed by a retry within the same secure channel. The message reference gives `m.login.failure` no terminal semantics."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "mloginfailure"
+prefix = """
+red `string`|`m.login.failure`|
+"""
+exact = "|`reason`|required `string`| One of:"
+suffix = " <table> <tr> <td><strong>Value<"
+start = 39346
+
+[ambiguity.advice]
+text = "Treat any `m.login.failure` as terminal: stop sending, stop polling the token endpoint, close the secure channel and rendezvous session when MSC4388 allows, and require a new QR flow to retry. Do not attempt in-channel recovery."
+
+[[ambiguity]]
+id = "failure-reason-unexpected-message-received"
+title = "`m.unexpected_message_received` behaviour is undefined"
+category = "undefined-behaviour"
+severity = "low"
+description = "`m.unexpected_message_received` is listed as a reason that may be sent by either device when a message of an unexpected type arrives, but the MSC never says when a message is 'unexpected', whether the message can be recovered from (e.g. a `m.login.protocols` repeated after a retransmit), or which side should stop. Some messages are explicitly allowed to arrive before the receiver may act on them (the new device may receive `m.login.protocols` before CheckCode confirmation), so the boundary between 'unexpected' and 'premature but valid' is unclear."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "mloginfailure"
+prefix = "meserver</td></tr><tr><td><code>"
+exact = "m.unexpected_message_received"
+suffix = "</code></td><td>Sent by either d"
+start = 39891
+
+[ambiguity.advice]
+text = "Use the reason only for a message that is genuinely out of sequence for the current state (for example `m.login.secrets` before `m.login.success`), and treat it as terminal for the flow. Do not send it for a duplicate of an already-processed message or for `m.login.protocols` arriving while the new device is still waiting for CheckCode; ignore those instead, consistent with the instruction that clients MUST ignore unrecognised fields and values."
+
+[[ambiguity]]
+id = "failure-reasons-vs-sequence-diagram"
+title = "Sequence diagram sends `m.login.failure` fields (`homeserver`) that the message table marks optional, and uses a non-normative reason"
+category = "unclear-wording"
+severity = "low"
+description = """The sequence diagrams in the `m.login.protocols` section show the existing device sending `m.login.failure` with `reason: m.unsupported_protocol` and a `homeserver: "matrix.org"` field, whereas the step 4 example omits `homeserver` and the message table says the existing device 'can include' it. Separately the diagram also shows the existing device reacting to an invalid protocol that the new device should never have sent (the message reference says `protocol` MUST be one offered in `m.login.protocols`), and step 2 has the new device send `m.login.failure` with `m.unsupported_protocol` when the offered list contains nothing it supports. The message table does not say whether the new device should include `protocols`/`base_url` to help the existing device."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "3-new-device-informs-existing-device-that-it-wants-to-use-the-mdevice_authorization_grant"
+prefix = """
+d protocol is not valid
+        """
+exact = 'E->>HS: SecureSend({"type":"m.login.failure", "reason":"m.unsupported_protocol",<br>"homeserver": "matrix.org"})'
+suffix = """
+
+        HS->>N: SecureReceive({"""
+start = 17577
+
+[ambiguity.advice]
+text = "Existing devices should always include `homeserver` (the server name) in any `m.login.failure` they send, because it lets the new device complete or retry sign-in; new devices must tolerate its absence. Both sides should accept `m.login.failure` at any point and stop. New devices should send `m.unsupported_protocol` only when they truly cannot use any offered protocol, and should not add extra fields."
+
+[[ambiguity]]
+id = "invalid-login-protocol-message-handling"
+title = "Behaviour when `m.login.protocol` is malformed or missing protocol-specific fields"
+category = "undefined-behaviour"
+severity = "low"
+description = "The `m.login.protocol` fields are conditionally required 'where `protocol` is `m.device_authorization_grant`', but the MSC does not say what the existing device does if `verification_uri` is missing, wrong-typed, or not an `https` URI. Step 4's rejection covers only an unrecognised protocol (with `m.unsupported_protocol`); no failure reason handles a malformed message, and the generic fallback rule only mentions unrecognised `reason` values."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "mloginprotocol"
+prefix = """
+D that the new device will use|
+"""
+exact = "|`verification_uri`|required `string` where `protocol` is `m.device_authorization_grant`|"
+suffix = "The `verification_uri` from the "
+start = 37496
+
+[ambiguity.advice]
+text = "Existing devices should validate the discriminated fields and, if they are missing or not valid URIs, send `m.login.failure` with `m.unsupported_protocol` (or an implementation-specific reason under the namespaced grammar) and stop. New devices must include `verification_uri` for the device authorisation grant. Clients should treat a malformed message as an unexpected message and fail, not crash."
+
+[[ambiguity]]
+id = "liveness-check-ten-second-bound"
+title = "The 10 second liveness retry is not a MUST and its timing is unspecified"
+category = "unclear-wording"
+severity = "low"
+description = "Step 1 of secret sharing says the existing device 'can repeat the `GET` request for up to 10 seconds', and the diagram says 'We should wait and retry for 10 seconds'. Neither the retry interval nor whether the wait is mandatory is defined, whereas the failure on timeout is a MUST. Implementations that retry for 2 seconds or 30 seconds, or that do not retry at all, will behave differently for the same slow homeserver."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "1-existing-device-confirms-that-the-new-device-has-indeed-logged-in-successfully"
+prefix = "o receive an HTTP 200 response. "
+exact = """
+If the device isn't immediately visible, it can repeat the `GET`
+request for up to 10 seconds to allow for any latency."""
+suffix = " If no device is found within th"
+start = 30888
+
+[ambiguity.advice]
+text = "Retry the device lookup at a modest interval (for example every 1–2 seconds) for at least 10 seconds, then fail with `m.device_not_found`. Do not wait indefinitely. When acting as the new device, upload device keys promptly after `m.login.success` so the 10 second window is enough."
+
+[[ambiguity]]
+id = "login-hint-optional-field"
+title = "`m.login.protocols` has no defined fields beyond the three required ones; future extension by optional fields is unstated"
+category = "missing-schema"
+severity = "low"
+description = "The message reference for `m.login.protocols` lists only `type`, `protocols` and `base_url`, both required. The `login_hint` alternative describes an optional field but says it is for a future MSC. Clients following the table could reject an unknown field, even though the general rule says clients MUST ignore unrecognised fields; whether `login_hint` (or any other optional field) may appear in an existing implementation's message is unclear, and the `m.login.protocols` example is the only shape defined."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "mloginprotocols"
+prefix = """
+m.device_authorization_grant` |
+"""
+exact = "|`base_url`|required `string`|The [base URL] of the Matrix homeserver for client-server connections|"
+suffix = """
+
+
+Example:
+
+```json
+{
+    "type""""
+start = 36872
+
+[ambiguity.advice]
+text = "Ignore unknown fields on all messages and do not use a strict schema. Today, send only the three defined fields in `m.login.protocols`; do not send `login_hint` unless the MSC is accepted or both sides negotiate support. Existing devices should keep `base_url` as a scheme + host + optional port (no trailing path unless the homeserver genuinely uses one)."
+
+[[ambiguity]]
+id = "missing-rate-limits"
+title = "No rate limits specified for polling, device checks, or registration"
+category = "missing-limit"
+severity = "low"
+description = "The new device polls the token endpoint at `interval` (default 5 seconds per the spec), and the existing device may loop `GET /_matrix/client/v3/devices/<device_id>` for up to 10 seconds. No guidance is given on a reasonable minimum polling interval when `interval` is absent, on whether the new device should check the metadata once or per poll, or on rate limiting of `/auth_metadata` and `/keys/upload`. The MSC says nothing about how a homeserver should respond to excessive polling beyond RFC 8628's `slow_down`."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "6-new-device-waits-for-approval-from-homeserver"
+prefix = "g/doc/html/rfc8628#section-3.4) "
+exact = """
+using the `interval` and bounded
+  by `expires_in` (both taken from the [Device Authorization Response])."""
+suffix = """
+
+
+  The above is as per [device """
+start = 25807
+
+[ambiguity.advice]
+text = "If `interval` is omitted, default to 5 seconds as in the spec; never poll faster than the server's interval and honour `slow_down`. Fetch the metadata once and cache it for the flow. Homeservers should apply their standard rate limiting to registration, device authorisation and token requests, and clients should treat 429 as retryable."
+
+[[ambiguity]]
+id = "no-backup-case"
+title = "Flow when the user has no server-side key backup is only sketched"
+category = "undefined-behaviour"
+severity = "low"
+description = "The text says `m.megolm_backup.v1` and `backup` are 'only present if the existing device is using server-side key backup', and the diagram has an 'alt is backup present' branch, but the new device's behaviour when backup is absent (should it create a new backup? leave E2EE setup incomplete? tell the user?) is not specified beyond 'All done!'. Key backup may exist on the server but be disabled for the user, or exist with an algorithm the new device cannot decrypt."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "2-existing-device-shares-secrets-with-new-device"
+prefix = " of names for the same secrets. "
+exact = """
+The `m.megolm_backup.v1` secret and the `backup` object are
+only present if the existing device is using server-side key backup."""
+suffix = """
+
+
+#### 3. New device cross-signs"""
+start = 32144
+
+[ambiguity.advice]
+text = "If `backup` is absent, the new device should finish login and cross-signing without creating a backup automatically (avoiding a silent new backup that older messages cannot decrypt); surface a local prompt suggesting key backup setup. If `backup.algorithm` is unrecognised, keep the decrypted key but do not attempt to download keys; warn the user."
+
+[[ambiguity]]
+id = "no-timeout-for-secret-exchange-steps"
+title = "No timeouts for any inter-device step"
+category = "missing-limit"
+severity = "medium"
+description = "Apart from the 10 second device lookup and the OAuth `expires_in`, the MSC sets no timeouts for waiting for `m.login.protocols`, `m.login.protocol`, `m.login.protocol_accepted`, `m.login.success`, or `m.login.secrets`. A device whose peer has stopped (or whose rendezvous session has expired) waits forever. The rendezvous session lifetime is delegated to MSC4388, but the client-side state machine across the two MSCs is not bounded."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "1-homeserver-discovery-and-available-protocols"
+prefix = """
+ device generated the QR code.
+
+"""
+exact = "The new device MUST wait to receive the `m.login.protocols` message before proceeding to step 2."
+suffix = """
+ This applies even when
+the new """
+start = 7397
+
+[ambiguity.advice]
+text = "Apply an overall timeout to the flow on both devices (for example the OAuth `expires_in` once known, and a short fixed timeout such as 60 seconds before that) and abort with `m.login.failure` or a local cancellation, tidying up sessions. Never block a UI on a missing message without offering cancel."
+
+[[ambiguity]]
+id = "oauth-client-registration-per-flow"
+title = "Client registration is described as 'either dynamic or static' but the specification mandates per-flow dynamic registration"
+category = "contradiction"
+severity = "medium"
+description = "Step 2 says the new device 'either does dynamic client registration or uses a static `client_id`', with `my_client_id` as an example, and a `client_id=xyz` in the diagram. The current specification's client registration section says clients MUST perform a new client registration at the start of each authorisation flow and that the `client_id` must come from the registration response; there is no defined static `client_id` in the Matrix API. An implementer following the MSC text could hard-code an ID that homeservers reject with `invalid_client`."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "2-new-device-checks-if-it-can-use-an-available-protocol"
+prefix = """
+dev/oauth2/device"
+  }
+  ```
+
+- """
+exact = "either does [dynamic client registration] or uses a static `client_id`. We will use `my_client_id`"
+suffix = """
+
+  as an example `client_id`.
+
+-"""
+start = 11559
+
+[ambiguity.advice]
+text = "Use dynamic client registration at the `registration_endpoint` advertised in the metadata, at the start of each flow, and include the device authorisation grant in the registration metadata. Only fall back to a pre-registered `client_id` (from user or deployment configuration) if the homeserver has no `registration_endpoint`, and expect that many homeservers will not support one."
+
+[[ambiguity]]
+id = "polling-slow-down-and-pending-handling"
+title = "Polling error handling references RFC 8628 but only shows `authorization_pending`, `access_denied` and `expired_token`"
+category = "undefined-behaviour"
+severity = "low"
+description = "Step 6 says the new device parses the token response and 'handles the different responses', and the diagram shows only pending, granted, denied and expired. RFC 8628 also defines `slow_down` (the server asks for a longer interval) and other errors, and the spec's device authorisation flow notes `slow_down` explicitly. The MSC does not say what the new device does on `slow_down` (increase the interval and continue) or on unexpected errors (network failures, 5xx, `invalid_client`, `invalid_grant`), nor whether it should report those to the existing device via `m.login.failure`."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "6-new-device-waits-for-approval-from-homeserver"
+prefix = """
+client_id=my_client_id
+  ```
+
+- """
+exact = "It then parses the [Device Access Token Response](https://datatracker.ietf.org/doc/html/rfc8628#section-3.5) and"
+suffix = """
+
+handles the different responses"""
+start = 26304
+
+[ambiguity.advice]
+text = "On `slow_down`, add 5 seconds (or the server-provided interval) to the polling interval and continue; on `authorization_pending` continue; on `access_denied` send `m.login.declined`; on `expired_token` send `m.login.failure` with `m.authorization_expired`; on other terminal errors send `m.login.failure` with a namespaced or generic reason and stop. Retry transient network errors and 5xx with backoff until `expires_in`. Never poll faster than `interval`."
+
+[[ambiguity]]
+id = "protocol-confusion-message-prefix"
+title = "Message type namespace for the `m.login.*` messages collides with the Client-Server API and MSC4388 is not in this document"
+category = "unclear-wording"
+severity = "low"
+description = "The message types are `m.login.protocols`, `m.login.protocol`, etc., and the MSC says this proposal 'does not have an unstable prefix itself, but instead relies on the unstable names from MSC4388'. It does not give the unstable names for these new message types, nor say what prefix they use before acceptance. The types share the `m.login.` namespace with the long-standing `/login` flow and the `m.login.dummy`, `m.login.password` UIA types, so an implementer cannot tell whether the messages are namespaced consistently or are meant to be confused with UIA login types. The threat table cites MSC4388's choice of message prefix for protocol confusion but this MSC defines no prefix or domain separation for its own messages."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "unstable-prefix"
+prefix = """
+rent set of unstable prefixes.
+
+"""
+exact = "This proposal does not have an unstable prefix itself, but instead relies on the unstable names from MSC4388."
+suffix = """
+
+
+## Dependencies
+
+This MSC buil"""
+start = 76532
+
+[ambiguity.advice]
+text = "Treat the `m.login.*` strings here as message `type` values inside the MSC4388 secure channel only, never as UIA types or HTTP login types. Until the MSC is stable, follow MSC4388's unstable prefix convention for the secure channel message types (e.g. a vendor-prefixed variant agreed with the MSC4388 implementation) and accept both the prefixed and unprefixed forms on receipt if interoperating with drafts."
+
+[[ambiguity]]
+id = "qr-migration-from-older-mscs"
+title = "Compatibility with the superseded MSC3906/MSC3903/MSC3886 flows is not addressed"
+category = "undefined-behaviour"
+severity = "low"
+description = "The MSC supersedes three earlier proposals and the unstable prefix section notes the 2024 version used different unstable prefixes, but it gives no guidance for clients that already implemented the earlier `m.login.*` or QR flows. There is no version negotiation in the protocol messages, and an old existing device talking to a new new-device (or vice versa) would fail at the first `m.login.protocols` message with no clear error."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "msc4108-mechanism-to-allow-oauth-20-api-sign-in-and-e2ee-set-up-via-qr-code"
+prefix = """
+ckup decryption key (if used).
+
+"""
+exact = "This MSC supersedes [MSC3906](https://github.com/matrix-org/matrix-spec-proposals/pull/3906),"
+suffix = """
+
+[MSC3903](https://github.com/ma"""
+start = 423
+
+[ambiguity.advice]
+text = "Treat an unrecognised first message (not `m.login.protocols`) as an unsupported peer and show a 'update your client' error. New clients should not advertise or accept the old unstable identifiers. Where the client can detect a legacy QR code format (from the MSC4388 versus older QR prefixes), reject it cleanly rather than misparsing it."
+
+[[ambiguity]]
+id = "rendezvous-server-trust-and-usage"
+title = "Rendezvous server and homeserver can differ, but the new device has no way to validate the rendezvous server it contacts"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC states the QR code's base URL identifies the rendezvous server, which need not be the homeserver, and that the new device cannot check anything useful after scanning. The existing device's step 'attempting a POST to the create rendezvous endpoint' to verify availability uses its own homeserver as the rendezvous in practice, but nothing binds the rendezvous server to the homeserver or to the user's account. A malicious rendezvous server chosen via a QR code can see metadata, and the new device sends its CheckCode and encrypted traffic through it. The MSC relies on MSC4388 for the security, but the trust decision (does the new device accept a rendezvous host from a QR code at all?) is not discussed in this MSC."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "new-device-scanning-the-qr-code"
+prefix = "h in practice they usually are, "
+exact = """
+because
+[MSC4388] suggests that a logged in device uses its own homeserver for the rendezvous."""
+suffix = """
+
+
+There are therefore no checks """
+start = 5617
+
+[ambiguity.advice]
+text = "New devices should accept any `https` rendezvous base URL from a QR code (system QR scanner or camera) but show the host to the user before scanning/finishing, and should refuse plain `http` or unusual schemes. Do not send the access token or any secrets to the rendezvous server. Implementations should prefer the homeserver's own base URL when generating QR codes so the two coincide in practice."
+
+[[ambiguity]]
+id = "routes-relative-to-authorization-server"
+title = "HTTP path examples are relative to different origins and the auth metadata host is not given"
+category = "unclear-wording"
+severity = "low"
+description = "Step 2 sends `GET /_matrix/client/v1/auth_metadata` to the homeserver base URL, but the subsequent `POST /oauth2/device` and `POST /oauth2/token` go to the `device_authorization_endpoint` and `token_endpoint` from that metadata, which are on a different host in the example (`auth-oidc.lab.element.dev` vs `synapse-oidc.lab.element.dev`). The diagram then writes `POST /auth/device` and `POST /token` with an implicit host, and the earlier text says the base URL is 'synapse-oidc.lab.element.dev' while the ASCII request shows `Host: auth-oidc.lab.element.dev`. Implementers may hard-code paths rather than using the metadata endpoints."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "2-new-device-checks-if-it-can-use-an-available-protocol"
+prefix = """
+meserver via HTTP*
+
+  ```http
+  """
+exact = """
+POST /oauth2/device HTTP/1.1
+  Host: auth-oidc.lab.element.dev"""
+suffix = """
+
+  Content-Type: application/x-w"""
+start = 11959
+
+[ambiguity.advice]
+text = "Always use the absolute URLs from the `device_authorization_endpoint`, `token_endpoint` and `registration_endpoint` metadata fields for those requests, and the homeserver `base_url` only for `auth_metadata`. Never hard-code `/oauth2/device` or `/oauth2/token`."
+
+[[ambiguity]]
+id = "scope-and-client-id-in-device-authorization-request"
+title = "Device Authorization Request scope omits `client_id` consistency and the exact scope format"
+category = "unclear-wording"
+severity = "low"
+description = "The request examples show `scope=openid urn:matrix:client:api:* urn:matrix:client:device:ABCDEFGH` (and the diagram `openid+urn:matrix:client:api:*+urn:matrix:client:device:ABCDEFGH`) whereas the spec's device authorisation flow defines the scope as `urn:matrix:client:api:* urn:matrix:client:device:<device_id>` with no `openid`, and requires the same `client_id` in the token poll. The MSC's polling example uses the same `my_client_id`, but does not say whether the `device_id` in the scope must equal the `device_id` field of `m.login.protocol` (it is only implied) or whether the homeserver may add scopes such as `openid` in the grant response."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "2-new-device-checks-if-it-can-use-an-available-protocol"
+prefix = """
+tion/x-www-form-urlencoded
+  
+  """
+exact = "client_id=my_client_id&scope=openid%20urn%3Amatrix%3Aclient%3Aapi%3A%2A%20urn%3Amatrix%3Aclient%3Adevice%3AABCDEFGH"
+suffix = """
+
+  ```
+
+  With response like:
+  """
+start = 12077
+
+[ambiguity.advice]
+text = "New devices should request exactly the scope the spec defines (`urn:matrix:client:api:* urn:matrix:client:device:<device_id>`) plus only scopes the homeserver's metadata requires, and must use the same `device_id` in the scope as the `device_id` sent in `m.login.protocol`. Use the same `client_id` for the device authorisation request and every token poll. Homeservers should ignore `openid` if they do not support it, per OAuth scope handling."
+
+[[ambiguity]]
+id = "secret-cancellation-before-protocol-accepted"
+title = "No way for the existing device's user to cancel before the protocol is accepted"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The flow requires the user on the existing device to enter a CheckCode and confirm the channel (step 7 of MSC4388) before `m.login.protocols` is sent, and only then does the homeserver's consent page appear in a browser. The only cancellation on the existing side is `m.user_cancelled`, which is described as being sent when the user denies permission to open the browser in step 4. If the user aborts at the check-code prompt or simply abandons the flow, the new device is left waiting for `m.login.protocols` or polling until `expires_in` with no defined timeout or message. The `m.login.declined` message is only sent by the new device when the homeserver returns `access_denied`."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "4-existing-device-checks-protocol-and-device_id-and-accepts-protocol-to-use"
+prefix = """
+o_open_verification_uri"
+}
+```
+
+"""
+exact = "If the user denies permission to open the browser then the existing device sends an `m.login.failure` with reason"
+suffix = """
+
+`m.user_cancelled`:
+
+*Existing """
+start = 24516
+
+[ambiguity.advice]
+text = "Send `m.login.failure` with `m.user_cancelled` whenever the user aborts on the existing device at any point (CheckCode entry, QR display, or after opening the browser and before the homeserver reports a result). New devices should not wait indefinitely for `m.login.protocols` or `m.login.protocol_accepted`; apply a UI timeout and allow the user to restart. Treat any `m.login.failure` as terminal."
+
+[[ambiguity]]
+id = "secrets-message-shape-required-fields"
+title = "`m.login.secrets` lists the cross-signing keys as required even when the user has only some secrets, and backup object semantics are loosely defined"
+category = "missing-schema"
+severity = "low"
+description = "The `secrets` table marks `m.cross_signing.master`, `m.cross_signing.self_signing` and `m.cross_signing.user_signing` as required strings, and `backup` as present iff `m.megolm_backup.v1` is present. The text earlier says the existing device checks it has all three keys and may not have backup, but it does not handle the case where a user has cross-signing set up but one of the private keys is missing locally (common on a device that was never given the USK), or where the existing device's local backup key differs from the server's current version. The `algorithm` is typed as 'one of the algorithms listed at' the server-side key backups section rather than an enumerated list, and the `version` points at either the POST or GET endpoint without saying which value (the version string from the create response)."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "mloginsecrets"
+prefix = """
+red `string`|`m.login.secrets`|
+"""
+exact = "|`secrets`|required `object`|The secrets being shared, keyed by the same identifiers used for them in"
+suffix = ' <a href="https://spec.matrix.or'
+start = 41619
+
+[ambiguity.advice]
+text = "Existing devices should not start the flow unless they hold all three cross-signing keys; if only a subset is available, fail before opening the browser rather than sending a partial `m.login.secrets`. New devices should accept `secrets` containing any subset of the keys, treat missing keys as an incomplete E2EE setup, and require `backup` to be present exactly when `m.megolm_backup.v1` is. Use the version string from `GET /_matrix/client/v3/room_keys/version` (the `version` field), not a numeric ID."
+
+[[ambiguity]]
+id = "user-code-display-timing"
+title = "New device is told to display `user_code` only after `m.login.protocol_accepted`"
+category = "undefined-behaviour"
+severity = "low"
+description = "The new device starts the Device Authorization Request in step 2 and receives `user_code` in the response, but step 6 says it displays the `user_code` 'on receipt of the `m.login.protocol_accepted` message'. Since `user_code` is sent on the homeserver's consent page for the user to confirm, and the existing device opens that page as soon as it sends `m.login.protocol_accepted`, a user can reach the confirmation prompt before the code is visible on the new device. In the diagram the browser gets the consent page in parallel with the new device receiving the acceptance."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "6-new-device-waits-for-approval-from-homeserver"
+prefix = """
+ted` message the new device:
+
+- """
+exact = """
+In accordance with [RFC8628](https://datatracker.ietf.org/doc/html/rfc8628#section-3.3.1) the new device must display
+  the `user_code` (from the [Device Authorization Response]) in order that the user can confirm it on the homeserver if required."""
+suffix = """
+
+- The new device then starts to"""
+start = 25405
+
+[ambiguity.advice]
+text = "Display `user_code` as soon as the Device Authorization Response is parsed (step 2), not only after `m.login.protocol_accepted`, and keep it visible through the consent and polling steps. The existing device should open the URI only after sending `m.login.protocol_accepted`, as specified."
+
+[[ambiguity]]
+id = "verification-uri-complete-fallback"
+title = "What the existing device does when only `verification_uri_complete` is present, or it is not a distinct URI"
+category = "undefined-behaviour"
+severity = "low"
+description = "The text says the existing device 'opens the `verification_uri_complete` — falling back to `verification_uri` if `verification_uri_complete` isn't present', while the field table marks `verification_uri` as required and `verification_uri_complete` as optional. In the JSON example in step 2, `verification_uri_complete` is `https://auth-oidc.lab.element.dev/link?code=123456` (a query parameter `code`) while the spec example uses `?user_code=...`; if the existing device opens `verification_uri_complete` directly and it omits the user-code parameter, the user will be asked to type the code, while the new device is only told to display `user_code` after `m.login.protocol_accepted`."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "4-existing-device-checks-protocol-and-device_id-and-accepts-protocol-to-use"
+prefix = """
+m.device_already_exists"
+}
+```
+
+"""
+exact = """
+If no existing device was found, the existing device opens the `verification_uri_complete` — falling back to
+`verification_uri` if `verification_uri_complete` isn't present"""
+suffix = " — in a system browser. Ideally "
+start = 23569
+
+[ambiguity.advice]
+text = "Always send both `verification_uri` and, when received from the homeserver, `verification_uri_complete`. The existing device should open `verification_uri_complete` if present, else `verification_uri`, and should tell the user the code is displayed on the new device if the browser prompts for a code anyway. The new device should display `user_code` immediately on receiving the `m.login.protocol_accepted` message (or earlier, once consent starts), not wait for further input."
+
+[[ambiguity]]
+id = "verification-uri-scheme-not-restricted"
+title = "`verification_uri` and `verification_uri_complete` schemes are not restricted"
+category = "missing-schema"
+severity = "medium"
+description = "The message reference types both fields as plain `string`, and the security section explicitly says the MSC places no restrictions on them and that clients MAY limit themselves to `https`. A malicious or buggy new device can therefore deliver a `javascript:`, `file:` or custom-scheme URI that the existing device opens in a trusted browser or hands to the system, and a conforming client that does not implement the optional `https` check is still compliant. The distinction between `verification_uri` and `verification_uri_complete` is also not enforced (see below)."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "mloginprotocol"
+prefix = """
+e received from the homeserver|
+"""
+exact = "|`verification_uri_complete`|`string` where `protocol` is `m.device_authorization_grant`|"
+suffix = "The `verification_uri_complete` "
+start = 37705
+
+[ambiguity.advice]
+text = "Existing devices SHOULD reject anything other than an absolute `https` URI in both fields before opening it, and should warn or require explicit confirmation for any other scheme. Compare the host against the homeserver's discovered authorisation server host as a heuristic (not a hard check, since RFC 8628 permits vanity hosts)."
+
+[[ambiguity]]
+id = "whoami-check-not-normative"
+title = "`whoami` verification of the authenticated account is only a MAY, not a MUST"
+category = "undefined-behaviour"
+severity = "high"
+description = "The shoulder-surfing mitigation says the new device calls `whoami` after getting the access token and 'MAY then prompt the user to confirm'. Nothing requires the new device to compare the returned `user_id` with the account the existing device belongs to, and the existing device never tells the new device the expected MXID (the protocol messages contain no `user_id`). A user who scans an attacker's QR code (remote phishing or shoulder-surfing) can therefore end up silently signed in as the attacker's account with no warning, even though the MSC describes this as a threat. The existing device also has no way to check that the new device logged in as the same user before sending the E2EE secrets, apart from the device lookup which is by device ID only."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4108/text.md"
+heading = "shoulder-surfing-to-sign-in-to-attacker-account"
+prefix = """
+ so will not show the
+  code.
+- """
+exact = "After the new device gets the access token it calls the `whoami` endpoint to determine what user was authenticated."
+suffix = """
+
+  The new device MAY then promp"""
+start = 60673
+
+[ambiguity.advice]
+text = "New devices MUST call `GET /_matrix/client/v3/account/whoami` after obtaining the token and SHOULD show the returned user ID prominently and require explicit confirmation when it differs from any account the user expected (or at least always show it before uploading keys). Existing devices should include their own MXID (or a commitment to it) in `m.login.protocols` as an extension field if they can, and new devices should ignore it if unrecognised; future MSCs can make this normative."
