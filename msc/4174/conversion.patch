@@ -1,0 +1,452 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..4cccede 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -3176,6 +3176,35 @@ An example of the capability API's response for this capability is:
+ }
+ ```
+ 
++### `m.webpush` capability
++
++This capability advertises support for `webpush` pushers, as described in
++the [Push Notifications module](#push-notifications), and provides the
++homeserver's VAPID public key.
++
++The capability has the following properties:
++
++- `enabled`: `true` if the user can register `webpush` pushers.
++- `vapid`: the homeserver's VAPID public key as defined by [RFC 8292](https://www.rfc-editor.org/rfc/rfc8292),
++  in the uncompressed form, encoded in URL-safe Base64 without padding.
++
++The capability is available to the user if `enabled` is present and is
++`true`. If `enabled` is not present or not `true`, the capability is not
++available.
++
++An example of the capability API's response for this capability is:
++
++```json
++{
++  "capabilities": {
++    "m.webpush": {
++      "enabled": true,
++      "vapid": "BNbXV88MfMI0fSxB7cDngopoviZRTbxIS0qSS-O7BZCtG04khMOn-PP2ueb_X7Aeci42n02kJ0-JJJ0uQ4ELRTs"
++    }
++  }
++}
++```
++
+ ## Filtering
+ 
+ Filters can be created on the server and can be passed as a parameter to
+diff --git a/content/client-server-api/modules/push.md b/content/client-server-api/modules/push.md
+index 3484dfc..cba83db 100644
+--- a/content/client-server-api/modules/push.md
++++ b/content/client-server-api/modules/push.md
+@@ -70,6 +70,16 @@ Pusher
+     notifications for a user. A user can have multiple pushers: one per
+     device.
+ 
++Web Push
++
++:   [Web Push](https://datatracker.ietf.org/wg/webpush/documents/) is a
++    standard, defined by [RFC 8030](https://www.rfc-editor.org/rfc/rfc8030),
++    [RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) and
++    [RFC 8292](https://www.rfc-editor.org/rfc/rfc8292), for encrypted push
++    notifications. A `webpush` pusher sends push notifications directly to
++    the push service of the device vendor, without the need for a Push
++    Gateway.
++
+ Push Rule
+ 
+ :   A push rule is a single rule that states under what *conditions* an
+@@ -931,6 +941,84 @@ below.
+ 
+ {{% http-api spec="client-server" api="pusher" %}}
+ 
++##### Web Push notifications
++
++{{% added-in v="1.20" %}} A pusher of `kind` `webpush` sends push
++notifications as encrypted Web Push messages, as defined by
++[RFC 8030](https://www.rfc-editor.org/rfc/rfc8030),
++[RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) and
++[RFC 8292](https://www.rfc-editor.org/rfc/rfc8292), without the need for
++a Push Gateway.
++
++For a `webpush` pusher:
++
++- `pushkey` is the user agent public key: the public part of a P-256
++  keypair, converted to bytes using the uncompressed form (SEC 1 section
++  2.3.3), encoded in URL-safe Base64 without padding, as per
++  [RFC 8291 section 3.1](https://www.rfc-editor.org/rfc/rfc8291#section-3.1).
++- `data.url` is the push resource URL as defined by RFC 8030, and MUST be
++  an HTTPS URL.
++- `data.auth` is the *authentication secret*: 16 random bytes encoded in
++  URL-safe Base64 without padding, as per
++  [RFC 8291 section 3.2](https://www.rfc-editor.org/rfc/rfc8291#section-3.2).
++
++Homeservers supporting `webpush` pushers MUST advertise the
++[`m.webpush`](#mwebpush-capability) capability, including the VAPID public
++key defined by RFC 8292. Clients that support `webpush` pushers SHOULD use
++them when the capability is available, and SHOULD NOT register an `http`
++pusher as well, to avoid duplicate notifications.
++
++When a `webpush` pusher is created, or the `url` or `auth` value under
++`data` is modified, the homeserver MUST respond with HTTP 201 and send a
++push notification to the push resource, encrypted with `pushkey` and
++`data.auth` and authenticated with the VAPID key. The notification is a
++JSON object containing `app_id` and `ack_token`. `ack_token` MUST be a
++unique identifier conforming to the [opaque identifier
++grammar](/appendices/#opaque-identifiers), and a UUIDv4 in hyphen form is
++recommended. For example:
++
++```json
++{
++  "app_id": "im.vector.app.android",
++  "ack_token": "6fc76b70-5fad-4eb7-93ea-a1af7a03258b"
++}
++```
++
++The homeserver MUST expire the `ack_token` after 5 minutes. A pusher is
++activated when its `ack_token` is acknowledged via
++[`POST /_matrix/client/v3/pushers/ack`](#post_matrixclientv3pushersack).
++Until then, the homeserver MUST NOT send any notifications to the pusher
++other than this validation notification. If the token expires, the pusher
++remains inactivated until the client registers it again, at which point
++the homeserver sends a new `ack_token`.
++
++The homeserver deletes the pusher's registration if it receives a 404, 410
++or 403 response from the push service when sending a notification, as
++specified by RFC 8030.
++
++###### Content of Web Push notifications
++
++{{% added-in v="1.20" %}} Push notifications sent by `webpush` pushers
++contain the same data as push notifications sent by `http` pushers, as
++defined in the [Push Gateway Specification](/push-gateway-api/), encrypted
++as specified by RFC 8291. When the format is `event_id_only`, only the
++`event_id`, `room_id`, `counts`, and `devices` are required to be
++populated.
++
++If the push service returns an HTTP error code, the homeserver SHOULD
++retry for a reasonable amount of time using exponential backoff, and MUST
++respect the `Retry-After` header on 429 (*Too Many Requests*) responses.
++
++Push notifications are sent with the following HTTP headers:
++
++- `TTL`: set to `172800`, to expire the notification after 2 days if the
++  push service cannot deliver it, as defined by RFC 8030.
++- `Urgency`: set to `high` if the notification's `prio` is `high`, and to
++  `normal` otherwise, as defined by RFC 8030.
++- `Authorization`: containing the VAPID authorization, as defined by
++  RFC 8292. The homeserver SHOULD reuse authorization tokens so that the
++  push service can cache the results of signature validation.
++
+ ##### Listing Notifications
+ 
+ A client can retrieve a list of events that it has been notified about.
+diff --git a/data/api/client-server/capabilities.yaml b/data/api/client-server/capabilities.yaml
+index 234c433..c15455d 100644
+--- a/data/api/client-server/capabilities.yaml
++++ b/data/api/client-server/capabilities.yaml
+@@ -207,6 +207,36 @@ paths:
+ 
+                               Defaults to `false`.
+                             example: true
++                      m.webpush:
++                        type: object
++                        title: WebpushCapability
++                        description: |-
++                          Capability to indicate if the user can register
++                          `webpush` pushers via
++                          [`POST /_matrix/client/v3/pushers/set`](/client-server-api/#post_matrixclientv3pushersset),
++                          and the VAPID public key to use when doing so.
++
++                          The capability is available to the user if `enabled`
++                          is present and is `true`. If `enabled` is not present
++                          or not `true`, the capability is not available.
++                        properties:
++                          enabled:
++                            type: boolean
++                            description: |-
++                              `true` if the user can use `webpush` pushers,
++                              `false` otherwise.
++                            example: true
++                          vapid:
++                            type: string
++                            description: |-
++                              The homeserver's VAPID public key as defined by
++                              [RFC 8292](https://www.rfc-editor.org/rfc/rfc8292),
++                              in the uncompressed form, encoded in URL-safe
++                              Base64 without padding.
++                            example: "BNbXV88MfMI0fSxB7cDngopoviZRTbxIS0qSS-O7BZCtG04khMOn-PP2ueb_X7Aeci42n02kJ0-JJJ0uQ4ELRTs"
++                        required:
++                          - enabled
++                          - vapid
+               examples:
+                 response:
+                   value: {
+diff --git a/data/api/client-server/pusher.yaml b/data/api/client-server/pusher.yaml
+index d2834a1..5f34991 100644
+--- a/data/api/client-server/pusher.yaml
++++ b/data/api/client-server/pusher.yaml
+@@ -50,7 +50,19 @@ paths:
+                           type: string
+                           description: |-
+                             The kind of pusher. `"http"` is a pusher that
+-                            sends HTTP pokes.
++                            sends HTTP pokes, and `"webpush"` is a pusher
++                            that sends encrypted Web Push notifications.
++                          enum:
++                            - http
++                            - email
++                            - webpush
++                        activated:
++                          type: boolean
++                          description: |-
++                            Required if `kind` is `webpush`. This is `true` if
++                            the pusher has been validated with the
++                            [`POST /_matrix/client/v3/pushers/ack`](/client-server-api/#post_matrixclientv3pushersack)
++                            endpoint, and `false` otherwise.
+                         app_id:
+                           type: string
+                           description: |-
+@@ -87,13 +99,25 @@ paths:
+                               type: string
+                               format: uri
+                               description: |-
+-                                Required if `kind` is `http`. The URL to use to send
+-                                notifications to.
++                                Required if `kind` is `http` or `webpush`. The URL to
++                                use to send notifications to. If `kind` is `webpush`,
++                                this is the push resource URL as defined by
++                                [RFC 8030](https://www.rfc-editor.org/rfc/rfc8030), and
++                                MUST be an HTTPS URL.
+                             format:
+                               type: string
+                               description: |-
+                                 The format to use when sending notifications to the Push
+-                                Gateway.
++                                Gateway, if `kind` is `http`, or when sending encrypted
++                                Web Push notifications, if `kind` is `webpush`.
++                            auth:
++                              type: string
++                              description: |-
++                                Required if `kind` is `webpush`. The *authentication
++                                secret* as specified in
++                                [RFC 8291 section 3.2](https://www.rfc-editor.org/rfc/rfc8291#section-3.2):
++                                16 random bytes encoded in URL-safe Base64 without
++                                padding.
+                       required:
+                         - pushkey
+                         - app_id
+@@ -169,11 +193,20 @@ paths:
+ 
+                     If the `kind` is `"email"`, this is the email address to
+                     send notifications to.
++
++                    If the `kind` is `"webpush"`, this is the user agent
++                    public key. Per
++                    [RFC 8291 section 3.1](https://www.rfc-editor.org/rfc/rfc8291#section-3.1),
++                    this is the public part of a P-256 keypair, converted to
++                    bytes using the uncompressed form (SEC 1 section 2.3.3),
++                    and encoded in URL-safe Base64 without padding.
+                 kind:
+                   description: |-
+                     The kind of pusher to configure. `"http"` makes a pusher that
+                     sends HTTP pokes. `"email"` makes a pusher that emails the
+-                    user with unread notifications. `null` deletes the pusher.
++                    user with unread notifications. `"webpush"` makes a pusher
++                    that sends encrypted Web Push notifications. `null` deletes
++                    the pusher.
+                   type: ["string", "null"]
+                 app_id:
+                   type: string
+@@ -210,32 +243,51 @@ paths:
+                     Required if `kind` is not `null`. A dictionary of information
+                     for the pusher implementation itself.
+ 
+-                    If `kind` is `http`, this MUST contain `url` which is the URL
+-                    to use for sending notifications. Clients MAY use this object
+-                    to pass custom data to their push gateway. Servers MUST forward
+-                    the entire content including `format` and any custom keys but excluding `url`
+-                    when calling [`/_matrix/push/v1/notify`](/push-gateway-api/#post_matrixpushv1notify).
++                    If `kind` is `http` or `webpush`, this MUST contain `url`
++                    which is the URL to use for sending notifications. Clients
++                    MAY use this object to pass custom data to their push
++                    gateway. Servers MUST forward the entire content including
++                    `format` and any custom keys but excluding `url` when
++                    calling [`/_matrix/push/v1/notify`](/push-gateway-api/#post_matrixpushv1notify).
++
++                    If `kind` is `webpush`, this MUST also contain `auth` and
++                    MAY contain `format`.
+                   title: PusherData
+                   properties:
+                     url:
+                       type: string
+                       format: uri
+                       description: |-
+-                        Required if `kind` is `http`. The URL to use for sending
+-                        notifications. MUST be an HTTPS URL with a path of
+-                        `/_matrix/push/v1/notify`.
++                        Required if `kind` is `http` or `webpush`. The URL to
++                        use for sending notifications. If `kind` is `http`,
++                        MUST be an HTTPS URL with a path of
++                        `/_matrix/push/v1/notify`. If `kind` is `webpush`, this
++                        is the URL defined as a push resource by
++                        [RFC 8030](https://www.rfc-editor.org/rfc/rfc8030), and
++                        MUST be an HTTPS URL.
+                       example: https://push-gateway.location.here/_matrix/push/v1/notify
+                     format:
+                       type: string
+                       description: |-
+                         The format in which to send notifications to the push gateway
+-                        if the `kind` is `http`. The details about what fields the
+-                        homeserver should include are defined in the
+-                        [Push Gateway Specification](/push-gateway-api/). If omitted,
+-                        the server is expected to populate all of the event-related fields
+-                        specified in [`/_matrix/push/v1/notify`](/push-gateway-api/#post_matrixpushv1notify).
++                        if the `kind` is `http`, or to send encrypted Web Push
++                        notifications if the `kind` is `webpush`. The details
++                        about what fields the homeserver should include are
++                        defined in the
++                        [Push Gateway Specification](/push-gateway-api/). If
++                        omitted, the server is expected to populate all of the
++                        event-related fields specified in
++                        [`/_matrix/push/v1/notify`](/push-gateway-api/#post_matrixpushv1notify).
+                       enum:
+                         - "event_id_only"
++                    auth:
++                      type: string
++                      description: |-
++                        Required if `kind` is `webpush`, not used otherwise.
++                        The *authentication secret* as specified in
++                        [RFC 8291 section 3.2](https://www.rfc-editor.org/rfc/rfc8291#section-3.2):
++                        16 random bytes encoded in URL-safe Base64 without
++                        padding.
+                 append:
+                   type: boolean
+                   description: |-
+@@ -261,6 +313,22 @@ paths:
+               examples:
+                 response:
+                   value: {}
++        "201":
++          description: |-
++            The pusher was created, or the `url` or `auth` values under `data`
++            were modified. A push notification containing an `ack_token` is
++            sent to the push resource at `url`, encrypted with `pushkey` and
++            `data.auth`, authenticated with the VAPID key, and the pusher is
++            not activated until the token is acknowledged with
++            [`POST /_matrix/client/v3/pushers/ack`](/client-server-api/#post_matrixclientv3pushersack).
++          content:
++            application/json:
++              schema:
++                type: object
++                description: An empty object.
++              examples:
++                response:
++                  value: {}
+         "400":
+           description: One or more of the pusher values were invalid.
+           content:
+@@ -281,6 +349,100 @@ paths:
+                 $ref: definitions/errors/rate_limited.yaml
+       tags:
+         - Push notifications
++  /pushers/ack:
++    post:
++      summary: Acknowledge a pusher validation token.
++      description: |-
++        This endpoint is called by clients to acknowledge the `ack_token`
++        received in a validation push notification for a `webpush` pusher,
++        thereby activating the pusher.
++
++        If the `ack_token` was received in the push notification sent when
++        the pusher was created or modified with
++        [`POST /_matrix/client/v3/pushers/set`](/client-server-api/#post_matrixclientv3pushersset),
++        the pusher is activated. Until the pusher is activated, the homeserver
++        sends no notifications to the pusher other than the validation push
++        notification.
++
++        The homeserver MUST expire the `ack_token` 5 minutes after it was
++        sent. If the token expires, the pusher remains inactivated until the
++        client registers it again, at which point the homeserver sends a new
++        `ack_token`.
++      operationId: ackPusher
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                app_id:
++                  type: string
++                  description: The `app_id` of the pusher being acknowledged.
++                ack_token:
++                  type: string
++                  description: |-
++                    The `ack_token` received in the validation push
++                    notification.
++              required:
++                - app_id
++                - ack_token
++        description: |-
++          The `app_id` and `ack_token` received in the validation push
++          notification.
++        required: true
++      responses:
++        "200":
++          description: The pusher has been activated.
++          content:
++            application/json:
++              schema:
++                type: object
++                description: An empty object.
++              examples:
++                response:
++                  value: {}
++        "400":
++          description: |-
++            The token is not valid. The `errcode` is one of:
++
++            - `M_EXPIRED_ACTIVATION_TOKEN`: the token for this `app_id` is
++              expired.
++            - `M_UNKNOWN_ACTIVATION_TOKEN`: a pusher with this `app_id`
++              exists, but the token is not known. An expired token may return
++              this error too.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                expired:
++                  value: {
++                    "error": "The activation token has expired",
++                    "errcode": "M_EXPIRED_ACTIVATION_TOKEN"
++                  }
++                unknown:
++                  value: {
++                    "error": "The activation token is not known",
++                    "errcode": "M_UNKNOWN_ACTIVATION_TOKEN"
++                  }
++        "404":
++          description: |-
++            No pusher with this `app_id` exists. The `errcode` is
++            `M_NOT_FOUND`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "error": "No pusher with this app_id exists",
++                    "errcode": "M_NOT_FOUND"
++                  }
++      tags:
++        - Push notifications
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
