@@ -1,0 +1,153 @@
+diff --git a/data/api/application-service/definitions/registration.yaml b/data/api/application-service/definitions/registration.yaml
+index 559cbe1..7584fa2 100644
+--- a/data/api/application-service/definitions/registration.yaml
++++ b/data/api/application-service/definitions/registration.yaml
+@@ -39,6 +39,14 @@ properties:
+     description: |-
+       Whether the application service wants to [receive ephemeral data](/application-service-api/#pushing-ephemeral-data).
+       
++      Defaults to `false` if not present.
++  org.matrix.msc3202:
++    type: boolean
++    description: |-
++      Whether the homeserver should only send the device list and encryption key
++      fields to the application service if they are explicitly requested by
++      setting this field to `true`.
++
+       Defaults to `false` if not present.
+   namespaces:
+     type: object
+diff --git a/data/api/application-service/transactions.yaml b/data/api/application-service/transactions.yaml
+index 2951297..5900a5d 100644
+--- a/data/api/application-service/transactions.yaml
++++ b/data/api/application-service/transactions.yaml
+@@ -62,7 +62,24 @@ paths:
+                   {
+                     "$ref": "../../event-schemas/examples/m.room.message$m.text.yaml"
+                   }
+-                ]
++                ],
++                "device_lists": {
++                  "changed": ["@alice:example.org"],
++                  "left": ["@bob:example.com"]
++                },
++                "device_one_time_keys_count": {
++                  "@_irc_bob:example.org": {
++                    "DEVICEID": {
++                      "curve25519": 10,
++                      "signed_curve25519": 20
++                    }
++                  }
++                },
++                "device_unused_fallback_key_types": {
++                  "@_irc_bob:example.org": {
++                    "DEVICEID": ["signed_curve25519"]
++                  }
++                }
+               }
+               properties:
+                 events:
+@@ -85,6 +102,103 @@ paths:
+                     This property can be omitted if it would be empty.
+                   items:
+                     $ref: ../../event-schemas/schema/core-event-schema/event.yaml
++                device_lists:
++                  title: DeviceLists
++                  type: object
++                  description: |-
++                    Information on end-to-end device updates, in the same format as the
++                    `device_lists` property of the Client-Server API
++                    [`/sync`](/client-server-api/#get_matrixclientv3sync) response.
++
++                    A user is relevant to the application service if their user ID is
++                    covered by one of the application service's user namespaces, or if
++                    they share a room with a user in one of the application service's
++                    user namespaces or with a room in one of the application service's
++                    room namespaces.
++
++                    This property can be omitted if there are no changes for the
++                    application service to handle.
++                  properties:
++                    changed:
++                      type: array
++                      description: |-
++                        The user IDs who have updated their device identity or
++                        cross-signing keys, or who now share an encrypted room with a
++                        relevant user, since the previous transaction.
++                      items:
++                        type: string
++                        format: mx-user-id
++                        pattern: "^@"
++                    left:
++                      type: array
++                      description: |-
++                        The user IDs with whom a relevant user no longer shares any
++                        encrypted rooms since the previous transaction.
++                      items:
++                        type: string
++                        format: mx-user-id
++                        pattern: "^@"
++                device_one_time_keys_count:
++                  title: One-time keys count
++                  type: object
++                  description: |-
++                    Information on end-to-end encryption keys for the users in the
++                    application service's user namespaces, mapped from user ID to device
++                    ID to key algorithm.
++
++                    Each value is the number of unclaimed one-time keys currently held
++                    on the server for that device.
++
++                    Users in the namespaces without keys, and users whose keys have not
++                    changed since the last transaction, can be omitted. Servers are free
++                    to include the counts as often as they wish, provided they send them
++                    at least as often as when they change. For example, servers can
++                    include the counts for all application service users in a room when
++                    an `m.room.encrypted` event from that room is in `events`, and for
++                    each user receiving a to-device message in the transaction.
++
++                    This property can be omitted if there are no changes for the
++                    application service to handle.
++                  additionalProperties:
++                    title: Device one-time keys count
++                    type: object
++                    description: The one-time key counts for each device of the user.
++                    additionalProperties:
++                      title: One-time keys count by algorithm
++                      type: object
++                      description: |-
++                        The number of unclaimed one-time keys currently held on the
++                        server for the device, keyed by key algorithm.
++                      additionalProperties:
++                        type: integer
++                device_unused_fallback_key_types:
++                  title: Unused fallback key types
++                  type: object
++                  description: |-
++                    The key algorithms for which the devices of the users in the
++                    application service's user namespaces have a fallback key that has
++                    not been used in a
++                    [`/keys/claim`](/client-server-api/#post_matrixclientv3keysclaim)
++                    response, mapped from user ID to device ID.
++
++                    Each value is the list of unused fallback key algorithms for the
++                    device.
++
++                    Users in the namespaces without any keys, and users whose keys have
++                    not changed since the last transaction, can be omitted. Servers are
++                    free to include the types as often as they wish, provided they send
++                    them at least as often as when they change.
++
++                    This property can be omitted if there are no changes for the
++                    application service to handle.
++                  additionalProperties:
++                    title: Unused fallback key types by device
++                    type: object
++                    description: The unused fallback key algorithms for each device of the user.
++                    additionalProperties:
++                      type: array
++                      items:
++                        type: string
+               required:
+                 - events
+         description: Transaction information
