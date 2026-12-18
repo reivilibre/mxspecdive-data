@@ -1,0 +1,864 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..10f571e 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -2033,6 +2033,10 @@ While the user is completing authorisation, the client polls the
+ `token_endpoint` for the outcome, at intervals no shorter than the `interval`
+ value from the device authorisation response.
+ 
++The device authorisation grant can also be used by a client as part of the
++[QR code login](#login-via-qr-code) flow, where the user consents on an existing
++device rather than on the new device's browser.
++
+ The poll request is a `POST` to the `token_endpoint` with the following
+ parameters, encoded as `application/x-www-form-urlencoded` in the body:
+ 
+@@ -2075,6 +2079,166 @@ The server responds as defined in [RFC 8628 section
+ Finally, the client can call the [`/whoami`](#get_matrixclientv3accountwhoami)
+ endpoint to get the user ID that owns the access token.
+ 
++##### Login via QR code
++
++This flow allows an existing, authenticated client to sign in a new client by
++scanning a QR code, as an alternative to completing the device authorisation
++flow manually on the new device. The new client is set up as a fully
++bootstrapped Matrix cryptographic device: it receives an access token and the
++secrets necessary to set up end-to-end encryption (the cross-signing keys and,
++if used, the server-side key backup decryption key).
++
++The two devices establish a secure out-of-band channel as defined in
++[MSC4388](https://github.com/matrix-org/matrix-spec-proposals/pull/4388), over
++which they exchange a series of to-device messages. The new device then obtains
++an access token from the homeserver using the [device authorisation
++flow](#device-authorisation-flow), with the existing device opening the
++verification URI for the user to consent to the sign in. Once the new device
++has logged in, the existing device shares the secrets with it.
++
++{{% boxes/note %}}
++The secure channel and the message framing are defined by MSC4388, which is
++not yet part of this specification; implementers of this feature are referred
++to that MSC for the details of establishing the secure channel and transporting
++the messages below.
++{{% /boxes/note %}}
++
++###### Message transport and common rules
++
++The messages below are sent as to-device events over the secure channel, with
++each message's fields carried in the event's `content` object alongside the
++`type`. Clients MUST ignore any fields in these messages that they do not
++recognise, and any unrecognised values of those fields, so that future MSCs can
++extend them. For example, an unrecognised entry in `protocols` MUST be ignored
++rather than causing the whole message to be rejected. Where a value cannot
++simply be ignored, such as an unrecognised `reason` in `m.login.failure`,
++clients MUST fall back to handling it generically.
++
++The login protocol identifiers used in `protocols` and `protocol`, and the
++`reason` values used in `m.login.failure`, follow the [Common Namespaced
++Identifier Grammar](/appendices/#common-namespaced-identifier-grammar). The `m.`
++prefix is reserved for values defined by the Matrix specification. Any other
++values MUST NOT use the `m.` prefix and SHOULD instead use the reverse domain
++name convention, e.g. `org.example.my_protocol`.
++
++###### Flow
++
++1. **Homeserver discovery and available protocols.** Once the existing device
++   trusts the secure channel, it sends an `m.login.protocols` message stating
++   its homeserver's [base URL](#get_matrixclientv1auth_metadata) and the login
++   protocols it offers. The new device MUST wait to receive `m.login.protocols`
++   before proceeding, even if it already knows a homeserver URL from the QR
++   code: the `base_url` in the message is authoritative for the login. If the
++   new device generated the QR code, the message may arrive before the user has
++   completed the check code step of the secure channel establishment; the new
++   device MUST NOT act on its contents until that step has completed.
++
++   The only protocol currently defined is `m.device_authorization_grant`,
++   which indicates support for the OAuth 2.0 [device authorisation
++   grant](#device-authorisation-grant). If the existing device does not support
++   any protocol that the new device can use, it sends `m.login.protocols` with
++   an empty `protocols` array.
++
++2. **New device checks it can use an available protocol.** The new device
++   selects a protocol it supports from those offered in `protocols`, ignoring
++   any that it does not recognise. If none of the offered protocols is
++   supported, it MUST send an `m.login.failure` with reason
++   `m.unsupported_protocol` and stop.
++
++   For `m.device_authorization_grant`, the new device checks that the homeserver
++   supports the OAuth 2.0 API by calling [`GET
++   /_matrix/client/v1/auth_metadata`](#get_matrixclientv1auth_metadata) at the
++   `base_url` from `m.login.protocols`, confirms that
++   `grant_types_supported` includes
++   `urn:ietf:params:oauth:grant-type:device_code`, and obtains a `client_id`
++   (either through [dynamic client
++   registration](#dynamic-client-registration-flow) or a static client ID). It
++   then sends a [device authorisation
++   request](#device-authorisation-flow) to the homeserver's
++   `device_authorization_endpoint`, with a `scope` allocating a `device_id` of
++   the new device's choosing, and parses the [device authorisation
++   response](#device-authorisation-flow).
++
++3. **New device informs existing device of its choice.** The new device sends
++   an `m.login.protocol` message with `protocol` set to
++   `m.device_authorization_grant`, the `verification_uri` and, if present,
++   `verification_uri_complete` from the device authorisation response, and the
++   `device_id` it is authenticating as.
++
++4. **Existing device checks the protocol and `device_id`.** On receipt of
++   `m.login.protocol`, the existing device checks that the requested protocol
++   was one it offered and supports; otherwise it MUST reject the request with an
++   `m.login.failure` with reason `m.unsupported_protocol` and stop.
++
++   It then checks that no device with the given `device_id` already exists by
++   calling [`GET /_matrix/client/v3/devices/{deviceId}`](#get_matrixclientv3devicesdeviceid)
++   and expecting an HTTP 404 response. If the device already exists, the
++   existing device rejects the login with an `m.login.failure` with reason
++   `m.device_already_exists`.
++
++   Otherwise, the existing device opens the `verification_uri_complete` (or the
++   `verification_uri` if `verification_uri_complete` is not present) in a system
++   browser and sends an `m.login.protocol_accepted` message to acknowledge that
++   the consent process is in progress. If the URI cannot be opened, the existing
++   device sends an `m.login.failure` with reason
++   `m.unable_to_open_verification_uri`. If the user denies permission to open
++   the browser, it sends an `m.login.failure` with reason `m.user_cancelled`.
++
++5. **User consents on the existing device.** In the browser, the homeserver
++   prompts the user to consent to the sign in (and may require additional
++   factors). This takes place in the browser rather than in the existing
++   device's Matrix client, and the existing device does not see the new access
++   token.
++
++6. **New device polls for the outcome.** On receipt of `m.login.protocol_accepted`,
++   the new device displays the `user_code` from the device authorisation response
++   and starts polling the homeserver's `token_endpoint` with a device access
++   token request, at intervals no shorter than `interval` and bounded by
++   `expires_in`, as defined in the [device authorisation
++   flow](#device-authorisation-flow). The new device handles the RFC 8628
++   outcomes: if the token request succeeds, the new device sends an
++   `m.login.success` message to the existing device; if the user denies the
++   request, it sends an `m.login.declined` message; if the request expires, it
++   sends an `m.login.failure` with reason `m.authorization_expired`.
++
++7. **Existing device confirms the new device logged in.** On receipt of
++   `m.login.success`, the existing device calls [`GET
++   /_matrix/client/v3/devices/{deviceId}`](#get_matrixclientv3devicesdeviceid)
++   for the `device_id` from the `m.login.protocol` message and expects an HTTP
++   200 response. If the device is not immediately visible, it may repeat the
++   request for up to 10 seconds to allow for latency. If no device is found
++   within that time, the existing device MUST NOT share any secrets: it sends an
++   `m.login.failure` with reason `m.device_not_found` and stops.
++
++8. **Existing device shares secrets.** The existing device sends an
++   `m.login.secrets` message containing the private cross-signing keys (master,
++   self-signing and user-signing), and, if it is using server-side key backup,
++   the backup decryption key and the backup's algorithm and version.
++
++9. **New device cross-signs itself and uploads its device keys.** On receipt of
++   `m.login.secrets`, the new device stores the secrets locally and generates
++   the cross-signing signature for itself. It then uploads its device keys and
++   the cross-signing signature together in a single [POST
++   /_matrix/client/v3/keys/upload](#post_matrixclientv3keysupload) request, with
++   the `device_keys` object including an additional signature made by the
++   user's self-signing key.
++
++###### Event definitions
++
++{{% event event="m.login.protocols" %}}
++
++{{% event event="m.login.protocol" %}}
++
++{{% event event="m.login.protocol_accepted" %}}
++
++{{% event event="m.login.failure" %}}
++
++{{% event event="m.login.declined" %}}
++
++{{% event event="m.login.success" %}}
++
++{{% event event="m.login.secrets" %}}
++
+ #### Token refresh flow
+ 
+ Refreshing a token with the OAuth 2.0 API should be done with the [refresh token
+@@ -2449,7 +2613,8 @@ To use this grant, homeservers and clients MUST:
+ As per [RFC 8628](https://datatracker.ietf.org/doc/html/rfc8628), the device
+ authorisation grant lets clients on devices with limited input capabilities
+ obtain an access token by having the user complete authorisation on a separate
+-device with a web browser.
++device with a web browser. This grant is also used to [sign in a new device via
++QR code](#login-via-qr-code).
+ 
+ This grant requires the client to know the following [authorisation server
+ metadata](#server-metadata-discovery):
+diff --git a/content/client-server-api/modules/end_to_end_encryption.md b/content/client-server-api/modules/end_to_end_encryption.md
+index 2d3cc4e..5c4adb7 100644
+--- a/content/client-server-api/modules/end_to_end_encryption.md
++++ b/content/client-server-api/modules/end_to_end_encryption.md
+@@ -240,6 +240,11 @@ one-time and fallback keys are uploaded as needed.  Fallback keys for key
+ algorithms whose format is a signed JSON object should contain a property named
+ `fallback` with a value of `true`.
+ 
++When a new device is signed in via [QR code login](/client-server-api/#login-via-qr-code),
++it uploads its device keys and the cross-signing signature for itself in a
++single `/keys/upload` request: the `device_keys` object then includes an
++additional signature made by the user's self-signing key.
++
+ Devices must store the private part of each key they upload. They can
+ discard the private part of a one-time key when they receive a message
+ using that key. However it's possible that a one-time key given out by a
+diff --git a/data/api/client-server/qr_login.yaml b/data/api/client-server/qr_login.yaml
+new file mode 100644
+index 0000000..f7c4a40
+--- /dev/null
++++ b/data/api/client-server/qr_login.yaml
+@@ -0,0 +1,231 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Client-Server QR Code Login API
++  version: 1.0.0
++paths:
++  /device_authorization:
++    post:
++      summary: Start a device authorisation grant.
++      description: |-
++        Starts a [device authorisation flow](/client-server-api/#device-authorisation-flow)
++        by making a device authorisation request to the homeserver, as defined
++        in [RFC 8628 section 3.1](https://datatracker.ietf.org/doc/html/rfc8628#section-3.1).
++
++        This endpoint is used in the [QR code login](/client-server-api/#login-via-qr-code)
++        flow by the new device to obtain a device code, `user_code` and
++        verification URI from the homeserver.
++      operationId: startDeviceAuthorization
++      requestBody:
++        content:
++          application/x-www-form-urlencoded:
++            schema:
++              type: object
++              properties:
++                client_id:
++                  type: string
++                  description: The client ID.
++                scope:
++                  type: string
++                  description: |-
++                    The requested OAuth 2.0 scope, including the
++                    `urn:matrix:client:device:<device_id>` scope token allocating
++                    the device ID.
++              required:
++                - client_id
++                - scope
++        required: true
++      responses:
++        "200":
++          description: |-
++            The device authorisation response, as defined in
++            [RFC 8628 section 3.2](https://datatracker.ietf.org/doc/html/rfc8628#section-3.2).
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  device_code:
++                    type: string
++                    description: The device verification code.
++                  user_code:
++                    type: string
++                    description: An end-user verification code.
++                  verification_uri:
++                    type: string
++                    format: uri
++                    description: |-
++                      The end-user verification URI on the authorisation server.
++                  verification_uri_complete:
++                    type: string
++                    format: uri
++                    description: |-
++                      Optionally, the URI which doesn't require the user to
++                      manually type the `user_code`.
++                  expires_in:
++                    type: integer
++                    description: |-
++                      The lifetime in seconds of the `device_code` and `user_code`.
++                  interval:
++                    type: integer
++                    description: |-
++                      The minimum number of seconds the client should wait between
++                      polling requests to the token endpoint. If omitted, clients
++                      should default to 5.
++              examples:
++                response:
++                  value: {
++                    "device_code": "GmRhmhcxhwAzkoEqiMEg_DnyEysNkuNhszIySk9eS",
++                    "user_code": "123456",
++                    "verification_uri": "https://auth-oidc.lab.element.dev/link",
++                    "verification_uri_complete": "https://auth-oidc.lab.element.dev/link?code=123456",
++                    "expires_in": 1800,
++                    "interval": 5
++                  }
++        "400":
++          description: |-
++            The device authorisation request was invalid, as defined in
++            [RFC 6749 section 5.2](https://datatracker.ietf.org/doc/html/rfc6749#section-5.2).
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  error:
++                    type: string
++                    description: The error code.
++                  error_description:
++                    type: string
++                    description: A human-readable description of the error.
++      tags:
++        - Session management
++  /oauth2/device/token:
++    post:
++      summary: Obtain or refresh an access token.
++      description: |-
++        Exchanges a device code for an access token, as defined in
++        [RFC 8628 section 3.4](https://datatracker.ietf.org/doc/html/rfc8628#section-3.4).
++
++        This endpoint is used in the [QR code login](/client-server-api/#login-via-qr-code)
++        flow by the new device to poll for the outcome of the device
++        authorisation grant.
++      operationId: exchangeToken
++      requestBody:
++        content:
++          application/x-www-form-urlencoded:
++            schema:
++              type: object
++              properties:
++                grant_type:
++                  type: string
++                  enum:
++                    - urn:ietf:params:oauth:grant-type:device_code
++                  description: |-
++                    The grant type, which is
++                    `urn:ietf:params:oauth:grant-type:device_code`.
++                device_code:
++                  type: string
++                  description: |-
++                    The `device_code` from the device authorisation response.
++                client_id:
++                  type: string
++                  description: The client ID.
++              required:
++                - grant_type
++                - device_code
++                - client_id
++        required: true
++      responses:
++        "200":
++          description: |-
++            The token response, as defined in
++            [RFC 6749 section 5.1](https://datatracker.ietf.org/doc/html/rfc6749#section-5.1).
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  access_token:
++                    type: string
++                    description: The access token.
++                  token_type:
++                    type: string
++                    description: |-
++                      The token type, which is `Bearer`.
++                  expires_in:
++                    type: integer
++                    description: The lifetime of the access token in seconds.
++                  refresh_token:
++                    type: string
++                    description: A refresh token for the access token.
++                  scope:
++                    type: string
++                    description: The scope of the access token.
++              examples:
++                response:
++                  value: {
++                    "access_token": "2YotnFZFEjr1zCsicMWpAA",
++                    "token_type": "Bearer",
++                    "expires_in": 299,
++                    "refresh_token": "tGz3JOkF0XG5Qx2TlKWIA",
++                    "scope": "urn:matrix:client:api:* urn:matrix:client:device:AAABBBCCCDDD"
++                  }
++        "400":
++          description: |-
++            The request was invalid or the grant is not yet complete, as defined
++            in [RFC 8628 section 3.5](https://datatracker.ietf.org/doc/html/rfc8628#section-3.5).
++            Clients poll this endpoint at intervals no shorter than the `interval`
++            from the device authorisation response, bounded by `expires_in`.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  error:
++                    type: string
++                    description: |-
++                      The error code, for example `authorization_pending`,
++                      `slow_down`, `access_denied`, `expired_token` or
++                      `invalid_grant`.
++                  error_description:
++                    type: string
++                    description: A human-readable description of the error.
++              examples:
++                pending:
++                  value: {
++                    "error": "authorization_pending"
++                  }
++                denied:
++                  value: {
++                    "error": "access_denied"
++                  }
++                expired:
++                  value: {
++                    "error": "expired_token"
++                  }
++      tags:
++        - Session management
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8008
++      basePath:
++        default: /_matrix/client/v1
+diff --git a/data/event-schemas/examples/m.login.declined.yaml b/data/event-schemas/examples/m.login.declined.yaml
+new file mode 100644
+index 0000000..27f97c1
+--- /dev/null
++++ b/data/event-schemas/examples/m.login.declined.yaml
+@@ -0,0 +1,4 @@
++{
++    "type": "m.login.declined",
++    "content": {}
++}
+diff --git a/data/event-schemas/examples/m.login.failure.yaml b/data/event-schemas/examples/m.login.failure.yaml
+new file mode 100644
+index 0000000..556c0ed
+--- /dev/null
++++ b/data/event-schemas/examples/m.login.failure.yaml
+@@ -0,0 +1,7 @@
++{
++    "type": "m.login.failure",
++    "content": {
++        "reason": "m.unsupported_protocol",
++        "homeserver": "matrix.org"
++    }
++}
+diff --git a/data/event-schemas/examples/m.login.protocol.yaml b/data/event-schemas/examples/m.login.protocol.yaml
+new file mode 100644
+index 0000000..03dde86
+--- /dev/null
++++ b/data/event-schemas/examples/m.login.protocol.yaml
+@@ -0,0 +1,9 @@
++{
++    "type": "m.login.protocol",
++    "content": {
++        "protocol": "m.device_authorization_grant",
++        "verification_uri": "https://auth-oidc.lab.element.dev/link",
++        "verification_uri_complete": "https://auth-oidc.lab.element.dev/link?code=123456",
++        "device_id": "ABCDEFGH"
++    }
++}
+diff --git a/data/event-schemas/examples/m.login.protocol_accepted.yaml b/data/event-schemas/examples/m.login.protocol_accepted.yaml
+new file mode 100644
+index 0000000..7b0ab4b
+--- /dev/null
++++ b/data/event-schemas/examples/m.login.protocol_accepted.yaml
+@@ -0,0 +1,4 @@
++{
++    "type": "m.login.protocol_accepted",
++    "content": {}
++}
+diff --git a/data/event-schemas/examples/m.login.protocols.yaml b/data/event-schemas/examples/m.login.protocols.yaml
+new file mode 100644
+index 0000000..9ce0f40
+--- /dev/null
++++ b/data/event-schemas/examples/m.login.protocols.yaml
+@@ -0,0 +1,7 @@
++{
++    "type": "m.login.protocols",
++    "content": {
++        "protocols": ["m.device_authorization_grant"],
++        "base_url": "https://matrix-client.matrix.org"
++    }
++}
+diff --git a/data/event-schemas/examples/m.login.secrets.yaml b/data/event-schemas/examples/m.login.secrets.yaml
+new file mode 100644
+index 0000000..376b962
+--- /dev/null
++++ b/data/event-schemas/examples/m.login.secrets.yaml
+@@ -0,0 +1,15 @@
++{
++    "type": "m.login.secrets",
++    "content": {
++        "secrets": {
++            "m.cross_signing.master": "$base64_of_the_key",
++            "m.cross_signing.self_signing": "$base64_of_the_key",
++            "m.cross_signing.user_signing": "$base64_of_the_key",
++            "m.megolm_backup.v1": "$base64_of_the_backup_recovery_key"
++        },
++        "backup": {
++            "algorithm": "m.megolm_backup.v1.curve25519-aes-sha2",
++            "version": "version_string"
++        }
++    }
++}
+diff --git a/data/event-schemas/examples/m.login.success.yaml b/data/event-schemas/examples/m.login.success.yaml
+new file mode 100644
+index 0000000..e90b86f
+--- /dev/null
++++ b/data/event-schemas/examples/m.login.success.yaml
+@@ -0,0 +1,4 @@
++{
++    "type": "m.login.success",
++    "content": {}
++}
+diff --git a/data/event-schemas/schema/m.login.declined.yaml b/data/event-schemas/schema/m.login.declined.yaml
+new file mode 100644
+index 0000000..872f530
+--- /dev/null
++++ b/data/event-schemas/schema/m.login.declined.yaml
+@@ -0,0 +1,18 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++
++description: |-
++  Sent by the new device over the secure channel to the existing device, to
++  indicate that the user declined the sign in request.
++properties:
++  content:
++    properties: {}
++    type: object
++  type:
++    enum:
++      - m.login.declined
++    type: string
++type: object
+diff --git a/data/event-schemas/schema/m.login.failure.yaml b/data/event-schemas/schema/m.login.failure.yaml
+new file mode 100644
+index 0000000..82d7636
+--- /dev/null
++++ b/data/event-schemas/schema/m.login.failure.yaml
+@@ -0,0 +1,51 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++
++description: |-
++  Sent by either device over the secure channel to indicate that the sign in
++  has failed.
++properties:
++  content:
++    properties:
++      reason:
++        type: string
++        description: |-
++          A code indicating why the sign in failed. Clients MUST fall back to
++          handling an unrecognised value generically.
++
++          The following values are defined:
++
++          * `m.authorization_expired`: The Device Authorization Grant expired.
++          * `m.device_already_exists`: The device ID specified by the new device
++            already exists in the homeserver's device list.
++          * `m.unexpected_message_received`: Sent by either device to indicate
++            that they received a message of a type that they weren't expecting.
++          * `m.device_not_found`: The new device is not present in the device
++            list as returned by the homeserver.
++          * `m.unable_to_open_verification_uri`: Sent by the existing device to
++            indicate that it was unable to open the `verification_uri_complete`
++            (or `verification_uri`).
++          * `m.unsupported_protocol`: Sent by a device where no suitable protocol
++            is available or the requested protocol is not supported.
++          * `m.user_cancelled`: Sent by either device to indicate that the user
++            has cancelled the login.
++        example: m.unsupported_protocol
++      homeserver:
++        type: string
++        description: |-
++          The [server name](/appendices/#server-name) of the Matrix homeserver.
++          When the existing device is sending this, it can include the server
++          name so that the new device can save the user the hassle of typing it
++          in.
++        example: matrix.org
++    required:
++      - reason
++    type: object
++  type:
++    enum:
++      - m.login.failure
++    type: string
++type: object
+diff --git a/data/event-schemas/schema/m.login.protocol.yaml b/data/event-schemas/schema/m.login.protocol.yaml
+new file mode 100644
+index 0000000..2ce0070
+--- /dev/null
++++ b/data/event-schemas/schema/m.login.protocol.yaml
+@@ -0,0 +1,53 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++
++description: |-
++  Sent by the new device over the secure channel to the existing device, to
++  indicate which login protocol it intends to use and the details needed by the
++  existing device to complete the sign in.
++
++  The fields that are present, other than `type`, `protocol` and `device_id`,
++  depend on the value of `protocol`. A future MSC adding a login protocol would
++  define a new `protocol` value and the protocol-specific fields that accompany
++  it. The `protocol` MUST be one offered in `m.login.protocols`; otherwise the
++  existing device responds with an `m.login.failure` with reason
++  `m.unsupported_protocol`.
++properties:
++  content:
++    properties:
++      protocol:
++        type: string
++        enum:
++          - m.device_authorization_grant
++        description: |-
++          The login protocol the new device intends to use.
++      device_id:
++        type: string
++        description: |-
++          The device ID that the new device will use.
++      verification_uri:
++        type: string
++        format: uri
++        description: |-
++          Required where `protocol` is `m.device_authorization_grant`. The
++          `verification_uri` from the RFC 8628 device authorisation response
++          that the new device received from the homeserver.
++      verification_uri_complete:
++        type: string
++        format: uri
++        description: |-
++          Present where `protocol` is `m.device_authorization_grant`, if it was
++          present in the RFC 8628 device authorisation response that the new
++          device received from the homeserver.
++    required:
++      - protocol
++      - device_id
++    type: object
++  type:
++    enum:
++      - m.login.protocol
++    type: string
++type: object
+diff --git a/data/event-schemas/schema/m.login.protocol_accepted.yaml b/data/event-schemas/schema/m.login.protocol_accepted.yaml
+new file mode 100644
+index 0000000..864d8d2
+--- /dev/null
++++ b/data/event-schemas/schema/m.login.protocol_accepted.yaml
+@@ -0,0 +1,20 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++
++description: |-
++  Sent by the existing device over the secure channel to the new device, to
++  indicate that it has accepted the login protocol request and is opening the
++  `verification_uri` (or `verification_uri_complete`) for the user to grant
++  consent.
++properties:
++  content:
++    properties: {}
++    type: object
++  type:
++    enum:
++      - m.login.protocol_accepted
++    type: string
++type: object
+diff --git a/data/event-schemas/schema/m.login.protocols.yaml b/data/event-schemas/schema/m.login.protocols.yaml
+new file mode 100644
+index 0000000..4622a84
+--- /dev/null
++++ b/data/event-schemas/schema/m.login.protocols.yaml
+@@ -0,0 +1,46 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++
++description: |-
++  Sent by the existing device over the secure out-of-band channel to the new
++  device, to state the homeserver to use for the login and the login protocols
++  that are available. This is always the first message sent over the secure
++  channel, regardless of which device generated the QR code.
++
++  Clients MUST ignore any fields they do not recognise, and any unrecognised
++  entry in `protocols`.
++properties:
++  content:
++    properties:
++      protocols:
++        type: array
++        description: |-
++          The login protocols the existing device is offering for the new device
++          to use.
++        items:
++          type: string
++          enum:
++            - m.device_authorization_grant
++          description: |-
++            A login protocol identifier. Currently only
++            `m.device_authorization_grant` is defined, indicating the homeserver
++            supports the OAuth 2.0 device authorisation grant.
++      base_url:
++        type: string
++        format: uri
++        description: |-
++          The [base URL](/client-server-api/#get_matrixclientv1auth_metadata)
++          of the Matrix homeserver for client-server connections.
++        example: "https://matrix-client.matrix.org"
++    required:
++      - protocols
++      - base_url
++    type: object
++  type:
++    enum:
++      - m.login.protocols
++    type: string
++type: object
+diff --git a/data/event-schemas/schema/m.login.secrets.yaml b/data/event-schemas/schema/m.login.secrets.yaml
+new file mode 100644
+index 0000000..b87f1eb
+--- /dev/null
++++ b/data/event-schemas/schema/m.login.secrets.yaml
+@@ -0,0 +1,79 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++
++description: |-
++  Sent by the existing device over the secure channel to the new device, to
++  share the secrets used for cross-signing and server-side key backups.
++properties:
++  content:
++    properties:
++      secrets:
++        type: object
++        description: |-
++          The secrets being shared, keyed by the same identifiers used for them
++          in [secret storage](/client-server-api/#secret-storage).
++
++          The following fields are defined:
++        properties:
++          m.cross_signing.master:
++            type: string
++            description: |-
++              Unpadded base64 encoded private master cross-signing key.
++          m.cross_signing.self_signing:
++            type: string
++            description: |-
++              Unpadded base64 encoded private self-signing key.
++          m.cross_signing.user_signing:
++            type: string
++            description: |-
++              Unpadded base64 encoded private user-signing key.
++          m.megolm_backup.v1:
++            type: string
++            description: |-
++              Unpadded base64 encoded private key for the server-side key backup.
++              Present if and only if `backup` is present.
++        required:
++          - m.cross_signing.master
++          - m.cross_signing.self_signing
++          - m.cross_signing.user_signing
++        additionalProperties:
++          type: string
++        example:
++          m.cross_signing.master: "$base64_of_the_key"
++          m.cross_signing.self_signing: "$base64_of_the_key"
++          m.cross_signing.user_signing: "$base64_of_the_key"
++          m.megolm_backup.v1: "$base64_of_the_backup_decryption_key"
++      backup:
++        type: object
++        description: |-
++          Details of the server-side key backup that `m.megolm_backup.v1`
++          decrypts. Present if and only if `m.megolm_backup.v1` is present.
++        properties:
++          algorithm:
++            type: string
++            description: |-
++              The backup algorithm, one of the algorithms listed under
++              [server-side key backups](/client-server-api/#server-side-key-backups).
++            example: m.megolm_backup.v1.curve25519-aes-sha2
++          version:
++            type: string
++            description: |-
++              The backup version, as returned by [`POST
++              /_matrix/client/v3/room_keys/version`](#post_matrixclientv3room_keysversion)
++              or [`GET
++              /_matrix/client/v3/room_keys/version`](#get_matrixclientv3room_keysversion).
++            example: "version_string"
++        required:
++          - algorithm
++          - version
++    required:
++      - secrets
++    type: object
++  type:
++    enum:
++      - m.login.secrets
++    type: string
++type: object
+diff --git a/data/event-schemas/schema/m.login.success.yaml b/data/event-schemas/schema/m.login.success.yaml
+new file mode 100644
+index 0000000..d2ac8da
+--- /dev/null
++++ b/data/event-schemas/schema/m.login.success.yaml
+@@ -0,0 +1,18 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++
++description: |-
++  Sent by the new device over the secure channel to the existing device, to
++  inform it that the new device has successfully obtained an access token.
++properties:
++  content:
++    properties: {}
++    type: object
++  type:
++    enum:
++      - m.login.success
++    type: string
++type: object
