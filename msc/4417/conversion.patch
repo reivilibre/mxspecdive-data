@@ -1,0 +1,162 @@
+diff --git a/data/api/application-service/definitions/registration.yaml b/data/api/application-service/definitions/registration.yaml
+index 559cbe1..4f671d8 100644
+--- a/data/api/application-service/definitions/registration.yaml
++++ b/data/api/application-service/definitions/registration.yaml
+@@ -68,6 +68,12 @@ properties:
+               A list of namespaces defining the room aliases that the application
+               service is interested in. All events sent in a room with an alias
+               which matches one of the namespaces will be sent to the AS.
++      preview_urls:
++        allOf:
++          - $ref: namespace_list.yaml
++          - description: |-
++              A list of namespaces defining the URLs that the application
++              service is interested in previewing.
+   rate_limited:
+     type: boolean
+     description: Whether requests from masqueraded users are rate-limited. The sender is excluded.
+diff --git a/data/api/application-service/preview_url.yaml b/data/api/application-service/preview_url.yaml
+new file mode 100644
+index 0000000..cb529d3
+--- /dev/null
++++ b/data/api/application-service/preview_url.yaml
+@@ -0,0 +1,139 @@
++# Copyright 2025 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Application Service API
++  version: 1.0.0
++paths:
++  "/media/preview_url":
++    get:
++      summary: Request a URL preview from the application service.
++      description: |-
++        This API is called by the homeserver when it receives a client
++        request for a URL preview whose URL matches one of the application
++        service's `preview_urls` namespaces. The homeserver MUST only call
++        this endpoint for URLs matching one of the namespaces.
++
++        The response format matches that of
++        [`GET /_matrix/client/v1/media/preview_url`](/client-server-api/#get_matrixclientv1mediapreview_url).
++        The application service is responsible for uploading any preview
++        image to the content repository and responding with an
++        [`mxc://` URI](/client-server-api/#matrix-content-mxc-uris) in the
++        `og:image` property.
++      operationId: previewUrl
++      security:
++        - homeserverAccessToken: []
++      parameters:
++        - $ref: '#/components/parameters/url'
++        - $ref: '#/components/parameters/user_id'
++      responses:
++        "200":
++          description: |-
++            The OpenGraph data for the URL, which may be empty. Some values are
++            replaced with matrix equivalents if they are provided in the
++            response. The differences from the
++            [OpenGraph protocol](https://ogp.me/) are described here.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  matrix:image:size:
++                    type: integer
++                    format: int64
++                    description: The byte-size of the image. Omitted if there is no image attached.
++                  og:image:
++                    type: string
++                    format: uri
++                    description: An [`mxc://` URI](/client-server-api/#matrix-content-mxc-uris) to
++                      the image. Omitted if there is no image.
++                additionalProperties:
++                    description: |-
++                      Additional properties as per the [OpenGraph](https://ogp.me/) protocol.
++              examples:
++                response:
++                  value: {
++                    "og:title": "Matrix Blog Post",
++                    "og:description": "This is a really cool blog post from matrix.org",
++                    "og:image": "mxc://example.com/ascERGshawAWawugaAcauga",
++                    "og:image:type": "image/png",
++                    "og:image:height": 48,
++                    "og:image:width": 48,
++                    "matrix:image:size": 102400
++                  }
++        "401":
++          description: |-
++            The homeserver has not supplied credentials to the application service.
++            Optional error information can be included in the body of this response.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "COM.EXAMPLE.MYAPPSERVICE_UNAUTHORIZED"
++                  }
++        "403":
++          description: The credentials supplied by the homeserver were rejected.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "COM.EXAMPLE.MYAPPSERVICE_FORBIDDEN"
++                  }
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8008
++      basePath:
++        default: /_matrix/app/v1
++components:
++  securitySchemes:
++    homeserverAccessToken:
++      $ref: definitions/security.yaml#/homeserverAccessToken
++  parameters:
++    url:
++      in: query
++      name: url
++      description: |-
++        The URL to generate a preview for. This must be a URI conforming to
++        [RFC3986](https://datatracker.ietf.org/doc/html/rfc3986).
++      required: true
++      example: https://github.com/matrix-org
++      schema:
++        type: string
++        format: uri
++    user_id:
++      in: query
++      name: user_id
++      description: |-
++        The user ID of the user who requested the preview. This may be
++        omitted if the homeserver does not know which user requested it,
++        for example for anonymous or federated requests.
++      required: false
++      example: "@alice:example.org"
++      schema:
++        type: string
++        format: mx-user-id
++        pattern: "^@"
