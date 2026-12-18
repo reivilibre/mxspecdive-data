@@ -1,0 +1,210 @@
+diff --git a/content/client-server-api/modules/end_to_end_encryption.md b/content/client-server-api/modules/end_to_end_encryption.md
+index 2d3cc4e..4cd4068 100644
+--- a/content/client-server-api/modules/end_to_end_encryption.md
++++ b/content/client-server-api/modules/end_to_end_encryption.md
+@@ -538,6 +538,11 @@ In general, verification operates as follows:
+   verification method. This could involve their clients exchanging messages,
+   Alice and Bob exchanging information out-of-band, and/or Alice and Bob
+   interacting with their devices.
++- When verifying a device belonging to the same user, Alice's and Bob's
++  clients may have indicated, in the request and ready events, which secrets
++  they are able to provide and which they would like to receive. A device that
++  can provide secrets requested by the other device sends them in an
++  [`m.key.verification.secrets`](#mkeyverificationsecrets) event.
+ - Alice's and Bob's clients send [`m.key.verification.done`](#mkeyverificationdone) events to indicate
+   that the verification was successful.
+ 
+@@ -644,6 +649,33 @@ then the device IDs should be compared instead.  If the two
+ method, then the verification should be cancelled with a `code` of
+ `m.unexpected_message`.
+ 
++When verifying a device belonging to the same user, the
++`m.key.verification.request` and `m.key.verification.ready` events may contain a
++`secrets` property, listing the secrets that the sender is able to provide to
++the other device and the secrets that it would like to receive from it. Once
++the verification method has completed, and before sending an
++`m.key.verification.done` event, a device sends an
++[`m.key.verification.secrets`](#mkeyverificationsecrets) event containing all
++the secrets that were in the other device's `requested` array and that are also
++in its own `available` array. The `m.key.verification.secrets` event MUST be
++sent encrypted, and MUST be sent if and only if this set of secrets is
++non-empty. Secrets MUST only be sent if both devices included a `secrets`
++property in their `m.key.verification.request` / `m.key.verification.ready`
++events; this allows for compatibility with clients that do not support
++automatically sharing secrets.
++
++A client MUST NOT send an `m.key.verification.done` event until it has sent
++and/or received the secrets it needs to/from the other client.
++
++If the other device does not have secrets that are required, the device sends
++an `m.key.verification.cancel` event with a `code` of `m.missing_secrets`, with
++a `secrets` property listing the names of the secrets that it needs but that
++cannot be provided by the other device. This allows a client to request secrets
++that it treats as required separately from those that it treats as optional.
++The `m.missing_secrets` code is also sent if an `m.key.verification.secrets`
++event is missing secrets that should have been sent, with the `secrets` property
++listing the names of the missing secrets.
++
+ When verifying using to-device messages, an `m.key.verification.start`
+ message can also be sent independently of any
+ request, specifying the verification method to use. This behaviour is
+@@ -666,6 +698,8 @@ package naming convention.
+ 
+ {{% event event="m.key.verification.done" %}}
+ 
++{{% event event="m.key.verification.secrets" %}}
++
+ {{% event event="m.key.verification.cancel" %}}
+ 
+ ##### Short Authentication String (SAS) verification
+diff --git a/data/event-schemas/examples/m.key.verification.secrets.yaml b/data/event-schemas/examples/m.key.verification.secrets.yaml
+new file mode 100644
+index 0000000..167a31f
+--- /dev/null
++++ b/data/event-schemas/examples/m.key.verification.secrets.yaml
+@@ -0,0 +1,11 @@
++{
++    "type": "m.key.verification.secrets",
++    "content": {
++        "secrets": {
++            "m.cross_signing.master": "private_master_key",
++            "m.cross_signing.self_signing": "private_self_signing_key",
++            "m.cross_signing.user_signing": "private_user_signing_key"
++        },
++        "transaction_id": "S0meUniqueAndOpaqueString"
++    }
++}
+diff --git a/data/event-schemas/schema/m.key.verification.cancel.yaml b/data/event-schemas/schema/m.key.verification.cancel.yaml
+index 02fe392..caa6cf3 100644
+--- a/data/event-schemas/schema/m.key.verification.cancel.yaml
++++ b/data/event-schemas/schema/m.key.verification.cancel.yaml
+@@ -54,11 +54,24 @@ properties:
+           * `m.accepted`: A `m.key.verification.request` was accepted by a different
+             device. The device receiving this error can ignore the verification request.
+ 
++          * `m.missing_secrets`: The other client does not have secrets that are
++            required, or an `m.key.verification.secrets` message was missing secrets
++            that should have been sent.
++
+           Clients should be careful to avoid error loops. For example, if a device sends
+           an incorrect message and the client returns `m.invalid_message` to which it
+           gets an unexpected response with `m.unexpected_message`, the client should not
+           respond again with `m.unexpected_message` to avoid the other device potentially
+           sending another error response.
++      secrets:
++        type: array
++        description: |-
++          The names of the secrets that the client needs but that cannot be
++          provided by the other client, or that were missing from an
++          `m.key.verification.secrets` message. Only present when `code` is
++          `m.missing_secrets`.
++        items:
++          type: string
+       m.relates_to:
+         $ref: m.key.verification.m.relates_to.yaml
+     required:
+diff --git a/data/event-schemas/schema/m.key.verification.ready.yaml b/data/event-schemas/schema/m.key.verification.ready.yaml
+index d61ce5a..19bc8f3 100644
+--- a/data/event-schemas/schema/m.key.verification.ready.yaml
++++ b/data/event-schemas/schema/m.key.verification.ready.yaml
+@@ -28,6 +28,27 @@ properties:
+           `m.key.verification.request` message.
+         items:
+           type: string
++      secrets:
++        type: object
++        description: |-
++          The secrets that the device is able to provide to the other device
++          and that it would like to receive from it. Only allowed when
++          verifying a device belonging to the same user.
++        properties:
++          available:
++            type: array
++            description: |-
++              The names of the secrets that the client is able to provide to
++              the other client.
++            items:
++              type: string
++          requested:
++            type: array
++            description: |-
++              The names of the secrets that the client would like to receive
++              from the other client.
++            items:
++              type: string
+       m.relates_to:
+         $ref: m.key.verification.m.relates_to.yaml
+     required:
+diff --git a/data/event-schemas/schema/m.key.verification.request.yaml b/data/event-schemas/schema/m.key.verification.request.yaml
+index 0a046d4..5d9a1d4 100644
+--- a/data/event-schemas/schema/m.key.verification.request.yaml
++++ b/data/event-schemas/schema/m.key.verification.request.yaml
+@@ -36,6 +36,27 @@ properties:
+           milliseconds for when the request was made. If the request is in the
+           future by more than 5 minutes or more than 10 minutes in the past,
+           the message should be ignored by the receiver.
++      secrets:
++        type: object
++        description: |-
++          The secrets that the device is able to provide to the other device
++          and that it would like to receive from it. Only allowed when
++          verifying a device belonging to the same user.
++        properties:
++          available:
++            type: array
++            description: |-
++              The names of the secrets that the client is able to provide to
++              the other client.
++            items:
++              type: string
++          requested:
++            type: array
++            description: |-
++              The names of the secrets that the client would like to receive
++              from the other client.
++            items:
++              type: string
+     required:
+       - from_device
+       - methods
+diff --git a/data/event-schemas/schema/m.key.verification.secrets.yaml b/data/event-schemas/schema/m.key.verification.secrets.yaml
+new file mode 100644
+index 0000000..932630b
+--- /dev/null
++++ b/data/event-schemas/schema/m.key.verification.secrets.yaml
+@@ -0,0 +1,35 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++
++description: |-
++  Sends secrets requested by the other device, during a key verification.
++  This event MUST be sent encrypted.
++properties:
++  content:
++    properties:
++      transaction_id:
++        type: string
++        description: |-
++          Required when sent as a to-device message. The transaction ID of the
++          verification request, as given in the `m.key.verification.request`
++          message.
++      secrets:
++        type: object
++        description: |-
++          A map of secret names to secret contents.
++        additionalProperties:
++          type: string
++      m.relates_to:
++        $ref: m.key.verification.m.relates_to.yaml
++    required:
++      - secrets
++      - transaction_id
++    type: object
++  type:
++    enum:
++      - m.key.verification.secrets
++    type: string
++type: object
