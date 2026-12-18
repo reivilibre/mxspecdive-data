@@ -1,0 +1,529 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..80fc2dc 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -3912,6 +3912,7 @@ In this specification the following room types are specified:
+ 
+ * [`m.space`](#spaces)
+ * [`m.policy`](#moderation-policy-lists) {{% added-in v="1.20" %}}
++* [`m.calendar`](#room-type)
+ 
+ Unspecified room types are permitted through the use of
+ [Namespaced Identifiers](/appendices/#common-namespaced-identifier-grammar).
+@@ -4402,6 +4403,7 @@ that profile.
+ | [Threading](#threading)                                    | Optional  | Optional | Optional | Optional | Optional |
+ | [Invite permission](#invite-permission)                    | Optional  | Optional | Optional | Optional | Optional |
+ | [Mutual Rooms](#mutual-rooms)                              | Optional  | Optional | Optional | Optional | Optional |
++| [Calendars](#calendars)                                    | Optional  | Optional | Optional | Optional | Optional |
+ 
+ *Please see each module for more details on what clients need to
+ implement.*
+@@ -4498,3 +4500,4 @@ systems.
+ {{% cs-module name="Delayed Events" filename="delayed_events" %}}
+ {{% cs-module name="Sticky Events" filename="sticky_events" %}}
+ {{% cs-module name="Real-Time Communication (MatrixRTC)" filename="matrixrtc" %}}
++{{% cs-module name="Calendars" filename="calendar" %}}
+diff --git a/content/client-server-api/modules/calendar.md b/content/client-server-api/modules/calendar.md
+new file mode 100644
+index 0000000..0c2f789
+--- /dev/null
++++ b/content/client-server-api/modules/calendar.md
+@@ -0,0 +1,214 @@
++
++### Calendars
++
++The calendar module provides a model for calendars and events in Matrix, using the
++[JSCalendar 2.0](https://datatracker.ietf.org/doc/draft-ietf-calext-jscalendarbis/)
++data model. Two JSCalendar objects are used: `@type:Group` and `@type:Event`. Within a
++room they are represented as follows:
++
++| Matrix component | Purpose |
++|------------------|---------|
++| `m.calendar` room type | Optional container for a single `@type:Group` |
++| `m.jscalendar.group` state event | Stores the `@type:Group` |
++| `m.jscalendar.event` state event | Stores an individual `@type:Event` |
++| `m.jscalendar.patch` message event | Updates participant information within an `@type:Event` |
++| `m.jscalendar.patch.<state_key>` room account data | Stores private changes within an `@type:Event` |
++
++#### Room type
++
++A room with the `m.calendar` room type is intended to contain a single `@type:Group`. Such
++a room MUST contain a single [`m.jscalendar.group`](#mjscalendargroup) state event. If that
++event is missing, the room is considered "empty" and any other calendar-related events in
++it MUST NOT be processed as part of a valid group.
++
++Unlike the `m.space` room type, `m.calendar` does not limit the usage of the room: the
++room can still be used for other purposes, such as sending messages.
++
++#### Events
++
++{{% event event="m.jscalendar.group" %}}
++
++{{% event event="m.jscalendar.event" %}}
++
++{{% event event="m.jscalendar.patch" %}}
++
++The room account data event type `m.jscalendar.patch.<state_key>` is described below.
++
++#### Group
++
++An [`m.jscalendar.group`](#mjscalendargroup) state event stores a `@type:Group` object in
++its `m.jscalendar.group` content block. Its `state_key` MUST be empty. The content block
++MUST NOT include the `@type` (inferred from the event type) or `entries` (derived from the
++room's `m.jscalendar.event` state events) properties.
++
++Any room hosting `m.jscalendar.event` state events, including rooms without the
++`m.calendar` room type, MUST also contain an `m.jscalendar.group` state event. Otherwise,
++the `m.jscalendar.event` events in that room MUST NOT be processed. Rooms can therefore
++be grouped into a calendar by adding them to a space.
++
++To reconstruct a JSCalendar-compliant `@type:Group` object (for example for export),
++clients MUST add `"@type": "Group"` and include all `@type:Event` objects from the room's
++`m.jscalendar.event` state events in the `entries` array.
++
++#### Event
++
++An [`m.jscalendar.event`](#mjscalendarevent) state event stores a `@type:Event` object in
++its `m.jscalendar.event` content block. Its `state_key` MUST be a random string
++representing the object's `uid`.
++
++The content block MUST NOT contain the `@type` (inferred from the event type), `uid`
++(inferred from the `state_key`), `version` (derived from the parent `@type:Group`), or
++`participants/<id>` (when `<id>` starts with `mx_`, or when the participant's
++`calendarAddress` is a [Matrix user URI](/appendices/#matrix-uri-scheme)) properties.
++Matrix participants are derived from `m.jscalendar.patch` message events, including within
++`recurrenceOverrides`. Other participant entries are allowed, for example participants
++using `mailto:` `calendarAddress` URIs.
++
++When updating the content, `sequence` SHOULD be incremented according to the JSCalendar
++rules.
++
++To reconstruct a JSCalendar-compliant `@type:Event` object, clients MUST:
++
++1. Add the `@type` property set to `"Event"`, and the `uid` property from the `state_key`.
++   When reconstructing a standalone `@type:Event` outside an enclosing `@type:Group` (for
++   example for export or email bridging), the `version` property is taken from the room's
++   `m.jscalendar.group` state event.
++2. Apply the patches from `m.jscalendar.patch` message events and the user's
++   `m.jscalendar.patch.<state_key>` room account data events. Per JSCalendar 2.0,
++   `PatchObject` pointers require all reference tokens prior to the last to already exist
++   in the target object, so clients MUST initialise missing intermediate maps (for example
++   `participants`, `alerts`, `recurrenceOverrides`) as `{}` if they are not present.
++   After applying the patches from `m.jscalendar.patch` message events for a `sender`, set
++   `participants/<participant_id>/calendarAddress` on the base `@type:Event` to that
++   `sender`'s [Matrix user URI](/appendices/#matrix-uri-scheme).
++3. Satisfy JSCalendar 2.0's mutual requirement between `organizerCalendarAddress` and
++   `participants`:
++   - If any participant in `participants` has `calendarAddress` set and
++     `organizerCalendarAddress` is not set, set `organizerCalendarAddress` to the Matrix
++     user URI (`matrix:u/<localpart>:<domain>`) of the `m.jscalendar.event` state event's
++     `sender`.
++   - If `organizerCalendarAddress` is set and no participant in `participants` has
++     `calendarAddress` set, add a `Participant` entry in `participants` with
++     `calendarAddress` set to `organizerCalendarAddress`. It is keyed by the
++     `<participant_id>` of the corresponding MXID if `organizerCalendarAddress` is a
++     `matrix:u/` URI, or by the unpadded base64url encoding of the SHA-256 hash of the
++     `organizerCalendarAddress` otherwise.
++
++Redacting an `m.jscalendar.event` removes it from the `@type:Group`.
++
++#### Patching participants via message events
++
++To update participant information (for example `participationStatus`) using information
++available to the room, clients send an [`m.jscalendar.patch`](#mjscalendarpatch) message
++event. Its `m.jscalendar.patch` content block is a JSCalendar `PatchObject`, and the event
++MUST include an `m.relates_to` relation of type `m.jscalendar.patch` pointing to the
++target `m.jscalendar.event` state event. The mandatory `sequence` parameter of the
++relation MUST be set based on the patched `@type:Event`.
++
++JSCalendar requires map keys in `participants` to be of type `Id`, which only allows 1 to
++255 octets from the unpadded base64url alphabet (`A-Za-z0-9`, `-`, `_`; RFC 4648 Section
++5). Because raw MXIDs contain disallowed characters and can exceed 255 bytes, the
++`<participant_id>` MUST be `mx_` followed by the unpadded base64url encoding of the
++SHA-256 hash of the MXID.
++
++A pointer within the `PatchObject` MUST only modify the following properties:
++
++- `participants/<participant_id>` or `participants/<participant_id>/*`
++- `recurrenceOverrides/*/participants~1<participant_id>` or
++  `recurrenceOverrides/*/participants~1<participant_id>~1*`
++
++Keys within `recurrenceOverrides` are themselves JSON Pointers, so `/` inside them MUST be
++escaped as `~1` per RFC 6901. When updating a participant property for a single occurrence
++(such as `participationStatus`), clients SHOULD patch the specific sub-property rather than
++replacing `participants~1<participant_id>`, so that inherited properties such as
++`calendarAddress` are preserved.
++
++The `calendarAddress` property MUST NOT be included in `m.jscalendar.patch`: if present on
++the base `Participant`, it is overwritten by the `sender`'s Matrix user URI during
++reconstruction, and per JSCalendar 2.0 it MUST NOT be patched within `recurrenceOverrides`.
++
++In JSCalendar 2.0, any key in `recurrenceOverrides` that is not generated by
++`recurrenceRule` is treated as an additional occurrence. A pointer targeting
++`recurrenceOverrides/<recurrence_id>/...` MUST therefore only reference a
++`<recurrence_id>` corresponding to a valid, non-excluded occurrence of the base
++`m.jscalendar.event`: one generated by `recurrenceRule` and not excluded, or one already
++present in the base event's `recurrenceOverrides` without `excluded: true`.
++
++{{% boxes/warning %}}
++Clients MUST ignore any `m.jscalendar.patch` events where `<participant_id>` does not
++match `mx_` followed by the unpadded base64url encoding of the SHA-256 hash of the
++`sender`, or where a `recurrenceOverrides` pointer targets a `<recurrence_id>` that is not
++a valid, non-excluded occurrence of the base event.
++{{% /boxes/warning %}}
++
++Patches target specific state versions. To find all valid patches, clients SHOULD follow
++the `replaces_state` history of the currently active `m.jscalendar.event` state event (as
++long as the `sequence` is the same) to find valid `m.jscalendar.patch` relations. When
++multiple valid `m.jscalendar.patch` events exist for the same `(event, sequence)`, clients
++MUST apply them in ascending order of `origin_server_ts`, breaking ties by lexicographical
++code-point order of `event_id`.
++
++When a user is invited to the room and the client is able to see a single
++`m.jscalendar.event` state event, the client SHOULD allow the user to set their
++`participationStatus` by automatically joining the room and sending an
++`m.jscalendar.patch` event. If `participationStatus` is set to `declined`, the client
++SHOULD leave the room after that action.
++
++When a user is no longer a member of the room, their `m.jscalendar.patch` events are still
++considered valid as long as they are not redacted.
++
++#### Patching privately via room account data
++
++For private metadata (such as `alerts` or snoozed notifications), clients use room account
++data events of type `m.jscalendar.patch.<state_key>`, where `<state_key>` is the
++`state_key` of the target `m.jscalendar.event` event. The event's `m.jscalendar.patch`
++content block is a JSCalendar `PatchObject`.
++
++For example:
++
++```json
++{
++  "content": {
++    "m.jscalendar.patch": {
++      "recurrenceOverrides/2020-01-15T13:00:00/alerts~1snooze-id": {
++        "@type": "Alert",
++        "trigger": {
++          "@type": "AbsoluteTrigger",
++          "when": "2026-10-12T09:55:00Z"
++        },
++        "relatedTo": {
++          "reminder-id": {
++            "relation": {
++              "snooze": true
++            }
++          }
++        }
++      }
++    }
++  },
++  "type": "m.jscalendar.patch.a8df6573-0474-496d-8496-033ad45d7fea"
++}
++```
++
++{{% boxes/warning %}}
++A pointer in the `PatchObject` MUST NOT change `@type`, `uid`, `version`, `participants`,
++`organizerCalendarAddress`, `sentBy`, `recurrenceId`, `recurrenceIdTimeZone`, or
++`recurrenceRule`.
++{{% /boxes/warning %}}
++
++If a `recurrenceOverrides/<recurrence_id>/...` pointer targets a `<recurrence_id>` that no
++longer corresponds to a valid, non-excluded occurrence of the base `m.jscalendar.event`
++(for example after the event was rescheduled), clients SHOULD ignore that pointer rather
++than creating a phantom occurrence.
++
++#### Server Behaviour
++
++This specification does not define extra rules for who can send `m.jscalendar.*` events:
++standard [power levels](#permissions) can be used to give users the right to create, edit
++and moderate them.
++
++#### Security considerations
++
++Calendar metadata (titles, times, participants) is stored in room state and room account
++data, which current Matrix implementations do not encrypt. Implementers should be aware
++that this data is mostly visible to, and forgeable by, the homeserver.
+diff --git a/data/event-schemas/examples/m.jscalendar.event.yaml b/data/event-schemas/examples/m.jscalendar.event.yaml
+new file mode 100644
+index 0000000..a8bbe3d
+--- /dev/null
++++ b/data/event-schemas/examples/m.jscalendar.event.yaml
+@@ -0,0 +1,15 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.jscalendar.event",
++  "state_key": "a8df6573-0474-496d-8496-033ad45d7fea",
++  "content": {
++    "m.jscalendar.event": {
++      "updated": "2020-01-02T18:23:04Z",
++      "title": "Some event",
++      "start": "2020-01-15T13:00:00",
++      "timeZone": "America/New_York",
++      "duration": "PT1H",
++      "sequence": 3
++    }
++  }
++}
+diff --git a/data/event-schemas/examples/m.jscalendar.group.yaml b/data/event-schemas/examples/m.jscalendar.group.yaml
+new file mode 100644
+index 0000000..9eaf87d
+--- /dev/null
++++ b/data/event-schemas/examples/m.jscalendar.group.yaml
+@@ -0,0 +1,14 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.jscalendar.group",
++  "state_key": "",
++  "content": {
++    "m.jscalendar.group": {
++      "version": "2.0",
++      "uid": "bf0ac22b-4989-4caf-9ebd-54301b4ee51a",
++      "updated": "2020-01-15T18:00:00Z",
++      "title": "A simple group",
++      "description": "Let's have fun!"
++    }
++  }
++}
+diff --git a/data/event-schemas/examples/m.jscalendar.patch.<state_key>.yaml b/data/event-schemas/examples/m.jscalendar.patch.<state_key>.yaml
+new file mode 100644
+index 0000000..decf11a
+--- /dev/null
++++ b/data/event-schemas/examples/m.jscalendar.patch.<state_key>.yaml
+@@ -0,0 +1,22 @@
++{
++  "$ref": "core/event.json",
++  "type": "m.jscalendar.patch.a8df6573-0474-496d-8496-033ad45d7fea",
++  "content": {
++    "m.jscalendar.patch": {
++      "recurrenceOverrides/2020-01-15T13:00:00/alerts~1snooze-id": {
++        "@type": "Alert",
++        "trigger": {
++          "@type": "AbsoluteTrigger",
++          "when": "2026-10-12T09:55:00Z"
++        },
++        "relatedTo": {
++          "reminder-id": {
++            "relation": {
++              "snooze": true
++            }
++          }
++        }
++      }
++    }
++  }
++}
+diff --git a/data/event-schemas/examples/m.jscalendar.patch.yaml b/data/event-schemas/examples/m.jscalendar.patch.yaml
+new file mode 100644
+index 0000000..ee225a4
+--- /dev/null
++++ b/data/event-schemas/examples/m.jscalendar.patch.yaml
+@@ -0,0 +1,17 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.jscalendar.patch",
++  "content": {
++    "m.jscalendar.patch": {
++      "participants/mx_WUbRzOkLuxA9RmgqEKxkpo-pIQTKaEHCVRQp-WNqaww": {
++        "participationStatus": "accepted"
++      },
++      "recurrenceOverrides/2020-01-15T13:00:00/participants~1mx_WUbRzOkLuxA9RmgqEKxkpo-pIQTKaEHCVRQp-WNqaww~1participationStatus": "declined"
++    },
++    "m.relates_to": {
++      "rel_type": "m.jscalendar.patch",
++      "event_id": "$k7xM9qR2vLpN5sTwXyZaBcDeFgHiJkLmNoPqRsTuVwX",
++      "sequence": 3
++    }
++  }
++}
+diff --git a/data/event-schemas/schema/m.jscalendar.event.yaml b/data/event-schemas/schema/m.jscalendar.event.yaml
+new file mode 100644
+index 0000000..f164c2e
+--- /dev/null
++++ b/data/event-schemas/schema/m.jscalendar.event.yaml
+@@ -0,0 +1,36 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  Stores an individual JSCalendar 2.0 `@type:Event` object of a room.
++
++  The `state_key` MUST be a random string representing the object's `uid`.
++properties:
++  content:
++    properties:
++      m.jscalendar.event:
++        title: Event
++        description: |-
++          A JSCalendar 2.0 `@type:Event` object.
++
++          The content block MUST NOT contain the `@type`, `uid`, `version`, or Matrix
++          participant `participants/<id>` properties. These are inferred during
++          reconstruction from the event type, the `state_key`, the room's
++          `m.jscalendar.group` state event, and `m.jscalendar.patch` events respectively.
++        type: object
++        additionalProperties: true
++    required:
++      - m.jscalendar.event
++    type: object
++  state_key:
++    description: |-
++      A random string representing the `uid` of the `@type:Event` object.
++    type: string
++  type:
++    enum:
++      - m.jscalendar.event
++    type: string
++title: Calendar event
++type: object
+diff --git a/data/event-schemas/schema/m.jscalendar.group.yaml b/data/event-schemas/schema/m.jscalendar.group.yaml
+new file mode 100644
+index 0000000..1049a9b
+--- /dev/null
++++ b/data/event-schemas/schema/m.jscalendar.group.yaml
+@@ -0,0 +1,37 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  Stores the containing JSCalendar 2.0 `@type:Group` of a room.
++
++  The event MUST have an empty `state_key`, meaning a room can only host one `Group` at a
++  time. It is required for any room hosting `m.jscalendar.event` state events: without it,
++  other calendar-related events MUST NOT be processed as part of a valid group.
++properties:
++  content:
++    properties:
++      m.jscalendar.group:
++        title: Group
++        description: |-
++          A JSCalendar 2.0 `@type:Group` object.
++
++          The content block MUST NOT contain the `@type` and `entries` properties. `@type` is
++          inferred from the event type, and `entries` is derived from the room's
++          `m.jscalendar.event` state events.
++        type: object
++        additionalProperties: true
++    required:
++      - m.jscalendar.group
++    type: object
++  state_key:
++    description: A zero-length string.
++    pattern: '^$'
++    type: string
++  type:
++    enum:
++      - m.jscalendar.group
++    type: string
++title: Calendar group
++type: object
+diff --git a/data/event-schemas/schema/m.jscalendar.patch.<state_key>.yaml b/data/event-schemas/schema/m.jscalendar.patch.<state_key>.yaml
+new file mode 100644
+index 0000000..bd396a2
+--- /dev/null
++++ b/data/event-schemas/schema/m.jscalendar.patch.<state_key>.yaml
+@@ -0,0 +1,36 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++description: |-
++  Stores private patches to an `m.jscalendar.event` state event of the room.
++
++  There is one room account data event type per target `m.jscalendar.event`: the event
++  type is `m.jscalendar.patch.<state_key>`, where `<state_key>` is the `state_key` of the
++  `m.jscalendar.event` state event being patched.
++properties:
++  content:
++    properties:
++      m.jscalendar.patch:
++        title: PatchObject
++        description: |-
++          A JSCalendar 2.0 `https://www.ietf.org/archive/id/draft-ietf-calext-jscalendarbis-00.html#name-patchobject`
++          object, mapping JSON pointers to the values they should be set to.
++
++          A pointer MUST NOT change `@type`, `uid`, `version`, `participants`,
++          `organizerCalendarAddress`, `sentBy`, `recurrenceId`, `recurrenceIdTimeZone`, or
++          `recurrenceRule`.
++        type: object
++        additionalProperties: true
++    required:
++      - m.jscalendar.patch
++    type: object
++  type:
++    type: string
++    pattern: '^m\.jscalendar\.patch\..+$'
++    description: |-
++      `m.jscalendar.patch.<state_key>`, where `<state_key>` is the `state_key` of the
++      target `m.jscalendar.event` state event.
++title: Calendar patch room account data
++type: object
+diff --git a/data/event-schemas/schema/m.jscalendar.patch.yaml b/data/event-schemas/schema/m.jscalendar.patch.yaml
+new file mode 100644
+index 0000000..e9abc7f
+--- /dev/null
++++ b/data/event-schemas/schema/m.jscalendar.patch.yaml
+@@ -0,0 +1,59 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++description: |-
++  Updates participant information within an `m.jscalendar.event` state event.
++properties:
++  content:
++    properties:
++      m.jscalendar.patch:
++        title: PatchObject
++        description: |-
++          A JSCalendar 2.0 `https://www.ietf.org/archive/id/draft-ietf-calext-jscalendarbis-00.html#name-patchobject`
++          object, mapping JSON pointers to the values they should be set to.
++
++          A pointer MUST only modify `participants/<participant_id>` or
++          `participants/<participant_id>/*`, or the participant within a
++          `recurrenceOverrides/<recurrence_id>/participants~1<participant_id>` entry. The
++          `calendarAddress` property MUST NOT be included.
++        type: object
++        additionalProperties: true
++      m.relates_to:
++        title: CalendarPatchRelatesTo
++        description: |-
++          The target `m.jscalendar.event` state event and the `sequence` of the
++          `@type:Event` that is being patched.
++        type: object
++        properties:
++          rel_type:
++            type: string
++            enum:
++              - m.jscalendar.patch
++            description: The relationship type.
++          event_id:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++            description: |-
++              The event ID of the `m.jscalendar.event` state event being patched.
++          sequence:
++            type: integer
++            description: |-
++              The `sequence` of the `@type:Event` being patched. MUST be set based on the
++              patched `@type:Event`.
++        required:
++          - rel_type
++          - event_id
++          - sequence
++    required:
++      - m.jscalendar.patch
++      - m.relates_to
++    type: object
++  type:
++    enum:
++      - m.jscalendar.patch
++    type: string
++title: Calendar patch
++type: object
