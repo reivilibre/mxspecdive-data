@@ -1,0 +1,113 @@
+base_commit = "42b1e7091ffdfdbb3ef26f1a9aed5c4ffca58f54"
+patch_hash = "sha256:02ea567d42948fdc68f0abd4ad9837d5e59707cba131a49c3986d667d72ecdb8"
+notes = [
+    "MSC3916, which this MSC builds on, is already in /work/spec (the authenticated /_matrix/client/v1/media/download and /thumbnail endpoints and the federation content repository endpoints exist), so nothing is listed under `requires`.",
+    "The MSC's 'Unstable prefix' section is still TODO. The alias paths below use the usual /_matrix/client/unstable/org.matrix.msc3911/... convention; the MSC gives no unstable names for event types or fields (it adds none), so there are no [[unstable]] entries.",
+    "The MSC refers to `PUT /_matrix/client/v3/profile/{userId}/avatar_url`, which in the current spec has been replaced by the generic `PUT /_matrix/client/v3/profile/{userId}/{keyName}` endpoint (operationId setProfileField); the avatar_url attachment behaviour and its M_INVALID_PARAM error are expressed there.",
+    "`POST /_matrix/client/v1/media/upload` is placed in data/api/client-server/authed-content-repo.yaml (basePath /_matrix/client/v1, shared by the MSC3916 authenticated media endpoints) together with the new `POST /_matrix/client/v1/media/copy/{serverName}/{mediaId}` endpoint; the deprecated `POST /_matrix/media/v3/upload` is marked `deprecated: true` in content-repo.yaml.",
+    "The federation `restrictions` property sits in the JSON metadata part of a `multipart/mixed` response, which the OpenAPI files describe only with a prose description rather than a schema, so it is described in a block on the federation download endpoint's 200 response instead of a schema change.",
+    "The MSC gives no error responses for `POST /_matrix/client/v1/media/copy/{serverName}/{mediaId}` (for example when the source media is not visible to the user), so only a 200 and a rate-limited 429 response are declared.",
+    "The MSC does not say whether the `attach_media` idempotency rule applies to the state event endpoint (which has no transaction ID); the idempotency block is placed on the `/send` endpoint only.",
+    "The redaction and room-deactivation cleanup, the bridge/social-login icon considerations and the statement about direct chats are described in the MSC's 'Applications' and 'Potential issues' sections; only the redaction consequence is stated as a block, the others are not normative changes to the specification.",
+]
+
+[provenance]
+profile = "spec-conversion"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-18T19:53:53Z"
+
+[provenance.inputs]
+base = "42b1e7091ffdfdbb3ef26f1a9aed5c4ffca58f54"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:f1bbd29ccfd0ceb2e10aa60af2789547a63a26e841c28b20538158eaa704ab28"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[alias]]
+method = "POST"
+stable_path = "/_matrix/client/v1/media/copy/{serverName}/{mediaId}"
+unstable_path = "/_matrix/client/unstable/org.matrix.msc3911/media/copy/{serverName}/{mediaId}"
+
+[[alias]]
+method = "POST"
+stable_path = "/_matrix/client/v1/media/upload"
+unstable_path = "/_matrix/client/unstable/org.matrix.msc3911/media/upload"
+
+[[block]]
+text = "Repeating a request to send an event with media attachments, with identical parameters including the same `txnId` and `attach_media` values, MUST return a 200 response with the original event ID even though the media has already been attached to that event."
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sendMessage"
+pointer = ""
+
+[[block]]
+text = "If the `avatar_url` profile field is set to the `mxc://` URI of a restricted media item, the media item is attached to the user's profile instead of to an event."
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "setProfileField"
+pointer = ""
+
+[[block]]
+text = """
+The JSON metadata part MAY contain a `restrictions` property, and the response to `GET /_matrix/federation/v1/media/thumbnail/{mediaId}` MAY contain the same property in its metadata part.
+
+If there is no `restrictions` property, the media is an unrestricted (legacy) media item. Otherwise, `restrictions` is an object with either an `event_id` property, the ID of the event to which the media is attached, or a `profile_user_id` property, the user ID of the user to whose profile the media is attached. It is invalid for both to be set.
+
+The requesting server MUST check the restrictions and MUST only return the media to users who have permission to view the relevant event or profile. If the requesting server caches the media, it MUST also cache the restrictions. If neither `event_id` nor `profile_user_id` is present, the requesting server MUST assume that an unknown restriction is present, and MUST NOT allow access to any user."""
+
+[block.anchor]
+kind = "schema"
+api = "server-server"
+operation_id = "getContent"
+pointer = "/responses/200/content/multipart~1mixed/schema"
+
+[[block]]
+text = "Servers are expected to continue to treat media referenced by URL previews as unrestricted, at least for local users. Servers MAY instead return a different `mxc://` URI for each requesting user, allowing only that user to access the corresponding media."
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getUrlPreviewAuthed"
+pointer = ""
+
+[[block]]
+text = "Servers can determine which media is referenced by an event that is redacted, and MAY add that media to a list of media to be cleaned up."
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "redactEvent"
+pointer = ""
+
+[[block]]
+text = "Whenever a server generates an `m.room.member` event with an `avatar_url` for one of its users (for example on joining a room or when the user changes their avatar), the event MUST reference a separate copy of the media item, as returned by [`POST /_matrix/client/v1/media/copy/{serverName}/{mediaId}`](/client-server-api/#post_matrixclientv1mediacopyservernamemediaid), rather than a copy already referenced by another event."
+
+[block.anchor]
+kind = "schema"
+event = "m.room.member"
+pointer = "/properties/content/properties/avatar_url"
+
+[[block]]
+text = "For backwards compatibility with older clients and requesting servers, servers MAY allow unauthenticated access via the deprecated `/_matrix/media/v3` endpoints for a short time, even for restricted media."
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/content_repo.md"
+heading = "content-repo-client-behaviour"
+prefix = """
+using the following endpoints.
+
+"""
+exact = """
+{{% changed-in v="1.11" %}} A number of endpoints under the /_matrix/media hierarchy
+have been deprecated and replaced with new endpoints which require authentication.
+The deprecated endpoints are marked in the section below."""
+suffix = """
+
+
+{{% boxes/warning %}}
+By Matri"""
+start = 2187
