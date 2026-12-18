@@ -1,0 +1,202 @@
+diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
+index a82855b..bec9f84 100644
+--- a/content/client-server-api/_index.md
++++ b/content/client-server-api/_index.md
+@@ -4283,6 +4283,20 @@ that are not `world_readable` regardless of their visibility.
+ 
+ #### Server behaviour
+ 
++The [`POST /_matrix/client/v3/profile/query`](#post_matrixclientv3profilequery)
++endpoint allows clients to query a list of profiles at once. Fetching profiles
++via this endpoint MUST NOT trigger lookups to fetch profiles from other
++homeservers: the response is calculated from profiles known locally.
++
++The homeserver MUST check that the user has access to view the profile and/or
++profile fields. Any profile lookup rate limits or other visibility constraints
++should be applied to this endpoint as well.
++
++Homeservers MUST limit the amount of profiles returned to 100 profiles, and
++MUST limit the amount of fields requested in one go to 30. Returned profiles
++MUST still contain all the fields for each profile, even if there are more than
++30 for some users, if the request is made without a `fields` parameter.
++
+ Homeservers MUST at a minimum allow profile look-up for users who are
+ visible to the requester based on their membership in rooms known to the
+ homeserver. This means:
+diff --git a/data/api/client-server/profile.yaml b/data/api/client-server/profile.yaml
+index 61b2720..18b0e28 100644
+--- a/data/api/client-server/profile.yaml
++++ b/data/api/client-server/profile.yaml
+@@ -16,7 +16,153 @@ info:
+   title: Matrix Client-Server Profile API
+   version: 1.0.0
+ paths:
+-  "/profile/{userId}/{keyName}":
++  "/v3/profile/query":
++    post:
++      summary: Query a list of user profiles.
++      description: |-
++        Query a list of user profiles from the server.
++
++        The homeserver SHOULD include all profile information matching the
++        requested users that it knows about locally. This SHOULD be a snapshot
++        of the current profile data available. The homeserver MAY silently drop
++        profiles from the response that it knows about, but doesn't want to
++        include in the response due to other configuration, for example if the
++        server requires users to share rooms to query profiles.
++
++        Users that the homeserver has no profile information about, or those
++        that it is going to exclude, MUST be excluded from the results, instead
++        of returning an empty object for that user.
++
++        This endpoint MUST NOT trigger lookups to fetch profiles from other
++        homeservers: the response is calculated from profiles known locally.
++        Homeservers MUST limit the number of profiles returned to 100, and MUST
++        still return all the fields of each profile (even if there are more than
++        30 of them for some users) when the request is made without a `fields`
++        parameter.
++      operationId: queryProfiles
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        required: true
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                users:
++                  type: array
++                  description: |-
++                    The user IDs to query for. There MUST be at least 1 user and
++                    at most 100 users.
++                  minItems: 1
++                  maxItems: 100
++                  items:
++                    type: string
++                    format: mx-user-id
++                    pattern: "^@"
++                fields:
++                  type: array
++                  description: |-
++                    The profile fields to include in the response. If specified,
++                    at least 1 field name MUST be included and at most 30 field
++                    names are accepted, each at most 255 bytes in UTF-8. If not
++                    specified, all profile fields will be returned.
++                  minItems: 1
++                  maxItems: 30
++                  items:
++                    type: string
++                    minLength: 1
++                    maxLength: 255
++              required:
++                - users
++            example:
++              users:
++                - "@alice:example.com"
++                - "@bob:domain.tld"
++              fields:
++                - "m.status"
++                - "displayname"
++      responses:
++        "200":
++          description: The requested profiles.
++          content:
++            application/json:
++              schema:
++                type: object
++                description: |-
++                  A map of user IDs to their profile. Users with no profile
++                  information known to the homeserver, or which the homeserver
++                  excludes from the response, are not included. Profile fields
++                  which are unset are not included in a user's profile object.
++                additionalProperties:
++                  type: object
++                  description: |-
++                    The profile information for the user. Additional properties
++                    are other profile fields.
++                  properties:
++                    avatar_url:
++                      type: string
++                      format: mx-mxc-uri
++                      description: The user's avatar URL if they have set one, otherwise not present.
++                    displayname:
++                      type: string
++                      description: The user's display name if they have set one, otherwise not
++                        present.
++                  additionalProperties: true
++              examples:
++                response:
++                  value:
++                    {
++                      "@alice:example.com": {
++                        "displayname": "Alice",
++                        "m.status": {
++                          "emoji": "💬",
++                          "text": "In a meeting"
++                        }
++                      },
++                      "@bob:domain.tld": {
++                        "displayname": "Bob"
++                      }
++                    }
++        "400":
++          description: |-
++            The request was invalid in some way. This can include one of the
++            following error codes:
++
++            - `M_BAD_JSON`: `users` is empty, malformed (not a list of
++              strings), contains too many items (max 100) or contains an entry
++              that is not a valid MXID; or `fields` is given, but is malformed
++              (not a list of strings), contains too many items (max 30),
++              contains too few items (min 1), or a single item is zero length or
++              has a length of over 255 bytes in UTF-8 encoding.
++            - `M_MISSING_PARAM`: The required `users` property is missing from
++              the request body.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                bad_json:
++                  value:
++                    {
++                      "errcode": "M_BAD_JSON",
++                      "error": "Malformed JSON payload.",
++                    }
++                missing_param:
++                  value:
++                    {
++                      "errcode": "M_MISSING_PARAM",
++                      "error": "Missing required property 'users'.",
++                    }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - User data
++  "/v3/profile/{userId}/{keyName}":
+     put:
+       x-changedInMatrixVersion:
+         "1.16": This endpoint now accepts a variable `keyName` parameter and `m.tz` was added as a defined key. Previously only `displayname` and `avatar_url` were accepted.
+@@ -276,7 +422,7 @@ paths:
+                 $ref: definitions/errors/rate_limited.yaml
+       tags:
+         - User data
+-  "/profile/{userId}":
++  "/v3/profile/{userId}":
+     get:
+       summary: Get all profile information for a user.
+       description: |-
+@@ -363,7 +509,7 @@ servers:
+       hostname:
+         default: localhost:8008
+       basePath:
+-        default: /_matrix/client/v3
++        default: /_matrix/client
+ components:
+   securitySchemes:
+     accessTokenBearer:
