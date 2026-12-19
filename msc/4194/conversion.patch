@@ -1,0 +1,163 @@
+diff --git a/data/api/client-server/redaction.yaml b/data/api/client-server/redaction.yaml
+index 242a68e..db49125 100644
+--- a/data/api/client-server/redaction.yaml
++++ b/data/api/client-server/redaction.yaml
+@@ -16,7 +16,7 @@ info:
+   title: Matrix Client-Server message redaction API
+   version: 1.0.0
+ paths:
+-  "/rooms/{roomId}/redact/{eventId}/{txnId}":
++  "/v3/rooms/{roomId}/redact/{eventId}/{txnId}":
+     put:
+       summary: Strips all non-integrity-critical information out of an event.
+       description: |-
+@@ -95,6 +95,140 @@ paths:
+                   }
+       tags:
+         - Room participation
++  "/v1/rooms/{roomId}/redact/user/{userId}":
++    post:
++      summary: Redact all of a user's unredacted events in a room.
++      description: |-
++        Redacts the target user's unredacted events in the room by sending
++        `m.room.redaction` events on behalf of the requesting user. The
++        requesting user must have permission to redact the target user's
++        events in the room.
++
++        The target user's unredacted events are selected in reverse
++        chronological order, starting with the most recent event visible to
++        the requesting user in the room history, as with
++        [`GET /rooms/{roomId}/messages?dir=b`](/client-server-api/#get_matrixclientv3roomsroomidmessages).
++
++        Soft failed events are treated the same as other events and are
++        redacted when they match the scope of the request. Events known to
++        have already been redacted are ignored.
++
++        It is up to the server whether a separate `m.room.redaction` event is
++        created for each event being redacted.
++
++        This endpoint is rate limited by the number of events redacted
++        overall, not by the number of `m.room.redaction` events which are
++        sent as a result.
++      operationId: redactUserEvents
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room to redact events in.
++          required: true
++          example: "!637q39766251:example.com"
++          schema:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++        - in: path
++          name: userId
++          description: The sender of the events to redact.
++          required: true
++          example: "@alice:example.com"
++          schema:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++        - in: query
++          name: limit
++          description: |-
++            The maximum number of events to redact. Default: 25.
++
++            Servers may redact fewer events than requested, including when
++            `is_more_events` is `true` in the response.
++          required: false
++          example: 25
++          schema:
++            type: integer
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                reason:
++                  type: string
++                  description: The reason for redacting the user's events.
++              example: {
++                "reason": "Spam"
++              }
++        required: false
++      responses:
++        "200":
++          description: The events were redacted.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  is_more_events:
++                    type: boolean
++                    description: |-
++                      Whether there are further unredacted events sent by the
++                      user which were not redacted because of the `limit`
++                      query parameter. When `true`, the client may call this
++                      endpoint again to redact more events.
++                  redacted_events:
++                    type: object
++                    description: Counts of the events which were redacted.
++                    properties:
++                      total:
++                        type: integer
++                        description: |-
++                          The number of events which were redacted, including
++                          soft failed events.
++                      soft_failed:
++                        type: integer
++                        description: |-
++                          The number of soft failed events which were redacted.
++                    required:
++                      - total
++                      - soft_failed
++                required:
++                  - is_more_events
++                  - redacted_events
++              examples:
++                response:
++                  value: {
++                    "is_more_events": false,
++                    "redacted_events": {
++                      "total": 5,
++                      "soft_failed": 1
++                    }
++                  }
++        "403":
++          description: |-
++            You do not have permission to redact the user's events in the room.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "You do not have permission to redact events in this room."
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - Room participation
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+@@ -106,7 +240,7 @@ servers:
+       hostname:
+         default: localhost:8008
+       basePath:
+-        default: /_matrix/client/v3
++        default: /_matrix/client
+ components:
+   securitySchemes:
+     accessTokenBearer:
