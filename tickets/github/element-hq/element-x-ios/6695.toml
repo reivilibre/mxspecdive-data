@@ -1,0 +1,130 @@
+repository = "element-hq/element-x-ios"
+number = 6695
+title = "Call immediately disconnects when minimizing to Picture-in-Picture (PiP) — RootFlowCoordinator loses PiP controller"
+url = "https://github.com/element-hq/element-x-ios/issues/6695"
+state = "open"
+labels = ["T-Defect"]
+author = "axendev"
+created_at = "2026-12-18T22:58:24Z"
+updated_at = "2026-12-18T22:58:24Z"
+body = """
+### Steps to reproduce
+
+1. Open Element X on iOS.
+2. Start or accept a 1:1 voice call with another user running Element Web.
+3. Wait until the call is fully connected and both participants can hear each other.
+4. Tap the back/minimize button in the top-left corner of the call screen to enter Picture-in-Picture (PiP) mode.
+5. Observe the PiP window and call state.
+
+Reproducibility: 100% in my tests (2 out of 2 attempts).
+
+The issue occurs with the default embedded Element Call implementation.
+
+### Outcome
+
+#### What did you expect?
+
+The call should continue uninterrupted in Picture-in-Picture mode, allowing me to navigate through other rooms and use the app while remaining connected.
+
+#### What happened instead?
+
+The PiP window appears briefly for approximately one second, then disappears and the call is terminated for both participants.
+
+The issue is consistently reproducible.
+
+#### Relevant client logs
+
+All timestamps below are UTC. Identifiers and unrelated information have been removed.
+
+    20:37:36.686 INFO  livekitRoom.connect SUCCESS
+    20:37:38.742 INFO  Network reachability changed to reachable
+    20:37:39.630 INFO  canEnterPip returned true
+    20:37:39.633 INFO  RootFlowCoordinator.Event.minimizeCallScreen
+    20:37:39.633 WARN  Picture in picture isn't available, dismissing the call screen.
+                       RootFlowCoordinator.swift:1146
+    20:37:39.633 INFO  RootFlowCoordinator.Event.dismissCallScreen
+    20:37:39.634 INFO  Remove overlay: ElementX.CallScreenCoordinator
+    20:37:39.634 INFO  Requesting an end call action for the ongoing call
+                       ElementCallManager.swift:908
+    20:37:39.635 ERROR Failed transaction with error:
+                       Error Domain=com.apple.CallKit.error.requesttransaction Code=4
+    20:37:40.216 INFO  canEnterPip returned true
+
+The same sequence was observed during another call approximately two minutes earlier.
+
+Both calls to canEnterPip() returned true, including the second check after PiP had already started.
+
+However, RootFlowCoordinator reported that Picture-in-Picture was unavailable and immediately dismissed the call screen.
+
+#### Server-side observations
+
+I also checked the logs and RTC membership events on my self-hosted Matrix server.
+
+- LiveKit successfully established the connection.
+- No corresponding LiveKit or JWT service errors were observed at the time of disconnection.
+- No server-side service restarts occurred.
+- The iOS participant's RTC membership was cleared first.
+- The other participant's membership was cleared approximately 210 ms later.
+
+The client requested call termination before the server-side membership cleanup occurred.
+
+#### Possible root cause
+
+After reviewing the source code of Element X iOS 26.12.3, I suspect an issue with the initialization order and delivery of the PiP controller availability event.
+
+1. CallScreenViewModel creates the SwiftUI call view coordinator during initialization.
+
+https://github.com/element-hq/element-x-ios/blob/b6336ef4a19c1129b2716c76dc913fb35d3057bc/ElementX/Sources/Screens/CallScreen/CallScreenViewModel.swift#L48
+
+2. CallScreen creates an AVPictureInPictureController and immediately sends the pictureInPictureIsAvailable event.
+
+https://github.com/element-hq/element-x-ios/blob/b6336ef4a19c1129b2716c76dc913fb35d3057bc/ElementX/Sources/Screens/CallScreen/View/CallScreen.swift#L151-L157
+
+3. CallScreenCoordinator subscribes to viewModel.actions later, inside start().
+
+https://github.com/element-hq/element-x-ios/blob/b6336ef4a19c1129b2716c76dc913fb35d3057bc/ElementX/Sources/Screens/CallScreen/CallScreenCoordinator.swift#L50-L65
+
+Since the action publisher uses PassthroughSubject, the initial pictureInPictureIsAvailable event may be lost before the subscription is established.
+
+4. When minimizeCallScreen() is called, RootFlowCoordinator checks callScreenPictureInPictureController. If it is nil, it dismisses the call screen, which subsequently terminates the call.
+
+https://github.com/element-hq/element-x-ios/blob/b6336ef4a19c1129b2716c76dc913fb35d3057bc/ElementX/Sources/FlowCoordinators/RootFlowCoordinator.swift#L1143-L1159
+
+This would explain why the underlying PiP controller successfully starts and the PiP window briefly appears, while RootFlowCoordinator simultaneously considers PiP unavailable.
+
+This is a hypothesis based on the source code and observed logs. I haven't verified it with a debugger.
+
+#### Additional environment information
+
+- Element X iOS: 26.12.3 (261)
+- Embedded Element Call: 0.30.2
+- Remote client: Element Web 1.12.38
+- Homeserver: Synapse 1.167.1
+- Matrix Authentication Service: 1.31.1
+- LiveKit Server: 1.14.1
+- lk-jwt-service: 0.11.0
+- Self-hosted MatrixRTC deployment
+- Call type: 1:1 voice call
+
+
+### Your phone model
+
+iPhone 16 Pro
+
+### Operating system version
+
+iOS 27.3
+
+### Application version
+
+Element X iOS: 26.12.3 (261)
+
+### Homeserver
+
+Synapse 1.167.1
+
+### Will you send logs?
+
+Yes"""
+
+[mentions]
