@@ -1,0 +1,274 @@
+diff --git a/data/api/client-server/profile.yaml b/data/api/client-server/profile.yaml
+index 61b2720..20638ec 100644
+--- a/data/api/client-server/profile.yaml
++++ b/data/api/client-server/profile.yaml
+@@ -352,6 +352,269 @@ paths:
+                     { "errcode": "M_NOT_FOUND", "error": "Profile not found" }
+       tags:
+         - User data
++    put:
++      summary: Replace the profile for a user.
++      description: |-
++        Replace the entire profile for a user with the provided fields,
++        removing any profile fields that are not included in the request.
++
++        The request body is a JSON object whose keys are the names of profile
++        fields, matching the field naming requirements of individual field
++        updates: `avatar_url`, `displayname`, `m.tz`, or a custom field
++        following the
++        [Common Namespaced Identifier Grammar](/appendices/#common-namespaced-identifier-grammar).
++        Where present, the values of `avatar_url`, `displayname` and `m.tz`
++        MUST follow the same requirements as for individual field updates; the
++        value of a custom field may be of any JSON type.
++
++        The request MUST result in a valid profile: the total profile MUST NOT
++        exceed 64 KiB, and the same authentication, permission and rate
++        limiting rules apply as for individual profile field updates.
++
++        Servers MUST process the request atomically: all fields MUST be
++        validated before any changes are applied, and if any field fails
++        validation, the entire request MUST be rejected without modifying the
++        profile.
++      operationId: replaceUserProfile
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: userId
++          description: The user whose profile should be replaced.
++          required: true
++          example: "@alice:example.com"
++          schema:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++      requestBody:
++        description: |-
++          A JSON object containing the profile fields to set. Any profile
++          field not included is removed from the profile.
++        required: true
++        content:
++          application/json:
++            schema:
++              type: object
++              description: |-
++                The new profile. Keys are profile field names, and values are
++                the field values.
++
++                For `avatar_url`, the value MUST be an MXC URI string.
++
++                For `displayname`, the value MUST be a string.
++
++                For `m.tz`, the value MUST be a valid identifier from the
++                [IANA Time Zone Database](https://www.iana.org/time-zones).
++                Servers MAY choose to validate the value. Clients MUST expect
++                unknown or invalid values.
++
++                For custom keys, any JSON type is allowed.
++              additionalProperties: true
++              example: {
++                "avatar_url": "mxc://matrix.org/MyNewAvatar",
++                "displayname": "John Doe",
++                "m.example_field": "new_value1",
++                "org.example.job_title": "Software Engineer"
++              }
++      responses:
++        "200":
++          description: The profile was replaced.
++          content:
++            application/json:
++              schema:
++                type: object # empty JSON object
++              examples:
++                response:
++                  value: {}
++        "400":
++          description: |-
++            The input was invalid in some way. This can include one of the
++            following error codes:
++
++            - `M_BAD_JSON`: The request body is not valid JSON or is malformed.
++            - `M_NOT_JSON`: The request body is not JSON.
++            - `M_INVALID_PARAM`: A profile field name is invalid.
++            - `M_PROFILE_TOO_LARGE`: The resulting profile would exceed its
++              maximum allowed size of 64 KiB.
++            - `M_KEY_TOO_LARGE`: A supplied profile key exceeds the maximum
++              allowed key length of 255 bytes.
++            - `M_TOO_LARGE`: The resulting profile would exceed its maximum
++              allowed size.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                bad_json:
++                  value:
++                    {
++                      "errcode": "M_BAD_JSON",
++                      "error": "Malformed JSON payload.",
++                    }
++                invalid_key:
++                  value:
++                    {
++                      "errcode": "M_INVALID_PARAM",
++                      "error": "Invalid profile key.",
++                    }
++        "403":
++          description: The server is unwilling to perform the operation, either
++            due to insufficient permissions or because profile modifications
++            are disabled.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                forbidden:
++                  value:
++                    {
++                      "errcode": "M_FORBIDDEN",
++                      "error": "Profile modification is not permitted.",
++                    }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - User data
++    patch:
++      summary: Merge updates into the profile for a user.
++      description: |-
++        Merge the provided fields into a user's existing profile, modifying
++        only the fields specified in the request.
++
++        Each top-level key in the request body is the name of a profile field
++        and directly replaces the corresponding field in the existing profile,
++        without any recursive merging. Setting a field's value to `null`
++        removes that field from the profile. Fields not mentioned in the
++        request body remain unchanged.
++
++        The request body is a JSON object whose keys are the names of profile
++        fields, matching the field naming requirements of individual field
++        updates: `avatar_url`, `displayname`, `m.tz`, or a custom field
++        following the
++        [Common Namespaced Identifier Grammar](/appendices/#common-namespaced-identifier-grammar).
++        The request MUST result in a valid profile: the total profile MUST NOT
++        exceed 64 KiB, and the same authentication, permission and rate
++        limiting rules apply as for individual profile field updates.
++
++        Servers MUST process the request atomically: all fields MUST be
++        validated before any changes are applied, and if any field fails
++        validation, the entire request MUST be rejected without modifying the
++        profile.
++      operationId: mergeUserProfile
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: userId
++          description: The user whose profile should be updated.
++          required: true
++          example: "@alice:example.com"
++          schema:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++      requestBody:
++        description: |-
++          A JSON object containing the profile fields to change. Fields not
++          included are left unchanged, and a field with a value of `null` is
++          removed.
++        required: true
++        content:
++          application/json:
++            schema:
++              type: object
++              description: |-
++                The fields to change. Keys are profile field names, and values
++                are the new field values, or `null` to remove the field.
++
++                For `avatar_url`, the value MUST be an MXC URI string.
++
++                For `displayname`, the value MUST be a string.
++
++                For `m.tz`, the value MUST be a valid identifier from the
++                [IANA Time Zone Database](https://www.iana.org/time-zones).
++                Servers MAY choose to validate the value. Clients MUST expect
++                unknown or invalid values.
++
++                For custom keys, any JSON type, or `null` to remove the field,
++                is allowed.
++              additionalProperties: true
++              example: {
++                "avatar_url": "mxc://matrix.org/MyNewAvatar",
++                "m.example_field": "new_value1",
++                "org.example.to_delete": null
++              }
++      responses:
++        "200":
++          description: The profile was updated.
++          content:
++            application/json:
++              schema:
++                type: object # empty JSON object
++              examples:
++                response:
++                  value: {}
++        "400":
++          description: |-
++            The input was invalid in some way. This can include one of the
++            following error codes:
++
++            - `M_BAD_JSON`: The request body is not valid JSON or is malformed.
++            - `M_NOT_JSON`: The request body is not JSON.
++            - `M_INVALID_PARAM`: A profile field name is invalid.
++            - `M_PROFILE_TOO_LARGE`: The resulting profile would exceed its
++              maximum allowed size of 64 KiB.
++            - `M_KEY_TOO_LARGE`: A supplied profile key exceeds the maximum
++              allowed key length of 255 bytes.
++            - `M_TOO_LARGE`: The resulting profile would exceed its maximum
++              allowed size.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                bad_json:
++                  value:
++                    {
++                      "errcode": "M_BAD_JSON",
++                      "error": "Malformed JSON payload.",
++                    }
++                invalid_key:
++                  value:
++                    {
++                      "errcode": "M_INVALID_PARAM",
++                      "error": "Invalid profile key.",
++                    }
++        "403":
++          description: The server is unwilling to perform the operation, either
++            due to insufficient permissions or because profile modifications
++            are disabled.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                forbidden:
++                  value:
++                    {
++                      "errcode": "M_FORBIDDEN",
++                      "error": "Profile modification is not permitted.",
++                    }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - User data
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
