@@ -1,0 +1,178 @@
+diff --git a/data/event-schemas/examples/m.room.event_features.yaml b/data/event-schemas/examples/m.room.event_features.yaml
+new file mode 100644
+index 0000000..2b39392
+--- /dev/null
++++ b/data/event-schemas/examples/m.room.event_features.yaml
+@@ -0,0 +1,31 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.room.event_features",
++  "state_key": "@my_cool_bridge:example.net",
++  "content": {
++    "send": {
++      "matrix.to_event": -3,
++      "rich_text": -1,
++      "line_break": -1,
++      "reply": -2,
++      "replace": -2,
++      "redact": -3,
++      "file": -2,
++      "voip": -3,
++      "reaction": -3,
++      "thread": -3
++    },
++    "send_default": -1,
++    "receive": {
++      "read_receipt": -3
++    },
++    "receive_from_users": [
++      "@_coolircbridge_*:example.net"
++    ],
++    "send_reaction": {
++      "reaction_list": ["mxc://*"],
++      "reactions_per_user_per_event": 1,
++      "reactions_per_event": 20
++    }
++  }
++}
+diff --git a/data/event-schemas/schema/m.room.event_features.yaml b/data/event-schemas/schema/m.room.event_features.yaml
+new file mode 100644
+index 0000000..dcab337
+--- /dev/null
++++ b/data/event-schemas/schema/m.room.event_features.yaml
+@@ -0,0 +1,135 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  Declares which Matrix features a bridge is able to bridge to an external
++  platform, and to what degree. Clients and bots can use this information to
++  discourage, substitute, or disallow unsupported features when sending
++  events, and to hide unsupported features when receiving events.
++
++  The `state_key` is the user ID of the bridge that sent the event.
++
++  A room may contain several such events, one per bridge. Clients MUST merge
++  them as described in [Fewer Features](/client-server-api/#fewer-features).
++
++  All properties of `content` are optional. An empty object is equivalent to an
++  unset object; an empty array is not equivalent to an unset array.
++properties:
++  content:
++    type: object
++    properties:
++      send:
++        type: object
++        description: |-
++          Declarations for features used when sending events. The keys are
++          feature declaration keys (see [Fewer Features](/client-server-api/#fewer-features)),
++          and the values are the desirability levels for those features.
++
++          Feature declaration keys that are not listed are governed by
++          `send_default`.
++        additionalProperties:
++          $ref: "#/$defs/desirability_level"
++        title: SendFeatureDeclarations
++      send_default:
++        $ref: "#/$defs/desirability_level"
++        description: |-
++          The desirability level that applies to any feature in `send` that is
++          not listed. Defaults to `0` if unset.
++      receive:
++        type: object
++        description: |-
++          Declarations for features used in events received from the users
++          listed in `receive_from_users`. Only the desirability levels `0` and
++          `-3` are supported.
++
++          Clients receiving events that use a feature with level `-3` should
++          hide the feature.
++        additionalProperties:
++          type: integer
++          enum:
++            - 0
++            - -3
++        title: ReceiveFeatureDeclarations
++      receive_from_users:
++        type: array
++        description: |-
++          The users whose received events `receive` applies to. These are the
++          simulated users managed by the bridge. Each string may contain at
++          most one asterisk (`*`), which acts as a wildcard.
++
++          If a user is listed in `receive_from_users` by more than one
++          `m.room.event_features` event, the result is undefined.
++        items:
++          type: string
++      send_reaction:
++        type: object
++        description: |-
++          Declarations for the features used when sending reactions. Fallbacks
++          are not available for these declarations: once a declared limit is
++          reached, the feature is disallowed.
++        properties:
++          reaction_list:
++            type: array
++            description: |-
++              The list of all reactions that can be added to a message. This
++              will usually be a list of emoji, but may also include text. The
++              special value `mxc://*` means that any MXC URI can be used as a
++              reaction.
++
++              If unset, Matrix users can react with any text.
++            items:
++              type: string
++          reactions_per_user_per_event:
++            type: integer
++            description: |-
++              The number of reactions that each Matrix user can add to each
++              event. If unset, there is no limit.
++
++              Once the limit is reached for a user on an event, clients MUST
++              either disallow further reactions, or automatically remove an
++              existing reaction and add the newly chosen one.
++          reactions_per_event:
++            type: integer
++            description: |-
++              The number of reactions that can be added to each event in
++              total. If unset, there is no limit.
++
++              Once the limit is reached for an event, clients MUST disallow
++              further reactions.
++        title: SendReactionFeatureDeclarations
++    title: EventFeaturesContent
++  state_key:
++    description: |-
++      The user ID of the bridge that sent the event.
++    type: string
++    format: mx-user-id
++    pattern: "^@"
++  type:
++    enum:
++      - m.room.event_features
++    type: string
++title: EventFeatures
++type: object
++$defs:
++  desirability_level:
++    type: integer
++    enum:
++      - 0
++      - -1
++      - -2
++      - -3
++    description: |-
++      The desirability level for a feature:
++
++      * `0`: The default, same as being unset. The bridge understands the
++        feature and will send, convert, or substitute the event for the
++        external platform.
++      * `-1`: The feature will be worse over the bridge. The client can choose
++        to discourage, substitute, or disallow the feature.
++      * `-2`: The feature will not work over the bridge, and the bridge will
++        fall back to the `body` or `formatted_body` instead. The client can
++        choose to substitute or disallow the feature.
++      * `-3`: The feature will not work over the bridge, and fallbacks are not
++        a good enough substitute. The client must disallow the feature.
