@@ -1,0 +1,152 @@
+diff --git a/data/api/client-server/login.yaml b/data/api/client-server/login.yaml
+index cadf812..4fc90be 100644
+--- a/data/api/client-server/login.yaml
++++ b/data/api/client-server/login.yaml
+@@ -129,7 +129,8 @@ paths:
+ 
+                     This must be a type returned in one of the flows of the
+                     response of the [`GET /login`](/client-server-api/#get_matrixclientv3login)
+-                    endpoint, like `m.login.password` or `m.login.token`.
++                    endpoint, like `m.login.password`, `m.login.token` or
++                    `m.login.primary_key`.
+                 identifier:
+                   $ref: definitions/user_identifier.yaml
+                 user:
+@@ -156,6 +157,25 @@ paths:
+                 token:
+                   type: string
+                   description: Required when `type` is `m.login.token`. Part of Token-based login.
++                public_key:
++                  type: string
++                  format: mx-unpadded-base64
++                  description: |-
++                    Required when `type` is `m.login.primary_key`. The public
++                    key that is the primary identity of the account.
++                challenge:
++                  type: string
++                  description: |-
++                    Required when `type` is `m.login.primary_key`. The challenge
++                    received from
++                    [`POST /login/primary_key/challenge`](/client-server-api/#post_matrixclientv1loginprimary_keychallenge).
++                signature:
++                  type: string
++                  format: mx-unpadded-base64
++                  description: |-
++                    Required when `type` is `m.login.primary_key`. The
++                    signature the client made over the challenge using the
++                    private key corresponding to `public_key`.
+                 device_id:
+                   type: string
+                   description: |-
+@@ -301,6 +321,92 @@ paths:
+                 $ref: definitions/errors/rate_limited.yaml
+       tags:
+         - Session management
++  /_matrix/client/v1/login/primary_key/challenge:
++    post:
++      summary: Request a challenge to log in with a primary identity key.
++      description: |-
++        Requests a challenge for a user who authenticates with a primary
++        identity public key. The challenge contains a random value and a
++        timestamp, so that the homeserver can reject replayed signatures.
++
++        The client signs the challenge with the private key that corresponds to
++        the user's public key, and submits the signature to
++        [`POST /login`](/client-server-api/#post_matrixclientv3login) with the
++        `m.login.primary_key` login type. The homeserver validates the
++        signature against the public key that is the identity of the user, and
++        issues an access token as for any other login.
++
++        An authenticated client MAY display the challenge as a QR code for
++        another client to scan and sign, allowing a web client to obtain a
++        session without a password.
++      operationId: requestKeyLoginChallenge
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                identifier:
++                  $ref: definitions/user_identifier.yaml
++                public_key:
++                  type: string
++                  format: mx-unpadded-base64
++                  description: |-
++                    The public key that is the primary identity of the account.
++              required:
++                - identifier
++                - public_key
++        required: true
++      responses:
++        "200":
++          description: A challenge that the client must sign.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  challenge:
++                    type: string
++                    description: |-
++                      An opaque challenge, containing a timestamp, that the
++                      client MUST sign with the private key corresponding to
++                      its public key.
++                  expires_in_ms:
++                    type: integer
++                    description: |-
++                      The number of milliseconds until the challenge can no
++                      longer be used to log in.
++                required:
++                  - challenge
++                  - expires_in_ms
++              examples:
++                response:
++                  value: {
++                    "challenge": "dGhpcyBpcyBhIHJhbmRvbSBjaGFsbGVuZ2U",
++                    "expires_in_ms": 120000
++                  }
++        "404":
++          description: |-
++            No account has the given public key as its primary identity.
++            The error code is `M_NOT_FOUND`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "No such user or key"
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - Session management
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+diff --git a/data/api/client-server/registration.yaml b/data/api/client-server/registration.yaml
+index baf4212..6f7815b 100644
+--- a/data/api/client-server/registration.yaml
++++ b/data/api/client-server/registration.yaml
+@@ -121,6 +121,14 @@ paths:
+                   type: string
+                   description: The desired password for the account.
+                   example: ilovebananas
++                public_key:
++                  type: string
++                  format: mx-unpadded-base64
++                  description: |-
++                    The public key that should become the primary identity of
++                    the account. The homeserver stores the public key in place
++                    of a username/password pair for identity. When specified,
++                    `password` is not required.
+                 device_id:
+                   type: string
+                   description: |-
