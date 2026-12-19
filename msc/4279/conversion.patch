@@ -1,0 +1,118 @@
+diff --git a/data/api/client-server/create_room.yaml b/data/api/client-server/create_room.yaml
+index 394cd11..f308bc7 100644
+--- a/data/api/client-server/create_room.yaml
++++ b/data/api/client-server/create_room.yaml
+@@ -72,6 +72,11 @@ paths:
+         | `private_chat`         | `invite`     | `shared`             | `can_join`     |       |
+         | `trusted_private_chat` | `invite`     | `shared`             | `can_join`     | All invitees are given the same power level as the room creator. |
+         | `public_chat`          | `public`     | `shared`             | `forbidden`    |       |
++        | `notice_readonly`      | `invite`     | `shared`             | `can_join`     | See below. |
++        | `notice`               | `invite`     | `shared`             | `can_join`     | See below. |
++
++        The `notice_readonly` and `notice` presets are used to create
++        [server notice rooms](/client-server-api/#server-notices).
+ 
+         The server will create a `m.room.create` event in the room with the
+         requesting user as the creator, alongside other keys provided in the
+@@ -205,6 +210,8 @@ paths:
+                     - private_chat
+                     - public_chat
+                     - trusted_private_chat
++                    - notice_readonly
++                    - notice
+                   description: |-
+                     Convenience parameter for setting various default state events
+                     based on a preset.
+diff --git a/data/api/client-server/leaving.yaml b/data/api/client-server/leaving.yaml
+index c58a771..24ca227 100644
+--- a/data/api/client-server/leaving.yaml
++++ b/data/api/client-server/leaving.yaml
+@@ -42,6 +42,11 @@ paths:
+         If the server doesn't automatically forget the room, the user will still be
+         allowed to retrieve history from the room which they were previously allowed
+         to see.
++
++        If the room has an [`m.room.leave_rules`](/client-server-api/#mroomleave_rules)
++        event with `leave_rule` set to `deny`, the server MUST NOT allow the user to
++        leave or reject the invite, and MUST reject this request with a `403` error
++        and the `M_FORBIDDEN` errcode.
+       operationId: leaveRoom
+       security:
+         - accessTokenBearer: []
+@@ -81,6 +86,20 @@ paths:
+               examples:
+                 response:
+                   value: {}
++        "403":
++          description: |-
++            The room's leave rule does not allow the user to leave it. The server
++            returns a `403` error with the `M_FORBIDDEN` errcode.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "You cannot leave this room."
++                  }
+         "429":
+           description: This request was rate-limited.
+           content:
+diff --git a/data/event-schemas/examples/m.room.leave_rules.yaml b/data/event-schemas/examples/m.room.leave_rules.yaml
+new file mode 100644
+index 0000000..2c63735
+--- /dev/null
++++ b/data/event-schemas/examples/m.room.leave_rules.yaml
+@@ -0,0 +1,8 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.room.leave_rules",
++  "state_key": "",
++  "content": {
++    "leave_rule": "deny"
++  }
++}
+diff --git a/data/event-schemas/schema/m.room.leave_rules.yaml b/data/event-schemas/schema/m.room.leave_rules.yaml
+new file mode 100644
+index 0000000..7e1147e
+--- /dev/null
++++ b/data/event-schemas/schema/m.room.leave_rules.yaml
+@@ -0,0 +1,36 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  Describes whether users are allowed to leave the room.
++
++  The rule is not enforced by the room's authorisation rules. Instead, servers
++  are responsible for rejecting attempts by users to leave the room while the
++  leave rule denies it.
++properties:
++  content:
++    properties:
++      leave_rule:
++        description: |-
++          Whether users may leave the room. Defaults to `deny` in
++          [`m.server_notice`](/client-server-api/#types) rooms, and to
++          `allow` in all other rooms.
++        enum:
++          - allow
++          - deny
++        type: string
++    required:
++      - leave_rule
++    type: object
++  state_key:
++    description: A zero-length string.
++    pattern: '^$'
++    type: string
++  type:
++    enum:
++      - m.room.leave_rules
++    type: string
++title: Describes whether users are allowed to leave the room.
++type: object
