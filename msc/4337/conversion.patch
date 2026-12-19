@@ -1,0 +1,188 @@
+diff --git a/data/api/application-service/definitions/registration.yaml b/data/api/application-service/definitions/registration.yaml
+index 559cbe1..9934654 100644
+--- a/data/api/application-service/definitions/registration.yaml
++++ b/data/api/application-service/definitions/registration.yaml
+@@ -39,6 +39,15 @@ properties:
+     description: |-
+       Whether the application service wants to [receive ephemeral data](/application-service-api/#pushing-ephemeral-data).
+       
++      Defaults to `false` if not present.
++  supports_profile_lookup:
++    type: boolean
++    description: |-
++      Whether the application service supports the
++      [profile query endpoint](/application-service-api/#get_matrixappv1profileuserid)
++      and should be queried for profile information about users in its
++      `namespaces.users`.
++
+       Defaults to `false` if not present.
+   namespaces:
+     type: object
+diff --git a/data/api/application-service/query_profile.yaml b/data/api/application-service/query_profile.yaml
+new file mode 100644
+index 0000000..bfdd717
+--- /dev/null
++++ b/data/api/application-service/query_profile.yaml
+@@ -0,0 +1,162 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Application Service API
++  version: 1.0.0
++paths:
++  "/profile/{userId}":
++    get:
++      summary: Query the profile of a user from the application service.
++      description: |-
++        This endpoint is invoked by the homeserver on an application service to
++        fetch profile information for a given user. The homeserver SHOULD always
++        query every application service with a `namespaces.users` entry matching
++        the user ID and `supports_profile_lookup: true` in its
++        [registration](/application-service-api/#registration), even if the
++        requested fields are already present in the profile stored by the
++        homeserver.
++
++        Each application service SHOULD return an object representing the
++        profile of the user. The homeserver merges the returned fields into the
++        profile for the user, with the fields returned by the application
++        service replacing any values already set for the same fields. When
++        several application services match the user, their responses are merged
++        in an unspecified order, so overlapping namespaces can give unstable
++        results.
++
++        The homeserver SHOULD NOT cache the responses, as profile values
++        returned by the application service may change dynamically.
++
++        The application service MAY respond with `404` with an error code of
++        `M_NOT_FOUND` if it does not provide any information for the given user
++        ID, or if it does not want to divulge information about the user to the
++        requesting user or server.
++      operationId: queryProfileByUserId
++      security:
++        - homeserverAccessToken: []
++      parameters:
++        - in: path
++          name: userId
++          description: The user ID whose profile is being queried.
++          required: true
++          example: "@alice:example.org"
++          schema:
++            type: string
++        - in: query
++          name: origin_server
++          description: |-
++            The [server name](/appendices/#server-name) of the server requesting
++            the profile, if the profile is being requested over federation.
++            Omitted otherwise.
++          example: example.org
++          schema:
++            type: string
++        - in: query
++          name: from_user_id
++          description: |-
++            The user ID of the user requesting the profile, if the requesting
++            user is known. Omitted otherwise.
++          example: "@bob:example.org"
++          schema:
++            type: string
++      responses:
++        "200":
++          description: |-
++            The profile information provided by the application service. The
++            response is an object whose fields are profile fields, named as in
++            the Client-Server API profile, to supplement or replace those of the
++            user's profile.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  avatar_url:
++                    type: string
++                    format: mx-mxc-uri
++                    description: The user's avatar URL.
++                  displayname:
++                    type: string
++                    description: The user's display name.
++                  m.tz:
++                    type: string
++                    description: The user's time zone.
++                additionalProperties:
++                  description: Additional profile fields.
++              examples:
++                response:
++                  value:
++                    {
++                      "avatar_url": "mxc://example.org/MyC00lAvatar",
++                      "displayname": "Alice Margatroid",
++                      "m.tz": "Europe/London",
++                      "org.example.holiday": true,
++                    }
++        "401":
++          description: |-
++            The homeserver has not supplied credentials to the application service.
++            Optional error information can be included in the body of this response.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "COM.EXAMPLE.MYAPPSERVICE_UNAUTHORIZED"
++                  }
++        "403":
++          description: The credentials supplied by the homeserver were rejected.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "COM.EXAMPLE.MYAPPSERVICE_FORBIDDEN"
++                  }
++        "404":
++          description: |-
++            The application service does not provide any profile information for
++            the user, or does not want to divulge information about the user.
++            Optional error information can be included in the body of this
++            response.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "User not found."
++                  }
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8008
++      basePath:
++        default: /_matrix/app/v1
++components:
++  securitySchemes:
++    homeserverAccessToken:
++      $ref: definitions/security.yaml#/homeserverAccessToken
