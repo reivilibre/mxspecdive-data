@@ -1,0 +1,262 @@
+diff --git a/data/api/client-server/room_send.yaml b/data/api/client-server/room_send.yaml
+index 40a9d4f..53a413d 100644
+--- a/data/api/client-server/room_send.yaml
++++ b/data/api/client-server/room_send.yaml
+@@ -19,12 +19,18 @@ info:
+ paths:
+   "/rooms/{roomId}/send/{eventType}/{txnId}":
+     put:
++      deprecated: true
+       summary: Send a message event to the given room.
+       x-changedInMatrixVersion:
+         "1.18": |-
+           Homeservers must support sending `m.room.redaction` events with this endpoint
+           for all room versions.
+       description: |-
++        {{% boxes/note %}}
++        This endpoint is deprecated in favour of
++        [`PUT /_matrix/client/v4/rooms/{roomId}/send/{eventType}/{txnId}`](/client-server-api/#put_matrixclientv4roomsroomidsendeventtypetxnid).
++        {{% /boxes/note %}}
++
+         This endpoint is used to send a message event to a room. Message events
+         allow access to historical events and pagination, making them suited
+         for "once-off" activity in a room.
+@@ -34,8 +40,12 @@ paths:
+         [Room Events](/client-server-api/#room-events) for the `m.` event specification.
+ 
+         Homeservers MUST allow clients to send `m.room.redaction` events with this
+-        endpoint for all room versions. In rooms with a version older than 11 they
+-        MUST move the `redacts` property inside the `content` to the top level of
++        endpoint for all room versions, except those which support mass redactions.
++        For room versions supporting mass redactions, the server MUST respond with
++        a 400 HTTP status code and `M_BAD_STATE` error code for `m.room.redaction`
++        events, as the request would otherwise allow a user to redact multiple events
++        without confirmation of their identity. In rooms with a version older than 11
++        they MUST move the `redacts` property inside the `content` to the top level of
+         the event.
+       operationId: sendMessage
+       security:
+@@ -126,12 +136,163 @@ paths:
+             will be returned. As well as the normal common error codes, other reasons for rejection include:
+ 
+             - `M_DUPLICATE_ANNOTATION`: The request is an attempt to send a [duplicate annotation](/client-server-api/#avoiding-duplicate-annotations).
++            - `M_BAD_STATE`: The request is an `m.room.redaction` event in a room version
++              supporting mass redactions.
+           content:
+             application/json:
+               schema:
+                 $ref: definitions/errors/error.yaml
+       tags:
+         - Room participation
++  "/v4/rooms/{roomId}/send/{eventType}/{txnId}":
++    put:
++      summary: Send a message event to the given room.
++      description: |-
++        This endpoint is used to send a message event to a room. Message events
++        allow access to historical events and pagination, making them suited
++        for "once-off" activity in a room.
++
++        The body of the request should be an object containing the `content`
++        object of the event. The fields in this object will vary depending on
++        the type of event. See [Room Events](/client-server-api/#room-events) for
++        the `m.` event specification.
++
++        This API endpoint uses the [User-Interactive Authentication API](/client-server-api/#user-interactive-authentication-api)
++        optionally. Clients SHOULD NOT provide `auth` on the first request (per
++        event type and transaction ID pair), as the server might not require
++        User-Interactive Authentication. If the server does require
++        User-Interactive Authentication, it will respond with the normal 401
++        response and stages information described by the User-Interactive
++        Authentication API, and the client must repeat the request with the
++        added `auth`.
++
++        When a server decides to apply User-Interactive Authentication is left
++        as an implementation detail. It is recommended that, at a minimum,
++        servers require User-Interactive Authentication for a user to redact
++        more than 25 of their own events in a single redaction event. Other
++        restrictions are not currently suggested, though in future more event
++        types may require User-Interactive Authentication in order to be sent.
++      operationId: sendMessageWithUIA
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room to send the event to.
++          required: true
++          example: "!636q39766251:example.com"
++          schema:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++        - in: path
++          name: eventType
++          description: The type of event to send.
++          required: true
++          example: m.room.message
++          schema:
++            type: string
++        - in: path
++          name: txnId
++          description: |-
++            The [transaction ID](/client-server-api/#transaction-identifiers) for this event. Clients should generate an
++            ID unique across requests with the same access token; it will be
++            used by the server to ensure idempotency of requests.
++          required: true
++          example: "35"
++          schema:
++            type: string
++        - in: query
++          name: sticky_duration_ms
++          description: |-
++            If present, the event is sent as a [sticky event](/client-server-api/#sticky-events)
++            which remains sticky for the given number of milliseconds.
++
++            If supplied, MUST be a positive integer.
++
++            SHOULD NOT be set to below 300000 (5 minutes) because servers with significant
++            clock skew may cause the event to expire quicker than intended.
++
++            SHOULD NOT be set to more than 3600000 (1 hour) because servers expire
++            sticky events after at most 1 hour even if the supplied duration is larger.
++
++            See [here](/client-server-api/#determining-whether-an-event-is-sticky) for details
++            on how servers compute whether an event is still sticky.
++          required: false
++          example: 600000
++          schema:
++            type: integer
++            format: int64
++            minimum: 1
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                content:
++                  type: object
++                  description: |-
++                    The content of the event to send.
++                  example: {
++                    "msgtype": "m.text",
++                    "body": "hello"
++                  }
++                auth:
++                  description: |-
++                    Additional authentication information for the
++                    user-interactive authentication API.
++                  allOf:
++                    - $ref: definitions/auth_data.yaml
++              required:
++                - content
++              example: {
++                "content": {
++                  "msgtype": "m.text",
++                  "body": "hello"
++                }
++              }
++        required: true
++      responses:
++        "200":
++          description: An ID for the sent event.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  event_id:
++                    type: string
++                    format: mx-event-id
++                    pattern: "^\\$"
++                    description: A unique identifier for the event.
++                required:
++                  - event_id
++              examples:
++                response:
++                  value: {
++                    "event_id": "$YUwRidLecu:example.com"
++                  }
++        "400":
++          description: |-
++            The request is invalid. A [standard error response](/client-server-api/#standard-error-response)
++            will be returned. As well as the normal common error codes, other reasons for rejection include:
++
++            - `M_DUPLICATE_ANNOTATION`: The request is an attempt to send a [duplicate annotation](/client-server-api/#avoiding-duplicate-annotations).
++            - `M_BAD_STATE`: The request is an `m.room.redaction` event in a room version
++              supporting mass redactions.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++        "401":
++          description: The homeserver requires additional authentication information.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/auth_response.yaml
++      tags:
++        - Room participation
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+@@ -143,7 +304,7 @@ servers:
+       hostname:
+         default: localhost:8008
+       basePath:
+-        default: /_matrix/client/v3
++        default: /_matrix/client
+ components:
+   securitySchemes:
+     accessTokenBearer:
+diff --git a/data/event-schemas/examples/m.room.redaction.yaml b/data/event-schemas/examples/m.room.redaction.yaml
+index 457b0a3..ea8e6c4 100644
+--- a/data/event-schemas/examples/m.room.redaction.yaml
++++ b/data/event-schemas/examples/m.room.redaction.yaml
+@@ -2,7 +2,10 @@
+   "$ref": "core/room_event.json",
+   "type": "m.room.redaction",
+   "content": {
+-    "redacts": "$fukweghifu23:localhost",
++    "redacts": [
++      "$fukweghifu23:localhost",
++      "$26RqwJMLw-yds1GAH_QxjHRC1Da9oasK0e5VLnck_45"
++    ],
+     "reason": "Spamming"
+   }
+ }
+diff --git a/data/event-schemas/schema/m.room.redaction.yaml b/data/event-schemas/schema/m.room.redaction.yaml
+index de6150e..eb71aca 100644
+--- a/data/event-schemas/schema/m.room.redaction.yaml
++++ b/data/event-schemas/schema/m.room.redaction.yaml
+@@ -3,15 +3,25 @@ $schema: https://json-schema.org/draft/2020-12/schema
+ 
+ allOf:
+   - $ref: core-event-schema/room_event.yaml
+-description: 'This event is created by the server to describe which event has been redacted, by whom, and optionally why. The event that has been redacted is specified in the `redacts` event level key. Redacting an event means that all keys not required by the protocol are stripped off, allowing messages to be hidden or allowing admins to remove offensive or illegal content.'
++description: 'This event is created by the server to describe which event has been redacted, by whom, and optionally why. The event that has been redacted is specified in the `redacts` event level key. Redacting an event means that all keys not required by the protocol are stripped off, allowing messages to be hidden or allowing admins to remove offensive or illegal content. In room versions supporting mass redactions, the `redacts` property in `content` may be an array of event IDs, redacting all of the events it lists in a single event.'
+ properties:
+   content:
+     properties:
+       redacts:
+-        description: The event ID that was redacted. Required for, and present starting in, room version 11.
+-        type: string
+-        format: mx-event-id
+-        pattern: "^\\$"
++        description: |-
++          The event ID that was redacted. Required for, and present starting in, room version 11.
++
++          In room versions supporting mass redactions, this is a list of the event IDs that were redacted instead of a single event ID.
++        oneOf:
++          - type: string
++            format: mx-event-id
++            pattern: "^\\$"
++          - type: array
++            items:
++              type: string
++              format: mx-event-id
++              pattern: "^\\$"
++            minItems: 1
+       reason:
+         description: 'The reason for the redaction, if any.'
+         type: string
