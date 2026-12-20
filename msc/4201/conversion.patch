@@ -1,0 +1,474 @@
+diff --git a/data/api/client-server/profile.yaml b/data/api/client-server/profile.yaml
+index 61b2720..9c6bb82 100644
+--- a/data/api/client-server/profile.yaml
++++ b/data/api/client-server/profile.yaml
+@@ -16,7 +16,7 @@ info:
+   title: Matrix Client-Server Profile API
+   version: 1.0.0
+ paths:
+-  "/profile/{userId}/{keyName}":
++  "/v3/profile/{userId}/{keyName}":
+     put:
+       x-changedInMatrixVersion:
+         "1.16": This endpoint now accepts a variable `keyName` parameter and `m.tz` was added as a defined key. Previously only `displayname` and `avatar_url` were accepted.
+@@ -276,7 +276,7 @@ paths:
+                 $ref: definitions/errors/rate_limited.yaml
+       tags:
+         - User data
+-  "/profile/{userId}":
++  "/v3/profile/{userId}":
+     get:
+       summary: Get all profile information for a user.
+       description: |-
+@@ -352,6 +352,136 @@ paths:
+                     { "errcode": "M_NOT_FOUND", "error": "Profile not found" }
+       tags:
+         - User data
++  "/v1/profile/{roomId}":
++    get:
++      summary: Get a profile from a profile room.
++      description: |-
++        Look up the fields of a [profile room](/client-server-api/#profiles-as-rooms).
++
++        The response is a set of [stripped state events](/client-server-api/#stripped-state),
++        consisting of the room's `m.profile` state events which the requester is allowed
++        to see, with any event whose `content` is empty omitted.
++
++        The `auth_event` parameter is the event ID of an `m.room.member` event which has
++        an `m.profile` field matching the profile room being requested. The user making
++        the request MUST have [history visibility](/client-server-api/#room-history-visibility)
++        for that event. The `auth_event` parameter MUST be omitted when requesting a
++        profile whose `m.profile.privacy` `visibility` is `public`.
++
++        The result of a profile lookup MAY be cached for a reasonable period of time
++        not exceeding 24 hours.
++      operationId: getProfileRoom
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room ID of the profile room to look up.
++          required: true
++          example: "!cats_public_profile:feline.support"
++          schema:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++        - in: query
++          name: auth_event
++          description: |-
++            The event ID of an `m.room.member` event whose `m.profile` field matches
++            the profile room being requested. Required for profiles with a `restricted`
++            visibility, and MUST be omitted for profiles with a `public` visibility.
++          required: false
++          example: "$abc123:example.org"
++          schema:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++        - in: query
++          name: filter
++          description: |-
++            A comma-separated list of profile fields (state keys of the profile room)
++            to return, restricting the response to those fields.
++          required: false
++          example: "displayname,avatar_url"
++          schema:
++            type: string
++      responses:
++        "200":
++          description: The requested profile fields, as stripped state events.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  events:
++                    type: array
++                    description: |-
++                      The `m.profile` state events of the profile room which the requester
++                      is allowed to see, as [stripped state events](/client-server-api/#stripped-state).
++                      Any profile field whose `content` is empty is omitted.
++                    items:
++                      $ref: ../../event-schemas/schema/core-event-schema/stripped_state.yaml
++                required:
++                  - events
++              examples:
++                response:
++                  value: {
++                    "events": [
++                      {
++                        "type": "m.profile",
++                        "state_key": "displayname",
++                        "content": {
++                          "value": "Cat"
++                        },
++                        "sender": "@cat:feline.support"
++                      }
++                    ]
++                  }
++        "400":
++          description: |-
++            The request is invalid. The `M_INVALID_PARAM` error code is used if the
++            `auth_event` parameter is present for a profile with a `public` visibility,
++            or if the `auth_event` does not match the profile being requested.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_INVALID_PARAM",
++                    "error": "Invalid auth event."
++                  }
++        "403":
++          description: |-
++            The user making the request does not have permission to look up the
++            profile, or does not have history visibility for the `auth_event`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "Profile lookup is denied."
++                  }
++        "404":
++          description: |-
++            The profile room is not known to the server, or the profile has a
++            `restricted` visibility and no valid `auth_event` was provided.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Profile not found."
++                  }
++      tags:
++        - User data
++
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+@@ -363,7 +493,7 @@ servers:
+       hostname:
+         default: localhost:8008
+       basePath:
+-        default: /_matrix/client/v3
++        default: /_matrix/client
+ components:
+   securitySchemes:
+     accessTokenBearer:
+diff --git a/data/api/server-server/public_rooms.yaml b/data/api/server-server/public_rooms.yaml
+index eb07c91..7b6ac04 100644
+--- a/data/api/server-server/public_rooms.yaml
++++ b/data/api/server-server/public_rooms.yaml
+@@ -16,7 +16,7 @@ info:
+   title: Matrix Federation Published Room Directory API
+   version: 1.0.0
+ paths:
+-  /publicRooms:
++  /v1/publicRooms:
+     get:
+       summary: Lists the server's published room directory
+       description: |-
+@@ -161,6 +161,158 @@ paths:
+             application/json:
+               schema:
+                 $ref: ../client-server/definitions/public_rooms_response.yaml
++  "/v1/profile/{roomId}":
++    get:
++      summary: Get a profile from a profile room over federation.
++      description: |-
++        Federation version of the Client-Server
++        [`GET /_matrix/client/v1/profile/{roomId}`](/client-server-api/#get_matrixclientv1profileroomid)
++        endpoint. Look up the fields of a [profile room](/client-server-api/#profiles-as-rooms)
++        belonging to a user resident on this server.
++
++        The response is a set of [stripped state events](/client-server-api/#stripped-state),
++        consisting of the room's `m.profile` state events which the requesting user is
++        allowed to see, with any event whose `content` is empty omitted.
++
++        The `auth_event` parameter has the same meaning as in the Client-Server API.
++        When `auth_event` is present, the `requesting_user` parameter is required and
++        MUST be the user on whose behalf the request is made. The user identified by
++        `requesting_user` MUST have
++        [history visibility](/client-server-api/#room-history-visibility) for the
++        `auth_event`, as determined by the resident server.
++
++        Profile rooms with `m.federate` set to `false` MUST NOT be provided over
++        federation, and `m.room.server_acl` MUST be honoured for profile requests based
++        on the profile room.
++
++        The result of a profile lookup MAY be cached for a reasonable period of time
++        not exceeding 24 hours.
++      operationId: getProfileRoom
++      security:
++        - signedRequest: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room ID of the profile room to look up.
++          required: true
++          example: "!cats_public_profile:feline.support"
++          schema:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++        - in: query
++          name: auth_event
++          description: |-
++            The event ID of an `m.room.member` event whose `m.profile` field matches
++            the profile room being requested. Required for profiles with a `restricted`
++            visibility, and MUST be omitted for profiles with a `public` visibility.
++          required: false
++          example: "$abc123:example.org"
++          schema:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++        - in: query
++          name: requesting_user
++          description: |-
++            The user ID on whose behalf the request is made. Required when `auth_event`
++            is present, and MUST be omitted otherwise.
++          required: false
++          example: "@bob:example.org"
++          schema:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++        - in: query
++          name: filter
++          description: |-
++            A comma-separated list of profile fields (state keys of the profile room)
++            to return, restricting the response to those fields.
++          required: false
++          example: "displayname,avatar_url"
++          schema:
++            type: string
++      responses:
++        "200":
++          description: The requested profile fields, as stripped state events.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  events:
++                    type: array
++                    description: |-
++                      The `m.profile` state events of the profile room which the requesting
++                      user is allowed to see, as [stripped state events](/client-server-api/#stripped-state).
++                      Any profile field whose `content` is empty is omitted.
++                    items:
++                      $ref: ../../event-schemas/schema/core-event-schema/stripped_state.yaml
++                required:
++                  - events
++              examples:
++                response:
++                  value: {
++                    "events": [
++                      {
++                        "type": "m.profile",
++                        "state_key": "displayname",
++                        "content": {
++                          "value": "Cat"
++                        },
++                        "sender": "@cat:feline.support"
++                      }
++                    ]
++                  }
++        "400":
++          description: |-
++            The request is invalid. The `M_INVALID_PARAM` error code is used if the
++            `auth_event` parameter is present for a profile with a `public` visibility,
++            if `requesting_user` is missing when `auth_event` is present, or if the
++            `auth_event` does not match the profile being requested.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_INVALID_PARAM",
++                    "error": "Invalid auth event."
++                  }
++        "403":
++          description: |-
++            The requesting user does not have permission to look up the profile, does
++            not have history visibility for the `auth_event`, or the server is denied
++            access to the profile room.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "Profile lookup is denied."
++                  }
++        "404":
++          description: |-
++            The profile room is not known to the server, the profile room does not
++            federate, or the profile has a `restricted` visibility and no valid
++            `auth_event` was provided.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Profile not found."
++                  }
++      tags:
++        - User data
++
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+@@ -172,7 +324,7 @@ servers:
+       hostname:
+         default: localhost:8448
+       basePath:
+-        default: /_matrix/federation/v1
++        default: /_matrix/federation
+ components:
+   securitySchemes:
+     signedRequest:
+diff --git a/data/event-schemas/examples/m.profile.privacy.yaml b/data/event-schemas/examples/m.profile.privacy.yaml
+new file mode 100644
+index 0000000..f83d697
+--- /dev/null
++++ b/data/event-schemas/examples/m.profile.privacy.yaml
+@@ -0,0 +1,9 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.profile.privacy",
++  "state_key": "",
++  "sender": "@alice:example.com",
++  "content": {
++    "visibility": "restricted"
++  }
++}
+diff --git a/data/event-schemas/examples/m.profile.yaml b/data/event-schemas/examples/m.profile.yaml
+new file mode 100644
+index 0000000..c428785
+--- /dev/null
++++ b/data/event-schemas/examples/m.profile.yaml
+@@ -0,0 +1,9 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.profile",
++  "state_key": "displayname",
++  "sender": "@alice:example.com",
++  "content": {
++    "value": "Cat"
++  }
++}
+diff --git a/data/event-schemas/schema/m.profile.privacy.yaml b/data/event-schemas/schema/m.profile.privacy.yaml
+new file mode 100644
+index 0000000..691e272
+--- /dev/null
++++ b/data/event-schemas/schema/m.profile.privacy.yaml
+@@ -0,0 +1,36 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  Controls the privacy rules for a [profile room](/client-server-api/#profiles-as-rooms).
++
++  A `visibility` of `restricted` only allows users who are in a room that has an
++  `m.profile` value set to this profile to look up the profile. For this value to
++  be legal it MUST be sent by the creator of the profile.
++properties:
++  content:
++    properties:
++      visibility:
++        description: |-
++          Who is allowed to look up this profile.
++
++          `public` means that anyone is allowed to look up this profile.
++          `restricted` restricts lookups to users who are in a room that has an
++          `m.profile` value set to this profile.
++        enum:
++          - public
++          - restricted
++        type: string
++    type: object
++  state_key:
++    description: A zero-length string.
++    pattern: '^$'
++    type: string
++  type:
++    enum:
++      - m.profile.privacy
++    type: string
++title: Profile privacy
++type: object
+diff --git a/data/event-schemas/schema/m.profile.yaml b/data/event-schemas/schema/m.profile.yaml
+new file mode 100644
+index 0000000..ae22eb5
+--- /dev/null
++++ b/data/event-schemas/schema/m.profile.yaml
+@@ -0,0 +1,29 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  Stores a single field of a [profile room](/client-server-api/#profiles-as-rooms).
++
++  The `state_key` is the name of the profile field this event stores. Field names
++  starting with `m.` are specification-defined, field names starting with `u.` are
++  user-defined, and field names otherwise follow the Java package naming
++  convention (`support.feline.cat`).
++
++  The event abides by the normal event size rules, though clients are allowed to
++  enforce whatever limits they find reasonable on data that they will render.
++properties:
++  content:
++    type: object
++    description: The profile field this event stores.
++    additionalProperties: true
++  state_key:
++    description: The profile field this event stores.
++    type: string
++  type:
++    enum:
++      - m.profile
++    type: string
++title: Profile field
++type: object
+diff --git a/data/event-schemas/schema/m.room.member.yaml b/data/event-schemas/schema/m.room.member.yaml
+index 7be9c1c..41609ef 100644
+--- a/data/event-schemas/schema/m.room.member.yaml
++++ b/data/event-schemas/schema/m.room.member.yaml
+@@ -74,6 +74,13 @@ properties:
+           Flag indicating if the room containing this event was created with the intention of being
+           a direct chat. See [Direct Messaging](/client-server-api/#direct-messaging).
+         type: boolean
++      m.profile:
++        description: |-
++          The room ID of the [profile room](/client-server-api/#profiles-as-rooms)
++          to use as the user's profile in this room.
++        type: string
++        format: mx-room-id
++        pattern: "^!"
+       join_authorised_via_users_server:
+         x-addedInMatrixVersion: "1.2"
+         type: string
