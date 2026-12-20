@@ -1,0 +1,146 @@
+diff --git a/data/api/application-service/definitions/registration.yaml b/data/api/application-service/definitions/registration.yaml
+index 559cbe1..c986712 100644
+--- a/data/api/application-service/definitions/registration.yaml
++++ b/data/api/application-service/definitions/registration.yaml
+@@ -68,6 +68,16 @@ properties:
+               A list of namespaces defining the room aliases that the application
+               service is interested in. All events sent in a room with an alias
+               which matches one of the namespaces will be sent to the AS.
++      media:
++        allOf:
++          - $ref: namespace_list.yaml
++          - description: |-
++              A list of namespaces defining the media IDs that the application
++              service is interested in. Whenever the homeserver gets a request
++              for a media ID matching one of the namespaces, and the
++              `server_name` of the requested `mxc://` URI is its own, it will
++              request the media from the application service using
++              [`GET /_matrix/app/v1/media/{mediaId}`](/application-service-api/#get_matrixappv1mediamediaid).
+   rate_limited:
+     type: boolean
+     description: Whether requests from masqueraded users are rate-limited. The sender is excluded.
+diff --git a/data/api/application-service/transactions.yaml b/data/api/application-service/transactions.yaml
+index 2951297..ca5cf06 100644
+--- a/data/api/application-service/transactions.yaml
++++ b/data/api/application-service/transactions.yaml
+@@ -98,6 +98,107 @@ paths:
+               examples:
+                 response:
+                   value: {}
++  "/media/{mediaId}":
++    get:
++      summary: Download media from the application service.
++      description: |-
++        This API is called by the homeserver when it receives a request for a
++        media ID that matches one of the application service's `media`
++        namespaces, and the `server_name` of the requested `mxc://` URI is the
++        homeserver's own.
++
++        The request has no body and no query parameters. The application
++        service MAY respond with an HTTP 307 or 308 redirect, which the
++        homeserver SHOULD follow to obtain the content.
++
++        The response SHOULD include a `Content-Type` header and a
++        `Content-Disposition` header, so that the homeserver is aware of the
++        content type and file name of the media. This is not always possible
++        with the remote platform the application service is fetching the
++        media from.
++
++        The application service MAY set a `Cache-Control` header on its
++        response. Homeservers SHOULD cache the response, though they MAY
++        remove cached remote media to save space.
++      operationId: getMedia
++      security:
++        - homeserverAccessToken: []
++      parameters:
++        - in: path
++          name: mediaId
++          description: The media ID from the `mxc://` URI being requested.
++          required: true
++          example: foobar-bazqux
++          schema:
++            type: string
++      responses:
++        "200":
++          description: The media content.
++          headers:
++            Content-Type:
++              description: |-
++                The content type of the returned media, if known by the
++                application service.
++              schema:
++                type: string
++            Content-Disposition:
++              description: |-
++                The disposition of the returned media, including the file
++                name of the media, if known by the application service.
++              schema:
++                type: string
++            Cache-Control:
++              description: |-
++                Caching directives for the returned media, which the
++                homeserver SHOULD respect when caching the response.
++              schema:
++                type: string
++          content:
++            application/octet-stream:
++              schema:
++                # This is a workaround for us not being able to say the response is required.
++                description: "**Required.** The bytes of the media."
++        "307":
++          $ref: '#/components/responses/mediaRedirect'
++        "308":
++          $ref: '#/components/responses/mediaRedirect'
++        "401":
++          description: |-
++            The homeserver has not supplied credentials to the application service.
++            Optional error information can be included in the body of this response.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "COM.EXAMPLE.MYAPPSERVICE_UNAUTHORIZED"
++                  }
++        "403":
++          description: The credentials supplied by the homeserver were rejected.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "COM.EXAMPLE.MYAPPSERVICE_FORBIDDEN"
++                  }
++        "404":
++          description: |-
++            The application service indicates that this media does not exist.
++            Optional error information can be included in the body of this response.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "COM.EXAMPLE.MYAPPSERVICE_NOT_FOUND"
++                  }
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+@@ -114,3 +215,12 @@ components:
+   securitySchemes:
+     homeserverAccessToken:
+       $ref: definitions/security.yaml#/homeserverAccessToken
++  responses:
++    mediaRedirect:
++      description: A redirect to the media content.
++      headers:
++        Location:
++          description: The URL of the media content.
++          schema:
++            type: string
++            format: uri
