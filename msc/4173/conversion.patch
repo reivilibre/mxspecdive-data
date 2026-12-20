@@ -1,0 +1,153 @@
+diff --git a/data/api/client-server/pusher.yaml b/data/api/client-server/pusher.yaml
+index d2834a1..5fddc11 100644
+--- a/data/api/client-server/pusher.yaml
++++ b/data/api/client-server/pusher.yaml
+@@ -281,6 +281,117 @@ paths:
+                 $ref: definitions/errors/rate_limited.yaml
+       tags:
+         - Push notifications
++  /pushers/push:
++    post:
++      summary: Send a test push notification to a pusher.
++      description: |-
++        Asks the homeserver to send a test notification to the push gateway
++        configured for an existing pusher of the authenticated user. This allows
++        clients and users to verify that the homeserver can reach the push
++        gateway.
++
++        The pusher to test is identified by its `app_id` and `pushkey` for the
++        authenticated user. The homeserver sends a notification to the push
++        gateway of that pusher containing a single device entry for the pusher,
++        with the `event_id` given in the request.
++
++        The `event_id` must match the regular expression `\$[a-zA-Z0-9-_]{1,128}`
++        and is only used for debugging purposes.
++      operationId: testPusher
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              example: {
++                "app_id": "com.example.app.ios",
++                "pushkey": "APA91bHPRgkF3JUikC4ENAHEeMrd41Zxv3hVZjC9KtT8OvPVGJ-hQMRKRrZuJAEcl7B338qju59zJMjw2DELjzEvxwYv7hH5Ynpc1ODQ0aT4U4OFEeco8ohsN5PjL1iC2dNtk2BAokeMCg2ZXKqpc8FXKmhX94kIxQ",
++                "event_id": "$TEST_EVENT_ID"
++              }
++              properties:
++                app_id:
++                  type: string
++                  description: |-
++                    The `app_id` of the pusher to send the test notification to.
++                    Max length, 64 chars.
++                pushkey:
++                  type: string
++                  description: |-
++                    The `pushkey` of the pusher to send the test notification to.
++                    Max length, 512 bytes.
++                event_id:
++                  type: string
++                  description: |-
++                    The event ID to include in the test notification sent to the push
++                    gateway. It is only used for debugging purposes.
++                  pattern: '\$[a-zA-Z0-9-_]{1,128}'
++              required:
++                - app_id
++                - pushkey
++                - event_id
++        description: The pusher to test and the event ID to send with the test notification.
++        required: true
++      responses:
++        "200":
++          description: The status of the test notification.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  status:
++                    type: string
++                    enum:
++                      - ok
++                      - rejected
++                      - unreachable
++                      - rate_limited
++                      - not_registered
++                    description: |-
++                      The status of the test push notification:
++
++                      - `ok`: the push was successfully sent to the gateway and
++                        the key was not rejected.
++                      - `rejected`: the push was successfully sent to the gateway
++                        but the gateway rejected the key.
++                      - `unreachable`: the push gateway could not be reached, for
++                        example due to a network error.
++                      - `rate_limited`: the gateway responded that the request was
++                        rate-limited.
++                      - `not_registered`: no pusher with this `app_id` and `pushkey`
++                        is registered for the user.
++                required:
++                  - status
++              examples:
++                response:
++                  value: {
++                    "status": "rejected"
++                  }
++        "400":
++          description: |-
++            The request is invalid. A [standard error response](/client-server-api/#standard-error-response)
++            will be returned with the errcode `M_INVALID_PARAM` if the `event_id`
++            does not match the required format.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "error": "Invalid event_id",
++                    "errcode": "M_INVALID_PARAM"
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - Push notifications
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+diff --git a/data/api/push-gateway/push_notifier.yaml b/data/api/push-gateway/push_notifier.yaml
+index 9f461a1..0d6e8f5 100644
+--- a/data/api/push-gateway/push_notifier.yaml
++++ b/data/api/push-gateway/push_notifier.yaml
+@@ -35,6 +35,14 @@ paths:
+         updating counts of unread notifications should be idempotent and
+         therefore do not require duplicate suppression.
+ 
++        A homeserver testing a pusher, as requested with
++        [`POST /_matrix/client/v1/pushers/push`](/client-server-api/#post_matrixclientv1pusherspush),
++        sends a notification containing a single device entry for the pusher
++        being tested, and sets `event_id` to the ID given in that request. Such
++        a test notification is not associated with an event, so the
++        event-related fields other than `event_id` may be omitted, and its
++        `event_id` may not be a valid event ID of an event in a room.
++
+         Clients interested in receiving notifications via this endpoint MUST
+         configure its full URI when creating the associated pusher via
+         [`/_matrix/client/v3/pushers/set`](/client-server-api/#post_matrixclientv3pushersset).
+@@ -91,8 +99,9 @@ paths:
+                         The Matrix event ID of the event being notified about.
+                         This is required if the notification is about a
+                         particular Matrix event. It may be omitted for notifications
+-                        that only contain updated badge counts. This ID can and
+-                        should be used to detect duplicate notification requests.
++                        that only contain updated badge counts, and for test
++                        notifications. This ID can and should be used to detect
++                        duplicate notification requests.
+                     room_id:
+                       type: string
+                       description: |-
