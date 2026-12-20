@@ -1,0 +1,162 @@
+diff --git a/data/api/client-server/content-repo.yaml b/data/api/client-server/content-repo.yaml
+index 82bd3c2..054cd58 100644
+--- a/data/api/client-server/content-repo.yaml
++++ b/data/api/client-server/content-repo.yaml
+@@ -169,7 +169,18 @@ paths:
+       summary: Create a new `mxc://` URI without uploading the content.
+       description: |-
+         Creates a new `mxc://` URI, independently of the content being uploaded. The content must be provided later
+-        via [`PUT /_matrix/media/v3/upload/{serverName}/{mediaId}`](/client-server-api/#put_matrixmediav3uploadservernamemediaid).
++        via [`PUT /_matrix/media/v3/upload/{serverName}/{mediaId}`](/client-server-api/#put_matrixmediav3uploadservernamemediaid),
++        or by uploading to the `upload_url` returned in the response (see below).
++
++        The server may optionally include an `upload_url` (and the `upload_method` to use
++        with it) in the response, allowing the client to upload the content directly to a
++        URL of the server's choosing, for example a presigned URL on a backing datastore.
++        The `upload_url` is valid until the `unused_expires_at` timestamp. If the client
++        uploads the content to `upload_url` and the upload succeeds, it MUST then notify
++        the server via
++        [`POST /_matrix/media/v1/upload/{serverName}/{mediaId}/complete`](/client-server-api/#post_matrixmediav1uploadservernamemediaidcomplete).
++        Clients MAY instead ignore `upload_url` and upload via
++        `PUT /_matrix/media/v3/upload/{serverName}/{mediaId}` as usual.
+ 
+         The server may optionally enforce a maximum age for unused IDs,
+         and delete media IDs when the client doesn't start the upload in time,
+@@ -218,6 +229,30 @@ paths:
+                       The timestamp (in milliseconds since the unix epoch) when the
+                       generated media id will expire, if media is not uploaded.
+                     example: 1647257217083
++                  upload_url:
++                    type: string
++                    format: uri
++                    description: |-
++                      An optional URL that a client may use to upload the content for
++                      the created `mxc://` URI directly, instead of uploading it to the
++                      homeserver via
++                      [`PUT /_matrix/media/v3/upload/{serverName}/{mediaId}`](/client-server-api/#put_matrixmediav3uploadservernamemediaid).
++                      If present, the client uploads the content to this URL using the
++                      HTTP method given in `upload_method`, and then notifies the server
++                      of the completed upload via
++                      [`POST /_matrix/media/v1/upload/{serverName}/{mediaId}/complete`](/client-server-api/#post_matrixmediav1uploadservernamemediaidcomplete).
++
++                      The upload URL is typically a presigned URL for a backing datastore
++                      operated by the media server, and is only valid until the
++                      `unused_expires_at` timestamp.
++                    example: https://cdn.example.com/media-repo/upload/XAPw4CtrzArk?signed=h4tGOHvCu
++                  upload_method:
++                    type: string
++                    description: |-
++                      The HTTP method to use when uploading the content to `upload_url`.
++                      Only given when `upload_url` is also present. Clients MUST use the
++                      method specified by this field.
++                    example: PUT
+         "403":
+           description: The user does not have permission to upload the content.
+           content:
+@@ -234,6 +269,106 @@ paths:
+           $ref: '#/components/responses/rateLimited'
+       tags:
+         - Media
++  "/media/v1/upload/{serverName}/{mediaId}/complete":
++    post:
++      summary: Complete an upload of content to an `mxc://` URI.
++      description: |-
++        This endpoint notifies the media server that a client has finished
++        uploading the content for an `mxc://` URI which was created earlier via
++        [`POST /_matrix/media/v1/create`](/client-server-api/#post_matrixmediav1create)
++        and which supplied an `upload_url`.
++
++        The client MUST call this endpoint after uploading the content to the URL
++        given in `upload_url`, so that the media server can perform any post-upload
++        actions before the media becomes available to download or is rejected. The
++        endpoint returns the `mxc://` URI for the uploaded content.
++      operationId: completeContentUpload
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - $ref: '#/components/parameters/serverName'
++          description: |
++            The server name from the `mxc://` URI returned by `POST /_matrix/media/v1/create` (the authority component).
++        - $ref: '#/components/parameters/mediaId'
++          description: |
++            The media ID from the `mxc://` URI returned by `POST /_matrix/media/v1/create` (the path component).
++      responses:
++        "200":
++          description: The upload was completed, and the content is available at the
++            returned `mxc://` URI.
++          content:
++            application/json:
++              schema:
++                type: object
++                required:
++                  - content_uri
++                properties:
++                  content_uri:
++                    type: string
++                    format: mx-mxc-uri
++                    pattern: "^mxc:\\/\\/"
++                    description: The [`mxc://` URI](/client-server-api/#matrix-content-mxc-uris) to
++                      the uploaded content.
++              examples:
++                response:
++                  value: {
++                    "content_uri": "mxc://example.com/AQwafuaFswefuhsfAFAgsw"
++                  }
++        "403":
++          description: |-
++            The user does not have permission to complete the upload of the content. Some reasons for this error include:
++
++            - The server rejects the uploaded content.
++            - The request comes from a different user than the one that called
++              [POST /_matrix/media/v1/create](/client-server-api/#post_matrixmediav1create).
++
++            A [standard error response](/client-server-api/#standard-error-response)
++            will be returned with the `errcode` `M_FORBIDDEN`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "Cannot upload this content"
++                  }
++        "404":
++          description: |-
++            The user has provided an invalid MXC ID, or the MXC ID was not created
++            with a `upload_url`. A
++            [standard error response](/client-server-api/#standard-error-response)
++            will be returned with the `errcode` `M_NOT_FOUND`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Unknown media ID"
++                  }
++        "409":
++          description: |-
++            The endpoint was called with a media ID that has already been completed. A
++            [standard error response](/client-server-api/#standard-error-response)
++            will be returned with the `errcode` `M_CANNOT_OVERWRITE_MEDIA`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_CANNOT_OVERWRITE_MEDIA",
++                    "error": "Media already uploaded"
++                  }
++        "429":
++          $ref: '#/components/responses/rateLimited'
++      tags:
++        - Media
+   "/media/v3/download/{serverName}/{mediaId}":
+     get:
+       deprecated: true
