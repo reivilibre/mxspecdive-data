@@ -1,0 +1,213 @@
+diff --git a/data/api/client-server/support.yaml b/data/api/client-server/support.yaml
+index 154afbe..585a0e3 100644
+--- a/data/api/client-server/support.yaml
++++ b/data/api/client-server/support.yaml
+@@ -82,6 +82,7 @@ paths:
+                           enum:
+                             - "m.role.admin"
+                             - "m.role.security"
++                            - "m.role.report_moderator"
+                           description: |-
+                             An informal description of what the contact methods
+                             are used for.
+@@ -90,6 +91,12 @@ paths:
+                             and `m.role.security` is intended for sensitive
+                             requests.
+ 
++                            `m.role.report_moderator` is for contacts that
++                            receive reports submitted to the server
++                            administrators. When a report is sent to the server
++                            administrators, each contact with this role SHOULD
++                            be invited to the report room.
++
+                             Unspecified roles are permitted through the use of
+                             [Namespaced Identifiers](/appendices/#common-namespaced-identifier-grammar).
+                       required:
+diff --git a/data/event-schemas/examples/m.report_moderators.yaml b/data/event-schemas/examples/m.report_moderators.yaml
+new file mode 100644
+index 0000000..7d3cf0e
+--- /dev/null
++++ b/data/event-schemas/examples/m.report_moderators.yaml
+@@ -0,0 +1,8 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.report_moderators",
++  "state_key": "",
++  "content": {
++    "reporters": ["@moderator:example.org", "@admin:example.org"]
++  }
++}
+diff --git a/data/event-schemas/schema/components/report_mixin.yaml b/data/event-schemas/schema/components/report_mixin.yaml
+new file mode 100644
+index 0000000..afed56a
+--- /dev/null
++++ b/data/event-schemas/schema/components/report_mixin.yaml
+@@ -0,0 +1,22 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++title: Report Content
++description: |-
++  Fields common to all variants of the `m.report.*` properties of the content
++  of an [`m.room.create`](/client-server-api/#mroomcreate) event in a room with
++  the [`m.report`](/client-server-api/#types) room type.
++type: object
++properties:
++  entity:
++    type: string
++    description: |-
++      The entity being reported, which may be a room, user, event, or server,
++      similar to the entities specified by
++      [`m.policy.rule.*`](/client-server-api/#moderation-policy-lists) events.
++  reason:
++    type: string
++    description: A reason for the report.
++required:
++  - entity
++  - reason
+diff --git a/data/event-schemas/schema/m.report_moderators.yaml b/data/event-schemas/schema/m.report_moderators.yaml
+new file mode 100644
+index 0000000..44ffe0c
+--- /dev/null
++++ b/data/event-schemas/schema/m.report_moderators.yaml
+@@ -0,0 +1,35 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  Specifies the users that are eligible to receive reports submitted in a
++  room, so that they can be invited to the report room when a report is
++  created.
++properties:
++  content:
++    type: object
++    properties:
++      reporters:
++        type: array
++        description: |-
++          The users that are eligible to receive reports for the room.
++
++          If this array is not provided, fall back to using all the members of
++          the room with a power level at `ban` or above.
++        items:
++          type: string
++          format: mx-user-id
++          pattern: "^@"
++          description: A user ID eligible to receive reports.
++  state_key:
++    description: A zero-length string.
++    pattern: '^$'
++    type: string
++  type:
++    enum:
++      - m.report_moderators
++    type: string
++title: Report moderators
++type: object
+diff --git a/data/event-schemas/schema/m.room.create.yaml b/data/event-schemas/schema/m.room.create.yaml
+index da8ca68..8b8135f 100644
+--- a/data/event-schemas/schema/m.room.create.yaml
++++ b/data/event-schemas/schema/m.room.create.yaml
+@@ -26,7 +26,100 @@ properties:
+           conversation.
+ 
+           Unspecified room types are possible using [Namespaced Identifiers](/appendices/#common-namespaced-identifier-grammar).
++
++          When set to `m.report`, the report itself is described by the
++          `m.report.*` properties of this content.
+         type: string
++      m.report.room:
++        allOf:
++          - $ref: components/report_mixin.yaml
++        type: object
++        description: |-
++          Present when the room's type is `m.report` and the entity being
++          reported is a room.
++
++          The `entity` is the room ID of the reported room.
++        properties:
++          entity:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++            description: The room ID of the reported room.
++      m.report.user:
++        allOf:
++          - $ref: components/report_mixin.yaml
++        type: object
++        description: |-
++          Present when the room's type is `m.report` and the entity being
++          reported is a user.
++
++          The `entity` is the user ID of the reported user.
++        properties:
++          entity:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++            description: The user ID of the reported user.
++          room_id:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++            description: |-
++              The ID of the room from the timeline view of which the entity was
++              reported, if any. For instance, if a user was reported by clicking
++              on their profile pane in a Matrix room, then the `room_id` will be
++              included.
++      m.report.server:
++        allOf:
++          - $ref: components/report_mixin.yaml
++        type: object
++        description: |-
++          Present when the room's type is `m.report` and the entity being
++          reported is a server.
++
++          The `entity` is the server name of the reported server.
++        properties:
++          entity:
++            type: string
++            format: mx-server-name
++            description: The server name of the reported server.
++          room_id:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++            description: |-
++              The ID of the room from the timeline view of which the entity was
++              reported, if any. For instance, if a user was reported by clicking
++              on their profile pane in a Matrix room, then the `room_id` will be
++              included.
++      m.report.event:
++        allOf:
++          - $ref: components/report_mixin.yaml
++        type: object
++        description: |-
++          Present when the room's type is `m.report` and the entity being
++          reported is an event.
++
++          The `entity` is the event ID of the reported event.
++        properties:
++          entity:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++            description: The event ID of the reported event.
++          room_id:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++            description: The ID of the room that the event can be found within.
++          sender:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++            description: The user ID of the event sender.
++        required:
++          - room_id
++          - sender
+       predecessor:
+         description: A reference to the room this room replaces, if the previous room was upgraded.
+         type: object
