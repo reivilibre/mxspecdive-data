@@ -1,0 +1,122 @@
+diff --git a/data/api/client-server/old_sync.yaml b/data/api/client-server/old_sync.yaml
+index e63f699..4350041 100644
+--- a/data/api/client-server/old_sync.yaml
++++ b/data/api/client-server/old_sync.yaml
+@@ -318,15 +318,40 @@ paths:
+     get:
+       summary: Get a single event by event ID.
+       description: |-
+-        Get a single event based on `event_id`. You must have permission to
+-        retrieve this event e.g. by being a member in the room for this event.
++        Get a single event based on `eventId`.
+ 
+-        This endpoint was deprecated in r0 of this specification. Clients
+-        should instead call the
+-        [/rooms/{roomId}/event/{eventId}](/client-server-api/#get_matrixclientv3roomsroomideventeventid) API
+-        or the [/rooms/{roomId}/context/{eventId}](/client-server-api/#get_matrixclientv3roomsroomidcontexteventid) API.
++        You must have permission to retrieve this event e.g. by being a member
++        in the room for this event in order to access the full event content.
++        If the room is `world_readable`, the full event content can be
++        retrieved without authentication.
++
++        For all events, even those for which you do not have access, this API
++        will always return at least the `event_id` and `room_id` keys
++        (assuming the event can be found locally or via one of the provided
++        servers). In this way, this API can always be used to determine the
++        room ID of an event, as long as a server in the room is known.
++
++        If the event is not known to the local server, it will attempt to
++        retrieve the event via federation (e.g.
++        [`GET /_matrix/federation/v1/event/{eventId}`](/server-server-api/#get_matrixfederationv1eventeventid))
++        from the provided servers in the `server_name` query parameter.
++
++        With authentication, if the event is found and is either
++        `world_readable` or the authenticated user has permission to retrieve
++        it, then the full event content is returned with status code 200.
++
++        If the event is found but is not allowed to be retrieved, then a short
++        form with only `event_id` and `room_id` is returned with status code
++        200.
++
++        If the event cannot be found on the local server and is not present on
++        the optionally provided servers, then return status code 404.
++
++        If the requester has been rate-limited, return status code 429 with the
++        usual content.
+       operationId: getOneEvent
+       security:
++        - {}
+         - accessTokenBearer: []
+       parameters:
+         - in: path
+@@ -338,24 +363,65 @@ paths:
+             type: string
+             format: mx-event-id
+             pattern: "^\\$"
++        - in: query
++          name: server_name
++          description: |-
++            The servers to attempt to get the event from if unknown to the
++            local server. One of the servers must be participating in the room.
++          required: false
++          example:
++            - matrix.org
++            - example.org
++          schema:
++            type: array
++            items:
++              type: string
++              format: mx-server-name
+       responses:
+         "200":
+-          description: The full event.
++          description: |-
++            The full event, or a short form with only `event_id` and `room_id`
++            if the event was found but you do not have permission to read it.
+           content:
+             application/json:
+               schema:
+-                $ref: definitions/client_event.yaml
++                anyOf:
++                  - $ref: definitions/client_event.yaml
++                  - type: object
++                    properties:
++                      event_id:
++                        type: string
++                        format: mx-event-id
++                        pattern: "^\\$"
++                        description: The ID of the event.
++                      room_id:
++                        type: string
++                        format: mx-room-id
++                        pattern: "^!"
++                        description: The ID of the room the event is in.
++                    required:
++                      - event_id
++                      - room_id
+               examples:
+                 response:
+                   value: {
+                     "$ref": "../../event-schemas/examples/m.room.message$m.text.yaml"
+                   }
++                no_permission:
++                  value: {
++                    "event_id": "$Woq2vwLy8mNukf7e8oz61GxT5gpMmr_asNojhb56-wU",
++                    "room_id": "!jEsUZKDJdhlrceRyVU:example.org"
++                  }
+         "404":
+-          description: The event was not found or you do not have permission to read this
+-            event.
++          description: The event was not found.
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
+       tags:
+         - Room participation
+-      deprecated: true
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
