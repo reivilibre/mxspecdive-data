@@ -1,0 +1,31 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7653
+title = "SqliteCryptoStore: one pre-key to-device message is saved in 3 separate commits; a crash between them loses the room key"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7653"
+state = "open"
+labels = []
+author = "aleksandrkovaljov-prog"
+created_at = "2026-12-19T11:54:45Z"
+updated_at = "2026-12-19T11:54:45Z"
+body = """
+**Version:** matrix-sdk-crypto 0.21.0 + matrix-sdk-sqlite, used directly (`receive_sync_changes` / `outgoing_requests` / `mark_request_as_sent`).
+
+**What happens:** processing one Olm pre-key message that carries an `m.room_key` is stored in three separate transactions:
+1. the new Olm session alone;
+2. the session again + the message hash + the inbound group session (room key);
+3. the account (one-time key removed).
+
+If the process dies after (1) and before (2), on restart the pre-key message is seen again, but the session already exists, so the room key from that message is never stored and the room's messages from that sender cannot be decrypted ("Can't find the room key").
+
+**Where (0.21.0):** (1) `olm/account.rs:1431-1448` `store.save_changes(changes)` inside decryption (the TODO at 1427-1430 names the gap); (2) `machine/mod.rs:1947`; (3) `store_transaction.commit()` `machine/mod.rs:1948`. In matrix-sdk-sqlite each is its own `with_immediate_transaction` (`crypto_store.rs:1192`, `:1244`).
+
+**Related:** #3354 (session wedging on crash, IndexedDB), #3975 (closed), #7359 (SQLite audit; this gap is not in its list).
+
+**Repro:** a `CryptoStore` wrapper that stops applying writes from write k on (= kill before write k), then restart and re-feed the same to-device event. Kill after (1), before (2): on disk olm_session=1, room key absent, message hash absent; re-feed logs "Failed to decrypt a pre-key message with the corresponding session", decrypt returns `MissingRoomKey`. Kill before (1) or after (2): OK.
+
+**Expected:** all changes from one to-device message are committed atomically (one `Changes` / one transaction).
+
+**Our workaround:** a store decorator that buffers the changes of one sync response and commits them in one SQLite transaction."""
+
+[mentions]
+events = ["m.room_key"]
