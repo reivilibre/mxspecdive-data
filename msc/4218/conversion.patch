@@ -1,0 +1,197 @@
+diff --git a/data/api/client-server/definitions/client_event_without_room_id.yaml b/data/api/client-server/definitions/client_event_without_room_id.yaml
+index 37c7a06..84787f5 100644
+--- a/data/api/client-server/definitions/client_event_without_room_id.yaml
++++ b/data/api/client-server/definitions/client_event_without_room_id.yaml
+@@ -66,6 +66,14 @@ properties:
+     example: {
+       "membership": "join"
+     }
++  synthetic:
++    type: boolean
++    description: |-
++      Present and `true` if this event is a
++      [synthetic event](/client-server-api/#synthetic-events). Synthetic events
++      are created by the server for the client and are not part of the room
++      DAG; they MUST have `synthetic: true` at the top level of the event JSON.
++    example: true
+   sticky:
+     title: StickyData
+     type: object
+diff --git a/data/api/client-server/room_user_profile.yaml b/data/api/client-server/room_user_profile.yaml
+new file mode 100644
+index 0000000..a685aaf
+--- /dev/null
++++ b/data/api/client-server/room_user_profile.yaml
+@@ -0,0 +1,99 @@
++# Copyright 2024 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Client-Server Per-room Profile API
++  version: 1.0.0
++paths:
++  "/rooms/{roomId}/user_profile":
++    post:
++      summary: Set the per-room profile for the requesting user.
++      description: |-
++        Set the profile information to be used for the requesting user in this
++        room only, by sending an
++        [`m.room.user_profile`](/client-server-api/#mroomuser_profile) state
++        event with a `state_key` matching the requesting user's ID.
++
++        The server uses the `displayname` and `avatar_url` from this event in
++        place of the user's global profile for that user in that room, even if
++        the user's global profile is updated afterwards. The state is not sent
++        to clients; clients see the per-room profile data in the same way as
++        global profile data.
++
++        If the user's `m.room.member` event in the room has been redacted,
++        the event is ignored and treated as redacted by the receiving server.
++      operationId: setRoomUserProfile
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room in which to set the user's per-room profile.
++          required: true
++          example: "!636q39766251:example.com"
++          schema:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++      requestBody:
++        description: |-
++          The `content` of the `m.room.user_profile` event to send.
++        required: true
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                avatar_url:
++                  type: string
++                  format: mx-mxc-uri
++                  pattern: "^mxc:\/\/"
++                  description: The per-room avatar URL for the user.
++                displayname:
++                  type: string
++                  description: The per-room display name for the user.
++            examples:
++              response:
++                value: {
++                  "avatar_url": "mxc://example.org/SEsfnsuifSDFSSEF",
++                  "displayname": "Alice Margatroid"
++                }
++      responses:
++        "200":
++          description: The per-room profile was set.
++          content:
++            application/json:
++              schema:
++                type: object
++              examples:
++                response:
++                  value: {}
++      tags:
++        - User data
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8008
++      basePath:
++        default: /_matrix/client/v3
++components:
++  securitySchemes:
++    accessTokenBearer:
++      $ref: definitions/security.yaml#/accessTokenBearer
+diff --git a/data/event-schemas/examples/m.room.user_profile.yaml b/data/event-schemas/examples/m.room.user_profile.yaml
+new file mode 100644
+index 0000000..ff41aab
+--- /dev/null
++++ b/data/event-schemas/examples/m.room.user_profile.yaml
+@@ -0,0 +1,10 @@
++{
++  "$ref": "core/state_event.json",
++  "state_key": "@alice:example.org",
++  "sender": "@alice:example.org",
++  "type": "m.room.user_profile",
++  "content": {
++    "avatar_url": "mxc://example.org/SEsfnsuifSDFSSEF",
++    "displayname": "Alice Margatroid"
++  }
++}
+diff --git a/data/event-schemas/schema/m.room.user_profile.yaml b/data/event-schemas/schema/m.room.user_profile.yaml
+new file mode 100644
+index 0000000..e969fc6
+--- /dev/null
++++ b/data/event-schemas/schema/m.room.user_profile.yaml
+@@ -0,0 +1,51 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  Sets per-room profile information for the sender of the event in this room.
++
++  The `state_key` is the user ID of the user whose per-room profile is being set,
++  and MUST match the `sender` of the event.
++
++  On receipt of an `m.room.user_profile` event, the server uses its `displayname`
++  and `avatar_url` in place of the user's global profile for that user in that
++  room only. This override applies even if the user's global profile is updated
++  afterwards.
++
++  Servers do not send `m.room.user_profile` events to clients: the profile data
++  is delivered to clients in the same way as global profile data, for example
++  through synthetic `m.room.member` events.
++
++  If the user's `m.room.member` event in a room has been redacted, the server
++  ignores any `m.room.user_profile` event for that user in that room, including
++  any received in the future, and treats it as redacted.
++properties:
++  content:
++    properties:
++      avatar_url:
++        description: 'The per-room avatar URL for this user, if any.'
++        type: string
++        format: mx-mxc-uri
++        pattern: "^mxc:\\/\\/"
++      displayname:
++        description: 'The per-room display name for this user, if any.'
++        type:
++          - "string"
++          - "null"
++    title: EventContent
++    type: object
++  state_key:
++    description: |-
++      The `user_id` this per-room profile applies to. This MUST match the
++      `sender` of the event.
++    type: string
++    format: mx-user-id
++    pattern: "^@"
++  type:
++    enum:
++      - m.room.user_profile
++    type: string
++title: Per-room user profile
++type: object
