@@ -1,0 +1,486 @@
+diff --git a/data/api/client-server/definitions/aggregation_update.yaml b/data/api/client-server/definitions/aggregation_update.yaml
+new file mode 100644
+index 0000000..9306cbd
+--- /dev/null
++++ b/data/api/client-server/definitions/aggregation_update.yaml
+@@ -0,0 +1,76 @@
++# Copyright 2024 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++title: AggregationUpdate
++description: |-
++  A partial update to the aggregate of a single annotation `key` on a parent
++  event, replacing the previously known aggregate for that key.
++type: object
++properties:
++  type:
++    type: string
++    description: |-
++      The event type of the update, `m.reaction` for annotation aggregates.
++    example: m.reaction
++  content:
++    type: object
++    description: The relationship to the parent event being updated.
++    properties:
++      m.relates_to:
++        type: object
++        title: AggregationUpdateRelatesTo
++        properties:
++          rel_type:
++            type: string
++            enum: ["m.annotation"]
++          event_id:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++            description: The event ID of the parent event.
++          key:
++            type: string
++            description: The annotation `key` whose aggregate is being updated.
++          current_user_annotation_event_id:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++            description: |-
++              The event ID of the requesting user's own annotation with this
++              `key`, if the user has one.
++          origin_server_ts:
++            type: integer
++            format: int64
++            description: |-
++              The origin server timestamp of the most recent annotation with
++              this `key`.
++        required:
++          - rel_type
++          - event_id
++          - key
++    required:
++      - m.relates_to
++  unsigned:
++    type: object
++    title: AggregationUpdateUnsigned
++    properties:
++      annotation_count:
++        type: integer
++        description: The up-to-date number of annotations with this `key`.
++    required:
++      - annotation_count
++required:
++  - type
++  - content
++  - unsigned
+diff --git a/data/api/client-server/definitions/aggregation_updates.yaml b/data/api/client-server/definitions/aggregation_updates.yaml
+new file mode 100644
+index 0000000..2d28232
+--- /dev/null
++++ b/data/api/client-server/definitions/aggregation_updates.yaml
+@@ -0,0 +1,34 @@
++# Copyright 2024 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++title: AggregationUpdates
++description: |-
++  Updates to server-side aggregations of events, sent when previously seen
++  events receive new or changed aggregates.
++type: object
++properties:
++  full:
++    type: array
++    description: |-
++      Events with their complete, up-to-date aggregates, in the same format as
++      events in the surrounding response.
++    items:
++      $ref: client_event_without_room_id.yaml
++  partial:
++    type: array
++    description: |-
++      Partial aggregate updates, each describing a single annotation `key` of a
++      single parent event. The format depends on the aggregate type.
++    items:
++      $ref: aggregation_update.yaml
+diff --git a/data/api/client-server/definitions/client_event_without_room_id.yaml b/data/api/client-server/definitions/client_event_without_room_id.yaml
+index 37c7a06..57e6a1c 100644
+--- a/data/api/client-server/definitions/client_event_without_room_id.yaml
++++ b/data/api/client-server/definitions/client_event_without_room_id.yaml
+@@ -203,3 +203,12 @@ properties:
+         maximum: 3600000
+         example: 258113
+         x-addedInMatrixVersion: "1.20"
++      m.relations:
++        title: Bundled aggregations
++        type: object
++        description: |-
++          The server-generated aggregations of child events that relate to this
++          event, keyed by `rel_type`. Only `m.annotation` is currently specified.
++        properties:
++          m.annotation:
++            $ref: m.annotation_aggregate.yaml
+diff --git a/data/api/client-server/definitions/m.annotation_aggregate.yaml b/data/api/client-server/definitions/m.annotation_aggregate.yaml
+new file mode 100644
+index 0000000..b229352
+--- /dev/null
++++ b/data/api/client-server/definitions/m.annotation_aggregate.yaml
+@@ -0,0 +1,56 @@
++# Copyright 2024 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++title: AnnotationAggregations
++description: |-
++  The server-side aggregation of `m.annotation` relationships for a parent
++  event, as included under `unsigned.m.relations["m.annotation"]`.
++
++  Each entry summarises all annotations on the parent event with a given
++  `key`. Encrypted annotations are not included in this aggregation.
++type: array
++items:
++  title: AnnotationAggregate
++  type: object
++  description: The aggregated annotations for a single annotation `key`.
++  properties:
++    key:
++      type: string
++      description: |-
++        The `key` of the `m.annotation` relationships being counted, usually an
++        emoji.
++      example: "👍"
++    origin_server_ts:
++      type: integer
++      format: int64
++      description: |-
++        The origin server timestamp of the most recent annotation with this
++        `key`.
++      example: 1562763768320
++    count:
++      type: integer
++      description: |-
++        The number of annotations with this `key`.
++      example: 3
++    current_user_annotation_event_id:
++      type: string
++      format: mx-event-id
++      pattern: "^\\$"
++      description: |-
++        The event ID of the requesting user's own annotation with this `key`, if
++        the user has sent one.
++      example: "$bar"
++  required:
++    - key
++    - count
+diff --git a/data/api/client-server/definitions/room_event_filter.yaml b/data/api/client-server/definitions/room_event_filter.yaml
+index de908a8..b0e274e 100644
+--- a/data/api/client-server/definitions/room_event_filter.yaml
++++ b/data/api/client-server/definitions/room_event_filter.yaml
+@@ -54,6 +54,19 @@ allOf:
+         format: mx-room-id
+         pattern: "^!"
+       type: array
++    not_aggregated_relations:
++      type: array
++      items:
++        type: string
++      description: |-
++        A list of relationship types (`rel_type`). Events having a relation of
++        one of these types to their parent event are filtered out of the
++        response if they are aggregated by the server for that relationship
++        type. Filtering applies to both the main timeline and thread timelines.
++
++        Filtered events are still returned in their full form when explicitly
++        requested, such as via the [Relationships API](/client-server-api/#relationships-api) or
++        [`GET /rooms/{roomId}/event/{eventId}`](/client-server-api/#get_matrixclientv3roomsroomideventeventid).
+     contains_url:
+       type: boolean
+       description: If `true`, includes only events with a `url` key in their content. If
+diff --git a/data/api/client-server/message_pagination.yaml b/data/api/client-server/message_pagination.yaml
+index b2b7292..5865278 100644
+--- a/data/api/client-server/message_pagination.yaml
++++ b/data/api/client-server/message_pagination.yaml
+@@ -145,6 +145,17 @@ paths:
+                       the membership of those members has not changed.
+                     items:
+                       $ref: definitions/client_event.yaml
++                  updates:
++                    title: AggregationUpdates
++                    description: |-
++                      Updates to server-side aggregations of events in the room
++                      whose last known aggregate update lies within the requested
++                      pagination range and whose relationship type is filtered by
++                      the client. Only present when the request's `filter` contains
++                      `not_aggregated_relations`. Servers may deliver an update more
++                      than once, but the most up-to-date aggregate is always given.
++                    allOf:
++                      - $ref: definitions/aggregation_updates.yaml
+                 required:
+                   - start
+                   - chunk
+diff --git a/data/api/client-server/sync.yaml b/data/api/client-server/sync.yaml
+index 9a38958..e32d2f0 100644
+--- a/data/api/client-server/sync.yaml
++++ b/data/api/client-server/sync.yaml
+@@ -282,6 +282,18 @@ paths:
+                                   room.
+                                 allOf:
+                                   - $ref: definitions/timeline_batch.yaml
++                                properties:
++                                  updates:
++                                    title: AggregationUpdates
++                                    description: |-
++                                      Updates to server-side aggregations of events
++                                      previously delivered to the client, which happened
++                                      between the previous sync and now. Either `full` or
++                                      `partial` may be present in an `updates` object.
++                                      Delivery of aggregation updates does not trigger a
++                                      sync response by itself, nor interrupt long polling.
++                                    allOf:
++                                      - $ref: definitions/aggregation_updates.yaml
+                               sticky:
+                                 title: Sticky
+                                 type: object
+@@ -460,6 +472,14 @@ paths:
+                                   room up to the point when the user left.
+                                 allOf:
+                                   - $ref: definitions/timeline_batch.yaml
++                                properties:
++                                  updates:
++                                    title: AggregationUpdates
++                                    description: |-
++                                      Updates to server-side aggregations of events
++                                      previously delivered to the client, which happened
++                                      between the previous sync and now. Either `full` or
++                                      `partial` may be present in an `updates` object.
+                               account_data:
+                                 title: Account Data
+                                 type: object
+diff --git a/data/api/server-server/definitions/components/pdu_base.yaml b/data/api/server-server/definitions/components/pdu_base.yaml
+index e4b4aac..7847977 100644
+--- a/data/api/server-server/definitions/components/pdu_base.yaml
++++ b/data/api/server-server/definitions/components/pdu_base.yaml
+@@ -85,6 +85,55 @@ properties:
+         type: integer
+         description: The number of milliseconds that have passed since this message was sent.
+         example: 4612
++      m.relations:
++        title: Bundled aggregations
++        type: object
++        description: |-
++          The server-generated aggregations of child events that relate to this
++          event, keyed by `rel_type`. Only `m.annotation` is currently specified.
++
++          A homeserver only includes the aggregation of annotations it created
++          itself (events signed by it), so that receiving servers can merge
++          aggregates without counting the same annotation twice.
++        properties:
++          m.annotation:
++            title: AnnotationAggregations
++            description: |-
++              The server-side aggregation of `m.annotation` relationships for this
++              event. Encrypted annotations are not included.
++            type: array
++            items:
++              title: AnnotationAggregate
++              type: object
++              properties:
++                key:
++                  type: string
++                  description: |-
++                    The `key` of the `m.annotation` relationships being counted,
++                    usually an emoji.
++                  example: "👍"
++                origin_server_ts:
++                  type: integer
++                  format: int64
++                  description: |-
++                    The origin server timestamp of the most recent annotation with
++                    this `key`.
++                  example: 1562763768320
++                count:
++                  type: integer
++                  description: The number of annotations with this `key`.
++                  example: 3
++                current_user_annotation_event_id:
++                  type: string
++                  format: mx-event-id
++                  pattern: "^\\$"
++                  description: |-
++                    The event ID of the requesting user's own annotation with this
++                    `key`, if the user has sent one.
++                  example: "$bar"
++              required:
++                - key
++                - count
+ required:
+   - sender
+   - origin_server_ts
+diff --git a/data/api/server-server/definitions/event-schemas/msc4074.m.reaction.yaml b/data/api/server-server/definitions/event-schemas/msc4074.m.reaction.yaml
+new file mode 100644
+index 0000000..b299184
+--- /dev/null
++++ b/data/api/server-server/definitions/event-schemas/msc4074.m.reaction.yaml
+@@ -0,0 +1,82 @@
++# Copyright 2024 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++type: object
++title: Partial annotation aggregate
++description: |-
++  A partial aggregate of `m.annotation` relationships for a single annotation
++  `key` on a parent event. Sent over federation so that receiving servers can
++  merge aggregates without counting the same annotation twice: a sending server
++  only includes annotations it created itself, so the sets described by
++  different servers do not overlap.
++allOf:
++  - $ref: ../edu.yaml
++  - type: object
++    properties:
++      edu_type:
++        type: string
++        enum: ['msc4074.m.reaction']
++        description: The string `msc4074.m.reaction`.
++        example: "msc4074.m.reaction"
++      content:
++        type: object
++        title: Partial annotation aggregate content
++        properties:
++          m.relates_to:
++            type: object
++            title: Partial annotation aggregate relationship
++            properties:
++              rel_type:
++                type: string
++                enum: ["m.annotation"]
++              event_id:
++                type: string
++                format: mx-event-id
++                pattern: "^\\$"
++                description: The event ID of the parent event.
++              key:
++                type: string
++                description: |-
++                  The annotation `key` whose aggregate is being sent, usually an
++                  emoji.
++              current_user_annotation_event_id:
++                type: string
++                format: mx-event-id
++                pattern: "^\\$"
++                description: |-
++                  The event ID of the requesting user's own annotation with this
++                  `key`, if the user has one.
++              origin_server_ts:
++                type: integer
++                format: int64
++                description: |-
++                  The origin server timestamp of the most recent annotation with
++                  this `key`.
++            required:
++              - rel_type
++              - event_id
++              - key
++        required:
++          - m.relates_to
++      unsigned:
++        type: object
++        title: Partial annotation aggregate unsigned
++        properties:
++          annotation_count:
++            type: integer
++            description: The number of annotations with this `key`.
++        required:
++          - annotation_count
++    required:
++      - unsigned
+diff --git a/data/event-schemas/schema/core-event-schema/unsigned_prop.yaml b/data/event-schemas/schema/core-event-schema/unsigned_prop.yaml
+index 1d21277..f4d2826 100644
+--- a/data/event-schemas/schema/core-event-schema/unsigned_prop.yaml
++++ b/data/event-schemas/schema/core-event-schema/unsigned_prop.yaml
+@@ -21,3 +21,48 @@ properties:
+     description: The time in milliseconds that has elapsed since the event was
+       sent.
+     type: integer
++  m.relations:
++    title: Bundled aggregations
++    type: object
++    description: |-
++      The server-generated aggregations of child events that relate to this
++      event, keyed by `rel_type`. Only `m.annotation` is currently specified.
++    properties:
++      m.annotation:
++        title: AnnotationAggregations
++        description: |-
++          The server-side aggregation of `m.annotation` relationships for this
++          event. Encrypted annotations are not included.
++        type: array
++        items:
++          title: AnnotationAggregate
++          type: object
++          properties:
++            key:
++              type: string
++              description: |-
++                The `key` of the `m.annotation` relationships being counted,
++                usually an emoji.
++              example: "👍"
++            origin_server_ts:
++              type: integer
++              format: int64
++              description: |-
++                The origin server timestamp of the most recent annotation with
++                this `key`.
++              example: 1562763768320
++            count:
++              type: integer
++              description: The number of annotations with this `key`.
++              example: 3
++            current_user_annotation_event_id:
++              type: string
++              format: mx-event-id
++              pattern: "^\\$"
++              description: |-
++                The event ID of the requesting user's own annotation with this
++                `key`, if the user has sent one.
++              example: "$bar"
++          required:
++            - key
++            - count

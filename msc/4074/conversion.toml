@@ -1,0 +1,204 @@
+base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
+patch_hash = "sha256:9f3406c9c4274cd6a1134eb47942829e176fac57d726da877370a874fd53d534"
+alias = []
+notes = [
+    "The MSC has no new endpoints or room events: it adds the `not_aggregated_relations` filter field, the `m.relations`/`m.annotation` aggregate on events, `updates` on `/sync` and `/messages` responses, and a federation EDU.",
+    "The MSC's 'Unstable prefix' section says no new identifiers are proposed, yet its examples use `msc4074.not_aggregated_relations`, `msc4074.updates` (also written `msc4072.updates` in the `/sync` example), `msc4074.m.reaction` as an EDU type and `msc4074.m.reaction` (partial aggregate). The stable names chosen are `not_aggregated_relations`, `updates` and the `m.annotation` aggregate under `m.relations`; the unstable names are recorded below.",
+    "The `updates` field is placed on the `/sync` `timeline` object and on the `/messages` 200 response, mirroring the MSC examples; the MSC writes `msc4072.updates` in one example and `msc4074.updates` in another (a typo).",
+    "The federation EDU type is given as `msc4074.m.reaction` with no stable name specified; the definition under `data/api/server-server/definitions/event-schemas/msc4074.m.reaction.yaml` is not referenced by the prose (content is out of scope), so it is not rendered, but it is validated by check-json-schemas.py.",
+    "The `filter_server_aggregated_relation_types` name mentioned under 'Client opt-in' contradicts `msc4074.not_aggregated_relations` earlier in the MSC; the latter is implemented as `not_aggregated_relations`.",
+    "The MSC does not specify a format for `unsigned.m.relations` beyond the example; the `AnnotationAggregate` fields (`key`, `origin_server_ts`, `count`, `current_user_annotation_event_id` with `key` and `count` required) are taken from the example.",
+    "No new error codes or parameters are added; the `/context` endpoint gets the filter field through the shared `RoomEventFilter` (`not_aggregated_relations`).",
+]
+
+[provenance]
+profile = "spec-conversion"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-20T11:20:41Z"
+
+[provenance.inputs]
+base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:ee150dd6b3e634f876e15834b3043cbae21b78391e380f838d67b4e07f377e5f"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[unstable]]
+unstable = "msc4074.updates"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "getRoomEvents"
+pointer = "/responses/200/content/application~1json/schema/properties/updates"
+
+[[unstable]]
+unstable = "msc4074.updates"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "sync"
+pointer = "/responses/200/content/application~1json/schema/properties/rooms/properties/join/patternProperties/^!/properties/timeline/properties/updates"
+
+[[block]]
+text = """
+`updates` is only present when the client has previously received the events it
+updates. When `/sync` is called without `since`, events contain up-to-date
+aggregates and no `updates` are delivered. When called with a `since` token and
+there are aggregate updates for events with stream positions between the token
+and the current time, the server MUST either re-deliver the updated event in
+`full` or deliver a partial aggregate for the changed annotation key in
+`partial`. When the sync response is `limited`, aggregate updates take higher
+priority than the remaining timeline events.
+
+Receiving a full aggregate MUST cause clients to overwrite their annotation
+aggregate; receiving a partial update for a key MUST cause clients to replace
+the aggregate for that key. Aggregate updates alone MUST NOT trigger an
+immediate sync response, and MUST NOT interrupt long polling: they are only
+included once the long-poll timeout is reached."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = "/responses/200/content/application~1json/schema/properties/rooms/properties/join/patternProperties/^!/properties/timeline/properties/updates"
+
+[[block]]
+text = """
+When the request's `filter` contains `not_aggregated_relations` and the last
+known update of a parent event falls within the requested pagination interval
+and its relationship type is filtered, the server MUST include the updated
+event's aggregates in `updates` (as `full` or `partial`). Servers MAY deliver
+the last known update more than once (for example if several pages cover the
+interval), but MUST always give the most up-to-date aggregate value."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getRoomEvents"
+pointer = "/responses/200/content/application~1json/schema/properties/updates"
+
+[[block]]
+text = """
+Supports the `not_aggregated_relations` filter field. There is no
+`updates` mechanism on this endpoint."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getEventContext"
+pointer = "/parameters/3"
+
+[[block]]
+text = """
+Federation transactions may include the `msc4074.m.reaction` EDU, carrying a
+partial `m.annotation` aggregate for one annotation key of a parent event. A
+server MUST only aggregate annotations it created itself (signed by itself) so
+that receiving servers can merge aggregates without double-counting."""
+
+[block.anchor]
+kind = "schema"
+api = "server-server"
+operation_id = "sendTransaction"
+pointer = ""
+
+[[block]]
+text = """
+`m.annotation` relationships ARE aggregated by the server: they are included in
+the `m.relations` property as the `m.annotation` aggregate format. Non-encrypted
+annotations are always aggregated by the server and clients MUST NOT aggregate
+them; E2E-encrypted annotations are aggregated solely by the client, which
+merges its encrypted aggregate with the server-provided unencrypted aggregate
+(the sets do not overlap). The server provides up-to-date `m.annotation`
+aggregates through `/sync`, `/rooms/{roomId}/messages`, `/relations` and
+get-event endpoints. Over federation a server only aggregates annotations it
+created itself."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/event_annotations.md"
+heading = "server-side-aggregation-of-mannotation-relationships"
+prefix = """
+f `m.annotation` relationships
+
+"""
+exact = """
+`m.annotation` relationships are *not*
+[aggregated](#aggregations-of-child-events) by the server. In other words,
+`m.annotation` is not included in the `m.relations` property."""
+suffix = """
+
+"""
+start = 3619
+
+[[block]]
+text = """
+Clients still count E2E-encrypted annotations locally. Non-encrypted annotations
+are counted by the server and delivered as aggregates; clients must not count
+them a second time."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/event_annotations.md"
+heading = "annotations-client-behaviour"
+prefix = """
+ide the event in the timeline.
+
+"""
+exact = "When performing this count:"
+suffix = """
+
+
+ * Each event `type` and annot"""
+start = 1502
+
+[[block]]
+text = """
+For `m.annotation` relationships the server always sends an aggregate, so clients
+do not aggregate non-encrypted annotations locally."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "aggregations-of-child-events"
+prefix = """
+tialsync).
+{{% /boxes/note %}}
+
+"""
+exact = """
+While this functionality allows the client to see what was known to the server at the
+time of handling, the client should continue to aggregate locally if it is aware of
+the relationship type's behaviour. For example, a client might internally increment a `count`
+in a parent event's aggregation data if it saw a new child event which referenced that parent."""
+suffix = """
+
+
+The aggregation provided by th"""
+start = 152595
+
+[[block]]
+text = """
+For `m.annotation` relationships, changes to the aggregate after the first sync
+are delivered to the client through the `/sync` `updates` mechanism (or, for
+`/messages`, the `updates` field), so clients do not need to aggregate new
+annotations manually."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "aggregations-of-child-events"
+prefix = """
+ which referenced that parent.
+
+"""
+exact = """
+The aggregation provided by the server only includes child events which were known at the
+time the client would receive the aggregation. For example, in a single `/sync` response
+with the parent and multiple child events the child events would have already been
+included on the parent's `m.relations` field. Events received in future syncs would
+need to be aggregated manually by the client."""
+suffix = """
+
+
+{{% boxes/note %}}
+Events from"""
+start = 152955
