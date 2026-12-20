@@ -3,7 +3,7 @@ commit = "adb3e4fb7495e504881cae9c4e9d9fc62dc2f42f"
 version = "module/banner/v2.2.0-341-gadb3e4fb74"
 status = "partial"
 unstable_only = true
-summary = "Element Web implements the MSC4108 QR login through the matrix-js-sdk rendezvous flow: the new-device side is offered on the welcome page behind the unstable org.matrix.msc4108 feature and a default-off config flag, and the existing-device side can link a new device from the session manager. Scanning a QR code, the existing-device device-existence checks and reporting an unopenable verification URI are not implemented in the web app's own code."
+summary = "Element Web implements the MSC4108 QR sign-in through the matrix-js-sdk rendezvous flow: the new-device side is offered on the welcome page behind the unstable org.matrix.msc4108 feature and a default-off config flag, and the existing-device side can link a new device from the session manager. Scanning a QR code, the existing-device device-existence checks and reporting an unopenable verification URI are not implemented in the web app's own code."
 divergences = [
     "msc4108-gated-behind-unstable-flag",
     "msc4108-no-device-existence-check",
@@ -15,64 +15,74 @@ divergences = [
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T18:44:44Z"
+generated_at = "2026-12-20T10:47:50Z"
 
 [provenance.inputs]
 code = "adb3e4fb7495e504881cae9c4e9d9fc62dc2f42f"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:29f97879d9608ad5e58efcf4056b6d913ad9420d40823ea099ba09d1a286b852"
-overlay = "sha256:375e773571088e63c9242dedd7c5cdc205471709d169a73317287e07815b2b53"
+overlay = "sha256:e49142b120f4dfbb92d8fc421a67aad2f9e31f363563aa5956e0bd8ac718e13f"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
 
 [[evidence]]
 path = "apps/web/src/async-components/views/dialogs/QrLoginDialog.tsx"
-line = 53
-note = "The dialog for signing this device in starts LoginWithQR with RendezvousIntent.LOGIN_ON_NEW_DEVICE and Mode.Show, so the new device generates the QR code."
+line = 54
+note = "The dialog for signing this device in creates LoginWithQR with RendezvousIntent.LOGIN_ON_NEW_DEVICE and Mode.Show (line 58), so the new device generates the QR code."
 
 [[evidence]]
 path = "apps/web/src/components/structures/MatrixChat.tsx"
 line = 1886
-note = "The #/qr_login screen fires Action.ViewQrLogin, which opens QrLoginDialog at line 832; after the flow, onUserCompletedQrLoginFlow persists the credentials, restores the session and imports the secret bundle via crypto.importSecretsBundle at line 2181."
+note = "The #/qr_login route fires Action.ViewQrLogin, which opens QrLoginDialog at line 832; after the flow, onUserCompletedQrLoginFlow persists the credentials, restores the session and imports the secret bundle via crypto.importSecretsBundle at line 2181."
+
+[[evidence]]
+path = "apps/web/src/components/structures/MatrixChat.tsx"
+line = 2167
+note = "onUserCompletedQrLoginFlow takes the credentials plus secrets and deviceId from the QR login, calls configureFromCompletedOAuthLogin with the token response and then Lifecycle.restoreSessionFromStorage."
 
 [[evidence]]
 path = "apps/web/src/components/views/auth/DefaultWelcome.tsx"
 line = 41
-note = 'The sign-in-with-QR button on the welcome page is gated on the config-only feature_login_with_qr flag and on doesServerSupportUnstableFeature("org.matrix.msc4108") at line 49.'
+note = 'The sign-in-with-QR button on the welcome page is gated on the config-only feature_login_with_qr flag, and at line 49 on doesServerSupportUnstableFeature("org.matrix.msc4108").'
 
 [[evidence]]
 path = "apps/web/src/components/views/auth/LoginWithQR-types.ts"
 line = 12
-note = "Only Mode.Show is defined: the client renders a QR code but cannot scan one, so the existing-device-scans-QR variant of the MSC is absent. Phase adds an OpenVerificationUri state and Click an OpenVerificationUri action for the blocked-popup fallback."
+note = "Only Mode.Show is defined: the client renders a QR code but cannot scan one, so the existing-device-scans-QR variant of the MSC is absent. The Phase enum has an OutOfBandConfirmation state, an OpenVerificationUri state and a WaitingForDevice state; Click has Cancel, Decline, Approve, ShowQr and OpenVerificationUri."
 
 [[evidence]]
 path = "apps/web/src/components/views/auth/LoginWithQR.tsx"
 line = 223
-note = "The new-device flow starts with signInByGeneratingQR and the existing-device flow with linkNewDeviceByGeneratingQR (line 225), both from the matrix-js-sdk rendezvous layer for MSC4108."
+note = "generateAndShowCode starts the new-device flow with signInByGeneratingQR (abortable, with an onFailure callback that re-rolls the QR code on expiry at line 422) and the existing-device flow with linkNewDeviceByGeneratingQR (line 225); both come from the matrix-js-sdk rendezvous layer for MSC4108/MSC4388."
 
 [[evidence]]
 path = "apps/web/src/components/views/auth/LoginWithQR.tsx"
 line = 242
-note = "The existing device calls flow.negotiateProtocols after showing the QR code, then enters Phase.OutOfBandConfirmation; it does not proceed to the device authorization grant until the user has entered the check code (MSC4388 step 7)."
+note = "The existing device (RECIPROCATE_LOGIN_ON_EXISTING_DEVICE) calls flow.negotiateProtocols after showing the QR code and then enters Phase.OutOfBandConfirmation; it does not proceed to the device authorization grant until the user has entered the check code (MSC4388 step 7)."
 
 [[evidence]]
 path = "apps/web/src/components/views/auth/LoginWithQR.tsx"
 line = 249
-note = "The new device waits for m.login.protocols via flow.negotiateProtocols and accepts either serverName (v2024 format) or baseUrl (v2025 format); resolveServerURLs at line 134 treats an http(s) value as a base URL directly and otherwise runs AutoDiscovery."
+note = "The new device waits for m.login.protocols via flow.negotiateProtocols and accepts either serverName (v2024 format) or baseUrl (v2025 format, base_url in the MSC); resolveServerURLs at line 134 treats an http(s) value as a base URL directly and otherwise runs AutoDiscovery."
 
 [[evidence]]
 path = "apps/web/src/components/views/auth/LoginWithQR.tsx"
 line = 270
-note = "The new device fetches auth_metadata from the negotiated homeserver and checks that metadata.grant_types_supported includes the device authorization grant (line 271) before obtaining a client_id via getOAuthClientId at line 274."
+note = "The new device fetches auth_metadata from the negotiated homeserver and checks at line 271 that metadata.grant_types_supported includes OAuthGrantType.DeviceAuthorization (the urn:ietf:params:oauth:grant-type:device_code grant) before obtaining a client_id via getOAuthClientId at line 274."
 
 [[evidence]]
 path = "apps/web/src/components/views/auth/LoginWithQR.tsx"
 line = 299
-note = "Errors during negotiateProtocols, the auth_metadata lookup or client registration call flow.cancel with the SDK error code (e.g. UnsupportedProtocol), which sends an m.login.failure with the m.unsupported_protocol reason."
+note = "Errors during negotiateProtocols, the auth_metadata lookup or client registration call flow.cancel with the SDK error code (e.g. UnsupportedProtocol), which sends an m.login.failure with m.unsupported_protocol; failures with no rendezvous error code send the generic unknown reason."
 
 [[evidence]]
 path = "apps/web/src/components/views/auth/LoginWithQR.tsx"
 line = 345
-note = "After the user confirms the check code, the existing device calls flow.deviceAuthorizationGrant, which in the v2025 flow negotiates the protocols and receives m.login.protocol; it then opens the returned verificationUri with window.open at line 357."
+note = "After the user confirms the check code, the existing device calls flow.deviceAuthorizationGrant, which in the v2025 flow sends m.login.protocols and receives m.login.protocol and in the v2024 flow waits for m.login.protocol; it then opens the returned verificationUri in a new browser tab with window.open at line 357."
+
+[[evidence]]
+path = "apps/web/src/components/views/auth/LoginWithQR.tsx"
+line = 360
+note = "If window.open returns null on a standard browser the existing device switches to Phase.OpenVerificationUri, which shows a button linking to the verification URI (LoginWithQRFlow.tsx:360-373) rather than reporting a failure to the new device."
 
 [[evidence]]
 path = "apps/web/src/components/views/auth/LoginWithQR.tsx"
@@ -82,7 +92,7 @@ note = "The new device generates its own device_id locally with secureRandomStri
 [[evidence]]
 path = "apps/web/src/components/views/auth/LoginWithQR.tsx"
 line = 391
-note = "The new device calls flow.deviceAuthorizationGrant with metadata, clientId and the generated deviceId, then completeLoginOnNewDevice (line 398) and shareSecrets (line 401); the 6-digit userCode returned at line 396 is shown in Phase.WaitingForDevice (LoginWithQRFlow.tsx:389)."
+note = "The new device calls flow.deviceAuthorizationGrant with metadata, clientId and the generated deviceId, showing the 6-digit userCode returned at line 396 in Phase.WaitingForDevice (LoginWithQRFlow.tsx:389); it then calls flow.completeLoginOnNewDevice (line 398), flow.shareSecrets (line 401) and onLoggedIn with the access token, refresh token, homeserver URL, clientId, secrets and device ID."
 
 [[evidence]]
 path = "apps/web/src/components/views/auth/LoginWithQR.tsx"
@@ -92,17 +102,17 @@ note = "Cancel sends MSC4108FailureReason.UserCancelled via the SDK flow (sends 
 [[evidence]]
 path = "apps/web/src/components/views/auth/LoginWithQRFlow.tsx"
 line = 121
-note = "The UI maps the MSC4108 failure reasons (UnsupportedProtocol, UserCancelled, AuthorizationExpired, DeviceAlreadyExists at line 193, DeviceNotFound at line 194, UnexpectedMessageReceived at line 195) to user-facing error screens, and renders a verification-URI button in Phase.OpenVerificationUri at line 345 when the popup is blocked."
+note = "The UI maps the MSC4108 failure reasons (UnsupportedProtocol at line 121, UserCancelled at line 126, AuthorizationExpired at line 134, DeviceAlreadyExists at line 193, DeviceNotFound at line 194, UnexpectedMessageReceived at line 195) to user-facing error screens, and renders a verification-URI button in Phase.OpenVerificationUri at line 345 when the popup is blocked."
 
 [[evidence]]
 path = "apps/web/src/components/views/settings/devices/LoginWithQRSection.tsx"
 line = 26
-note = "shouldShowQrForLinkNewDevice requires isSignInWithQRAvailable (server support checks), exportSecretsBundle and isCrossSigningReady (SessionManagerTab.tsx:172) before enabling the QR link-new-device button."
+note = "shouldShowQrForLinkNewDevice requires isSignInWithQRAvailable (server support checks) at line 27, exportSecretsBundle and isCrossSigningReady (SessionManagerTab.tsx:286) before enabling the QR link-new-device button."
 
 [[evidence]]
 path = "apps/web/src/components/views/settings/tabs/user/SessionManagerTab.tsx"
 line = 260
-note = "The QR link flow is launched from the session manager only when showMsc4108QrCode is set, which the user menu's linkNewDevice action passes for authenticated users (UserMenuViewModel.ts:133); otherwise it is started by clicking the section button at line 267."
+note = "The QR link flow is launched from the session manager only when showMsc4108QrCode is set (or by clicking the section button at line 267), uses Mode.Show and is awaited as LoginWithQR with RendezvousIntent.RECIPROCATE_LOGIN_ON_EXISTING_DEVICE at line 277; the user menu's linkNewDevice action passes showMsc4108QrCode for authenticated users (UserMenuViewModel.ts:68,128-134)."
 
 [[evidence]]
 path = "apps/web/src/settings/Settings.tsx"
