@@ -1,0 +1,159 @@
+diff --git a/data/api/client-server/definitions/client_event_without_room_id.yaml b/data/api/client-server/definitions/client_event_without_room_id.yaml
+index 37c7a06..435393a 100644
+--- a/data/api/client-server/definitions/client_event_without_room_id.yaml
++++ b/data/api/client-server/definitions/client_event_without_room_id.yaml
+@@ -47,10 +47,13 @@ properties:
+     type: string
+     example: '@user:example.org'
+   sender:
+-    description: Contains the fully-qualified ID of the user who sent this event.
++    description: |-
++      Contains the fully-qualified ID of the user who sent this event.
++
++      In room versions which support it, this may instead be the server name or
++      room ID of an entity with permission to send the event on behalf of a
++      server or room.
+     type: string
+-    format: mx-user-id
+-    pattern: "^@"
+     example: "@example:example.org"
+   origin_server_ts:
+     description: |-
+diff --git a/data/api/server-server/definitions/components/pdu_base.yaml b/data/api/server-server/definitions/components/pdu_base.yaml
+index e4b4aac..3f8f643 100644
+--- a/data/api/server-server/definitions/components/pdu_base.yaml
++++ b/data/api/server-server/definitions/components/pdu_base.yaml
+@@ -16,7 +16,12 @@ description: Common fields for all PDU versions
+ properties:
+   sender:
+     type: string
+-    description: The ID of the user sending the event.
++    description: |-
++      The ID of the user sending the event.
++
++      In room versions which support it, this may instead be the server name or
++      room ID of an entity with permission to send the event on behalf of a
++      server or room.
+     example: "@someone:matrix.org"
+   origin_server_ts:
+     type: integer
+diff --git a/data/event-schemas/examples/m.room.power_levels.yaml b/data/event-schemas/examples/m.room.power_levels.yaml
+index ad741e8..8ec54b9 100644
+--- a/data/event-schemas/examples/m.room.power_levels.yaml
++++ b/data/event-schemas/examples/m.room.power_levels.yaml
+@@ -17,6 +17,14 @@
+       "@example:localhost": 100
+     },
+     "users_default": 0,
++    "servers": {
++      "localhost": 100
++    },
++    "servers_default": 0,
++    "send_keys": {
++      "ed25519:abc123": 100
++    },
++    "send_keys_default": 0,
+     "notifications": {
+       "room": 20
+     }
+diff --git a/data/event-schemas/schema/core-event-schema/stripped_state.yaml b/data/event-schemas/schema/core-event-schema/stripped_state.yaml
+index e27ba9f..0f225f7 100644
+--- a/data/event-schemas/schema/core-event-schema/stripped_state.yaml
++++ b/data/event-schemas/schema/core-event-schema/stripped_state.yaml
+@@ -37,10 +37,13 @@ properties:
+     description: The `type` for the event.
+     type: string
+   sender:
+-    description: The `sender` for the event.
++    description: |-
++      The `sender` for the event.
++
++      In room versions which support it, this may instead be the server name or
++      room ID of an entity with permission to send the event on behalf of a
++      server or room.
+     type: string
+-    format: mx-user-id
+-    pattern: "^@"
+ required:
+   - type
+   - state_key
+diff --git a/data/event-schemas/schema/m.room.power_levels.yaml b/data/event-schemas/schema/m.room.power_levels.yaml
+index 22a6aa0..b6aaef2 100644
+--- a/data/event-schemas/schema/m.room.power_levels.yaml
++++ b/data/event-schemas/schema/m.room.power_levels.yaml
+@@ -13,6 +13,13 @@ description: |-
+   0. If the room contains no `m.room.power_levels` event, the room's creator has
+   a power level of 100, and all other users have a power level of 0.
+ 
++  Servers have their own power levels, taken from `servers` and
++  `servers_default` instead of `users` and `users_default`. If a server is in
++  the `servers` list, then that server has the associated power level.
++  Otherwise it has the default level `servers_default`, which is assumed to be
++  0 if not supplied. Unlike users, the room's creator does not get any special
++  treatment from `servers_default`.
++
+   Except for membership events and redactions, the level required to
+   send a certain event is governed purely by `events`, `state_default`
+   and `events_default`. If an event type is specified in `events`, then
+@@ -81,6 +88,34 @@ properties:
+       redact:
+         description: The level required to redact an event sent by another user. Defaults to 50 if unspecified.
+         type: integer
++      send_keys:
++        description: |-
++          The power levels for specific send keys. This is a mapping from send key to power level
++          for that send key.
++
++          Events which have a room ID as their `sender` MUST use a send key, and the power level
++          associated with that send key determines what events it can send. Where multiple send
++          keys are used to send an event, the highest privileged send key is used for authorisation.
++        additionalProperties:
++          type: integer
++        title: Send key power levels
++        type: object
++      send_keys_default:
++        description: |-
++          The default level for send keys not listed in `send_keys`. Defaults to 0 if unspecified.
++        type: integer
++      servers:
++        additionalProperties:
++          type: integer
++        description: The power levels for specific servers. This is a mapping from server name to power level for that server.
++        title: Server power levels
++        type: object
++      servers_default:
++        description: |-
++            The power level for servers whose server name is not mentioned in the `servers` key.
++            Defaults to 0 if unspecified. Unlike `users_default`, the room's creator does not get
++            any special treatment on this field.
++        type: integer
+       state_default:
+         description: |-
+             The default level required to send state events. Can be overridden
+diff --git a/data/event-schemas/schema/m.space.parent.yaml b/data/event-schemas/schema/m.space.parent.yaml
+index 7d8ce85..612edd9 100644
+--- a/data/event-schemas/schema/m.space.parent.yaml
++++ b/data/event-schemas/schema/m.space.parent.yaml
+@@ -3,7 +3,12 @@ $schema: https://json-schema.org/draft/2020-12/schema
+ 
+ allOf:
+   - $ref: core-event-schema/state_event.yaml
+-description: Defines the relationship of a room to a parent space-room.
++description: |-
++  Defines the relationship of a room to a parent space-room.
++
++  In room versions which support it, a valid `m.space.parent` event causes the
++  parent room to be considered joined to this room for the purposes of the
++  `sender` of events, allowing events to be sent as the parent room.
+ properties:
+   content:
+     properties:
+@@ -28,6 +33,8 @@ properties:
+   state_key:
+     description: The parent room ID.
+     type: string
++    format: mx-room-id
++    pattern: "^!"
+   type:
+     enum:
+       - m.space.parent
