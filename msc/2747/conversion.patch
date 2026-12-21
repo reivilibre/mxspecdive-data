@@ -1,0 +1,305 @@
+diff --git a/data/event-schemas/examples/m.call.invite.yaml b/data/event-schemas/examples/m.call.invite.yaml
+index 9547854..90ddb2d 100644
+--- a/data/event-schemas/examples/m.call.invite.yaml
++++ b/data/event-schemas/examples/m.call.invite.yaml
+@@ -10,6 +10,10 @@
+       "type" : "offer",
+       "sdp" : "v=0\r\no=- 6584580628695956864 2 IN IP4 127.0.0.1[...]"
+     },
++    "capabilities": {
++      "m.call.transferee": true,
++      "m.call.dtmf": true
++    },
+     "sdp_stream_metadata": {
+         "271828182845": {
+             "purpose": "m.screenshare"
+diff --git a/data/event-schemas/examples/m.call.reject_replacement.yaml b/data/event-schemas/examples/m.call.reject_replacement.yaml
+new file mode 100644
+index 0000000..14de22b
+--- /dev/null
++++ b/data/event-schemas/examples/m.call.reject_replacement.yaml
+@@ -0,0 +1,11 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.call.reject_replacement",
++  "content": {
++    "version": "1",
++    "party_id": "67890",
++    "call_id": "12345",
++    "replacement_id": "abc123",
++    "reason": "declined"
++  }
++}
+diff --git a/data/event-schemas/examples/m.call.replaces.yaml b/data/event-schemas/examples/m.call.replaces.yaml
+new file mode 100644
+index 0000000..88e6e27
+--- /dev/null
++++ b/data/event-schemas/examples/m.call.replaces.yaml
+@@ -0,0 +1,17 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.call.replaces",
++  "content": {
++    "version": "1",
++    "party_id": "67890",
++    "call_id": "12345",
++    "replacement_id": "abc123",
++    "target_user": {
++      "id": "@alice:example.org",
++      "display_name": "Alice",
++      "avatar_url": "mxc://example.org/SEsfnsuifSDFSSEF"
++    },
++    "target_room": "!room:example.org",
++    "create_call": "replacement123"
++  }
++}
+diff --git a/data/event-schemas/schema/components/call_capabilities.yaml b/data/event-schemas/schema/components/call_capabilities.yaml
+new file mode 100644
+index 0000000..305c828
+--- /dev/null
++++ b/data/event-schemas/schema/components/call_capabilities.yaml
+@@ -0,0 +1,24 @@
++$schema: https://json-schema.org/draft/2020-12/schema
++
++type: object
++description: |-
++  The capabilities supported by the sender of this event.
++
++  A client should only offer the functionality associated with a capability
++  when the other party advertises it. If the `capabilities` object is missing,
++  or a capability is absent or set to anything other than the boolean `true`,
++  the sender does not support that capability and clients should reflect this
++  in the UI accordingly.
++properties:
++  m.call.transferee:
++    type: boolean
++    description: |-
++      If set to `true`, the sender supports the
++      [`m.call.replaces`](/client-server-api/#mcallreplaces) event and therefore
++      supports being transferred to another destination.
++  m.call.dtmf:
++    type: boolean
++    description: |-
++      If set to `true`, the sender supports sending DTMF during the call.
++      Clients should only display UI for sending DTMF during a call if the other
++      party advertises this capability.
+diff --git a/data/event-schemas/schema/m.call.answer.yaml b/data/event-schemas/schema/m.call.answer.yaml
+index 0989eb4..27aa3c1 100644
+--- a/data/event-schemas/schema/m.call.answer.yaml
++++ b/data/event-schemas/schema/m.call.answer.yaml
+@@ -29,6 +29,8 @@ properties:
+         - sdp
+       sdp_stream_metadata:
+         $ref: components/sdp_stream_metadata.yaml
++      capabilities:
++        $ref: components/call_capabilities.yaml
+     required:
+     - answer
+   type:
+diff --git a/data/event-schemas/schema/m.call.invite.yaml b/data/event-schemas/schema/m.call.invite.yaml
+index 3693e22..f7ab87a 100644
+--- a/data/event-schemas/schema/m.call.invite.yaml
++++ b/data/event-schemas/schema/m.call.invite.yaml
+@@ -38,6 +38,8 @@ properties:
+         pattern: "^@"
+       sdp_stream_metadata:
+         $ref: components/sdp_stream_metadata.yaml
++      capabilities:
++        $ref: components/call_capabilities.yaml
+     required:
+     - offer
+     - lifetime
+diff --git a/data/event-schemas/schema/m.call.reject_replacement.yaml b/data/event-schemas/schema/m.call.reject_replacement.yaml
+new file mode 100644
+index 0000000..142e978
+--- /dev/null
++++ b/data/event-schemas/schema/m.call.reject_replacement.yaml
+@@ -0,0 +1,63 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++type: object
++description: |-
++  Sent by a client to reject a call transfer initiated by an
++  [`m.call.replaces`](/client-server-api/#mcallreplaces) event. It is sent in the
++  room of the original call, with the `replacement_id` equal to the
++  `replacement_id` of the `m.call.replaces` event that initiated the transfer.
++
++  A client sends this event if it does not accept the call transfer (for example,
++  it decides that the transferor is not sufficiently trustworthy, or it prompted
++  the user and the user chose to reject the transfer), or if it times out waiting
++  for the target room invite or for the replacement call invite to arrive.
++
++  On receiving this event, the transferor aborts the transfer process and informs
++  the user that the call transfer was rejected, and by which party. There is no
++  explicit event to accept the transfer.
++x-weight: 26
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++properties:
++  content:
++    type: object
++    allOf:
++      - $ref: core-event-schema/call_event.yaml
++    properties:
++      replacement_id:
++        type: string
++        description: The replacement ID of the replacement that is being rejected.
++      reason:
++        type: string
++        description: |-
++          The reason a replacement is being rejected.
++
++          The possible values are:
++
++          * `declined`: Either the user has declined the transfer, or the client
++            has done so on their behalf (eg. due to a policy set in their client).
++          * `failed_room_invite`: The transferee's client timed out whilst waiting
++            for the room invite to arrive.
++          * `failed_call_invite`: The transferee's client timed out whilst waiting
++            for the invite for the replacement call to arrive.
++          * `failed_call`: The replacement call itself could not be made. The
++            `call_failure_reason` field may be used to give the reason the
++            replacement call failed.
++        enum:
++          - declined
++          - failed_room_invite
++          - failed_call_invite
++          - failed_call
++      call_failure_reason:
++        type: string
++        description: |-
++          May be present if `reason` is `failed_call`, in which case it gives the
++          `reason` field from the replacement call's hangup event.
++    required:
++      - replacement_id
++      - reason
++  type:
++    type: string
++    enum:
++      - m.call.reject_replacement
+diff --git a/data/event-schemas/schema/m.call.replaces.yaml b/data/event-schemas/schema/m.call.replaces.yaml
+new file mode 100644
+index 0000000..8ec3655
+--- /dev/null
++++ b/data/event-schemas/schema/m.call.replaces.yaml
+@@ -0,0 +1,119 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++type: object
++description: |-
++  Signals the intent of a participant in a call to replace the call with another,
++  such that the other participant (the transferee) ends up in a call with a new
++  user (the transfer target). This should appear as one seamless call to the
++  user being transferred, with the possible exception of a permission prompt and
++  some UI to indicate that they are being transferred.
++
++  The transferor sends two `m.call.replaces` events: one to the room of the call
++  with the transfer target and one to the room of the call with the transferee.
++  It first finds a room containing at least all three users or, if none can be
++  found, creates one (without yet inviting the users, so that the transferee
++  does not receive the room invite before the `m.call.replaces` event). The
++  `target_room` field, if specified, is the room the transfer continues in.
++  `create_call` and `await_call` are mutually exclusive: the transferor puts the
++  same new call ID in the `create_call` field of one event and the `await_call`
++  field of the other. Once each event has been sent, it can invite each user to
++  the target room, and may choose to end the respective call. From the
++  transferor's point of view, the transfer starts when they are in active calls
++  with both the transferee and the transfer target; one or both calls could be on
++  hold and the call with the transfer target may not yet have been answered (a
++  'blind transfer').
++
++  A client receiving an `m.call.replaces` event checks that it is currently
++  active in a call with the `call_id` in the event, that the other party in that
++  call matches the sender of the event, and that signalling for that call is
++  exchanged in the same room as the event; if not, it ignores the event. If it
++  decides to act on the transfer, it should continue to show the original call
++  as active (or in a transferring state) until the original call is either
++  replaced by the new call or the replacement has failed.
++
++  If `target_room` is set and the user is not already in that room, the client
++  waits for an invite to it and accepts the invite; once in the room, if the
++  event had `create_call`, it sends an `m.call.invite` in the target room with
++  `call_id` set to the value of `create_call` and `invitee` set to the `id` field
++  of `target_user`. If the event had `await_call`, the client waits for a call
++  with that ID. If the call is successfully answered by the invitee, the client
++  sends a hangup event in the room of the original call. If a client decides to
++  reject the transfer, or times out waiting for an invite or a call, it sends an
++  [`m.call.reject_replacement`](/client-server-api/#mcallreject_replacement) event
++  in the room of the original call.
++x-weight: 25
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++properties:
++  content:
++    type: object
++    allOf:
++      - $ref: core-event-schema/call_event.yaml
++    properties:
++      replacement_id:
++        type: string
++        description: |-
++          An identifier for the call replacement itself, generated by the
++          transferor.
++      target_room:
++        type: string
++        format: mx-room-id
++        pattern: "^!"
++        description: |-
++          If specified, the transferee client waits for an invite to this room
++          and joins it (possibly waiting for user confirmation) and then continues
++          the transfer in this room. If absent, the transferee contacts the
++          Matrix User ID given in the `target_user` field in a room of its
++          choosing.
++      target_user:
++        type: object
++        title: TargetUser
++        description: |-
++          Information about the transfer target. The `display_name` and
++          `avatar_url` are purely informational and are given by the transferor,
++          so should be treated as such for trust purposes. They should be omitted
++          if the target has no display name or avatar URL set, respectively. It
++          is recommended that the transferor uses the transfer target's global
++          display name and avatar URL, or potentially those from the target room
++          if available, rather than details from a direct message with the
++          transfer target: the display name and avatar URL in the direct message
++          room should be treated as private.
++        properties:
++          id:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++            description: The Matrix user ID of the transfer target.
++          display_name:
++            type: string
++            description: The display name of the transfer target.
++          avatar_url:
++            type: string
++            format: mx-mxc-uri
++            pattern: "^mxc:\\/\\/"
++            description: The avatar URL of the transfer target.
++        required:
++          - id
++      create_call:
++        type: string
++        description: |-
++          If specified, gives the call ID for the transferee's client to use
++          when placing the replacement call. Mutually exclusive with
++          `await_call`.
++      await_call:
++        type: string
++        description: |-
++          If specified, gives the call ID that the transferee's client should wait
++          for. Mutually exclusive with `create_call`.
++    not:
++      required:
++        - create_call
++        - await_call
++    required:
++      - replacement_id
++      - target_user
++  type:
++    type: string
++    enum:
++      - m.call.replaces
