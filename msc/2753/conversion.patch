@@ -1,0 +1,478 @@
+diff --git a/data/api/client-server/peeking.yaml b/data/api/client-server/peeking.yaml
+new file mode 100644
+index 0000000..bac0587
+--- /dev/null
++++ b/data/api/client-server/peeking.yaml
+@@ -0,0 +1,256 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Client-Server Peeking API
++  version: 1.0.0
++paths:
++  "/v1/peek/{roomIdOrAlias}":
++    post:
++      summary: Start or renew peeking into a room.
++      description: |-
++        *Note that this API takes either a room ID or alias.*
++
++        Peeking into a room is per-device: each device that wants to peek into
++        a given room must make a separate request. Peeking has parallels with
++        joining a room, but uses a JSON body rather than query parameters, and
++        does not make the user a member of the room.
++
++        This API starts a peek into a room for the requesting device,
++        allowing the device to receive events from the room over
++        [`/sync`](/client-server-api/#get_matrixclientv3sync) without joining
++        it.
++
++        Each peek request is given a lifetime by the server. The client must
++        renew the peek request via this endpoint before this lifetime expires.
++        The server is free to pick any lifetime.
++
++        The server resolves the given room alias to a room ID, if needed.
++
++        If there is already an active peek for the room for this device, the
++        peek is renewed and a successful response is returned with the updated
++        `peek_expiry_ts`.
++
++        If the user is already joined to the room, the server returns a 400
++        error with `M_BAD_STATE`.
++
++        If the room is [encrypted](/client-server-api/#end-to-end-encryption), the server returns
++        a 403 error with `M_FORBIDDEN`. It is considered a feature that you
++        cannot peek into encrypted rooms, given that the act of peeking would
++        leak the identity of the peeker to the joined users in the room (as
++        they would need to encrypt for the peeker).
++
++        If the room does not exist, the server returns a 404 error with
++        `M_NOT_FOUND`.
++
++        If the room does not allow peeking (that is, its
++        [`m.room.history_visibility`](/client-server-api/#mroomhistory_visibility) is not
++        `world_readable`), the server returns a 403 error with `M_FORBIDDEN`.
++        `m.room.join_rules` do not affect whether a room can be peeked into.
++
++        Otherwise, the server starts a peek for the calling device into the
++        given room. When a peek first starts, the current state of the room is
++        returned in the `peek` section of the next `/sync` response.
++
++        The server rate limits requests to this endpoint, returning a 429
++        error with `M_LIMIT_EXCEEDED` if the limit is exceeded.
++      operationId: peek
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: roomIdOrAlias
++          description: The room identifier or alias to peek into.
++          required: true
++          example: "#monkeys:matrix.org"
++          schema:
++            oneOf:
++              - type: string
++                format: mx-room-id
++                pattern: "^!"
++              - type: string
++                format: mx-room-alias
++                pattern: "^#"
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                servers:
++                  type: array
++                  description: |-
++                    The servers to attempt to peek through.
++                  example:
++                    - server1
++                    - server2
++                  items:
++                    type: string
++                    format: mx-server-name
++        required: false
++      responses:
++        "200":
++          description: The peek has been started or renewed.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  room_id:
++                    type: string
++                    description: The resolved room ID.
++                    format: mx-room-id
++                    pattern: "^!"
++                  peek_expiry_ts:
++                    type: integer
++                    format: int64
++                    description: |-
++                      A timestamp in milliseconds since the Unix epoch when the
++                      server will expire the peek if the client does not renew
++                      it.
++                    example: 1605534210000
++                required:
++                  - room_id
++                  - peek_expiry_ts
++              examples:
++                response:
++                  value: {
++                    "room_id": "!d41d8cd:matrix.org",
++                    "peek_expiry_ts": 1605534210000
++                  }
++        "400":
++          description: |-
++            The user is already joined to the room. A [standard error
++            response](/client-server-api/#standard-error-response) will be
++            returned with the `errcode` `M_BAD_STATE`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_BAD_STATE",
++                    "error": "You are already joined to this room."
++                  }
++        "403":
++          description: |-
++            The room does not allow peeking, because its
++            [`m.room.history_visibility`](/client-server-api/#mroomhistory_visibility) is not
++            `world_readable`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "You are not allowed to peek into this room."
++                  }
++        "404":
++          description: |-
++            The room does not exist. A [standard error
++            response](/client-server-api/#standard-error-response) will be
++            returned with the `errcode` `M_NOT_FOUND`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Room not found."
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - Room participation
++  "/v1/rooms/{roomId}/unpeek":
++    post:
++      summary: Stop peeking into a room.
++      description: |-
++        This API stops a peek into a room which was started by the calling
++        device with
++        [`POST /peek/{roomIdOrAlias}`](/client-server-api/#post_matrixclientv1peekroomidoralias).
++
++        The room will then be included in the `leave` section of the next
++        `/sync` response, including any events which occurred between the
++        previous `/sync` and the peek ending.
++
++        If the room is unknown, or was not previously being peeked into by the
++        calling device, the server returns a 400 error with `M_BAD_STATE`.
++      operationId: unpeek
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room identifier to stop peeking into.
++          required: true
++          example: "!d41d8cd:matrix.org"
++          schema:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              description: |-
++                An empty JSON object. No parameters are specified.
++        required: true
++      responses:
++        "200":
++          description: The peek has been stopped. The response has an empty body.
++        "400":
++          description: |-
++            The room is unknown, or was not previously being peeked into by the
++            calling device. A [standard error
++            response](/client-server-api/#standard-error-response) will be
++            returned with the `errcode` `M_BAD_STATE`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_BAD_STATE",
++                    "error": "You are not peeking into this room."
++                  }
++      tags:
++        - Room participation
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8008
++      basePath:
++        default: /_matrix/client
++components:
++  securitySchemes:
++    accessTokenBearer:
++      $ref: definitions/security.yaml#/accessTokenBearer
+diff --git a/data/api/client-server/sync.yaml b/data/api/client-server/sync.yaml
+index 9a38958..b67d7a7 100644
+--- a/data/api/client-server/sync.yaml
++++ b/data/api/client-server/sync.yaml
+@@ -362,6 +362,160 @@ paths:
+                                         title: ThreadedTotalNotificationCount
+                                         type: integer
+                                         description: The total number of unread notifications for this *thread*.
++                      peek:
++                        title: Peeked Rooms
++                        type: object
++                        description: |-
++                          The rooms that the requesting device is peeking
++                          into, mapped as room ID to room information. Has the
++                          same shape as `join`.
++
++                          While a peek into a room is active, any new events in
++                          the room cause that room to be included here, but only
++                          for the device with the active peek. When a peek first
++                          starts, the entire state of the room is included in the
++                          same way as when a room is first joined.
++
++                          If the client requests lazy-loading via
++                          `lazy_load_members`, redundant membership events are
++                          excluded in the same way as they are for joined rooms.
++
++                          If the user subsequently joins a room they are peeking,
++                          the room appears in `join` instead of `peek`. For
++                          devices which were already peeking into the room, the
++                          server should not include the entire room state for the
++                          room in the sync response, allowing the client to build
++                          on the state and history it has already received without
++                          re-sending it down `/sync`.
++                        patternProperties:
++                          "^!":
++                            x-pattern-format: mx-room-id
++                            title: Peeked Room
++                            type: object
++                            properties:
++                              summary:
++                                title: RoomSummary
++                                type: object
++                                description: |-
++                                  Information about the room which clients may need to
++                                  correctly render it to users.
++                                properties:
++                                  m.heroes:
++                                    type: array
++                                    description: |-
++                                      The users which can be used to generate a room name
++                                      if the room does not have one. Required if the room's
++                                      `m.room.name` or `m.room.canonical_alias` state events
++                                      are unset or empty.
++
++                                      This should be the first 5 members of the room, ordered
++                                      by stream ordering, which are joined or invited. The
++                                      list must never include the client's own user ID. When
++                                      no joined or invited members are available, this should
++                                      consist of the banned and left users. More than 5 members
++                                      may be provided, however less than 5 should only be provided
++                                      when there are less than 5 members to represent.
++
++                                      When lazy-loading room members is enabled, the membership
++                                      events for the heroes MUST be included in the `state`,
++                                      unless they are redundant. When the list of users changes,
++                                      the server notifies the client by sending a fresh list of
++                                      heroes. If there are no changes since the last sync, this
++                                      field may be omitted.
++                                    items:
++                                      type: string
++                                      format: mx-user-id
++                                      pattern: "^@"
++                                  m.joined_member_count:
++                                    type: integer
++                                    description: |-
++                                      The number of users with `membership` of `join`,
++                                      including the client's own user ID. If this field has
++                                      not changed since the last sync, it may be omitted.
++                                      Required otherwise.
++                                  m.invited_member_count:
++                                    type: integer
++                                    description: |-
++                                      The number of users with `membership` of `invite`.
++                                      If this field has not changed since the last sync, it
++                                      may be omitted. Required otherwise.
++                              state:
++                                title: State
++                                type: object
++                                description: |-
++                                  Updates to the state, between the time indicated by
++                                  the `since` parameter, and the **start** of the
++                                  `timeline` (or all state up to the **start** of the
++                                  `timeline`, if `since` is not given, or
++                                  `full_state` is true).
++
++                                  {{% boxes/note %}}
++                                  State updates for `m.room.member` events will
++                                  be incomplete if `lazy_load_members` is enabled in
++                                  the `/sync` filter, and only return the member events
++                                  required to display the senders of the timeline events
++                                  in this response.
++                                  {{% /boxes/note %}}
++
++                                  MUST be omitted if `use_state_after` was set to `true`
++                                  in the request.
++                                allOf:
++                                  - $ref: definitions/state_event_batch.yaml
++                              state_after:
++                                title: State
++                                type: object
++                                description: |-
++                                  Updates to the state, between the time indicated by
++                                  the `since` parameter, and the **end** of the
++                                  `timeline` (or all state up to the **end** of the
++                                  `timeline`, if `since` is not given, or
++                                  `full_state` is true).
++
++                                  {{% boxes/note %}}
++                                  State updates for `m.room.member` events will
++                                  be incomplete if `lazy_load_members` is enabled in
++                                  the `/sync` filter, and only return the member events
++                                  required to display the senders of the timeline events
++                                  in this response.
++                                  {{% /boxes/note %}}
++
++                                  If this field is set, even if it is empty, clients MUST
++                                  only update their local state with events in this list,
++                                  and MUST NOT update their local state with events in
++                                  `timeline`. If this field is not set, clients MUST update
++                                  their local state with events in `state` and `timeline`.
++
++                                  **Required** if `use_state_after` was set to `true` in the
++                                  request, even if it is empty.
++                                allOf:
++                                  - $ref: definitions/state_event_batch.yaml
++                              timeline:
++                                title: Timeline
++                                type: object
++                                description: |-
++                                  The timeline of messages and state changes in the
++                                  room.
++                                allOf:
++                                  - $ref: definitions/timeline_batch.yaml
++                              ephemeral:
++                                title: Ephemeral
++                                type: object
++                                description: |-
++                                  The new ephemeral events in the room (events that
++                                  aren't recorded in the timeline or state of the
++                                  room). In this version of the spec, these are
++                                  [typing notification](/client-server-api/#typing-notifications)
++                                  and [read receipt](/client-server-api/#receipts) events.
++                                allOf:
++                                  - $ref: definitions/event_batch.yaml
++                              account_data:
++                                title: Account Data
++                                type: object
++                                description: |-
++                                  The private data that this user has attached to
++                                  this room.
++                                allOf:
++                                  - $ref: definitions/event_batch.yaml
+                       invite:
+                         title: Invited Rooms
+                         type: object
+@@ -697,6 +851,50 @@ paths:
+                           }
+                         }
+                       },
++                      "peek": {
++                        "!somepeekedroom:example.com": {
++                          "state": {
++                            "events": [
++                              {
++                                "content": {
++                                  "avatar_url": "mxc://example.org/SFHyPlCeYUSFFxlgbQYZmoEoe",
++                                  "displayname": "Example user",
++                                  "membership": "join"
++                                },
++                                "event_id": "$143273976499sgjks:example.org",
++                                "origin_server_ts": 1432735824653,
++                                "sender": "@example:example.org",
++                                "state_key": "@example:example.org",
++                                "type": "m.room.member",
++                                "unsigned": {
++                                  "age": 45603,
++                                  "membership": "join"
++                                }
++                              }
++                            ]
++                          },
++                          "timeline": {
++                            "events": [
++                              {
++                                "content": {
++                                  "body": "This is an example text message",
++                                  "msgtype": "m.text"
++                                },
++                                "event_id": "$143273582443PhrSn:example.org",
++                                "origin_server_ts": 1432735824653,
++                                "sender": "@example:example.org",
++                                "type": "m.room.message",
++                                "unsigned": {
++                                  "age": 1234,
++                                  "membership": "join"
++                                }
++                              }
++                            ],
++                            "limited": true,
++                            "prev_batch": "t34-23535_0_0"
++                          }
++                        }
++                      },
+                       "leave": {}
+                     }
+                   }
