@@ -1,0 +1,204 @@
+diff --git a/data/api/client-server/batch_state.yaml b/data/api/client-server/batch_state.yaml
+new file mode 100644
+index 0000000..9aa09a3
+--- /dev/null
++++ b/data/api/client-server/batch_state.yaml
+@@ -0,0 +1,172 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Client-Server batch state API
++  version: 1.0.0
++paths:
++  "/rooms/{roomId}/batch_state/{txnId}":
++    put:
++      summary: Send a batch of state events to the given room.
++      description: |-
++        Sends multiple state events to a room in a single request. This extends the
++        usual way of [sending state events to a room](/client-server-api/#sending-events-to-a-room)
++        by allowing multiple events, with differing event types and state keys, to
++        be sent with a single request.
++
++        The body of the request is an ordered array of objects, each describing a
++        state event to send. At most 50 events can be included in the request body.
++
++        The body of the response contains an array with an entry for each event in
++        the request, in the same order. Each entry is the ID of the created event,
++        or `null` if that event could not be created.
++
++        This endpoint is authenticated and rate-limited.
++      operationId: sendBatchStateEvents
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room to set the state in.
++          required: true
++          example: "!636q39766251:example.com"
++          schema:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++        - in: path
++          name: txnId
++          description: |-
++            The [transaction ID](/client-server-api/#transaction-identifiers) for this
++            state update. Clients should generate an ID unique across requests with
++            the same access token; it will be used by the server to ensure idempotency
++            of requests.
++          required: true
++          example: "35"
++          schema:
++            type: string
++      requestBody:
++        required: true
++        content:
++          application/json:
++            schema:
++              type: array
++              maxItems: 50
++              description: |-
++                An ordered list of state events to send to the room.
++              items:
++                type: object
++                properties:
++                  event_type:
++                    type: string
++                    description: The type of event to send.
++                  state_key:
++                    type: string
++                    description: |-
++                      The state_key for the state to send. Defaults to the empty
++                      string.
++                  content:
++                    type: object
++                    description: |-
++                      The content object of the event; the fields in this object will vary
++                      depending on the type of event. See
++                      [Room Events](/client-server-api/#room-events) for the `m.` event
++                      specification.
++                required:
++                  - event_type
++                  - content
++              example: [
++                {
++                  "event_type": "m.room.membership",
++                  "state_key": "@alice:example.com",
++                  "content": {
++                    "membership": "join",
++                    "avatar_url": "mxc://localhost/SEsfnsuifSDFSSEF",
++                    "displayname": "Alice Margatroid"
++                  }
++                }
++              ]
++      responses:
++        "200":
++          description: |-
++            An array containing the IDs of the created events, in the same order as
++            the events in the request. If an event could not be created then `null` is
++            returned in its place.
++          content:
++            application/json:
++              schema:
++                type: array
++                description: |-
++                  The IDs of the created events, or `null` for events that could not be
++                  created.
++                items:
++                  type:
++                    - string
++                    - "null"
++                  format: mx-event-id
++                  pattern: "^\\$"
++                example: [
++                  "$YUwRidLecu:example.com"
++                ]
++        "400":
++          description: No events were successfully sent, for example because the
++            request is malformed.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_INVALID_PARAM",
++                    "error": "No events were sent"
++                  }
++        "403":
++          description: The sender doesn't have permission to send the event(s) into
++            the room.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "You do not have permission to send the event."
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - Room participation
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8008
++      basePath:
++        default: /_matrix/client/v1
++components:
++  securitySchemes:
++    accessTokenBearer:
++      $ref: definitions/security.yaml#/accessTokenBearer
+diff --git a/data/api/client-server/room_state.yaml b/data/api/client-server/room_state.yaml
+index f2d42e9..91f78ba 100644
+--- a/data/api/client-server/room_state.yaml
++++ b/data/api/client-server/room_state.yaml
+@@ -37,6 +37,8 @@ paths:
+         per their grammar/syntax and that they point to the room ID where the
+         state event is to be sent. Servers do not validate aliases which are
+         being removed or are already present in the state event.
++
++        This endpoint is rate-limited.
+       operationId: setRoomStateWithKey
+       security:
+         - accessTokenBearer: []
+@@ -136,6 +138,12 @@ paths:
+                     "errcode": "M_FORBIDDEN",
+                     "error": "You do not have permission to send the event."
+                   }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
+       tags:
+         - Room participation
+ servers:
