@@ -1,0 +1,283 @@
+diff --git a/data/event-schemas/examples/m.bridge_error.yaml b/data/event-schemas/examples/m.bridge_error.yaml
+new file mode 100644
+index 0000000..0016c1d
+--- /dev/null
++++ b/data/event-schemas/examples/m.bridge_error.yaml
+@@ -0,0 +1,14 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.bridge_error",
++  "content": {
++    "network": "Discord",
++    "affected_users": ["@discord_.*:example.org"],
++    "reason": "m.bridge_unavailable",
++    "time_to_permanent": 900,
++    "m.relates_to": {
++      "rel_type": "m.reference",
++      "event_id": "$some_event_id"
++    }
++  }
++}
+diff --git a/data/event-schemas/examples/m.bridge_error_revoke.yaml b/data/event-schemas/examples/m.bridge_error_revoke.yaml
+new file mode 100644
+index 0000000..bb75619
+--- /dev/null
++++ b/data/event-schemas/examples/m.bridge_error_revoke.yaml
+@@ -0,0 +1,10 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.bridge_error_revoke",
++  "content": {
++    "m.relates_to": {
++      "rel_type": "m.reference",
++      "event_id": "$some_event_id"
++    }
++  }
++}
+diff --git a/data/event-schemas/examples/m.bridge_retry.yaml b/data/event-schemas/examples/m.bridge_retry.yaml
+new file mode 100644
+index 0000000..f1ed8bf
+--- /dev/null
++++ b/data/event-schemas/examples/m.bridge_retry.yaml
+@@ -0,0 +1,10 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.bridge_retry",
++  "content": {
++    "m.relates_to": {
++      "rel_type": "m.reference",
++      "event_id": "$some_event_id"
++    }
++  }
++}
+diff --git a/data/event-schemas/schema/m.bridge_error.yaml b/data/event-schemas/schema/m.bridge_error.yaml
+new file mode 100644
+index 0000000..7edd2fa
+--- /dev/null
++++ b/data/event-schemas/schema/m.bridge_error.yaml
+@@ -0,0 +1,101 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++description: |-
++  Signals that a bridge was unable to deliver a previously sent event to the
++  foreign network it is connected to. The event being marked as failed is
++  referenced through an [`m.reference`](/client-server-api/#reference-relations)
++  relationship in `m.relates_to`.
++
++  The event is sent by the bridge. Since a room can be bridged to more than one
++  network, several `m.bridge_error` events can relate to the same event.
++
++  Where a bridge is unreachable, the homeserver can send this event on its
++  behalf by impersonating a user in the bridge's namespace, in which case
++  `m.bridge_unavailable` is used as the reason.
++properties:
++  content:
++    properties:
++      network:
++        type: string
++        description: |-
++          The name of the bridged network the error occurred on, such as
++          "Discord" or "Telegram".
++      affected_users:
++        type: array
++        description: |-
++          A list of regular expressions describing the users affected by the
++          error, similar to the user namespace regular expressions an
++          application service is configured with. For example,
++          `["@discord_.*:example.org"]`.
++        items:
++          type: string
++      reason:
++        type: string
++        enum:
++          - m.event_not_handled
++          - m.event_too_old
++          - m.foreign_network_error
++          - m.unknown_event
++          - m.bridge_unavailable
++          - m.no_permission
++        description: |-
++          The reason the event could not be delivered.
++
++          * `m.event_not_handled`: a generic error for when the bridge cannot
++            handle the event. Used as a fallback when no more specific reason
++            applies.
++          * `m.event_too_old`: the event is too old for the bridge to deliver it
++            in its original context.
++          * `m.foreign_network_error`: the foreign network permanently refused
++            to handle the event.
++          * `m.unknown_event`: the bridge does not know how to handle events of
++            this type. A bridge may choose to ignore events of a type instead of
++            emitting this error, and may emit it only for some subtypes of an
++            event.
++          * `m.bridge_unavailable`: the homeserver could not reach the bridge.
++          * `m.no_permission`: the bridge did not have the permission to handle
++            the event.
++      time_to_permanent:
++        type: integer
++        format: int64
++        description: |-
++          The time, in milliseconds from the sending of this event, after which
++          the error becomes permanent. While the error is younger than this,
++          clients can expect it might still be revoked. Once permanent, an error
++          should no longer be revoked. If this field is missing, the error is
++          never considered permanent.
++      m.relates_to:
++        description: |-
++          A reference to the event which failed to be delivered.
++        type: object
++        title: BridgeErrorRelatesTo
++        properties:
++          rel_type:
++            type: string
++            enum:
++              - m.reference
++            description: |-
++              The [relationship type](/client-server-api/#relationship-types) is
++              always `m.reference`.
++          event_id:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++            description: |-
++              The event ID of the event that failed to be delivered.
++        required:
++          - rel_type
++          - event_id
++    required:
++      - reason
++      - m.relates_to
++    type: object
++  type:
++    enum:
++      - m.bridge_error
++    type: string
++title: BridgeError
++type: object
+diff --git a/data/event-schemas/schema/m.bridge_error_revoke.yaml b/data/event-schemas/schema/m.bridge_error_revoke.yaml
+new file mode 100644
+index 0000000..1a96028
+--- /dev/null
++++ b/data/event-schemas/schema/m.bridge_error_revoke.yaml
+@@ -0,0 +1,51 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++description: |-
++  Revokes a bridge error after the event was successfully delivered on retry.
++  The event being delivered is referenced through an
++  [`m.reference`](/client-server-api/#reference-relations) relationship in
++  `m.relates_to`.
++
++  Revocation is not redaction: the `m.bridge_error` event remains in the room,
++  and the error is considered revoked only for the bridge that sent the
++  revocation. Any `m.bridge_error` relating to the same event and sent by the
++  same sender as this event is revoked; errors from other bridges are not.
++  Clients can display the revocation alongside the original event, for example
++  as "Delivered to Discord at 14:52.".
++properties:
++  content:
++    properties:
++      m.relates_to:
++        description: |-
++          A reference to the event whose error is being revoked.
++        type: object
++        title: BridgeErrorRevokeRelatesTo
++        properties:
++          rel_type:
++            type: string
++            enum:
++              - m.reference
++            description: |-
++              The [relationship type](/client-server-api/#relationship-types) is
++              always `m.reference`.
++          event_id:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++            description: |-
++              The event ID of the event whose error is being revoked.
++        required:
++          - rel_type
++          - event_id
++    required:
++      - m.relates_to
++    type: object
++  type:
++    enum:
++      - m.bridge_error_revoke
++    type: string
++title: BridgeErrorRevoke
++type: object
+diff --git a/data/event-schemas/schema/m.bridge_retry.yaml b/data/event-schemas/schema/m.bridge_retry.yaml
+new file mode 100644
+index 0000000..ed3c67a
+--- /dev/null
++++ b/data/event-schemas/schema/m.bridge_retry.yaml
+@@ -0,0 +1,61 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++description: |-
++  Requests that the bridge responsible for a failed delivery retries it. The
++  event being retried is referenced through an
++  [`m.reference`](/client-server-api/#reference-relations) relationship in
++  `m.relates_to`.
++
++  A client sends this event to the room so that all bridges can see it. Each
++  bridge looks at the senders of the `m.bridge_error` events relating to the same
++  event to determine whether it is responsible, and the responsible bridge
++  re-fetches the original event and attempts delivery again.
++
++  On a successful retry, the bridge revokes the error with an
++  `m.bridge_error_revoke` event. On an unsuccessful retry, the bridge may edit
++  the `m.bridge_error`'s content to reflect the new state, for example because
++  the reason changed or to communicate a new `time_to_permanent`.
++
++  Retrying may not make sense for every kind of error, for example
++  `m.unknown_event`, and clients may choose not to offer a retry option for
++  those, but retries are not otherwise restricted.
++
++  Retries are sent as permanent room events rather than as ephemeral data, so
++  that application services can observe them.
++properties:
++  content:
++    properties:
++      m.relates_to:
++        description: |-
++          A reference to the event whose delivery should be retried.
++        type: object
++        title: BridgeRetryRelatesTo
++        properties:
++          rel_type:
++            type: string
++            enum:
++              - m.reference
++            description: |-
++              The [relationship type](/client-server-api/#relationship-types) is
++              always `m.reference`.
++          event_id:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++            description: |-
++              The event ID of the event whose delivery should be retried.
++        required:
++          - rel_type
++          - event_id
++    required:
++      - m.relates_to
++    type: object
++  type:
++    enum:
++      - m.bridge_retry
++    type: string
++title: BridgeRetry
++type: object
