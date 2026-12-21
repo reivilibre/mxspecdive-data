@@ -1,0 +1,414 @@
+diff --git a/data/api/client-server/cross_signing.yaml b/data/api/client-server/cross_signing.yaml
+index ca5d1af..3b02e49 100644
+--- a/data/api/client-server/cross_signing.yaml
++++ b/data/api/client-server/cross_signing.yaml
+@@ -79,6 +79,13 @@ paths:
+                     request.
+                   allOf:
+                     - $ref: definitions/cross_signing_key.yaml
++                public_user_signing_key:
++                  description: |-
++                    Optional. The user\'s public user signing key. Must be signed by
++                    the user\'s master signing key and have `public-user` in its
++                    `usage` property.
++                  allOf:
++                    - $ref: definitions/cross_signing_key.yaml
+                 auth:
+                   description: |-
+                     Additional authentication information for the
+@@ -278,6 +285,202 @@ paths:
+                           error: Invalid signature
+       tags:
+         - End-to-end encryption
++  "/v1/keys/signatures/upload":
++    post:
++      summary: Upload and publish signatures.
++      description: |-
++        Publishes signatures made by the user for the devices and cross-signing
++        keys of users.
++
++        The signed JSON object must match the key previously uploaded or
++        retrieved for the given key ID, with the exception of the `signatures`
++        property, which contains the new signature(s) to add.
++
++        Signatures given in the `public` parameter are made public and may be
++        visible to any Matrix user. Signatures given in the `private` parameter
++        are only visible to the user who uploaded them.
++
++        This endpoint may be used as a replacement for
++        `/keys/signatures/upload`: signatures made by the user's self-signing
++        key are uploaded in `public`, and signatures made by the user's
++        user-signing key are uploaded in `private`.
++      operationId: uploadSignatures
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              title: Signatures
++              description: |-
++                The signatures to upload, and whether they are public or private.
++                At least one of `public` and `private` must be present.
++              properties:
++                public:
++                  description: |-
++                    A map from user ID to key ID to signed JSON object. These
++                    signatures will be published and will be visible to any Matrix
++                    user.
++                  allOf:
++                    - $ref: definitions/signed_user_keys.yaml
++                private:
++                  description: |-
++                    A map from user ID to key ID to signed JSON object. These
++                    signatures will only be visible to the user who uploaded them.
++                  allOf:
++                    - $ref: definitions/signed_user_keys.yaml
++              example: {
++                "public": {
++                  "@alice:example.com": {
++                    "HIJKLMN": {
++                      "user_id": "@alice:example.com",
++                      "device_id": "HIJKLMN",
++                      "algorithms": [
++                        "m.olm.v1.curve25519-aes-sha2",
++                        "m.megolm.v1.aes-sha2"
++                      ],
++                      "keys": {
++                        "curve25519:HIJKLMN": "base64+curve25519+key",
++                        "ed25519:HIJKLMN": "base64+ed25519+key"
++                      },
++                      "signatures": {
++                        "@alice:example.com": {
++                          "ed25519:base64+self+signing+public+key": "base64+signature+of+HIJKLMN"
++                        }
++                      }
++                    },
++                    "base64+master+public+key": {
++                      "user_id": "@alice:example.com",
++                      "usage": [
++                        "master"
++                      ],
++                      "keys": {
++                        "ed25519:base64+master+public+key": "base64+master+public+key"
++                      },
++                      "signatures": {
++                        "@alice:example.com": {
++                          "ed25519:HIJKLMN": "base64+signature+of+master+key"
++                        }
++                      }
++                    }
++                  },
++                  "@carol:example.com": {
++                    "carols+base64+master+public+key": {
++                      "user_id": "@carol:example.com",
++                      "keys": {
++                        "ed25519:carols+base64+master+public+key": "carols+base64+master+public+key"
++                      },
++                      "usage": [
++                        "master"
++                      ],
++                      "signatures": {
++                        "@alice:example.com": {
++                          "ed25519:alices+base64+public+user+signing+key": "base64+signature"
++                        }
++                      }
++                    }
++                  }
++                },
++                "private": {
++                  "@bob:example.com": {
++                    "bobs+base64+master+public+key": {
++                      "user_id": "@bob:example.com",
++                      "keys": {
++                        "ed25519:bobs+base64+master+public+key": "bobs+base64+master+public+key"
++                      },
++                      "usage": [
++                        "master"
++                      ],
++                      "signatures": {
++                        "@alice:example.com": {
++                          "ed25519:base64+user+signing+public+key": "base64+signature+of+bobs+master+key"
++                        }
++                      }
++                    }
++                  }
++                }
++              }
++        description: |-
++          A map from user ID to key ID to signed JSON objects containing the
++          signatures to be published.
++        required: true
++      responses:
++        "200":
++          description: The provided signatures were processed.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  failures:
++                    type: object
++                    description: |-
++                      A map from user ID to key ID to an error for any signatures
++                      that failed.  If a signature was invalid, the `errcode` will
++                      be set to `M_INVALID_SIGNATURE`.
++                    patternProperties:
++                      "^@":
++                        type: object
++                        x-pattern-format: mx-user-id
++                        additionalProperties:
++                          type: object
++                          title: Error
++                    example:
++                      "@alice:example.com":
++                        HIJKLMN:
++                          errcode: M_INVALID_SIGNATURE
++                          error: Invalid signature
++      tags:
++        - End-to-end encryption
++  "/v1/keys/signatures/delete":
++    post:
++      summary: Delete signatures.
++      description: Deletes signatures previously published by the user.
++      operationId: deleteSignatures
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              title: DeleteSignatures
++              description: |-
++                The signatures to delete, identified by the user ID and key ID of
++                the signed device or cross-signing key.
++              properties:
++                signatures:
++                  description: |-
++                    A map from user ID to key ID to signed JSON object, identifying
++                    the signatures to delete.
++                  allOf:
++                    - $ref: definitions/signed_user_keys.yaml
++              example: {
++                "signatures": {
++                  "@alice:example.com": {
++                    "HIJKLMN": {},
++                    "base64+master+public+key": {}
++                  },
++                  "@carol:example.com": {
++                    "carols+base64+master+public+key": {}
++                  }
++                }
++              }
++        description: |-
++          A map from user ID to key ID to an object, identifying the signatures
++          to be deleted.
++        required: true
++      responses:
++        "200":
++          description: The provided signatures were deleted.
++          content:
++            application/json:
++              schema:
++                type: object
++                example: {}
++      tags:
++        - End-to-end encryption
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+@@ -289,7 +492,7 @@ servers:
+       hostname:
+         default: localhost:8008
+       basePath:
+-        default: /_matrix/client/v3
++        default: /_matrix/client
+ components:
+   securitySchemes:
+     accessTokenBearer:
+diff --git a/data/api/client-server/definitions/cross_signing_key.yaml b/data/api/client-server/definitions/cross_signing_key.yaml
+index 32647e3..2fa8a5b 100644
+--- a/data/api/client-server/definitions/cross_signing_key.yaml
++++ b/data/api/client-server/definitions/cross_signing_key.yaml
+@@ -26,7 +26,7 @@ properties:
+       What the key is used for.
+     items:
+       type: string
+-      enum: ["master", "self_signing", "user_signing"]
++      enum: ["master", "self_signing", "user_signing", "public-user"]
+   keys:
+     type: object
+     additionalProperties:
+diff --git a/data/api/client-server/definitions/signed_user_keys.yaml b/data/api/client-server/definitions/signed_user_keys.yaml
+new file mode 100644
+index 0000000..07c434f
+--- /dev/null
++++ b/data/api/client-server/definitions/signed_user_keys.yaml
+@@ -0,0 +1,40 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++type: object
++title: SignedUserKeys
++description: |-
++  A map from user ID to a map of key ID to a signed JSON object.  The signed
++  JSON object is a device key or a cross-signing key, with the exception of
++  the `signatures` property, which contains the signature(s) to add.
++patternProperties:
++  "^@":
++    x-pattern-format: mx-user-id
++    type: object
++    description: |-
++      A map from key ID to a signed JSON object.
++    additionalProperties:
++      type: object
++    example:
++      HIJKLMN:
++        user_id: "@alice:example.com"
++        device_id: HIJKLMN
++        algorithms:
++          - m.olm.v1.curve25519-aes-sha2
++          - m.megolm.v1.aes-sha2
++        keys:
++          curve25519:HIJKLMN: base64+curve25519+key
++          ed25519:HIJKLMN: base64+ed25519+key
++        signatures:
++          "@alice:example.com":
++            ed25519:base64+self+signing+public+key: base64+signature+of+HIJKLMN
+diff --git a/data/api/client-server/keys.yaml b/data/api/client-server/keys.yaml
+index 44f1ee2..a4eacf5 100644
+--- a/data/api/client-server/keys.yaml
++++ b/data/api/client-server/keys.yaml
+@@ -277,10 +277,39 @@ paths:
+                         usage:
+                           - user_signing
+                         keys:
+-                          ed25519:base64+user+signing+public+key: base64+user+signing+master+public+key
++                          ed25519:base64+user+signing+public+key: base64+user+signing+public+key
+                         signatures:
+                           "@alice:example.com":
+                             ed25519:base64+master+public+key: signature+of+user+signing+key
++                  public_user_signing_keys:
++                    type: object
++                    description: |-
++                      Information on the public user signing keys of the queried
++                      users. A map from user ID, to public user signing key
++                      information.
++
++                      In addition to the signatures described under `master_keys`,
++                      master signing keys are returned with the public user
++                      signing signatures uploaded by other users, and public user
++                      signing keys are returned with the signatures made by other
++                      users' public user signing keys. For the user's own
++                      user-signing key, the signatures uploaded via the `private`
++                      parameter of `/keys/signatures/upload` are returned.
++                    patternProperties:
++                      "^@":
++                        x-pattern-format: mx-user-id
++                        allOf:
++                          - $ref: definitions/cross_signing_key.yaml
++                    example:
++                      "@alice:example.com":
++                        user_id: "@alice:example.com"
++                        usage:
++                          - public-user
++                        keys:
++                          ed25519:base64+public+user+signing+public+key: base64+public+user+signing+public+key
++                        signatures:
++                          "@alice:example.com":
++                            ed25519:base64+master+public+key: signature+of+public+user+signing+key
+       tags:
+         - End-to-end encryption
+   /keys/claim:
+diff --git a/data/api/server-server/user_keys.yaml b/data/api/server-server/user_keys.yaml
+index 8af3993..5593f3b 100644
+--- a/data/api/server-server/user_keys.yaml
++++ b/data/api/server-server/user_keys.yaml
+@@ -235,6 +235,36 @@ paths:
+                         signatures:
+                           "@alice:example.com":
+                             ed25519:base64+master+public+key: signature+of+self+signing+key
++                  public_user_signing_keys:
++                    type: object
++                    description: |-
++                      Information on the public user signing keys of the queried
++                      users. A map from user ID, to public user signing key
++                      information.  For each key, the
++                      information returned will be the same as uploaded via
++                      `/keys/device_signing/upload`.
++
++                      Master signing keys and public user signing keys are returned
++                      with the signatures of them uploaded by other users via the
++                      `public` parameter of `/keys/signatures/upload`. The
++                      requesting user's own user-signing key is returned with the
++                      signatures uploaded via the `private` parameter of
++                      `/keys/signatures/upload`.
++                    patternProperties:
++                      "^@":
++                        x-pattern-format: mx-user-id
++                        allOf:
++                          - $ref: ../client-server/definitions/cross_signing_key.yaml
++                    example:
++                      "@alice:example.com":
++                        user_id: "@alice:example.com"
++                        usage:
++                          - public-user
++                        keys:
++                          ed25519:base64+public+user+signing+public+key: base64+public+user+signing+public+key
++                        signatures:
++                          "@alice:example.com":
++                            ed25519:base64+master+public+key: signature+of+public+user+signing+key
+                 required:
+                   - device_keys
+               examples:
+diff --git a/data/event-schemas/examples/m.trust.transitive.yaml b/data/event-schemas/examples/m.trust.transitive.yaml
+new file mode 100644
+index 0000000..0596f35
+--- /dev/null
++++ b/data/event-schemas/examples/m.trust.transitive.yaml
+@@ -0,0 +1,5 @@
++{
++  "$ref": "core/event.json",
++  "type": "m.trust.transitive",
++  "content": {}
++}
+diff --git a/data/event-schemas/schema/m.trust.transitive.yaml b/data/event-schemas/schema/m.trust.transitive.yaml
+new file mode 100644
+index 0000000..4af97f0
+--- /dev/null
++++ b/data/event-schemas/schema/m.trust.transitive.yaml
+@@ -0,0 +1,22 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++title: Trust Transitive
++type: object
++description: |-
++  Information about which users the user trusts to verify other users.
++
++  This event is stored in account data and its content is encrypted using
++  [Secret Storage](/client-server-api/#secret-storage).
++properties:
++  content:
++    type: object
++    description: |-
++      The trusted users, however the format of this object has not yet been
++      defined.
++  type:
++    type: string
++    enum:
++      - m.trust.transitive
