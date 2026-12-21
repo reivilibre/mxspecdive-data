@@ -1,0 +1,721 @@
+diff --git a/data/api/client-server/create_room.yaml b/data/api/client-server/create_room.yaml
+index 394cd11..ef62cc7 100644
+--- a/data/api/client-server/create_room.yaml
++++ b/data/api/client-server/create_room.yaml
+@@ -215,6 +215,7 @@ paths:
+                     `private_chat`.
+                 is_direct:
+                   type: boolean
++                  deprecated: true
+                   description: |-
+                     This flag makes the server set the `is_direct` flag on the
+                     `m.room.member` events sent to the users in `invite` and
+diff --git a/data/api/client-server/definitions/sync_room_summary.yaml b/data/api/client-server/definitions/sync_room_summary.yaml
+new file mode 100644
+index 0000000..af3881f
+--- /dev/null
++++ b/data/api/client-server/definitions/sync_room_summary.yaml
+@@ -0,0 +1,72 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++title: RoomSummary
++type: object
++description: |-
++  Information about the room which clients may need to
++  correctly render it to users.
++properties:
++  m.heroes:
++    type: array
++    description: |-
++      The users which can be used to generate a room name
++      if the room does not have one. Required if the room's
++      `m.room.name` or `m.room.canonical_alias` state events
++      are unset or empty.
++
++      This should be the first 5 members of the room, ordered
++      by stream ordering, which are joined or invited. The
++      list must never include the client's own user ID. When
++      no joined or invited members are available, this should
++      consist of the banned and left users. More than 5 members
++      may be provided, however less than 5 should only be provided
++      when there are less than 5 members to represent.
++
++      When lazy-loading room members is enabled, the membership
++      events for the heroes MUST be included in the `state`,
++      unless they are redundant. When the list of users changes,
++      the server notifies the client by sending a fresh list of
++      heroes. If there are no changes since the last sync, this
++      field may be omitted.
++    items:
++      type: string
++      format: mx-user-id
++      pattern: "^@"
++  m.joined_member_count:
++    type: integer
++    description: |-
++      The number of users with `membership` of `join`,
++      including the client's own user ID. If this field has
++      not changed since the last sync, it may be omitted.
++      Required otherwise.
++  m.invited_member_count:
++    type: integer
++    description: |-
++      The number of users with `membership` of `invite`.
++      If this field has not changed since the last sync, it
++      may be omitted. Required otherwise.
++  m.kind:
++    type:
++      - string
++      - "null"
++    enum:
++      - m.dm
++      - null
++    description: |-
++      The kind of the room when the server has identified it as a
++      direct chat. `m.dm` indicates that the room is a direct chat,
++      while `null` indicates that the room is of an unknown or
++      irrelevant kind. Mandatory for direct chats and may be omitted
++      if it has not changed since the last sync.
+diff --git a/data/api/client-server/dms.yaml b/data/api/client-server/dms.yaml
+new file mode 100644
+index 0000000..24a0a26
+--- /dev/null
++++ b/data/api/client-server/dms.yaml
+@@ -0,0 +1,370 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Client-Server Direct Messaging API
++  version: 1.0.0
++paths:
++  /create_dm:
++    post:
++      summary: Create a direct chat room.
++      description: |-
++        Creates a direct chat room, or returns the ID of an existing direct chat room
++        between the important users.
++
++        The server creates the room as follows:
++
++        1. An `m.room.create` event is created, along with a default
++           `m.room.power_levels` event.
++
++        2. An `m.room.join_rules` event with a `join_rule` of `invite` and a
++           `rejoin_rule` of `join` is set.
++
++        3. An `m.room.history_visibility` event with a `history_visibility` of
++           `invited` is set.
++
++        4. An `m.room.guest_access` event with a `guest_access` of `can_join` is
++           set.
++
++        5. An `m.room.encryption` event is set using the most preferred Megolm
++           algorithm in the specification.
++
++        6. An `m.room.power_levels` event is set with the following non-default
++           structure:
++
++           ```json
++           {
++             "events_default": 0,
++             "state_default": 50,
++             "users_default": 0,
++             "ban": 50,
++             "invite": 50,
++             "kick": 50,
++             "redact": 50,
++             "notifications": {
++               "room": 50
++             },
++             "events": {
++               "m.room.name": 100,
++               "m.room.avatar": 100,
++               "m.room.topic": 100,
++               "m.room.history_visibility": 100,
++               "m.room.power_levels": 100,
++               "m.room.join_rules": 100,
++               "m.room.encryption": 100,
++               "m.room.canonical_alias": 100
++             },
++             "users": {
++               "<user ID>": 50
++             },
++             "third_party_users": {
++               "<3pid invite>": 50
++             }
++           }
++           ```
++
++           The users invited to the room, including the creator, and the third-party
++           users invited to the room are given a power level of 50, and are considered
++           important users. This power level event is applied after the invites have
++           been sent, so that third-party users can be given power. Servers may use
++           this power level event when creating the room if there are no third-party
++           invites to send.
++
++        7. The users in `invite` and `invite_3pid` are invited. The membership events
++           for the invited users and the creator, and the `m.room.third_party_invite`
++           events for the third-party invites, MUST have `"m.dm": true` in their
++           content.
++
++        If the server already knows of a direct chat between the important users,
++        it MUST return the ID of that room instead. Important users who have left the
++        room MUST be explicitly re-invited. If the user making the request is not in
++        that room, the server MUST attempt to rejoin them to it; if the rejoin fails,
++        the server should consider the existing room soft-tombstoned and create a new
++        room. Servers MUST NOT automatically join the user to the room.
++
++        This endpoint requires authentication and can be rate-limited.
++      operationId: createDm
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                room_version:
++                  type: string
++                  description: |-
++                    The room version to set for the room. If not provided, the homeserver is
++                    to use its configured default. If provided, the homeserver will return a
++                    400 error with the errcode `M_UNSUPPORTED_ROOM_VERSION` if it does not
++                    support the room version.
++                  example: "12"
++                invite:
++                  type: array
++                  description: |-
++                    A list of user IDs to invite to the room. This will tell the
++                    server to invite everyone in the list to the newly created room.
++                  items:
++                    type: string
++                    format: mx-user-id
++                    pattern: "^@"
++                invite_3pid:
++                  type: array
++                  description: |-
++                    A list of objects representing third-party IDs to invite into
++                    the room.
++                  items:
++                    $ref: definitions/invite_3pid.yaml
++                creation_content:
++                  title: CreationContent
++                  type: object
++                  description: |-
++                    Extra keys, such as `m.federate`, to be added to the content
++                    of the [`m.room.create`](/client-server-api/#mroomcreate) event.
++
++                    The server will overwrite the following
++                    keys: `creator`, `room_version`. Future versions of the specification
++                    may allow the server to overwrite other keys.
++              example: {
++                "room_version": "12",
++                "invite": ["@bob:example.com"]
++              }
++        required: true
++      responses:
++        "200":
++          description: Information about the created room.
++          content:
++            application/json:
++              schema:
++                type: object
++                description: Information about the created room.
++                properties:
++                  room_id:
++                    type: string
++                    description: The created room's ID.
++                    format: mx-room-id
++                    pattern: "^!"
++                required:
++                  - room_id
++              examples:
++                response:
++                  value: {
++                    "room_id": "!sefiuhWgwghwWgh:example.com"
++                  }
++        "400":
++          description: |-
++            The request is invalid. A meaningful `errcode` and description
++            error text will be returned. Example reasons for rejection include:
++
++            - The request body is malformed (`errcode` set to `M_BAD_JSON`
++              or `M_NOT_JSON`).
++
++            - The homeserver doesn't support the requested room version, or
++              one or more users being invited to the new room are residents
++              of a homeserver which does not support the requested room version.
++              The `errcode` will be `M_UNSUPPORTED_ROOM_VERSION` in these
++              cases.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++        "403":
++          description: Creating the room is not allowed.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - Room creation
++  "/user/{userId}/dms":
++    get:
++      summary: Lists the direct chats for a user.
++      description: |-
++        Retrieves the direct chats the server has identified for the user. The
++        `important` array for each room does not include the user themselves.
++      operationId: getUserDms
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: userId
++          description: |-
++            The ID of the user to list direct chats for. The access token must
++            be authorised to make requests for this user ID.
++          required: true
++          example: "@alice:example.org"
++          schema:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++      responses:
++        "200":
++          description: The direct chats for the user.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  dms:
++                    type: object
++                    description: |-
++                      The direct chats, keyed by room ID.
++                    patternProperties:
++                      "^!":
++                        x-pattern-format: mx-room-id
++                        title: DirectChat
++                        type: object
++                        properties:
++                          important:
++                            type: array
++                            description: |-
++                              The important users of the direct chat. Does not include the
++                              user themselves.
++                            items:
++                              type: string
++                              format: mx-user-id
++                              pattern: "^@"
++                        required:
++                          - important
++                    example: {
++                      "!a:example.org": {
++                        "important": ["@alice:example.org"]
++                      },
++                      "!c:example.org": {
++                        "important": ["@alice:example.org", "@bob:example.org"]
++                      }
++                    }
++                required:
++                  - dms
++              examples:
++                response:
++                  value: {
++                    "dms": {
++                      "!a:example.org": {
++                        "important": ["@alice:example.org"]
++                      },
++                      "!c:example.org": {
++                        "important": ["@alice:example.org", "@bob:example.org"]
++                      }
++                    }
++                  }
++        "403":
++          description: |-
++            The access token is not authorised to make requests for this user ID.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++      tags:
++        - Room membership
++  "/user/{userId}/dm":
++    get:
++      summary: Finds a direct chat involving the given users.
++      description: |-
++        Finds a direct chat involving the user and the users given by the
++        `involves` parameter.
++
++        It is a bad request if the user asks for a direct chat involving
++        themselves. If no direct chat exists involving the users, an empty object
++        is returned.
++      operationId: getUserDm
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: userId
++          description: |-
++            The ID of the user to find a direct chat for. The access token must
++            be authorised to make requests for this user ID.
++          required: true
++          example: "@alice:example.org"
++          schema:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++        - in: query
++          name: involves
++          description: |-
++            A user to find a direct chat involving. May be given multiple times.
++            It is a bad request if this includes the user themselves.
++          required: true
++          example:
++            - "@bob:example.org"
++          schema:
++            type: array
++            items:
++              type: string
++              format: mx-user-id
++              pattern: "^@"
++      responses:
++        "200":
++          description: |-
++            The direct chat involving the users, if one exists.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  room_id:
++                    type: string
++                    description: |-
++                      The room ID of the direct chat involving the users. Omitted if no
++                      such direct chat exists.
++                    format: mx-room-id
++                    pattern: "^!"
++              examples:
++                response:
++                  value: {
++                    "room_id": "!c:example.org"
++                  }
++        "400":
++          description: |-
++            The request is invalid, such as the `involves` parameter including the
++            user themselves.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++        "403":
++          description: |-
++            The access token is not authorised to make requests for this user ID.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++      tags:
++        - Room membership
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8008
++      basePath:
++        default: /_matrix/client/v1
++components:
++  securitySchemes:
++    accessTokenBearer:
++      $ref: definitions/security.yaml#accessTokenBearer
+diff --git a/data/api/client-server/sync.yaml b/data/api/client-server/sync.yaml
+index 9a38958..cd7c47c 100644
+--- a/data/api/client-server/sync.yaml
++++ b/data/api/client-server/sync.yaml
+@@ -178,51 +178,7 @@ paths:
+                             type: object
+                             properties:
+                               summary:
+-                                title: RoomSummary
+-                                type: object
+-                                description: |-
+-                                  Information about the room which clients may need to
+-                                  correctly render it to users.
+-                                properties:
+-                                  m.heroes:
+-                                    type: array
+-                                    description: |-
+-                                      The users which can be used to generate a room name
+-                                      if the room does not have one. Required if the room's
+-                                      `m.room.name` or `m.room.canonical_alias` state events
+-                                      are unset or empty.
+-
+-                                      This should be the first 5 members of the room, ordered
+-                                      by stream ordering, which are joined or invited. The
+-                                      list must never include the client's own user ID. When
+-                                      no joined or invited members are available, this should
+-                                      consist of the banned and left users. More than 5 members
+-                                      may be provided, however less than 5 should only be provided
+-                                      when there are less than 5 members to represent.
+-
+-                                      When lazy-loading room members is enabled, the membership
+-                                      events for the heroes MUST be included in the `state`,
+-                                      unless they are redundant. When the list of users changes,
+-                                      the server notifies the client by sending a fresh list of
+-                                      heroes. If there are no changes since the last sync, this
+-                                      field may be omitted.
+-                                    items:
+-                                      type: string
+-                                      format: mx-user-id
+-                                      pattern: "^@"
+-                                  m.joined_member_count:
+-                                    type: integer
+-                                    description: |-
+-                                      The number of users with `membership` of `join`,
+-                                      including the client's own user ID. If this field has
+-                                      not changed since the last sync, it may be omitted.
+-                                      Required otherwise.
+-                                  m.invited_member_count:
+-                                    type: integer
+-                                    description: |-
+-                                      The number of users with `membership` of `invite`.
+-                                      If this field has not changed since the last sync, it
+-                                      may be omitted. Required otherwise.
++                                $ref: definitions/sync_room_summary.yaml
+                               state:
+                                 title: State
+                                 type: object
+@@ -374,6 +330,8 @@ paths:
+                             title: Invited Room
+                             type: object
+                             properties:
++                              summary:
++                                $ref: definitions/sync_room_summary.yaml
+                               invite_state:
+                                 title: InviteState
+                                 type: object
+@@ -532,7 +490,8 @@ paths:
+                               "@bob:example.com"
+                             ],
+                             "m.joined_member_count": 2,
+-                            "m.invited_member_count": 0
++                            "m.invited_member_count": 0,
++                            "m.kind": "m.dm"
+                           },
+                           "state": {
+                             "events": [
+diff --git a/data/event-schemas/examples/m.direct_merged.yaml b/data/event-schemas/examples/m.direct_merged.yaml
+new file mode 100644
+index 0000000..5d78415
+--- /dev/null
++++ b/data/event-schemas/examples/m.direct_merged.yaml
+@@ -0,0 +1,10 @@
++{
++  "$ref": "core/event.json",
++  "type": "m.direct_merged",
++  "content": {
++    "rooms": [
++      "!abcdefgh:example.com",
++      "!hgfedcba:example.com"
++    ]
++  }
++}
+diff --git a/data/event-schemas/examples/m.room.join_rules$rejoin_rule.yaml b/data/event-schemas/examples/m.room.join_rules$rejoin_rule.yaml
+new file mode 100644
+index 0000000..91ec536
+--- /dev/null
++++ b/data/event-schemas/examples/m.room.join_rules$rejoin_rule.yaml
+@@ -0,0 +1,9 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.room.join_rules",
++  "state_key": "",
++  "content": {
++    "join_rule": "invite",
++    "rejoin_rule": "join"
++  }
++}
+diff --git a/data/event-schemas/examples/m.room.member$m.dm.yaml b/data/event-schemas/examples/m.room.member$m.dm.yaml
+new file mode 100644
+index 0000000..35cdbb7
+--- /dev/null
++++ b/data/event-schemas/examples/m.room.member$m.dm.yaml
+@@ -0,0 +1,10 @@
++{
++  "$ref": "core/state_event.json",
++  "state_key": "@alice:example.org",
++  "sender": "@alice:example.org",
++  "type": "m.room.member",
++  "content": {
++    "membership": "join",
++    "m.dm": true
++  }
++}
+diff --git a/data/event-schemas/examples/m.room.third_party_invite$m.dm.yaml b/data/event-schemas/examples/m.room.third_party_invite$m.dm.yaml
+new file mode 100644
+index 0000000..215ce5d
+--- /dev/null
++++ b/data/event-schemas/examples/m.room.third_party_invite$m.dm.yaml
+@@ -0,0 +1,11 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.room.third_party_invite",
++  "state_key": "pc98",
++  "content": {
++    "display_name": "Alice Margatroid",
++    "key_validity_url": "https://magic.forest/verifykey",
++    "public_key": "abc123",
++    "m.dm": true
++  }
++}
+diff --git a/data/event-schemas/schema/m.direct.yaml b/data/event-schemas/schema/m.direct.yaml
+index 0f9bccc..0f49119 100644
+--- a/data/event-schemas/schema/m.direct.yaml
++++ b/data/event-schemas/schema/m.direct.yaml
+@@ -26,4 +26,5 @@ properties:
+       - m.direct
+     type: string
+ title: Direct Chat Mapping
++deprecated: true
+ type: object
+diff --git a/data/event-schemas/schema/m.direct_merged.yaml b/data/event-schemas/schema/m.direct_merged.yaml
+new file mode 100644
+index 0000000..6228225
+--- /dev/null
++++ b/data/event-schemas/schema/m.direct_merged.yaml
+@@ -0,0 +1,41 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++description: |-
++  Sent by the server to indicate that it has migrated the user's direct chats from the `m.direct`
++  account data. Clients SHOULD assume that the server has not migrated the user's direct chats
++  until this event is sent.
++
++  To migrate a user, the server reads the room IDs from their `m.direct` account data, ignoring the
++  associated user IDs, and identifies each room as a direct chat or not using the rules for
++  identifying direct chats. If a room has no `rejoin_rule`, the server treats it as `join` for
++  identification and attempts to set it to `join`; if that fails, the room is not considered a
++  direct chat. Identification may involve conflict resolution. The server then sends this event
++  with `rooms` listing every room ID it iterated over, regardless of the result.
++
++  Servers SHOULD also migrate additions to `m.direct` made after the user has been migrated, and
++  SHOULD leave removals from `m.direct` unhandled. Servers MAY skip the migration for users
++  whose `m.direct` account data does not list any rooms.
++properties:
++  content:
++    properties:
++      rooms:
++        description: |-
++          The room IDs the server considered while migrating the user's direct chats, regardless
++          of whether each room was identified as a direct chat.
++        type: array
++        items:
++          type: string
++          format: mx-room-id
++          pattern: "^!"
++    required:
++      - rooms
++    type: object
++  type:
++    enum:
++      - m.direct_merged
++    type: string
++title: Direct Chat Migration Marker
++type: object
+diff --git a/data/event-schemas/schema/m.room.join_rules.yaml b/data/event-schemas/schema/m.room.join_rules.yaml
+index b87e5b2..04f9c7f 100644
+--- a/data/event-schemas/schema/m.room.join_rules.yaml
++++ b/data/event-schemas/schema/m.room.join_rules.yaml
+@@ -32,6 +32,14 @@ properties:
+           - restricted
+           - knock_restricted
+         type: string
++      rejoin_rule:
++        description: |-
++          The rule used to determine whether a user who has previously left or been
++          kicked from the room may rejoin it.
++        enum:
++          - invite
++          - join
++        type: string
+       allow:
+         x-addedInMatrixVersion: "1.2"
+         description: |-
+diff --git a/data/event-schemas/schema/m.room.member.yaml b/data/event-schemas/schema/m.room.member.yaml
+index 7be9c1c..ba530c9 100644
+--- a/data/event-schemas/schema/m.room.member.yaml
++++ b/data/event-schemas/schema/m.room.member.yaml
+@@ -70,10 +70,17 @@ properties:
+           - ban
+         type: string
+       is_direct:
++        deprecated: true
+         description: |-
+           Flag indicating if the room containing this event was created with the intention of being
+           a direct chat. See [Direct Messaging](/client-server-api/#direct-messaging).
+         type: boolean
++      m.dm:
++        description: |-
++          Flag indicating whether this membership event relates to a direct chat when `true`.
++          Servers maintain this flag for the memberships of the important users in a direct chat
++          and consider a value of `false` the same as the field not being present.
++        type: boolean
+       join_authorised_via_users_server:
+         x-addedInMatrixVersion: "1.2"
+         type: string
+diff --git a/data/event-schemas/schema/m.room.third_party_invite.yaml b/data/event-schemas/schema/m.room.third_party_invite.yaml
+index 704e029..2471f2b 100644
+--- a/data/event-schemas/schema/m.room.third_party_invite.yaml
++++ b/data/event-schemas/schema/m.room.third_party_invite.yaml
+@@ -59,6 +59,12 @@ properties:
+           title: PublicKeys
+           type: object
+         type: array
++      m.dm:
++        description: |-
++          Flag indicating whether this third-party invite relates to a direct chat when `true`.
++          When the invite is claimed, the value of this field must be copied to the generated
++          membership event.
++        type: boolean
+     required:
+       - display_name
+       - key_validity_url
