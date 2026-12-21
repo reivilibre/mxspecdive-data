@@ -1,0 +1,204 @@
+diff --git a/data/api/client-server/content-repo.yaml b/data/api/client-server/content-repo.yaml
+index 82bd3c2..a6697af 100644
+--- a/data/api/client-server/content-repo.yaml
++++ b/data/api/client-server/content-repo.yaml
+@@ -234,6 +234,107 @@ paths:
+           $ref: '#/components/responses/rateLimited'
+       tags:
+         - Media
++  "/media/v1/clone/{serverName}/{mediaId}":
++    post:
++      summary: Clone a media item to a new `mxc://` URI.
++      description: |-
++        Creates a new `mxc://` URI on the local homeserver which refers to the
++        same underlying content as the given `mxc://` URI, by looking up the hash
++        that the given URI's media is stored under and creating a new URI
++        referencing that hash.
++
++        If the media identified by the given `mxc://` URI is remote, the server
++        looks up the MXC-to-hash mapping from the server named in the URI using
++        [`GET /_matrix/federation/v1/media/hash`](/server-server-api/#get_matrixfederationv1mediahash).
++        If that mapping could not be fetched, the server responds with a 503 error.
++      operationId: cloneContent
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - $ref: '#/components/parameters/serverName'
++        - $ref: '#/components/parameters/mediaId'
++      responses:
++        "200":
++          description: The cloned [`mxc://` URI](/client-server-api/#matrix-content-mxc-uris).
++          content:
++            application/json:
++              schema:
++                type: object
++                required:
++                  - m.clone.mxc
++                properties:
++                  m.clone.mxc:
++                    type: string
++                    format: mx-mxc-uri
++                    pattern: "^mxc:\\/\\/"
++                    description: |-
++                      The newly created [`mxc://` URI](/client-server-api/#matrix-content-mxc-uris),
++                      which refers to the same content as the URI given in the path.
++                    example: mxc://local.server/media_id
++              examples:
++                response:
++                  value: {
++                    "m.clone.mxc": "mxc://local.server/media_id"
++                  }
++        "429":
++          $ref: '#/components/responses/rateLimited'
++        "503":
++          description: |-
++            The MXC-to-hash mapping could not be fetched from the remote server.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++      tags:
++        - Media
++  "/media/v1/hash/{serverName}/{mediaId}":
++    get:
++      summary: Retrieve the hash of a media item.
++      description: |-
++        Retrieves the hash that the media identified by the given `mxc://` URI is
++        stored under.
++
++        If the media identified by the given `mxc://` URI is remote, the server
++        looks up the MXC-to-hash mapping from the server named in the URI using
++        [`GET /_matrix/federation/v1/media/hash`](/server-server-api/#get_matrixfederationv1mediahash).
++        If that mapping could not be fetched, the server responds with a 503 error.
++      operationId: getContentHash
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - $ref: '#/components/parameters/serverName'
++        - $ref: '#/components/parameters/mediaId'
++      responses:
++        "200":
++          description: The hash of the requested media.
++          content:
++            application/json:
++              schema:
++                type: object
++                required:
++                  - m.mxc.hash
++                properties:
++                  m.mxc.hash:
++                    type: string
++                    description: |-
++                      The hash of the media, as a hex-encoded string.
++                    example: "1234567890abcdef"
++              examples:
++                response:
++                  value: {
++                    "m.mxc.hash": "1234567890abcdef"
++                  }
++        "429":
++          $ref: '#/components/responses/rateLimited'
++        "503":
++          description: |-
++            The MXC-to-hash mapping could not be fetched from the remote server.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++      tags:
++        - Media
+   "/media/v3/download/{serverName}/{mediaId}":
+     get:
+       deprecated: true
+diff --git a/data/api/server-server/content_repository.yaml b/data/api/server-server/content_repository.yaml
+index 66439b7..7a3ca75 100644
+--- a/data/api/server-server/content_repository.yaml
++++ b/data/api/server-server/content_repository.yaml
+@@ -231,6 +231,87 @@ paths:
+           $ref: '#/components/responses/notYetUploaded'
+       tags:
+         - Media
++  /media/hash:
++    get:
++      summary: Fetch the hash of a media item.
++      description: |-
++        Fetches the hash that the media with the given media ID is stored under.
++        This is the hash corresponding to the media's `mxc://` URI.
++      operationId: getMediaHash
++      security:
++        - signedRequest: []
++      parameters:
++        - in: query
++          name: media_id
++          required: true
++          description: |-
++            The local part of an `mxc://` URI (the media ID) for which the hash
++            is queried.
++          example: ascERGshawAWawugaAcauga
++          schema:
++            type: string
++      responses:
++        "200":
++          description: The hash of the requested media.
++          content:
++            application/octet-stream:
++              schema:
++                description: |-
++                  **Required.** The pure-binary encoding of the hash of the media.
++        "404":
++          description: The media ID does not exist.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Media ID not found"
++                  }
++      tags:
++        - Media
++  "/media/fetch/{hash}":
++    get:
++      summary: Fetch the content stored under a hash.
++      description: |-
++        Fetches the blob of data corresponding to the given hash.
++      operationId: getMediaByHash
++      security:
++        - signedRequest: []
++      parameters:
++        - in: path
++          name: hash
++          required: true
++          description: The hash of the media to fetch.
++          example: "1234567890abcdef"
++          schema:
++            type: string
++      responses:
++        "200":
++          description: The blob of data corresponding to the given hash.
++          content:
++            application/octet-stream:
++              schema:
++                description: |-
++                  **Required.** The blob of data corresponding to the hash.
++        "404":
++          description: The hash-media was not found.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Hash-media not found"
++                  }
++        "429":
++          $ref: '#/components/responses/rateLimited'
++      tags:
++        - Media
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
