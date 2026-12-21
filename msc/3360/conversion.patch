@@ -1,0 +1,235 @@
+diff --git a/data/api/client-server/sync.yaml b/data/api/client-server/sync.yaml
+index 9a38958..e5f2947 100644
+--- a/data/api/client-server/sync.yaml
++++ b/data/api/client-server/sync.yaml
+@@ -16,7 +16,7 @@ info:
+   title: Matrix Client-Server sync API
+   version: 1.0.0
+ paths:
+-  /sync:
++  "/v3/sync":
+     get:
+       summary: Synchronise the client's state and receive new messages.
+       description: |-
+@@ -500,6 +500,21 @@ paths:
+                     description: |-
+                       Information on end-to-end encryption keys, as specified
+                       in [End-to-end encryption](/client-server-api/#e2e-extensions-to-sync).
++                  server_status:
++                    title: Server Status
++                    type: object
++                    description: |-
++                      The current [`m.server.status`](/client-server-api/#mserverstatus)
++                      events describing the state of the homeserver.
++
++                      This property is optional and may be omitted entirely if
++                      there are no events.
++                    properties:
++                      events:
++                        type: array
++                        description: The current server status events.
++                        items:
++                          $ref: ../../event-schemas/schema/core-event-schema/sync_state_event.yaml
+                 required:
+                   - next_batch
+               examples:
+@@ -702,6 +717,59 @@ paths:
+                   }
+       tags:
+         - Room participation
++  "/v1/server/status":
++    get:
++      summary: Gets the status of the homeserver.
++      description: |-
++        Gets the current and recent [`m.server.status`](/client-server-api/#mserverstatus)
++        events for the homeserver.
++
++        This endpoint returns all server status events whose `end_ts` is
++        either:
++
++        * absent, implying an ongoing incident
++        * in the future, implying planned maintenance
++        * up to 7 days in the past, in order to provide historical context
++          that clients may choose to surface
++
++        The response has the same format as the `server_status` section of the
++        [`/sync`](/client-server-api/#get_matrixclientv3sync) response, except
++        that the `events` array is a top-level key.
++
++        This endpoint is intended to be usable even when the homeserver is
++        otherwise unavailable or running in a degraded state. For this reason
++        it does not require authentication, so that it can be served by a
++        front-end such as a load balancer. Clients should only poll this
++        endpoint when they are experiencing problems communicating with their
++        homeserver.
++      operationId: getServerStatus
++      security: []
++      responses:
++        "200":
++          description: The server status events.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  events:
++                    type: array
++                    description: The current server status events.
++                    items:
++                      $ref: ../../event-schemas/schema/core-event-schema/sync_state_event.yaml
++                required:
++                  - events
++              examples:
++                response:
++                  value: {
++                    "events": [
++                      {
++                        "$ref": "../../event-schemas/examples/m.server.status.yaml"
++                      }
++                    ]
++                  }
++      tags:
++        - Room participation
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+@@ -713,7 +781,7 @@ servers:
+       hostname:
+         default: localhost:8008
+       basePath:
+-        default: /_matrix/client/v3
++        default: /_matrix/client
+ components:
+   securitySchemes:
+     accessTokenBearer:
+diff --git a/data/event-schemas/examples/m.server.status.yaml b/data/event-schemas/examples/m.server.status.yaml
+new file mode 100644
+index 0000000..6c124e7
+--- /dev/null
++++ b/data/event-schemas/examples/m.server.status.yaml
+@@ -0,0 +1,17 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.server.status",
++  "state_key": "maintenance-2022-05-01",
++  "content": {
++    "summary": {
++      "body": "Scheduled maintenance on Sunday at 08:00 UTC"
++    },
++    "description": {
++      "body": "We will be upgrading the homeserver database on Sunday starting at 07:00 UTC. We expect federation to be unavailable for about an hour.",
++      "format": "org.matrix.custom.html",
++      "formatted_body": "We will be upgrading the homeserver database on Sunday. We expect federation to be unavailable for about an hour."
++    },
++    "start_ts": 1651392000000,
++    "end_ts": 1651395600000
++  }
++}
+diff --git a/data/event-schemas/schema/m.server.status.yaml b/data/event-schemas/schema/m.server.status.yaml
+new file mode 100644
+index 0000000..b036da1
+--- /dev/null
++++ b/data/event-schemas/schema/m.server.status.yaml
+@@ -0,0 +1,102 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  A server status event is used by a homeserver to inform its users about the
++  state of the service, such as a scheduled maintenance window or an unplanned
++  outage.
++
++  The event is a state event, and its `state_key` is a non-empty string chosen
++  by the homeserver operator. Sending a new event with the same `state_key`
++  updates the previous one, for example when a maintenance window is moved or
++  when its description changes. Different `state_key` values allow multiple
++  statuses to be announced at once, such as several unrelated incidents.
++
++  An event with a `start_ts` in the future represents a planned maintenance
++  event. An event with a `start_ts` in the past and no `end_ts` represents an
++  ongoing, unplanned outage. An event whose `end_ts` is in the past has
++  concluded.
++
++  Server status events are delivered to clients in the `server_status` section
++  of the `/sync` response, and can be retrieved without authentication from
++  [`GET /server/status`](/client-server-api/#get_matrixclientv1serverstatus).
++properties:
++  content:
++    properties:
++      summary:
++        type: object
++        title: StatusSummary
++        description: |-
++          A brief description of the status event. It SHOULD be kept to a
++          minimum length so that clients can display it in full on small
++          screens.
++        properties:
++          body:
++            type: string
++            description: The summary in plain text.
++          format:
++            type: string
++            description: |-
++              The format used in `formatted_body`. This is required if
++              `formatted_body` is specified. Currently only
++              `org.matrix.custom.html` is supported.
++          formatted_body:
++            type: string
++            description: |-
++              The formatted version of the `body`. This is required if `format`
++              is specified.
++        required:
++          - body
++      description:
++        type: object
++        title: StatusDescription
++        description: |-
++          The extended description of the status event. It can contain as much
++          detail as the homeserver operator wants to share.
++        properties:
++          body:
++            type: string
++            description: The description in plain text.
++          format:
++            type: string
++            description: |-
++              The format used in `formatted_body`. This is required if
++              `formatted_body` is specified. Currently only
++              `org.matrix.custom.html` is supported.
++          formatted_body:
++            type: string
++            description: |-
++              The formatted version of the `body`. This is required if `format`
++              is specified.
++      start_ts:
++        type: integer
++        format: int64
++        description: |-
++          The start of the status event, as a timestamp in milliseconds since
++          the Unix epoch.
++      end_ts:
++        type: integer
++        format: int64
++        description: |-
++          The end of the status event, as a timestamp in milliseconds since
++          the Unix epoch.
++
++          If absent, the status event represents an ongoing, unplanned outage.
++    required:
++      - summary
++      - start_ts
++    type: object
++  state_key:
++    description: |-
++      A non-empty string which identifies the status event. Sending an event
++      with the same `state_key` updates the previous one.
++    minLength: 1
++    type: string
++  type:
++    enum:
++      - m.server.status
++    type: string
++title: ServerStatus
++type: object
