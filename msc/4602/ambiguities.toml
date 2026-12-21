@@ -1,0 +1,356 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-21T20:24:00Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:ee737ff790a0ae18f3cc6c4bd052e2a68b3e0d0c98356e2329a53f14c238a729"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "account-data-envelope-format"
+title = "Encrypted account data envelope does not match Secret Storage"
+category = "missing-schema"
+severity = "high"
+description = "The MSC says m.cross_signing.pins is encrypted with m.secret_storage.v1.aes-hmac-sha2, but the Secret Storage specification defines the account data object as a map under an `encrypted` key from key ID to AesHmacSha2EncryptedData, and the algorithm derives its AES and MAC keys with the secret name as HKDF info. The MSC's payload example is a bare `{iv, mac, ciphertext}` object with no `encrypted` map, no key ID, and no indication that the event type is the secret name used in the HKDF. Depending on how an implementer reads the example and the algorithm text, they will write incompatible ciphertexts (different key derivation info, different envelope), so devices will fail to decrypt each other's pins and will treat the store as corrupted, triggering the mandatory warning rule."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4602/text.md"
+heading = "1-encrypted-cross-signing-pin-store"
+prefix = """
+m.cross_signing.user_signing`.
+
+"""
+exact = """
+Using `m.cross_signing.pins_key`, clients encrypt a Global Account Data event `m.cross_signing.pins` with the
+[`m.secret_storage.v1.aes-hmac-sha2`](https://spec.matrix.org/v1.19/client-server-api/#msecret_storagev1aes-hmac-sha2)
+algorithm."""
+suffix = """
+
+
+Encrypted `m.cross_signing.pin"""
+start = 2377
+
+[[ambiguity]]
+id = "bootstrap-generates-key-already-present"
+title = "Bootstrap rule ignores a pins key that already exists"
+category = "contradiction"
+severity = "medium"
+description = "Section 2 says a device generates and stores a new m.cross_signing.pins_key when Secret Storage is unlocked and pinning is not yet active. A device that already has user_signing or key-backup secrets can acquire m.cross_signing.pins_key without yet observing m.cross_signing.pins_key or m.cross_signing.pins in Global Account Data; the simplest way a client knows pinning is 'not yet active' is that it has no pins_key. If it follows this rule literally it generates and uploads a second key, overwriting the real one, and the existing pins blob becomes undecryptable on every device. The rule should be conditional on m.cross_signing.pins_key being absent from both storage and account data, and on whether an existing m.cross_signing.pins is configured with a different key ID."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4602/text.md"
+heading = "2-bootstrap-automatic-pinning-and-merging"
+prefix = """
+.pins` in Global Account Data.
+
+"""
+exact = """
+When a verified cross-signed device has Secret Storage unlocked (during initial cross-signing setup or when unlocking
+Secret Storage on an existing account) and pinning is not yet active, the client generates `m.cross_signing.pins_key`
+and stores it in Secret Storage."""
+suffix = """
+
+
+Clients MUST NOT perform autom"""
+start = 4009
+
+[[ambiguity]]
+id = "concurrent-uploads-lost-updates"
+title = "No conflict handling for concurrent m.cross_signing.pins uploads"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The merge procedure assumes the device reads its cached map and the incoming /sync copy, then uploads if they differ. Account Data PUT requests carry no state or version, so two devices that auto-pin different users, or acknowledge different contacts, while holding the same base can each upload a full map that overwrites the other's additions. The MSC only discusses convergence of simultaneous conflict uploads with matching gen and null hash, not lost pinning of different users. Without an explicit retry-on-loss rule, a silently lost insertion means another device may later auto-pin that contact with a substituted key. The MSC should require re-merging and re-uploading after each sync until the hazard is resolved."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4602/text.md"
+heading = "2-bootstrap-automatic-pinning-and-merging"
+prefix = """
+ash": null, "gen": gen + 1 }`.
+
+"""
+exact = """
+The client stores the merged event in its local Account Data cache and, if the merged `master_key_pins` map differs from
+the received `master_key_pins` map, uploads the merged `m.cross_signing.pins`."""
+suffix = " Even if two devices detect a co"
+start = 5996
+
+[[ambiguity]]
+id = "how-is-user-signing-signature-known"
+title = "No definition of how a client knows a contact's key is signed by the user's user_signing_key"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The warning rule exempts a changed master_key if it is signed by the user's user_signing_key, and the resolution text mentions signing with the user_signing_key as an alternative to acknowledgement. The MSC never specifies how the client determines this, which differs per device and across the account. A contact's /keys/query result never contains the user's own user_signing_key signatures, because servers hide user-signing signatures from everyone but the signer; only the device holding the private user_signing_key can verify its own signatures locally. Devices that do not hold user_signing_key cannot see the signature at all, so the same key change warns on one device but not another, and the signature can never be synced to them. The MSC should state that the signer records its own signed hash/state in the pin store or another synced location, or that the exemption applies only to the signing device."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4602/text.md"
+heading = "3-mandatory-warning-rule"
+prefix = "fore sending encrypted messages "
+exact = """
+when the `target_user_id` is present in `master_key_pins`, but his `master_key` is not
+signed by `user_signing_key` or differs from the pinned `hash`."""
+suffix = """
+
+
+Clients SHOULD allow the user """
+start = 6573
+
+[[ambiguity]]
+id = "merge-null-hash-entries"
+title = "Merge rule for two null-hash entries with the same generation"
+category = "undefined-behaviour"
+severity = "low"
+description = "The merge table only describes entries whose hashes are identical or different. Two entries can both have a null hash: for example, two devices that independently invalidate a user at the same generation, or a replayed null entry. Comparing 'identical' hashes would keep the entry, but a null hash is explicitly 'absent when invalidated', so the rule could reasonably be read as a conflict that produces another null with gen + 1. The two readings push the pin store to different generations and change subsequent merge results."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4602/text.md"
+heading = "2-bootstrap-automatic-pinning-and-merging"
+prefix = """
+ keep the higher-`gen` entry.
+- """
+exact = "If both sides have the same `gen` and identical `hash`, keep that entry."
+suffix = """
+
+- If both sides have the same `"""
+start = 5820
+
+[[ambiguity]]
+id = "missing-pins-with-key-no-warning"
+title = "Withholding the pins event is only protected by replay, not absence"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The summary says the warning triggers when the pin store is withheld or corrupted, but the only rule for a withheld event is replay of an earlier snapshot. The threat model notes that a homeserver can delete m.cross_signing.pins while leaving m.cross_signing.pins_key in place, for example by withholding it when a new device initialises or by omitting it from /sync. Since pinning becomes active on possessing the key, such a device has an active pin store that is empty. No behaviour is defined for this case: whether the client should treat the store as empty (silently auto-pinning every contact and defeating the protection) or should warn because pins are known to have existed. The MSC does not say which, and implementations differ."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4602/text.md"
+heading = "3-mandatory-warning-rule"
+prefix = """
+
+### 3. Mandatory Warning Rule
+
+"""
+exact = """
+When pinning is active on a device, the client MUST display a warning and require explicit acknowledgement
+before sending encrypted messages when the `target_user_id` is present in `master_key_pins`, but his `master_key` is not
+signed by `user_signing_key` or differs from the pinned `hash`."""
+suffix = """
+
+
+Clients SHOULD allow the user """
+start = 6432
+
+[[ambiguity]]
+id = "missing-user-signing-key-handling"
+title = "No behaviour when the user's own user_signing_key is not available, signed, or reset"
+category = "undefined-behaviour"
+severity = "low"
+description = "The warning rule relies on the user's user_signing_key, but the MSC does not say what a device does when it does not hold the private user_signing_key, when its own cross-signing identity has been reset (so the old user_signing_key no longer verifies against a new master_key), or when the user_signing_key is replaced after a compromise. It also does not define whether a device may auto-acknowledge contacts after re-establishing its own cross-signing trust, as the recommended behaviour permits. Implementations will diverge on whether such devices warn or trust."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4602/text.md"
+heading = "3-mandatory-warning-rule"
+prefix = """
+
+### 3. Mandatory Warning Rule
+
+"""
+exact = """
+When pinning is active on a device, the client MUST display a warning and require explicit acknowledgement
+before sending encrypted messages when the `target_user_id` is present in `master_key_pins`, but his `master_key` is not
+signed by `user_signing_key` or differs from the pinned `hash`."""
+suffix = """
+
+
+Clients SHOULD allow the user """
+start = 6432
+
+[[ambiguity]]
+id = "no-pins-event-schema"
+title = "No schema for the new account data and secret event types"
+category = "missing-schema"
+severity = "low"
+description = "The new event types m.cross_signing.pins and m.cross_signing.pins_key are only described by examples in the MSC. There is no event schema for the account data (required properties, stability, or validation) or for the secret payload, and no statement of whether a client ignores unknown or malformed entries, whether extra properties are preserved, or what happens when a pin object lacks hash or gen. Without a schema, receivers cannot be made robust to other implementations' extensions."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4602/text.md"
+heading = "1-encrypted-cross-signing-pin-store"
+prefix = """
+      "gen": 1
+    }
+  }
+}
+```
+
+"""
+exact = "Payload fields:"
+suffix = """
+
+
+- `master_key_pins` (required)"""
+start = 2940
+
+[[ambiguity]]
+id = "null-hash-with-another-key-change"
+title = "Behaviour of a null (conflicted) pin when the contact's key changes"
+category = "undefined-behaviour"
+severity = "medium"
+description = """A same-generation conflict turns an entry into `{ "hash": null, "gen": gen + 1 }`. The later rules only compare `hash` with the current master_key and say nothing about the null case. An entry with a null hash is still present in master_key_pins, so clients could warn, or they could treat it as unpinned and auto-repin the next key seen with gen 1, which breaks the generation ordering and lets a malicious homeserver resolve the conflict in its favour. If the contact's key then changes, the warning rule is undefined: null differs from any hash, but there is no pinned hash to compare. The MSC should say which behaviour is required, including what acknowledgement of a conflicted user means."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4602/text.md"
+heading = "1-encrypted-cross-signing-pin-store"
+prefix = """
+ a pin object containing:
+    - """
+exact = """
+`hash`: Unpadded base64-encoded SHA-256 digest of the contact's `master_key` (`CrossSigningKey` JSON
+      object) after removing top-level `signatures` and `unsigned` properties and encoding as UTF-8
+      [Canonical JSON](https://spec.matrix.org/v1.19/appendices/#canonical-json) (identical to
+      [Signing JSON](https://spec.matrix.org/v1.19/appendices/#signing-json)), or `null`/absent when invalidated
+      by a same-generation conflict."""
+suffix = """
+
+    - `gen` (required): Pin gen"""
+start = 3049
+
+[[ambiguity]]
+id = "own-master-key-pinning"
+title = "Whether the user's own master_key is pinned"
+category = "undefined-behaviour"
+severity = "low"
+description = "master_key_pins is keyed by user ID, and the rules say to pin every target_user_id and to merge every user_id. Nothing says whether the user's own account belongs in the map. If it does, a self master_key reset produces a warning for the user's own account and locks them out of their own encrypted rooms until acknowledgement; the specification's 'Alice's own devices MUST alert her to this fact and prompt her to re-cross-sign those devices' suggests a different flow. Devices that include the own user will therefore produce different warnings and merge outcomes from those that exclude it."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4602/text.md"
+heading = "1-encrypted-cross-signing-pin-store"
+prefix = "- `master_key_pins` (required): "
+exact = "Map from Matrix `user_id` to a pin object"
+suffix = """
+ containing:
+    - `hash`: Unpad"""
+start = 2989
+
+[[ambiguity]]
+id = "pins-key-event-type"
+title = "Key is described both as a Secret Storage secret and as an account data event type"
+category = "unclear-wording"
+severity = "high"
+description = "The introduction says m.cross_signing.pins_key is a secret key managed via Secret Storage, and the text refers to asking for it over m.secret.request/m.secret.send like m.cross_signing.user_signing. Section 1 instead says the key is stored in Secret Storage 'under event type' m.cross_signing.pins_key, which in Secret Storage means an encrypted secret stored in account data `m.cross_signing.pins_key` with an `encrypted` map (per key ID), decrypted with the default key. An implementer could reasonably read this as a key-description account data event (`m.secret_storage.key.*`), as a new secret named m.cross_signing.pins_key encrypted under the default key, or as storing the raw key unencrypted in account data. Only the second makes sense in Secret Storage, but the MSC never says whether the secret payload is the raw key string or a JSON object, nor how it relates to m.secret_storage.default_key. Interoperability depends on this."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4602/text.md"
+heading = "1-encrypted-cross-signing-pin-store"
+prefix = """
+rypted Cross Signing Pin Store
+
+"""
+exact = """
+A 256-bit symmetric key (unpadded base64) is stored in
+[Secret Storage](https://spec.matrix.org/v1.19/client-server-api/#secret-storage) under event type
+`m.cross_signing.pins_key` and shared among the user's verified cross-signed devices via encrypted to-device messages
+(`m.secret.request` / `m.secret.send`), identically to e. g. `m.cross_signing.user_signing`."""
+suffix = """
+
+
+Using `m.cross_signing.pins_ke"""
+start = 2011
+
+[[ambiguity]]
+id = "removed-or-no-master-key"
+title = "Behaviour when a pinned contact has no master_key"
+category = "undefined-behaviour"
+severity = "low"
+description = "The warning rule is written in terms of the contact having a master_key that is not signed by user_signing_key or differs from the pinned hash. It does not say what happens when /keys/query returns no master_key for a pinned contact, which a malicious homeserver can do to make the client disable cross-signing verification. A client that sees 'no key' may skip the warning, treat it as a change, or keep using the old key. Implementations will diverge."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4602/text.md"
+heading = "3-mandatory-warning-rule"
+prefix = "fore sending encrypted messages "
+exact = """
+when the `target_user_id` is present in `master_key_pins`, but his `master_key` is not
+signed by `user_signing_key` or differs from the pinned `hash`."""
+suffix = """
+
+
+Clients SHOULD allow the user """
+start = 6573
+
+[[ambiguity]]
+id = "unstable-identifiers-for-secret-storage-key"
+title = "Unstable prefix leaves the Secret Storage secret name unclear"
+category = "missing-schema"
+severity = "low"
+description = "The unstable prefix section names the account data event type and the Secret Storage event type, and the Secret Storage identifier is ambiguous, it is unclear whether m.cross_signing.pins_key (the symmetric key) is also stored and requested under the prefixed name, and whether the HKDF secret name used to encrypt m.cross_signing.pins is the unstable event type or the stable name. Implementers of experimental clients need an unambiguous unstable identifier for each of these, or experimental clients will not interoperate with each other during the experimental period."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4602/text.md"
+heading = "unstable-prefix"
+prefix = """
+s/upload`.
+
+## Unstable Prefix
+
+"""
+exact = "While this MSC is experimental, client implementations MUST use the following unstable identifiers:"
+suffix = """
+
+
+- `m.cross_signing.pins_key` ("""
+start = 11910
+
+[[ambiguity]]
+id = "unverified-first-contact-pinning"
+title = "No distinction between verified and unverified first contact"
+category = "undefined-behaviour"
+severity = "low"
+description = "Automatic pinning triggers whenever a master_key is first seen and the user is absent from master_key_pins. The MSC does not distinguish a contact whose key was previously verified or already used for encryption from a brand-new contact, nor does it say whether a user whose key arrives while the device is offline should be pinned at the first seen value. A device that saw a key before a conflicting key (for example, a server-served fake key in a room invite) pins the first one and must warn on the second; a device that waits for verification pins differently. The MSC's own 'previously seen' wording is consistent with first-seen, but the security implications for unverified contacts are not addressed."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4602/text.md"
+heading = "2-bootstrap-automatic-pinning-and-merging"
+prefix = """
+dy, during normal operation:
+
+- """
+exact = """
+Whenever the client first sees a `master_key` for `target_user_id` (usually when `/keys/query` is called) and
+  `target_user_id` is not yet in `master_key_pins`, the client silently inserts `target_user_id` into `master_key_pins`
+  with `hash` set to the SHA-256 hash of `target_user_id`'s `master_key` and `gen: 1`, and uploads
+  `m.cross_signing.pins`."""
+suffix = """
+
+- Automatic pinning MUST NEVER """
+start = 5013
+
+[[ambiguity]]
+id = "warning-scope-encrypted-messages"
+title = "What 'sending encrypted messages' covers"
+category = "unclear-wording"
+severity = "low"
+description = "The warning applies before sending encrypted messages, but it is not stated whether this covers to-device messages (room keys, secrets, verification) and whether it applies to all encrypted rooms or only rooms shared with the affected user. If to-device messages are included, a changed master_key for any pinned contact would block verification and key sharing with everyone, not just messages to that contact. Whether a warning for a contact should block a message in a room that does not contain that contact is likewise undefined."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4602/text.md"
+heading = "3-mandatory-warning-rule"
+prefix = " pinning is active on a device, "
+exact = """
+the client MUST display a warning and require explicit acknowledgement
+before sending encrypted messages"""
+suffix = " when the `target_user_id` is pr"
+start = 6468
