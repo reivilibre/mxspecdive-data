@@ -1,0 +1,169 @@
+diff --git a/data/api/application-service/transactions.yaml b/data/api/application-service/transactions.yaml
+index 2951297..66c812f 100644
+--- a/data/api/application-service/transactions.yaml
++++ b/data/api/application-service/transactions.yaml
+@@ -17,7 +17,7 @@ info:
+   title: Matrix Application Service API
+   version: 1.0.0
+ paths:
+-  "/transactions/{txnId}":
++  "/v1/transactions/{txnId}":
+     put:
+       summary: Send some events to the application service.
+       description: |-
+@@ -27,7 +27,12 @@ paths:
+         Note that the application service should distinguish state events
+         from message events via the presence of a `state_key`, rather than
+         via the event type.
++
++        This endpoint is deprecated in favour of
++        [`PUT /_matrix/app/v2/transactions/{txnId}`](/application-service-api/#put_matrixappv2transactionstxnid),
++        which additionally includes soft-failed events.
+       operationId: sendTransaction
++      deprecated: true
+       security:
+         - homeserverAccessToken: []
+       parameters:
+@@ -98,6 +103,113 @@ paths:
+               examples:
+                 response:
+                   value: {}
++  "/v2/transactions/{txnId}":
++    put:
++      summary: Send some events to the application service.
++      description: |-
++        This API is called by the homeserver when it wants to push an event
++        (or batch of events) to the application service.
++
++        Note that the application service should distinguish state events
++        from message events via the presence of a `state_key`, rather than
++        via the event type.
++
++        This endpoint has the same request and response schemas as the
++        deprecated
++        [`PUT /_matrix/app/v1/transactions/{txnId}`](/application-service-api/#put_matrixappv1transactionstxnid)
++        endpoint. However, the `events` list additionally includes events
++        which the homeserver [soft-failed](/server-server-api/#soft-failure),
++        in addition to all other events.
++
++        Events which were soft-failed by the homeserver are annotated with
++        `"m.soft_failed": true` in their `unsigned` property. When `m.soft_failed`
++        is not provided, is not a boolean, or is `false`, the event is assumed
++        to be a regular, non-soft-failed event. When it is `true`, the event
++        has been soft-failed by the homeserver.
++
++        As with other unknown routes, application services which do not
++        support this endpoint respond with a 404 `M_UNRECOGNIZED` error, which
++        the homeserver uses to fall back to the deprecated v1 endpoint.
++      operationId: sendTransactionV2
++      security:
++        - homeserverAccessToken: []
++      parameters:
++        - in: path
++          name: txnId
++          description: |-
++            The transaction ID for this set of events. Homeservers generate
++            these IDs and they are used to ensure idempotency of requests.
++          required: true
++          example: "35"
++          schema:
++            type: string
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              example: {
++                "ephemeral": [
++                  {
++                    "$ref": "../../event-schemas/examples/m.receipt.yaml",
++                    "room_id": "!jEsUZKDJdhlrceRyVU:example.org"
++                  },
++                  {
++                    "$ref": "../../event-schemas/examples/m.presence.yaml"
++                  },
++                ],
++                "events": [
++                  {
++                    "$ref": "../../event-schemas/examples/m.room.member.yaml"
++                  },
++                  {
++                    "$ref": "../../event-schemas/examples/m.room.message$m.text.yaml"
++                  },
++                  {
++                    "$ref": "../../event-schemas/examples/m.room.message$m.text.yaml",
++                    "unsigned": {
++                      "m.soft_failed": true
++                    }
++                  }
++                ]
++              }
++              properties:
++                events:
++                  type: array
++                  description: |-
++                    A list of events, formatted as per the Client-Server API. Events
++                    which were soft-failed by the homeserver are included, and are
++                    annotated with `m.soft_failed` in their `unsigned` property.
++                  items:
++                    $ref: ../client-server/definitions/client_event.yaml
++                ephemeral:
++                  type: array
++                  x-addedInMatrixVersion: "1.13"
++                  description: |-
++                    A list of ephemeral data, if the `receive_ephemeral` setting was enabled in the
++                    [registration](/application-service-api/#registration) file.
++
++                    There are only three event types that can currently occur in this list: `m.presence`,
++                    `m.typing`, and `m.receipt`. Room-scoped ephemeral data (`m.typing` and
++                    `m.receipt`) MUST include a `room_id` property to identify the room that they
++                    were sent in.
++
++                    This property can be omitted if it would be empty.
++                  items:
++                    $ref: ../../event-schemas/schema/core-event-schema/event.yaml
++              required:
++                - events
++        description: Transaction information
++      responses:
++        "200":
++          description: The transaction was processed successfully.
++          content:
++            application/json:
++              schema:
++                type: object
++              examples:
++                response:
++                  value: {}
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+@@ -109,7 +221,7 @@ servers:
+       hostname:
+         default: localhost:8008
+       basePath:
+-        default: /_matrix/app/v1
++        default: /_matrix/app
+ components:
+   securitySchemes:
+     homeserverAccessToken:
+diff --git a/data/api/client-server/definitions/client_event_without_room_id.yaml b/data/api/client-server/definitions/client_event_without_room_id.yaml
+index 37c7a06..2967d0d 100644
+--- a/data/api/client-server/definitions/client_event_without_room_id.yaml
++++ b/data/api/client-server/definitions/client_event_without_room_id.yaml
+@@ -203,3 +203,15 @@ properties:
+         maximum: 3600000
+         example: 258113
+         x-addedInMatrixVersion: "1.20"
++      m.soft_failed:
++        description: |
++          Present when the event is sent to an application service via the
++          [`PUT /_matrix/app/v2/transactions/{txnId}`](/application-service-api/#put_matrixappv2transactionstxnid)
++          endpoint, and is a boolean indicating whether the homeserver
++          [soft-failed](/server-server-api/#soft-failure) the event.
++
++          When `true`, the event has been soft failed by the homeserver. When
++          `false`, or when this property is absent or is not a boolean, the
++          event is a regular, non-soft-failed event.
++        type: boolean
++        example: true
