@@ -5,7 +5,8 @@ tags:
 - workflow
 ---
 - Spec checkout at /spec: prose content/, MatrixRTC module at content/client-server-api/modules/matrixrtc.md; no canPublish/LiveKit defined there, no changelogs entry for MSC4195/4595.
-- Write ambiguity outputs to /work/out/ambiguities.toml; every entry needs resolved = false; quotes must be exact substrings of /work/msc.md (may span wrapped lines).
-- MSC4480 (Sliding Sync sticky events) reviewed 2026-12-18: 27 entries, slugs invented fresh (no earlier review IDs in workspace). Sticky events are stable in spec v1.20 (content/client-server-api/modules/sticky_events.md, /sync `sticky` section); Simplified Sliding Sync/MSC4186/4508/4538 are NOT in /spec.
-- TOML gotcha: `resolved = false` must be the LAST key (after `advice`) inside each `[[ambiguity]]` block; stray top-level keys before the first block fail the schema ("unknown field"). Validate with tomllib + exact key set after editing.
-- Validation tip: python3 tomllib + regex with whitespace-collapsed quotes (long msc.md lines are 1-3 KB wide; use sed -n to see them unfiltered).
+- Write ambiguity outputs to /work/out/ambiguities.toml; every entry needs resolved = false; quotes must be exact substrings of /work/msc.md. msc.md wraps prose at ~80 cols: multi-line quotes must be built from real newlines (escape \n inside the TOML basic string), not joined with spaces.
+- MSC4480 (Sliding Sync sticky events) reviewed 2026-12-18: 27 entries, slugs invented fresh. Sticky events are stable in spec v1.20 (content/client-server-api/modules/sticky_events.md); Simplified Sliding Sync/MSC4186/4508/4538 are NOT in /spec.
+- MSC3814 (dehydrated devices) reviewed 2026-12-21: 13 entries; /spec has no dehydration endpoints yet. Device ID rules _index.md ~2381 (OAuth-safe alphabet); to-device format send_to_device.md; keys schemas keys.yaml + definitions/device_keys.yaml. MSC spells `M_UNRECOGNISED` while spec error code is `M_UNRECOGNIZED`.
+- TOML gotcha: `resolved = false` must be the LAST key inside each `[[ambiguity]]` block; stray top-level keys before the first block fail the schema. Validate with tomllib + exact key set after editing.
+- Validation tip: python3 tomllib + check each quote is an exact substring of /work/msc.md; slice msc.md by line numbers for multi-line quotes.
