@@ -1,0 +1,1 @@
+Identity APIs live in data/api/identity/ as v2_<name>.yaml (basePath /_matrix/identity/v2, spec name "identity" in http-api shortcode), rendered from content/identity-service-api.md (a single page, shortcode per file, not under modules/). Lookup creds are `accessTokenBearer` from data/api/identity/definitions/security.yaml.
