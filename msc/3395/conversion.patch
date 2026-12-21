@@ -1,0 +1,313 @@
+diff --git a/data/api/application-service/definitions/registration.yaml b/data/api/application-service/definitions/registration.yaml
+index 559cbe1..1130e5e 100644
+--- a/data/api/application-service/definitions/registration.yaml
++++ b/data/api/application-service/definitions/registration.yaml
+@@ -47,7 +47,7 @@ properties:
+     properties:
+       users:
+         allOf:
+-          - $ref: namespace_list.yaml
++          - $ref: user_namespace_list.yaml
+           - description: |-
+               A list of namespaces defining the user IDs that the application
+               service is interested in, in addition to its `sender_localpart`.
+diff --git a/data/api/application-service/definitions/user_namespace_list.yaml b/data/api/application-service/definitions/user_namespace_list.yaml
+new file mode 100644
+index 0000000..173dab2
+--- /dev/null
++++ b/data/api/application-service/definitions/user_namespace_list.yaml
+@@ -0,0 +1,51 @@
++# Copyright 2022 The Matrix.org Foundation C.I.C
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++$schema: https://json-schema.org/draft/2020-12/schema
++
++type: array
++items:
++  type: object
++  title: User Namespace
++  properties:
++    regex:
++      type: string
++      description: A POSIX regular expression defining which values this namespace includes.
++    exclusive:
++      type: boolean
++      description: A true or false value stating whether this application service has exclusive access to events within this namespace.
++    m.events:
++      type: boolean
++      description: |-
++        Whether room events for users matching this namespace should be sent to
++        the application service. Setting this to `false` restricts the
++        application service to receiving synthetic events for this namespace.
++        Defaults to `true`.
++    m.synthetic_events:
++      type: object
++      title: Synthetic Events
++      description: |-
++        The synthetic events the application service is interested in receiving
++        for users matching this namespace.
++      properties:
++        events:
++          type: array
++          description: |-
++            The event types to subscribe to. Currently defined event types are
++            `m.user.registration`, `m.user.login`, `m.user.logout`, and
++            `m.user.deactivated`.
++          items:
++            type: string
++  required:
++    - regex
++    - exclusive
+diff --git a/data/api/application-service/transactions.yaml b/data/api/application-service/transactions.yaml
+index 2951297..5d56b6d 100644
+--- a/data/api/application-service/transactions.yaml
++++ b/data/api/application-service/transactions.yaml
+@@ -62,6 +62,12 @@ paths:
+                   {
+                     "$ref": "../../event-schemas/examples/m.room.message$m.text.yaml"
+                   }
++                ],
++                "m.synthetic_events": [
++                  {
++                    "$ref": "../../event-schemas/examples/m.user.deactivated.yaml",
++                    "ts": 1432735824653
++                  }
+                 ]
+               }
+               properties:
+@@ -85,6 +91,34 @@ paths:
+                     This property can be omitted if it would be empty.
+                   items:
+                     $ref: ../../event-schemas/schema/core-event-schema/event.yaml
++                m.synthetic_events:
++                  type: array
++                  description: |-
++                    A list of synthetic events, if the application service has
++                    subscribed to them in its [registration](/application-service-api/#registration)
++                    file.
++
++                    Synthetic events are sent for users matching one of the
++                    application service's `users` namespaces which has
++                    subscribed to the relevant event type. They are not
++                    room events.
++                  items:
++                    type: object
++                    title: Synthetic Event
++                    description: |-
++                      A synthetic event, with the fields of a standard event and
++                      the timestamp at which it was generated.
++                    allOf:
++                      - $ref: ../../event-schemas/schema/core-event-schema/event.yaml
++                    properties:
++                      ts:
++                        type: integer
++                        format: int64
++                        description: |-
++                          The timestamp, in milliseconds since the Unix epoch,
++                          at which the synthetic event was generated.
++                    required:
++                      - ts
+               required:
+                 - events
+         description: Transaction information
+diff --git a/data/event-schemas/examples/m.user.deactivated.yaml b/data/event-schemas/examples/m.user.deactivated.yaml
+new file mode 100644
+index 0000000..808fa12
+--- /dev/null
++++ b/data/event-schemas/examples/m.user.deactivated.yaml
+@@ -0,0 +1,7 @@
++{
++  "$ref": "core/event.json",
++  "type": "m.user.deactivated",
++  "content": {
++    "user_id": "@alice:example.com"
++  }
++}
+diff --git a/data/event-schemas/examples/m.user.login.yaml b/data/event-schemas/examples/m.user.login.yaml
+new file mode 100644
+index 0000000..c385409
+--- /dev/null
++++ b/data/event-schemas/examples/m.user.login.yaml
+@@ -0,0 +1,8 @@
++{
++  "$ref": "core/event.json",
++  "type": "m.user.login",
++  "content": {
++    "user_id": "@alice:example.com",
++    "device_id": "ABCDEF"
++  }
++}
+diff --git a/data/event-schemas/examples/m.user.logout.yaml b/data/event-schemas/examples/m.user.logout.yaml
+new file mode 100644
+index 0000000..6ff863e
+--- /dev/null
++++ b/data/event-schemas/examples/m.user.logout.yaml
+@@ -0,0 +1,9 @@
++{
++  "$ref": "core/event.json",
++  "type": "m.user.logout",
++  "content": {
++    "user_id": "@alice:example.com",
++    "soft_logout": true,
++    "device_id": "ABCDEF"
++  }
++}
+diff --git a/data/event-schemas/examples/m.user.registration.yaml b/data/event-schemas/examples/m.user.registration.yaml
+new file mode 100644
+index 0000000..b1361a4
+--- /dev/null
++++ b/data/event-schemas/examples/m.user.registration.yaml
+@@ -0,0 +1,7 @@
++{
++  "$ref": "core/event.json",
++  "type": "m.user.registration",
++  "content": {
++    "user_id": "@alice:example.com"
++  }
++}
+diff --git a/data/event-schemas/schema/m.user.deactivated.yaml b/data/event-schemas/schema/m.user.deactivated.yaml
+new file mode 100644
+index 0000000..02f6c72
+--- /dev/null
++++ b/data/event-schemas/schema/m.user.deactivated.yaml
+@@ -0,0 +1,25 @@
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++description: |-
++  This synthetic event is sent to an application service when an existing user
++  deactivates their account. Application services receive this event if they
++  have subscribed to it for a user namespace matching the user's ID.
++properties:
++  content:
++    type: object
++    properties:
++      user_id:
++        type: string
++        format: mx-user-id
++        pattern: "^@"
++        description: The ID of the user who deactivated their account.
++    required:
++      - user_id
++  type:
++    enum:
++      - m.user.deactivated
++    type: string
++title: User Deactivated
++type: object
+diff --git a/data/event-schemas/schema/m.user.login.yaml b/data/event-schemas/schema/m.user.login.yaml
+new file mode 100644
+index 0000000..d55fa80
+--- /dev/null
++++ b/data/event-schemas/schema/m.user.login.yaml
+@@ -0,0 +1,29 @@
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++description: |-
++  This synthetic event is sent to an application service when an existing user
++  logs in on the homeserver. Application services receive this event if they
++  have subscribed to it for a user namespace matching the user's ID.
++properties:
++  content:
++    type: object
++    properties:
++      user_id:
++        type: string
++        format: mx-user-id
++        pattern: "^@"
++        description: The ID of the user who logged in.
++      device_id:
++        type: string
++        description: The ID of the device the user logged in on.
++    required:
++      - user_id
++      - device_id
++  type:
++    enum:
++      - m.user.login
++    type: string
++title: User Login
++type: object
+diff --git a/data/event-schemas/schema/m.user.logout.yaml b/data/event-schemas/schema/m.user.logout.yaml
+new file mode 100644
+index 0000000..3c2f8a6
+--- /dev/null
++++ b/data/event-schemas/schema/m.user.logout.yaml
+@@ -0,0 +1,33 @@
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++description: |-
++  This synthetic event is sent to an application service when an existing user
++  logs out of a session. Application services receive this event if they have
++  subscribed to it for a user namespace matching the user's ID.
++properties:
++  content:
++    type: object
++    properties:
++      user_id:
++        type: string
++        format: mx-user-id
++        pattern: "^@"
++        description: The ID of the user who logged out.
++      device_id:
++        type: string
++        description: The ID of the device the user logged out of.
++      soft_logout:
++        type: boolean
++        description: Whether the user was logged out of the device via soft logout.
++    required:
++      - user_id
++      - device_id
++      - soft_logout
++  type:
++    enum:
++      - m.user.logout
++    type: string
++title: User Logout
++type: object
+diff --git a/data/event-schemas/schema/m.user.registration.yaml b/data/event-schemas/schema/m.user.registration.yaml
+new file mode 100644
+index 0000000..6443db5
+--- /dev/null
++++ b/data/event-schemas/schema/m.user.registration.yaml
+@@ -0,0 +1,25 @@
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++description: |-
++  This synthetic event is sent to an application service when a new user
++  registers on the homeserver. Application services receive this event if they
++  have subscribed to it for a user namespace matching the registered user's ID.
++properties:
++  content:
++    type: object
++    properties:
++      user_id:
++        type: string
++        format: mx-user-id
++        pattern: "^@"
++        description: The ID of the user who registered.
++    required:
++      - user_id
++  type:
++    enum:
++      - m.user.registration
++    type: string
++title: User Registration
++type: object
