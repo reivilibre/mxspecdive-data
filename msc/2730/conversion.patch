@@ -1,0 +1,485 @@
+diff --git a/data/api/client-server/definitions/client_event_without_room_id.yaml b/data/api/client-server/definitions/client_event_without_room_id.yaml
+index 37c7a06..5b726f5 100644
+--- a/data/api/client-server/definitions/client_event_without_room_id.yaml
++++ b/data/api/client-server/definitions/client_event_without_room_id.yaml
+@@ -170,6 +170,31 @@ properties:
+         format: mx-event-id
+         pattern: "^\\$"
+         x-addedInMatrixVersion: "1.19"
++      m.forwarded:
++        description: |-
++          For any message event with `m.forwarded` in its `content`, the server
++          MUST add or override the `m.forwarded` key in the `unsigned` object of
++          the event. It contains the validation result for the forwarded data.
++        type: object
++        title: UnsignedForwardedData
++        properties:
++          valid:
++            type: boolean
++            description: |-
++              `true` if the `m.forwarded` object was valid and its signatures
++              were validated, `false` in any other case.
++          event_id:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++            description: |-
++              The event ID of the original event. In room versions 1 and 2 it is
++              copied from the `m.forwarded` object in `content`. In room version
++              3 and later it is based on the reference hash calculated when
++              validating.
++        required:
++          - valid
++          - event_id
+       membership:
+         description: |
+           The room membership of the user making the request, at the time of the event.
+diff --git a/data/api/client-server/forward_events.yaml b/data/api/client-server/forward_events.yaml
+new file mode 100644
+index 0000000..f8725fa
+--- /dev/null
++++ b/data/api/client-server/forward_events.yaml
+@@ -0,0 +1,171 @@
++# Copyright 2023 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Client-Server event forwarding API
++  version: 1.0.0
++paths:
++  "/rooms/{roomId}/event/{eventId}/forward/{targetRoomId}/{txnId}":
++    put:
++      summary: Forwards a message event to another room.
++      description: |-
++        Asks the server to find the event `eventId` in `roomId` and forward
++        it to `targetRoomId` as a new event. The `txnId` behaves the same way
++        as in the
++        [`/send`](/client-server-api/#put_matrixclientv3roomsroomidsendeventtypetxnid)
++        endpoint.
++
++        Only unredacted message events can be forwarded. If the given event ID
++        is a state event, a redaction or a redacted message event, the request
++        is rejected with a standard error response using the code
++        `M_NOT_FORWARDABLE`.
++
++        The forwarded event is created with the same event type and normal
++        top-level fields as the source event, and with the following content:
++
++        - If the source event was itself already forwarded from some other
++          room, its `content` is copied with no modifications.
++        - If the source event was not a forward, but its `content` contains
++          (invalid) data in the `m.forwarded` key, the request is rejected with
++          `M_NOT_FORWARDABLE`.
++        - If the source event's `content` does not contain `m.forwarded` at
++          all, the server generates a new `m.forwarded` object and places it in
++          the `content` of the new event along with everything from the
++          `content` of the source event.
++
++        The generated `m.forwarded` object contains all the top-level keys of
++        the source event except `type`, `content` and `unsigned`: at least
++        `auth_events`, `prev_events`, `room_id`, `sender`, `depth`, `origin`,
++        `origin_server_ts`, `hashes` and `signatures`. `prev_state` (which may
++        be an empty array even in non-state events) and `event_id` (only in
++        room versions 1 and 2) may also be present. The server MUST also
++        include an `unsigned` object containing a `room_version` field
++        specifying the version of the source room, and SHOULD include the
++        sender's profile metadata in that object under the `displayname` and
++        `avatar_url` fields.
++
++        If the generated event is too large, the request is rejected with a
++        standard error response using the code `M_TOO_LARGE`. Before rejecting
++        the request, servers MAY check if the event would be small enough
++        without the profile data in `unsigned`, and send the event without that
++        data if it is.
++      operationId: forwardEvent
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room containing the event to forward.
++          required: true
++          example: "!FIIWlyqwNLyMAtmRBF:maunium.net"
++          schema:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++        - in: path
++          name: eventId
++          description: The event to forward.
++          required: true
++          example: "$BfxMy-oNFOeE0eFt6r-l3h7MtwNVIX0GrructyJq1wA"
++          schema:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++        - in: path
++          name: targetRoomId
++          description: The room to forward the event to.
++          required: true
++          example: "!eVRGrjZQgJZGNllOkw:grin.hu"
++          schema:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++        - in: path
++          name: txnId
++          description: |-
++            The [transaction ID](/client-server-api/#transaction-identifiers) for this event. Clients should generate a
++            unique ID across requests with the same access token; it will be
++            used by the server to ensure idempotency of requests.
++          required: true
++          example: myTxnId1
++          schema:
++            type: string
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              example: {}
++              properties:
++                decryption_keys:
++                  type: object
++                  description: |-
++                    If present, copied to `content` -> `m.forwarded` -> `unsigned`
++                    in the resulting event.
++
++                    The content of the object varies based on whether the
++                    target room is encrypted. See the
++                    [message encryption](/olm-megolm/megolm/#message-encryption)
++                    section of the Megolm specification for the message-specific
++                    symmetric keys.
++        required: true
++      responses:
++        "200":
++          description: An ID for the forwarded event.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  event_id:
++                    type: string
++                    format: mx-event-id
++                    pattern: "^\\$"
++                    description: A unique identifier for the event.
++                required:
++                  - event_id
++              examples:
++                response:
++                  value: {
++                    "event_id": "$r8h8W9A5KS8D65_Df8fwLkTe7aqOm48KmyaJ6tRNAmE"
++                  }
++        "400":
++          description: |-
++            The request is invalid. A [standard error response](/client-server-api/#standard-error-response)
++            will be returned. As well as the normal common error codes, other reasons for rejection include:
++
++            - `M_NOT_FORWARDABLE`: The event cannot be forwarded.
++            - `M_TOO_LARGE`: The forwarded event is too large.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++      tags:
++        - Room participation
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8008
++      basePath:
++        default: /_matrix/client/v1
++components:
++  securitySchemes:
++    accessTokenBearer:
++      $ref: definitions/security.yaml#/accessTokenBearer
+diff --git a/data/api/server-server/definitions/components/pdu_base.yaml b/data/api/server-server/definitions/components/pdu_base.yaml
+index e4b4aac..1b24e67 100644
+--- a/data/api/server-server/definitions/components/pdu_base.yaml
++++ b/data/api/server-server/definitions/components/pdu_base.yaml
+@@ -85,6 +85,29 @@ properties:
+         type: integer
+         description: The number of milliseconds that have passed since this message was sent.
+         example: 4612
++      m.forwarded:
++        type: object
++        title: UnsignedForwardedData
++        description: |-
++          Present if the event is a forwarded message event, with `m.forwarded`
++          in its `content`. Added or overridden by the server which receives the
++          event, containing the validation result for the forwarded data.
++        properties:
++          valid:
++            type: boolean
++            description: |-
++              `true` if the `m.forwarded` object was valid and its signatures
++              were validated, `false` in any other case.
++          event_id:
++            type: string
++            description: |-
++              The event ID of the original event. In room versions 1 and 2 it is
++              copied from the `m.forwarded` object in `content`. In room version
++              3 and later it is based on the reference hash calculated when
++              validating the forward.
++        required:
++          - valid
++          - event_id
+ required:
+   - sender
+   - origin_server_ts
+diff --git a/data/event-schemas/examples/m.room.message$m.forwarded.yaml b/data/event-schemas/examples/m.room.message$m.forwarded.yaml
+new file mode 100644
+index 0000000..562c2e4
+--- /dev/null
++++ b/data/event-schemas/examples/m.room.message$m.forwarded.yaml
+@@ -0,0 +1,47 @@
++{
++  "$ref": "core/room_event.json",
++  "event_id": "$r8h8W9A5KS8D65_Df8fwLkTe7aqOm48KmyaJ6tRNAmE",
++  "room_id": "!eVRGrjZQgJZGNllOkw:grin.hu",
++  "sender": "@tulir:maunium.net",
++  "origin_server_ts": 1597263764138,
++  "type": "m.room.message",
++  "content": {
++    "msgtype": "m.text",
++    "body": "test",
++    "m.forwarded": {
++      "auth_events": [
++        "$wChClfXonLE8RZikJ446AXvRpbh_JjDK8sNpMpZbqPs",
++        "$RaXN_RayMvoEmMnUHlZScIdSpShT8zggd4p6qcQk9L8",
++        "$kFop6R7AohiYSTh_ijUctTujdVTg3rwBPdaMLeZMNrg"
++      ],
++      "prev_events": [
++        "$pIFO6_sI1Ul_3jPixtbnJn_h0Pe0yB__TJD_VCW9Q-Q"
++      ],
++      "room_id": "!FIIWlyqwNLyMAtmRBF:maunium.net",
++      "sender": "@tulir:maunium.net",
++      "depth": 115,
++      "prev_state": [],
++      "origin": "maunium.net",
++      "origin_server_ts": 1597257769634,
++      "hashes": {
++        "sha256": "xBR7NmH2WQBx0auQWEDEYNbcPf9ATlDSwkv9EBxueMI"
++      },
++      "signatures": {
++        "maunium.net": {
++          "ed25519:a_xxeS": "cc9XnH9ByO7yadC6CdMhh3c/TN1tQ9FiZdKYyRDi4Og1dZMylmBM9uSI7c4GUEqswLBLxW5DTFU3n7vMHAGhAw"
++        }
++      },
++      "unsigned": {
++        "room_version": "6",
++        "displayname": "tulir",
++        "avatar_url": "mxc://maunium.net/jdlSfvudiMSmcRrleeiYjjFO"
++      }
++    }
++  },
++  "unsigned": {
++    "m.forwarded": {
++      "valid": true,
++      "event_id": "$BfxMy-oNFOeE0eFt6r-l3h7MtwNVIX0GrructyJq1wA"
++    }
++  }
++}
+diff --git a/data/event-schemas/schema/m.room.message.yaml b/data/event-schemas/schema/m.room.message.yaml
+index 561286a..d5c21ac 100644
+--- a/data/event-schemas/schema/m.room.message.yaml
++++ b/data/event-schemas/schema/m.room.message.yaml
+@@ -5,6 +5,35 @@ allOf:
+   - $ref: core-event-schema/room_event.yaml
+ description: 'This event is used when sending messages in a room. Messages are not limited to be text. The `msgtype` key outlines the type of message, e.g. text, audio, image, video, etc. The `body` key is text and MUST be used with every kind of `msgtype` as a fallback mechanism for when a client cannot render a message. This allows clients to display *something* even if it is just plain text.'
+ properties:
++  unsigned:
++    allOf:
++      - $ref: core-event-schema/unsigned_prop.yaml
++      - type: object
++        properties:
++          "m.forwarded":
++            type: object
++            description: |-
++              Present if the event is a forward, with `m.forwarded` in its
++              `content`. Added or overridden by the server which receives the
++              event, containing the validation result for the forwarded data.
++            properties:
++              valid:
++                type: boolean
++                description: |-
++                  `true` if the `m.forwarded` object was valid and its
++                  signatures were validated, `false` in any other case.
++              event_id:
++                type: string
++                format: mx-event-id
++                pattern: "^\\$"
++                description: |-
++                  The event ID of the original event. In room versions 1 and 2
++                  it is copied from the `m.forwarded` object in `content`. In
++                  room version 3 and later it is based on the reference hash
++                  calculated when validating.
++            required:
++              - valid
++              - event_id
+   content:
+     properties:
+       body:
+@@ -13,6 +42,144 @@ properties:
+       msgtype:
+         description: 'The type of message, e.g. `m.image`, `m.text`'
+         type: string
++      "m.forwarded":
++        type: object
++        description: |-
++          Present if this event is a forwarded event. Contains the original
++          event's top-level keys (except `type`, `content` and `unsigned`),
++          allowing recipients to validate the signatures of the original event
++          even if they are not in the origin room. The object is generated by
++          the server which forwards the event with the
++          [`PUT /rooms/{roomId}/event/{eventId}/forward/{targetRoomId}/{txnId}`](/client-server-api/#put_matrixclientv1roomsroomideventeventidforwardtargetroomidtxnid)
++          endpoint.
++
++          Whenever a server receives a message event with `m.forwarded` in its
++          `content`, it MUST validate the signatures and other forwarded data,
++          then add or override an `m.forwarded` key in the event's top-level
++          `unsigned` object containing the validation information: `valid`
++          (whether the `m.forwarded` object was valid and its signatures were
++          validated) and `event_id` (the event ID of the original event, copied
++          from `m.forwarded` in room versions 1 and 2, or based on the
++          reference hash in room version 3 and later).
++
++          To validate a signature, the server starts with the `m.forwarded`
++          object and modifies a copy of it as follows:
++
++          - If the object is missing any of the required keys, mark it as
++            invalid without trying to validate it.
++          - Remove the `unsigned` key, if present.
++          - Copy `type` from the top level of the event into the object.
++          - Copy the top-level `content`, remove `m.forwarded` from it and use
++            it as the `content` of the object.
++
++          The server then validates the signature, and calculates the
++          reference hash and checks the content hash of the event, as
++          specified in
++          [Validating hashes and signatures on received events](/server-server-api/#validating-hashes-and-signatures-on-received-events),
++          [Calculating the reference hash for an event](/server-server-api/#calculating-the-reference-hash-for-an-event)
++          and
++          [Calculating the content hash for an event](/server-server-api/#calculating-the-content-hash-for-an-event).
++
++          Clients SHOULD NOT trust the forward metadata in the event's
++          `content` without an explicit `"valid": true` in the unsigned
++          `m.forwarded` object, and SHOULD also make sure that the server
++          supports forwarding before trusting it. Not trusting the metadata
++          does not necessarily mean it must be completely ignored: for example,
++          clients could render the event as a forward with a notice saying it
++          is unverified.
++
++          Clients SHOULD NOT display relation metadata such as replies from a
++          forwarded event, though it may still be used to remove reply
++          fallbacks.
++
++          When receiving forwarded encrypted events, clients should treat the
++          message like they treat forwarded keys, i.e. not confirmed to
++          originate from the user. Clients may discourage users from forwarding
++          encrypted messages to unencrypted rooms, as that would leak the
++          message content to the servers.
++        properties:
++          auth_events:
++            type: array
++            description: The `auth_events` of the original event.
++            items:
++              type: string
++          prev_events:
++            type: array
++            description: The `prev_events` of the original event.
++            items:
++              type: string
++          room_id:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++            description: The ID of the origin room.
++          sender:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++            description: The sender of the original event.
++          depth:
++            type: integer
++            format: int64
++            description: The `depth` of the original event.
++          prev_state:
++            type: array
++            description: |-
++              The `prev_state` of the original event. May be present as an
++              empty array even in non-state events.
++            items:
++              type: object
++          origin:
++            type: string
++            description: The `origin` of the original event.
++          origin_server_ts:
++            type: integer
++            format: int64
++            description: The `origin_server_ts` of the original event.
++          event_id:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++            description: |-
++              The `event_id` of the original event. Only present in room
++              versions 1 and 2.
++          hashes:
++            type: object
++            description: The `hashes` of the original event.
++          signatures:
++            type: object
++            description: The `signatures` of the original event.
++          unsigned:
++            type: object
++            description: |-
++              Additional data about the original event. Servers MUST include
++              the `room_version` of the origin room, and SHOULD include the
++              sender's profile metadata in `displayname` and `avatar_url`.
++            properties:
++              room_version:
++                type: string
++                description: The version of the origin room.
++              displayname:
++                type: string
++                description: The display name of the sender of the original event.
++              avatar_url:
++                type: string
++                format: mx-mxc-uri
++                pattern: "^mxc:\\/\\/"
++                description: The avatar URL of the sender of the original event.
++            required:
++              - room_version
++        required:
++          - auth_events
++          - prev_events
++          - room_id
++          - sender
++          - depth
++          - origin
++          - origin_server_ts
++          - hashes
++          - signatures
++          - unsigned
+     required:
+       - msgtype
+       - body

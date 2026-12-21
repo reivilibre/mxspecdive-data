@@ -1,0 +1,139 @@
+base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
+patch_hash = "sha256:8fa415fa60358b70f646379b0bcbbdb116dce3bdcff1ecde52353ec90a224d4e"
+notes = [
+    "MSC2730 is silent on the HTTP status code for `M_NOT_FORWARDABLE` and `M_TOO_LARGE`; the new endpoint's `400` response lists both codes, matching the existing `/send` endpoint style.",
+    "The MSC does not define the schema of the `decryption_keys` object precisely (it only names the `aes_key`, `hmac_key` and `aes_iv` fields for unencrypted target rooms and says the object is encrypted like `content` for encrypted rooms). The endpoint request schema leaves `decryption_keys` as a plain object and points at the Megolm message encryption section.",
+    "The `m.forwarded` object's shape (top-level keys of the original event except `type`, `content` and `unsigned`) is described in the `m.room.message` schema: `content.m.forwarded` is added there, along with the `unsigned.m.forwarded` validation result (`valid`, `event_id`) on the message event schema and on the shared client event `unsigned` definition (`definitions/client_event_without_room_id.yaml`). The federation PDU base (`api/server-server/definitions/components/pdu_base.yaml`) likewise gains `unsigned.m.forwarded` since forwarded events are received over federation.",
+    "The MSC says the server SHOULD include the sender's profile metadata in the forwarded `unsigned`, and the `decryption_keys` from the request in `content` -> `m.forwarded` -> `unsigned` when present. No separate property is declared for the request's `decryption_keys` profile merge because the MSC does not say how those keys interact with the room's encryption.",
+    "The new endpoint has no `message` arguments beyond `decryption_keys`; an empty JSON object request body is accepted, as shown in the MSC's example.",
+    "The MSC's 'Unstable prefix' section gives `net.maunium.msc2730` as the prefix, not the usual `org.matrix.msc...`; the aliases and unstable names below use it as given.",
+    "The unstable `unstable_features` flag in `/versions` is not expressible as a schema change (the `/versions` response only lists feature names in an extensible map and the flag is a behavioural matter).",
+    "The `M_NOT_FORWARDABLE` error code is new in the MSC's error list but the spec keeps error codes in prose and the per-endpoint error responses; it is listed in the new endpoint's `400` response description and in a note in the server-server section for received events.",
+]
+
+[provenance]
+profile = "spec-conversion"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-21T20:11:05Z"
+
+[provenance.inputs]
+base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:c3514ac331b661772715a5491bf3eaa427b7a758230c5e59462305dac1e6f480"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[alias]]
+method = "PUT"
+stable_path = "/_matrix/client/v1/rooms/{roomId}/event/{eventId}/forward/{targetRoomId}/{txnId}"
+unstable_path = "/_matrix/client/unstable/net.maunium.msc2730/rooms/{roomId}/event/{eventId}/forward/{targetRoomId}/{txnId}"
+
+[[unstable]]
+unstable = "net.maunium.msc2730.forwarded"
+
+[unstable.anchor]
+event = "m.room.message"
+pointer = "/properties/content/properties/m.forwarded"
+
+[[unstable]]
+unstable = "net.maunium.msc2730.forwarded"
+
+[unstable.anchor]
+event = "m.room.message"
+pointer = "/properties/unsigned/allOf/1/properties/m.forwarded"
+
+[[unstable]]
+unstable = "net.maunium.msc2730.forwarded"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "forwardEvent"
+pointer = "/requestBody/content/application~1json/schema/properties/decryption_keys"
+
+[[block]]
+text = """
+When a received message event has an `m.forwarded` object in its `content`,
+the receiving server MUST also validate the data in that object and add or
+override an `m.forwarded` key in the event's top-level `unsigned` object with
+the validation result, containing `valid` and `event_id`. Invalid or bogus
+`m.forwarded` data is marked as `valid: false`; in room versions 1 and 2 the
+`event_id` is copied from the `m.forwarded` object, and in room version 3 and
+later it is based on the reference hash."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "validating-hashes-and-signatures-on-received-events"
+prefix = """
+ signatures on received events
+
+"""
+exact = """
+When a server receives an event over federation from another server, the
+receiving server should check the hashes and signatures on that event."""
+suffix = """
+
+
+First the signatures are check"""
+start = 69989
+
+[[block]]
+text = """
+When validating the signatures on an `m.forwarded` object, the server starts
+with the `m.forwarded` object, removes its `unsigned` key (if present), copies
+the top-level `type` into it, and copies the top-level `content` with
+`m.forwarded` removed as its `content`. If the object is missing any of the
+required keys, it is marked invalid without attempting validation. The
+resulting object is then validated using the signature, reference hash and
+content hash procedures in this section and the next two sections."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "validating-hashes-and-signatures-on-received-events"
+prefix = """
+uirements.
+{{% /boxes/note %}}
+
+"""
+exact = """
+If all signatures from known unexpired keys from the originating server(s) are
+found to be valid, the expected content hash is calculated as described below.
+The content hash in the `hashes` property of the received event is base64-decoded,
+and the two are compared for equality."""
+suffix = """
+
+
+If the hash check fails, then """
+start = 71666
+
+[[block]]
+text = """
+Message events may be forwarded with the
+[`PUT /rooms/{roomId}/event/{eventId}/forward/{targetRoomId}/{txnId}`](#put_matrixclientv1roomsroomideventeventidforwardtargetroomidtxnid)
+endpoint, which adds an `m.forwarded` object to the event's `content` and a
+matching validation result to its top-level `unsigned` object. Clients SHOULD
+NOT trust the forwarded content's `m.forwarded` metadata unless the unsigned
+`m.forwarded` object contains `"valid": true` and the server supports
+forwarding. Clients SHOULD NOT display relation metadata (such as replies)
+from a forwarded event, though it may still be used to remove reply fallbacks.
+Forwarded encrypted events should be treated like forwarded keys: not
+confirmed to originate from the user."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "redactions"
+prefix = """
+vent from a remote
+homeserver.
+
+"""
+exact = """
+When a client receives an `m.room.redaction` event, it SHOULD change
+the affected event in the same way a server does."""
+suffix = """
+
+
+{{% boxes/note %}}
+Redacted ev"""
+start = 145703
