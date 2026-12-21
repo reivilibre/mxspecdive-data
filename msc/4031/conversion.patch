@@ -1,0 +1,343 @@
+diff --git a/data/api/client-server/definitions/pre_generated_key.yaml b/data/api/client-server/definitions/pre_generated_key.yaml
+new file mode 100644
+index 0000000..55beae3
+--- /dev/null
++++ b/data/api/client-server/definitions/pre_generated_key.yaml
+@@ -0,0 +1,28 @@
++# Copyright 2025 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++type: object
++title: Pre-generated Key
++description: |-
++  The state key and secret key of an `m.room.invite` event, allowing the user
++  to join the room using a pre-generated invite.
++properties:
++  token:
++    type: string
++    description: State key of the m.room.invite event to find.
++    example: "MwhqK12Rs4"
++  secret_key:
++    type: string
++    description: The secret key for the resident server to verify.
++    example: "inviteme!"
++required: ["token", "secret_key"]
+diff --git a/data/api/client-server/joining.yaml b/data/api/client-server/joining.yaml
+index 1992a01..70cb09e 100644
+--- a/data/api/client-server/joining.yaml
++++ b/data/api/client-server/joining.yaml
+@@ -57,6 +57,15 @@ paths:
+                     If supplied, the homeserver must verify that it matches a pending
+                     `m.room.third_party_invite` event in the room, and perform
+                     key validity checking if required by the event.
++                pre_generated_key:
++                  allOf:
++                    - $ref: definitions/pre_generated_key.yaml
++                  description: |-
++                    If supplied, the homeserver must verify that an
++                    `m.room.invite` event in the room has the given state key
++                    and that the hash of `secret_key` matches the event's
++                    `hash`. The fields are then included when the join
++                    request is sent over federation.
+                 reason:
+                   x-addedInMatrixVersion: "1.1"
+                   type: string
+@@ -172,6 +181,15 @@ paths:
+                     If a `third_party_signed` was supplied, the homeserver must verify
+                     that it matches a pending `m.room.third_party_invite` event in the
+                     room, and perform key validity checking if required by the event.
++                pre_generated_key:
++                  allOf:
++                    - $ref: definitions/pre_generated_key.yaml
++                  description: |-
++                    If supplied, the homeserver must verify that an
++                    `m.room.invite` event in the room has the given state key
++                    and that the hash of `secret_key` matches the event's
++                    `hash`. The fields are then included when the join
++                    request is sent over federation.
+                 reason:
+                   x-addedInMatrixVersion: "1.1"
+                   type: string
+diff --git a/data/api/client-server/rooms.yaml b/data/api/client-server/rooms.yaml
+index bc6da67..62f0db4 100644
+--- a/data/api/client-server/rooms.yaml
++++ b/data/api/client-server/rooms.yaml
+@@ -203,6 +203,88 @@ paths:
+             You aren't a member of the room and weren't previously a member of the room.
+       tags:
+         - Room participation
++  "/v1/rooms/{roomId}/invites":
++    get:
++      summary: Get the invites created for a room.
++      description: |-
++        Gets the `m.room.invite` events created for a room.
++
++        The endpoint is restricted by the requesting user's power level in the
++        room, to prevent leaking invite keys to default or lower power members
++        in a restricted room. Invites created by the requesting user are always
++        returned, regardless of the user's power level, so that they remain
++        accessible to them until they expire or a higher power user manually
++        redacts them.
++
++        Invites created by other users are only returned if the requesting
++        user's power level is greater than or equal to the room's
++        `manage_invites` power level. Invites SHOULD NOT be exposed by
++        [`GET /_matrix/client/v3/rooms/{roomId}/state`](/client-server-api/#get_matrixclientv3roomsroomidstate)
++        unless the requesting user has the power level required to list
++        invites.
++
++        If the requesting user has sufficient power to list either their own
++        invites or those of other users, but none exist, an empty array is
++        returned.
++      operationId: getRoomInvites
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: roomId
++          description: The room to look up the invites for.
++          required: true
++          example: "!636q39766251:example.com"
++          schema:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++      responses:
++        "200":
++          description: The list of all invites created.
++          content:
++            application/json:
++              schema:
++                type: array
++                title: RoomInvites
++                description: The list of all invites created.
++                items:
++                  $ref: definitions/client_event.yaml
++              examples:
++                response:
++                  value: [
++                    {
++                      "room_id": "!636q39766251:example.com",
++                      "type": "m.room.invite",
++                      "state_key": "MwhqK12Rs4",
++                      "content": {
++                        "created_by": "@example:example.org",
++                        "not_after": -1,
++                        "good_for": 6,
++                        "uses": 3,
++                        "hash": "aac88f2747be898998cb3d2793e2d71a93bb4902fd77de507bd0e8ee92e5b05f"
++                      },
++                      "event_id": "$Nhl3rsgHMjk-DjMJANawr9HHAhLg4GcoTYrSiYYGqEE",
++                      "sender": "@example:example.org",
++                      "origin_server_ts": 1632491098485
++                    }
++                  ]
++        "403":
++          description: |-
++            You aren't a member of the room and weren't previously a member of
++            the room, or you don't have sufficient power for this request.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOPOWER",
++                    "error": "Insufficient permissions to list invites"
++                  }
++      tags:
++        - Room participation
+   "/rooms/{roomId}/members":
+     get:
+       summary: Get the m.room.member events for the room.
+diff --git a/data/api/server-server/joins-v2.yaml b/data/api/server-server/joins-v2.yaml
+index 264cbed..4da94e1 100644
+--- a/data/api/server-server/joins-v2.yaml
++++ b/data/api/server-server/joins-v2.yaml
+@@ -113,6 +113,18 @@ paths:
+                       type: string
+                       description: The value `join`.
+                       example: join
++                    invite_key:
++                      type: string
++                      description: |-
++                        The `state_key` of the invite event the resident server
++                        should look for.
++                      example: MwhqK12Rs4
++                    secret_key:
++                      type: string
++                      description: |-
++                        The secret key the resident server should verify matches
++                        the stored hash.
++                      example: inviteme!
+                     join_authorised_via_users_server:
+                       type: string
+                       x-addedInMatrixVersion: "1.2"
+diff --git a/data/event-schemas/examples/m.room.invite.yaml b/data/event-schemas/examples/m.room.invite.yaml
+new file mode 100644
+index 0000000..ae8d671
+--- /dev/null
++++ b/data/event-schemas/examples/m.room.invite.yaml
+@@ -0,0 +1,12 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.room.invite",
++  "state_key": "MwhqK12Rs4",
++  "content": {
++    "created_by": "@example:example.org",
++    "not_after": -1,
++    "good_for": 6,
++    "uses": 3,
++    "hash": "aac88f2747be898998cb3d2793e2d71a93bb4902fd77de507bd0e8ee92e5b05f"
++  }
++}
+diff --git a/data/event-schemas/examples/m.room.member$invite_key.yaml b/data/event-schemas/examples/m.room.member$invite_key.yaml
+new file mode 100644
+index 0000000..46af9ce
+--- /dev/null
++++ b/data/event-schemas/examples/m.room.member$invite_key.yaml
+@@ -0,0 +1,8 @@
++{
++  "$ref": "m.room.member.yaml",
++  "content": {
++    "membership": "join",
++    "invite_key": "MwhqK12Rs4",
++    "secret_key": "inviteme!"
++  }
++}
+diff --git a/data/event-schemas/schema/m.room.invite.yaml b/data/event-schemas/schema/m.room.invite.yaml
+new file mode 100644
+index 0000000..dcefcc4
+--- /dev/null
++++ b/data/event-schemas/schema/m.room.invite.yaml
+@@ -0,0 +1,74 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  Acts as an invite to the room, which anyone who knows the secret corresponding
++  to the hash in this event can use to join the room, instead of being invited
++  by their user ID. This allows a user to invite someone before they have a
++  Matrix account.
++
++  If `good_for` is greater than or equal to 1, it MUST be decremented each
++  time a user is accepted using the invite. If `good_for` is 0, or has just
++  been decremented to 0, the server MUST redact the invite. The invite is valid
++  until `not_after`, unless that is `-1`, or until it is manually redacted.
++properties:
++  content:
++    properties:
++      created_by:
++        description: The fully qualified ID of the user who made the invite.
++        type: string
++        format: mx-user-id
++        pattern: "^@"
++        example: "@example:example.org"
++      not_after:
++        description: |-
++          The expiration date of the invite. Set to `-1` to indicate no expiry
++          until manual redaction. Timestamp (in milliseconds since the unix
++          epoch) on originating homeserver when this event was sent.
++        type: integer
++        format: int64
++        example: 1234567890
++      good_for:
++        description: |-
++          The amount of uses the invite event has remaining. Set to `-1` to
++          indicate no expiry until manual redaction.
++
++          If greater than or equal to 1, it MUST be decremented each time a user
++          joins the room using the invite. If it is 0, or has just been
++          decremented to 0, it MUST be redacted by the server.
++        type: integer
++        example: 6
++      uses:
++        description: Number of times the invite has been used.
++        type: integer
++        example: 3
++      hash:
++        description: |-
++          The hash of the private key used to verify the user can use the
++          invite. A user attempting to join a room via providing a secret will
++          have it hashed and compared against the stored hash to determine if
++          they may use the specific invite room event to join.
++        type: string
++        example: "aac88f2747be898998cb3d2793e2d71a93bb4902fd77de507bd0e8ee92e5b05f"
++    required:
++      - created_by
++      - not_after
++      - good_for
++      - uses
++      - hash
++    title: EventContent
++    type: object
++  state_key:
++    description: |-
++      A random case sensitive ASCII string, which identifies the invite.
++    type: string
++    example: MwhqK12Rs4
++  type:
++    enum:
++      - m.room.invite
++    type: string
++title: |-
++  An invite to the room which can be redeemed by providing a secret.
++type: object
+diff --git a/data/event-schemas/schema/m.room.member.yaml b/data/event-schemas/schema/m.room.member.yaml
+index 7be9c1c..b1613ca 100644
+--- a/data/event-schemas/schema/m.room.member.yaml
++++ b/data/event-schemas/schema/m.room.member.yaml
+@@ -74,6 +74,16 @@ properties:
+           Flag indicating if the room containing this event was created with the intention of being
+           a direct chat. See [Direct Messaging](/client-server-api/#direct-messaging).
+         type: boolean
++      invite_key:
++        description: |-
++          The `state_key` of the invite event the resident server should look for.
++        type: string
++        example: MwhqK12Rs4
++      secret_key:
++        description: |-
++          The secret key the resident server should verify matches the stored hash.
++        type: string
++        example: inviteme!
+       join_authorised_via_users_server:
+         x-addedInMatrixVersion: "1.2"
+         type: string
+diff --git a/data/event-schemas/schema/m.room.power_levels.yaml b/data/event-schemas/schema/m.room.power_levels.yaml
+index 22a6aa0..c0059f3 100644
+--- a/data/event-schemas/schema/m.room.power_levels.yaml
++++ b/data/event-schemas/schema/m.room.power_levels.yaml
+@@ -53,6 +53,9 @@ properties:
+       ban:
+         description: The level required to ban a user. Defaults to 50 if unspecified.
+         type: integer
++      create_invites:
++        description: The level required to create invites for the room.
++        type: integer
+       events:
+         additionalProperties:
+           type: integer
+@@ -78,6 +81,9 @@ properties:
+       kick:
+         description: The level required to kick a user. Defaults to 50 if unspecified.
+         type: integer
++      manage_invites:
++        description: The level required to list and manage invites created by other users.
++        type: integer
+       redact:
+         description: The level required to redact an event sent by another user. Defaults to 50 if unspecified.
+         type: integer
