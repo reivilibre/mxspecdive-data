@@ -1,0 +1,392 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-21T20:24:25Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:b42bfa31edd03e91aaa0a01bbc5a6eb1ccdbc5b7316282216ebd5eb77148a0a4"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "create-room-and-event-id-stability"
+title = "Endpoints that return PDUs do not define what happens to the event ID or transaction ID"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The changed `/send`, `/state`, `/leave`, `/kick`, `/ban`, `/unban` and `/createRoom` endpoints now return a `pdu` that the client must send back through `/send_pdus`. They do not say whether the `event_id` in the response is the ID the event will have if it is accepted, whether the server must reserve that ID, or what the client should do with the returned /send `txnId` idempotency. If a client retries the original request, or never calls `/send_pdus`, the server must decide whether to discard the batch, keep it, or treat the returned `event_id` as usable. The `pdu` in the `/send_pdus` retry has a new `txnId`, so the two transactions are unrelated; it is not stated how duplicate events are detected and whether the same event may be signed and submitted twice."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4080/text.md"
+heading = "post-_matrixclientv4createroom"
+prefix = """
+te to this room for this user.
+
+"""
+exact = "The response includes the new fields: `room_version` and `pdus`."
+suffix = """
+
+
+Request:
+```
+{
+    ...,
+    cr"""
+start = 6918
+
+[[ambiguity]]
+id = "cryptoid-key-algorithm-support"
+title = "CryptoID algorithms other than ed25519 are named but have no specification"
+category = "unclear-wording"
+severity = "low"
+description = 'The MSC says cryptoIDs must be valid unpadded base64, 32 bytes, ed25519 public keys, but elsewhere refers to one-time cryptoID algorithms other than ed25519 (e.g. "ed25519" as an example). It does not say whether only ed25519 is allowed for a cryptoID, how the algorithm is identified in the event, how a server validates a cryptoID string, or what happens when a client uploads one-time cryptoIDs for an unsupported algorithm. The algorithm/key-ID naming format is also not defined, and the encoding of the `signatures` key for a cryptoID (which is normally `server:key_id`) is not specified.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4080/text.md"
+heading = "post-_matrixclientv4createroom"
+prefix = "oid` field to the request body. "
+exact = """
+The `cryptoid` must be valid [Unpadded Base64](https://spec.matrix.org/v1.8/appendices/#unpadded-base64)
+and 32 bytes in size in order to be a valid ed25519 public key."""
+suffix = " This field is used for the home"
+start = 6506
+
+[[ambiguity]]
+id = "cryptoid-placement-and-format"
+title = "Where and how the cryptoID is carried in events and signatures is undefined"
+category = "missing-schema"
+severity = "high"
+description = """/send_pdus says the server verifies that "the signature of the event matches the cryptoID found in the sender field of the event", but nothing defines how a cryptoID is represented in the `sender` field or how it relates to the user's mxid. Elsewhere the MSC says homeservers translate cryptoIDs to mxids when sending events to clients and that the mxid is carried in an `mxid_mapping` key of `m.room.member` content, which suggests `sender` holds the cryptoID, but the event schema, the exact encoding, and the signing algorithm name are never given. The room creation and join events must be signed by the homeserver (except the mapping), while the first message must be signed by the client. It is also unclear how existing federation receives such events, given that the specification requires the receiving server to check a signature from the originating server's published key (the sender's server), which is either absent or not the party that signed. Implementers cannot build interoperable `sender`, `signatures` or membership events from this."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4080/text.md"
+heading = "proposal"
+prefix = """
+uld be
+generated for that room. """
+exact = """
+All events are signed by the client using their cryptoID and are no longer signed by the
+user’s homeserver with the exception of the mxid_mapping in the m.room.member event."""
+suffix = """
+
+
+### Event Signing
+
+Events are """
+start = 2022
+
+[[ambiguity]]
+id = "invited-room-one-time-cryptoid-and-invite-pdu"
+title = "The invited room cryptoID and invite PDU relationship is not fully defined"
+category = "undefined-behaviour"
+severity = "medium"
+description = """The `/sync` InvitedRoom now includes `one_time_cryptoid`, which is "the cryptoID that was selected by the user's homeserver when creating the invite event". It is unclear what happens if the invite was created by a remote server (does the invited user's homeserver claim the one-time cryptoID and put it in the invite) or if the field is absent when an invite was created without one. The invite endpoint response now includes a `pdu` that the inviting client must sign, but the MSC does not say how the invited room's client is told which cryptoID to use or whether the invited user's homeserver verifies the `one_time_cryptoid` against the invite event. The invite response also does not say whether the server adds its own signature to the PDU or what fields are present in that PDU."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4080/text.md"
+heading = "get-_matrixclientv4sync"
+prefix = """
+ (InvitedRoom JSON Object):
+```
+"""
+exact = """
+{
+    invite_state:  InviteState,
+    one_time_cryptoid: string
+}"""
+suffix = """
+
+```
+
+##### POST /_matrix/client"""
+start = 12892
+
+[[ambiguity]]
+id = "mxid-mapping-format-and-auth"
+title = "The mxid_mapping field format and its place in auth rules are undefined"
+category = "missing-schema"
+severity = "high"
+description = """The MSC says the homeserver remains the signer of `mxid_mapping` in `m.room.member` events, and adds it to `m.room.member` content and the redaction rules, but never specifies its JSON value (is it the mxid string, an object with an mxid and signature, where is the signature carried and by which key), nor how it is validated. The auth rules section says a new room version is required for "the modifications to the auth rules" but only mentions removing the invited server's signature; it does not say what rule checks `mxid_mapping`, whether it is required on every member event, or what an event containing an `mxid_mapping` signed by someone other than the sender's server does. Accepting events without this is a security-relevant gap because the mapping is what ties a cryptoID back to a user."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4080/text.md"
+heading = "redaction-rules"
+prefix = """
+ations to the redaction rules.
+
+"""
+exact = "The `m.room.member` event content object allows the `mxid_mapping` key."
+suffix = """
+
+
+### User Attestation (Optional"""
+start = 14357
+
+[[ambiguity]]
+id = "one-time-cryptoid-depletion-mitigation"
+title = "Proper behaviour when a user's one-time cryptoIDs run out is left open"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC raises the problem that a homeserver can run out of one-time cryptoIDs during invites and suggests detection of malicious activity or a fallback one-time cryptoID, but does not make either a requirement, does not say who may use the fallback, or how a user's client learns that the fallback was used (so that it can recover the identity). It also does not say what happens to an invite when no one-time cryptoID is available: the server could refuse the invite, fail with a given error, or create an unsigned/incomplete event. Different implementations will behave differently in a case the MSC itself identifies as likely."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4080/text.md"
+heading = "additional-attack-vectors"
+prefix = """
+hash to one stored previously.
+
+"""
+exact = "A homeserver can run out of one-time cryptoIDs used during invites."
+suffix = " Homeservers should protect agai"
+start = 17199
+
+[[ambiguity]]
+id = "one-time-cryptoid-schema-and-upload"
+title = "The one-time cryptoID upload format and upload limits are incomplete"
+category = "missing-schema"
+severity = "high"
+description = """The `/keys/upload` example uses `one_time_cryptoids: map[string]OneTimeCryptoID` and the OneTimeCryptoID example shows a quoted `"algorithm:KeyID"` map with a `key` string, but it does not say whether the `key` is the cryptoID, whether the `KeyID` is the device's ed25519 key ID or something else, whether the map values can hold more than one key, or what happens to duplicates. The upload response has `one_time_cryptoid_counts` while the example maps `algorithm:KeyID` keys to objects, so the count units (algorithm only, or algorithm and key ID) are unclear. There is no stated maximum number of one-time cryptoIDs, no rate limit or quota, and no fallback cryptoID mechanism. The one-time cryptoIDs are also signed by the device's ed25519 key, but the request format shown has no signature field. Without this, a server cannot know how to store or count what clients upload."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4080/text.md"
+heading = "post-_matrixclientv4keysupload"
+prefix = """
+/_matrix/client/v4/keys/upload
+
+"""
+exact = """
+A `one_time_cryptoids` field is added to the `/keys/upload` endpoint in order to upload new `one_time_cryptoids` for
+the purposes of inviting the user to new rooms."""
+suffix = """
+
+
+Request:
+```
+{
+    ...,
+    on"""
+start = 11517
+
+[[ambiguity]]
+id = "pdu-info-via-server-and-room-version-defaults"
+title = "The PDUInfo fields have unclear requirements and types"
+category = "missing-schema"
+severity = "low"
+description = "`PDUInfo` has a `room_version: string`, `via_server: string` marked optional, and a `pdu: PDU`. The MSC does not say whether `room_version` must match the room's actual version, whether `via_server` is the server chosen by the homeserver or any server name, whether it is required for remote joins, or what the server does when it is absent. The changed `/join` response includes `via_server` but no rule forces the client to return the same value. There is also no schema for `PDU` on the client-server side, so the allowed fields and whether `unsigned`/`hashes` are present are unspecified."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4080/text.md"
+heading = "post-_matrixclientv1send_pdustxnid"
+prefix = """
+
+    room_version:  string,
+    """
+exact = "via_server:  string,  //  optional"
+suffix = """
+
+    pdu: PDU  //  signed  PDU
+}"""
+start = 5931
+
+[[ambiguity]]
+id = "pdus-fully-formed-event-source"
+title = "The client cannot produce the fully formed PDUs it is required to send"
+category = "unclear-wording"
+severity = "high"
+description = """/send_pdus takes a "signed PDU" that already contains `hashes`, event ID or reference hash, `prev_events`, `auth_events` and `origin_server_ts`, and the client is expected to sign the exact event returned by the C-S endpoint. But the MSC never says how the client obtains these fields, whether the client may alter anything before signing, or what the server does with the sender's `origin` and signature when it accepts the PDU. The C-S endpoints say they return the event "minus the signatures block", which conflicts with the server adding its own signature to invitations (see the invite endpoint and `/send_invite`). If the client signs only content it does not have a "fully formed" event; if the server fills in those fields after `/send_pdus` the signature does not cover them. Implementations will disagree on what is signed and on whether direct client-signed events are even valid in the room DAG."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4080/text.md"
+heading = "post-_matrixclientv1send_pdustxnid"
+prefix = """
+Requires authentication**: Yes
+
+"""
+exact = "Fully formed PDUs are sent to this endpoint to be committed to a room DAG."
+suffix = " Clients are expected to have si"
+start = 3339
+
+[[ambiguity]]
+id = "pdus-server-side-generation-and-validation"
+title = "Unclear whether the homeserver may or may not generate event context for send_pdus"
+category = "unclear-wording"
+severity = "medium"
+description = """The endpoints say the server "should process the event/s like normal by adding them to their respective rooms" and should "check the validity of each event", but the relationship between the client's PDU and the server's usual event creation path is not specified. Does the server accept a PDU whose `prev_events` are stale, reconcile forward extremities, compute the event ID, add its own signature, or reject a PDU whose computed event ID differs from what the client sent? The MSC also does not say whether `/send_pdus` events are subject to normal state resolution and soft-fail behaviour, or whether the client receives the resulting event ID. Without this, clients cannot know whether their signed PDU is the event that ends up in the DAG."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4080/text.md"
+heading = "event-signing"
+prefix = "vents sent to this new endpoint "
+exact = """
+the server
+should process the event/s like normal by adding them to their respective rooms."""
+suffix = """
+
+
+A homeserver should avoid proc"""
+start = 2903
+
+[[ambiguity]]
+id = "proto-event-hash-storage-and-expiry"
+title = "The option for a homeserver to detect modified events has no defined behaviour"
+category = "undefined-behaviour"
+severity = "medium"
+description = 'The MSC says a homeserver "should" store a hash of every proto event it sends and compare it on `/send_pdus`, but this is not a requirement, the hash input is not defined (e.g. is it canonical JSON of the event without signatures and unsigned), and there is no defined rejection error code, HTTP status or expiry semantics. When the stored proto event expires (the MSC only says "in a timely manner") clients cannot know how long they have to sign and return an event. If the server does not store hashes, clients can alter `prev_events` and the server has no way to detect it. The MSC also does not say whether changed fields are allowed at all, for example whether a client may add its own signature or fill in a missing `origin_server_ts`.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4080/text.md"
+heading = "post-_matrixclientv1send_pdustxnid"
+prefix = """
+oiding-duplicate-annotations).
+
+"""
+exact = "A homeserver should also protect against clients who modify events sent by the homeserver before signing them."
+suffix = """
+ If a 
+client modifies an event,"""
+start = 4795
+
+[[ambiguity]]
+id = "proto-event-idempotency-scope"
+title = "Idempotency of send_pdus is defined only informally"
+category = "unclear-wording"
+severity = "low"
+description = """The MSC says a `txn_id` is added to the request and "will be used by the server to ensure idempotency of requests", but the endpoint is `POST /send_pdus/{txnId}` without `PUT`, the scope of the transaction ID is only stated as "unique across requests with the same access token", and the server's required response on a retry is not defined. Is a retried request that has different PDUs rejected, or does the server return the original response? The current spec restricts transaction IDs to PUT endpoints and defines the original response to be returned; the MSC does not reconcile these rules."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4080/text.md"
+heading = "post-_matrixclientv1send_pdustxnid"
+prefix = """
+number of forward extremities.
+
+"""
+exact = """
+A `txn_id` is added to the request parameters. Clients should generate an ID unique across requests with the same
+access token; it will be used by the server to ensure idempotency of requests."""
+suffix = """
+
+
+Request:
+```
+{
+    pdus:  [
+  """
+start = 5630
+
+[[ambiguity]]
+id = "remote-invite-join-federation-sequence"
+title = "Remote invite and join handling by /send_pdus is underspecified"
+category = "undefined-behaviour"
+severity = "medium"
+description = 'The MSC only says a remote invite or join should cause `/send_invite` or `/send_join` over federation "prior to adding the event to the room", and the S-S endpoints are marked TODO. It is not stated which server sends the federation request, whether the join/invite response is the source of the PDU the client must sign, what happens if federation fails after the client has already signed the event, or how the `via_server` in the PDUInfo is chosen and used. A server implementing the current federated join flow cannot reconcile it with this new client-signing flow.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4080/text.md"
+heading = "post-_matrixclientv1send_pdustxnid"
+prefix = "he `sender` field of the event. "
+exact = """
+If the event is for a `remote` invite or join, the relevant `/send_invite`
+or `/send_join` over federation should be performed prior to adding the event to the room."""
+suffix = """
+
+
+If any event is invalid all ev"""
+start = 3839
+
+[[ambiguity]]
+id = "room-version-identification-and-capability"
+title = "No room version number or capability signalling is given for the new rules"
+category = "missing-schema"
+severity = "medium"
+description = "The MSC says a new room version is required for changes to the auth and redaction rules, but does not state its version identifier or whether the cryptoID signing rules apply in existing room versions. It also does not say how a server or client discovers that a room uses the new rules (whether the room version itself is enough) or how a client knows to sign events in a joint room before it has seen the room version. Without this, a client and server cannot agree on which rooms require client signatures and on how `createRoom` selects the new room version."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4080/text.md"
+heading = "auth-rules"
+prefix = """
+DU/State?
+    
+
+### Auth Rules
+
+"""
+exact = "A new room version will be required to account for the modifications to the auth rules."
+suffix = """
+
+
+Invite events no longer requir"""
+start = 13922
+
+[[ambiguity]]
+id = "send-pdus-error-handling-and-status"
+title = "No error response definition for invalid events in send_pdus"
+category = "missing-error"
+severity = "medium"
+description = "The MSC says invalid events produce HTTP 400 with a standard error response and lists only `M_DUPLICATE_ANNOTATION`. It does not define error codes or statuses for the many other failure modes: an invalid signature, a modified event, a stale `prev_events`, an unknown or mismatched cryptoID, a transaction retry with different PDUs, federation failure during `/send_invite` or `/send_join`, or a missing/invalid `room_version`. Clients cannot distinguish a retryable failure from a permanent rejection. It is also unclear whether the HTTP status refers to the whole batch or to one event; the MSC says a single failure rejects all events but does not specify an error format for per-event failures."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4080/text.md"
+heading = "post-_matrixclientv1send_pdustxnid"
+prefix = """
+ adding the event to the room.
+
+"""
+exact = "If any event is invalid all events are rejected by the homeserver."
+suffix = " Invalid events include those th"
+start = 4006
+
+[[ambiguity]]
+id = "send-pdus-processing-and-atomicity"
+title = "Batch processing order, atomicity and retries are undefined for send_pdus"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC says events in a `/send_pdus` batch are processed in order, and that if any event is invalid all events are rejected. It does not say whether validation is done before any event is committed, whether the whole request is atomic, what happens to earlier events if a later one is invalid, or what state the client should reconcile. It also does not say whether processing may be interrupted by a crash, or how a retry of an identical request behaves when parts of the batch failed validation. Different servers could partially commit a batch that another rejects entirely."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4080/text.md"
+heading = "post-_matrixclientv1send_pdustxnid"
+prefix = """
+properly signed by the client.
+
+"""
+exact = "Events sent to this endpoint are processed in the order they are received."
+suffix = " A homeserver should check the v"
+start = 3566
+
+[[ambiguity]]
+id = "sync-cryptoid-count-field-name-and-shape"
+title = "The /sync one-time cryptoID count field has an inconsistent name and unclear shape"
+category = "contradiction"
+severity = "low"
+description = "The text describes a `one_time_cryptoids_count` field in the `/sync` response, while the upload endpoint uses `one_time_cryptoid_counts`. The MSC does not say whether the sync field is required, may be omitted when zero, or is per device rather than per user. The specification uses `device_one_time_keys_count` in sync and `one_time_key_counts` in upload, so an implementer following the MSC's differing names could emit a field clients do not expect."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4080/text.md"
+heading = "get-_matrixclientv4sync"
+prefix = """
+ds_count: map[string]int
+}
+```
+
+"""
+exact = "The `/sync` endpoint also requires an extension of the `InvitedRoom` parameter to include a `one_time_cryptoid` field"
+suffix = """
+
+which is the cryptoID that was """
+start = 12315
