@@ -1,0 +1,287 @@
+diff --git a/data/api/client-server/password_management.yaml b/data/api/client-server/password_management.yaml
+index 0c00c67..ad842fd 100644
+--- a/data/api/client-server/password_management.yaml
++++ b/data/api/client-server/password_management.yaml
+@@ -17,7 +17,7 @@ info:
+   title: Matrix Client-Server Password Management API
+   version: 1.0.0
+ paths:
+-  /account/password:
++  "/v3/account/password":
+     post:
+       summary: Changes a user's password.
+       description: |-
+@@ -38,6 +38,7 @@ paths:
+         This endpoint uses [capabilities negotiation](/client-server-api/#capabilities-negotiation).
+         Clients SHOULD check the value of the [`m.change_password` capability](/client-server-api/#mchange_password-capability)
+         to determine if this endpoint is available.
++      deprecated: true
+       security:
+         - {}
+         - accessTokenBearer: []
+@@ -93,7 +94,7 @@ paths:
+                 $ref: definitions/errors/rate_limited.yaml
+       tags:
+         - Account management
+-  /account/password/email/requestToken:
++  "/v3/account/password/email/requestToken":
+     post:
+       summary: Requests a validation token be sent to the given email address for the
+         purpose of resetting a user's password
+@@ -159,7 +160,7 @@ paths:
+                   }
+       tags:
+         - Account management
+-  /account/password/msisdn/requestToken:
++  "/v3/account/password/msisdn/requestToken":
+     post:
+       summary: Requests a validation token be sent to the given phone number for the
+         purpose of resetting a user's password.
+@@ -225,6 +226,129 @@ paths:
+                   }
+       tags:
+         - Account management
++  "/v1/account/authenticator":
++    post:
++      summary: Adds or changes an authenticator for a user's account.
++      operationId: addAuthenticator
++      description: |-
++        Adds or changes an authenticator for the user's account on this
++        homeserver.
++
++        The request body is a dictionary of authenticators, where the keys are
++        authentication types, e.g. `m.login.password`, and the values are the
++        authenticator data. The contents of the authenticator data will vary
++        from one authentication type to the next.
++
++        This API endpoint uses the [User-Interactive Authentication API](/client-server-api/#user-interactive-authentication-api) to
++        ensure the user changing the authenticator is actually the owner of
++        the account.
++
++        Cryptographic authentication mechanisms, such as BS-SPEKE or WebAuthn,
++        typically require multiple rounds of communication between client and
++        server in order to set up a new authenticator for the user. These
++        protocols can use a UIA stage to implement the initial round(s) of
++        their setup ceremony. Servers that wish to support these protocols
++        MUST include those UIA stages in the flows for this endpoint.
++
++        An access token should be submitted to this endpoint if the client has
++        an active session.
++
++        When a user sets up more than one password-based authentication
++        mechanism, clients SHOULD NOT automatically register both types of
++        authenticators from a single password, and SHOULD take some care to
++        detect when a user chooses to set the same password for both types of
++        authentication. If a user already has a cryptographic login set up and
++        attempts to set up `m.login.password` using the same password, the
++        client SHOULD alert them of the risk.
++      security:
++        - {}
++        - accessTokenBearer: []
++      requestBody:
++        required: true
++        content:
++          application/json:
++            schema:
++              type: object
++              description: |-
++                A dictionary of authenticators, where the keys are
++                authentication types and the values are the authenticator data.
++              additionalProperties:
++                type: object
++              example: {
++                "m.login.password": {
++                  "password": "<user's login password>"
++                }
++              }
++      responses:
++        "200":
++          description: The authenticator has been added.
++          content:
++            application/json:
++              schema:
++                type: object
++              examples:
++                response:
++                  value: {}
++        "401":
++          description: The homeserver requires additional authentication information.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/auth_response.yaml
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - Account management
++  "/v1/account/authenticator/{authType}/{authenticatorId}":
++    delete:
++      summary: Removes an authenticator for a user's account.
++      operationId: deleteAuthenticator
++      description: |-
++        Un-registers an authenticator for the user's account on this homeserver.
++
++        Some authentication mechanisms allow the user to configure multiple
++        authenticators of the same type, each of which has a unique
++        identifier. Removing one authenticator leaves all other authenticators
++        of the same type, if any, intact.
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: authType
++          description: The authentication type of the authenticator to remove.
++          required: true
++          example: "m.login.webauthn"
++          schema:
++            type: string
++        - in: path
++          name: authenticatorId
++          description: The identifier of the authenticator to remove.
++          required: true
++          example: "abcdwxyz"
++          schema:
++            type: string
++      responses:
++        "200":
++          description: The authenticator has been removed.
++          content:
++            application/json:
++              schema:
++                type: object
++              examples:
++                response:
++                  value: {}
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - Account management
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+@@ -236,7 +360,7 @@ servers:
+       hostname:
+         default: localhost:8008
+       basePath:
+-        default: /_matrix/client/v3
++        default: /_matrix/client
+ components:
+   securitySchemes:
+     accessTokenBearer:
+diff --git a/data/api/client-server/registration.yaml b/data/api/client-server/registration.yaml
+index baf4212..3ba1da1 100644
+--- a/data/api/client-server/registration.yaml
++++ b/data/api/client-server/registration.yaml
+@@ -17,7 +17,45 @@ info:
+   title: Matrix Client-Server Registration API
+   version: 1.0.0
+ paths:
+-  /register:
++  "/v3/register":
++    get:
++      summary: Gets the homeserver's supported authentication types for
++        registering an account.
++      description: |-
++        Gets the homeserver's supported authentication types that can be used
++        to register an account. Clients should pick one of these to use as a
++        key in the `authenticators` dictionary when registering an account.
++      operationId: getRegisterAuthenticationTypes
++      responses:
++        "200":
++          description: The authentication types the homeserver supports
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  auth_types:
++                    type: array
++                    description: The homeserver's supported authentication types.
++                    items:
++                      type: string
++                required:
++                  - auth_types
++              examples:
++                response:
++                  value: {
++                    "auth_types": [
++                      "m.login.password"
++                    ]
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - Account management
+     post:
+       summary: Register for an account on this homeserver.
+       description: |-
+@@ -119,8 +157,24 @@ paths:
+                   example: cheeky_monkey
+                 password:
+                   type: string
++                  deprecated: true
+                   description: The desired password for the account.
+                   example: ilovebananas
++                authenticators:
++                  type: object
++                  description: |-
++                    A dictionary of authenticators for the login type(s) that
++                    the user wishes to use. The keys are authentication types,
++                    e.g. `m.login.password`, and the values are the
++                    authenticator data. The contents of the authenticator data
++                    will vary from one authentication type to the next.
++                  additionalProperties:
++                    type: object
++                  example: {
++                    "m.login.password": {
++                      "password": "ilovebananas"
++                    }
++                  }
+                 device_id:
+                   type: string
+                   description: |-
+@@ -275,7 +329,7 @@ paths:
+                 $ref: definitions/errors/rate_limited.yaml
+       tags:
+         - Account management
+-  /register/email/requestToken:
++  "/v3/register/email/requestToken":
+     post:
+       summary: Begins the validation process for an email to be used during
+         registration.
+@@ -336,7 +390,7 @@ paths:
+                   }
+       tags:
+         - Account management
+-  /register/msisdn/requestToken:
++  "/v3/register/msisdn/requestToken":
+     post:
+       summary: Requests a validation token be sent to the given phone number for the
+         purpose of registering an account
+@@ -397,7 +451,7 @@ paths:
+                   }
+       tags:
+         - Account management
+-  /register/available:
++  "/v3/register/available":
+     get:
+       summary: Checks to see if a username is available on the server.
+       description: |-
+@@ -479,4 +533,4 @@ servers:
+       hostname:
+         default: localhost:8008
+       basePath:
+-        default: /_matrix/client/v3
++        default: /_matrix/client
