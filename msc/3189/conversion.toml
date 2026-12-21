@@ -1,0 +1,125 @@
+base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
+patch_hash = "sha256:b8bdef46c4fad7851981d1a0003fcc0213c2795f50a2bc3bcfdc07080c0af9d6"
+notes = [
+    "The MSC gives the scoped profile endpoints as r0 paths with a `scope` query parameter; they are converted as new v1 endpoints at `/_matrix/client/v1/profile/...` with the original v3 endpoints left unchanged, as the MSC's unstable versions are separate endpoints rather than parameters on the existing ones.",
+    "The MSC does not say what happens if `scope` is malformed (not a room ID) or what error the scoped endpoints give for it; an invalid room, an unjoined room, or another user's profile is 403 `M_FORBIDDEN` as specified.",
+    "The MSC does not say what happens when a scoped `PUT` supplies both `inherits_from` and a profile field, or whether the two may conflict; the request body schema permits both.",
+    "The MSC's inheritance propagation table (how an update to a space's `inherits_from` affects children) and the rules for automatic inheritance changes are described in blocks on the profile prose; the spec has no section of its own for them.",
+    "The MSC does not state whether the scoped `GET` endpoints return `inherits_from` when `scope` is omitted; the response schema makes it optional.",
+    "The MSC gives no unstable names for its new parameters and fields (`scope`, `inherits_from`), so no [[unstable]] entries are given.",
+]
+
+[provenance]
+profile = "spec-conversion"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-21T15:27:25Z"
+
+[provenance.inputs]
+base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:079919d505e176dfb7cd45ce98a7f7182e1eb3261eecc2ab8bb4b4aef21f4a01"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[alias]]
+method = "GET"
+stable_path = "/_matrix/client/v1/profile/{userId}"
+unstable_path = "/_matrix/client/unstable/town.robin.msc3189/profile/{userId}"
+
+[[alias]]
+method = "GET"
+stable_path = "/_matrix/client/v1/profile/{userId}/{keyName}"
+unstable_path = "/_matrix/client/unstable/town.robin.msc3189/profile/{userId}/{keyName}"
+
+[[alias]]
+method = "PUT"
+stable_path = "/_matrix/client/v1/profile/{userId}/{keyName}"
+unstable_path = "/_matrix/client/unstable/town.robin.msc3189/profile/{userId}/{keyName}"
+
+[[block]]
+text = """
+Clients display a user's per-room `displayname` and `avatar_url` by reading the
+`m.room.member` state for the room. Modifying `m.room.member` state directly to
+set per-room profiles is deprecated: clients MUST be aware that such changes may
+be overwritten without warning, and should manage per-room/per-space profiles
+through the profile endpoints instead.
+
+A space or room either has its own profile, set through the profile endpoints
+(a *profile root*), or inherits its profile from its nearest ancestor profile
+root, or from the global profile if there is none. By default every room and
+space inherits from the global profile. Servers use these inheritance relations
+to determine which rooms a profile update affects, and update their
+`m.room.member` state accordingly.
+
+All profile endpoints accept an optional `scope` query parameter containing a
+room ID. When given, the endpoint operates on the profile specific to that space
+or room rather than on the user's global profile; otherwise it behaves as
+before. A scoped `GET` includes `inherits_from`, which is `global` or the room
+ID of the ancestor space the profile is inherited from. A scoped `PUT` may set
+`inherits_from` to a space ID or to `global` instead of a value for the field
+named in the path. Inheritance applies to the whole profile: setting
+`inherits_from` through either `avatar_url` or `displayname` affects both. A
+scoped `PUT` that does not set `inherits_from` turns the space or room into a
+profile root, copying its previous profile and applying the update. A `PUT`
+without `scope` updates the global profile and only affects the
+`m.room.member` state of rooms and spaces that inherit from `global`.
+
+The `scope` parameter can only be used for the requesting user's own profile,
+and only for a space or room the user has joined; otherwise the server MUST
+respond with 403 and `M_FORBIDDEN`. Setting `inherits_from` to a value not
+allowed by the inheritance rules below MUST be rejected with 400 and
+`M_UNKNOWN` and an error explaining why.
+
+A space or room A may inherit from a space B only if B is an ancestor of A
+(following `m.space.child` links) and there is a direct path in the
+space-child graph from B to A that only passes through children the user has
+joined and which are not profile roots. This prevents, for example, space A
+having a subspace B which is a profile root with a child room C, where C cannot
+inherit from A.
+
+When a space's profile settings change, its children are updated as follows.
+If space A is changed from inheriting from B to inheriting from C, every child
+of A that inherited from B is changed recursively to inherit from C. If A is
+changed from being a profile root to inheriting from C, every child of A that
+inherited from A is changed recursively to inherit from C. If A is changed
+from inheriting from B to being a profile root, every child of A that inherited
+from B is changed recursively to inherit from A. If A was a profile root and
+remains one, the inheritance of its children does not change.
+
+Servers MUST also maintain inheritance automatically:
+
+- When a user joins a space or room, the server searches breadth-first through
+  spaces the user has joined for an ancestor space that is a profile root,
+  following `m.space.child` links backwards. Ties are broken by taking the
+  first profile root by lexicographic order of room ID. The joined space or
+  room inherits from that profile root, or from the global profile if none is
+  found. This data MUST be included in the initial `join` state rather than
+  applied after the join is complete.
+- When a user leaves a space A that was a profile root, every space or room
+  that inherited from A is reset to inherit from `global`. If A inherited from
+  a space B, every child of A that inherited from B is reset to inherit from
+  `global`.
+- When a user adds a space or room A to a space B, if A inherits from `global`
+  and B is a profile root, A is set to inherit from B. If A inherits from
+  `global` and B inherits from a space C, A is set to inherit from C.
+- When a space or room A is removed from a space B (whether by the user or by
+  anyone else), if A inherited from a space C, the server checks whether A may
+  still inherit from C under the rules above; if not, A is reset to inherit
+  from `global`."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "server-behaviour"
+prefix = """
+ries over federation, however.
+
+"""
+exact = """
+When the requested user does not exist, homeservers MAY choose whether to
+respond with 403 or 404. If the server denies profile look-up in all but the
+required cases, 403 is RECOMMENDED."""
+suffix = """
+
+
+##### Events on Change of Prof"""
+start = 173833
