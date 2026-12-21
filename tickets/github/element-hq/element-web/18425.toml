@@ -1,0 +1,79 @@
+repository = "element-hq/element-web"
+number = 18425
+title = "Use loglevel for recording logs"
+url = "https://github.com/element-hq/element-web/issues/18425"
+state = "closed"
+labels = [
+    "A-DevTools",
+    "A-Developer-Experience",
+    "T-Enhancement",
+]
+author = "Palid"
+created_at = "2021-08-06T12:08:29Z"
+updated_at = "2022-02-18T11:20:00Z"
+body = """
+Replace all `console.log` with https://github.com/pimterry/loglevel `.debug` calls for readability and to make a first step towards better structured logging, so that we'll only see proper development informations in the console instead of an enormous flood of everything, yet rageshake will still work properly.
+
+
+Use below `jscodeshift` transform script:
+
+```js
+const j = require('jscodeshift');
+const addImports = require('jscodeshift-add-imports');
+
+const { statement } = j.template;
+
+const consoleMethods = [
+    // 'error',
+    // 'log',
+    // 'warn',
+    'info',
+];
+
+module.exports = function(fileInfo, api) {
+    const root = api.jscodeshift(fileInfo.source);
+    let foundConsoleCall = false;
+    const newSource = root
+        .find(j.MemberExpression, (node) => {
+            const { object, property } = node;
+            const isConsoleLog = (
+                object.type === 'Identifier' &&
+                object.name === 'console' &&
+                property.type === 'Identifier' &&
+                consoleMethods.includes(property.name)
+            );
+
+            return isConsoleLog;
+        })
+        .forEach(function(path) {
+            const { value } = path;
+            if (value.object.name === 'console' && consoleMethods.includes(value.property.name)) {
+                foundConsoleCall = true;
+                value.object.name = 'logger';
+            }
+        });
+
+    if (foundConsoleCall) {
+        addImports(root, [
+            statement`import { logger } from "matrix-js-sdk/src/logger";`,
+        ]);
+    }
+
+    return newSource.toSource();
+};
+
+
+```
+
+To run the command:
+
+1. `yarn add -D jscodeshift jscodeshift-add-imports` (npx doesn't work with those packages due to wrong paths)
+2. Save above script as `transform.js` in the root directory of the package's `src` you want to update
+3. Run following command:  `node node_modules/.bin/jscodeshift --extensions=tsx,js,jsx --parser=tsx -t ./transform.js  ./src/ && node node_modules/.bin/jscodeshift --extensions=ts --parser=ts -t ./transform.js  ./src/`
+4. There's no fourth point, you should be done!
+
+Optimizing the flow isn't really useful, as `tsx` parser has some issues with `.ts` files. It takes a few seconds anyways.
+If you want to change the `console.info` into `logger.info` just change `CONSOLE_METHOD_NAME` to something else, I don't think it can get much simpler. 😄 
+"""
+
+[mentions]

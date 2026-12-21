@@ -1,0 +1,88 @@
+repository = "element-hq/element-web"
+number = 21498
+title = "Modal Widget close actions are not interpreted anymore"
+url = "https://github.com/element-hq/element-web/issues/21498"
+state = "closed"
+labels = [
+    "A-Widgets",
+    "O-Uncommon",
+    "S-Minor",
+    "T-Defect",
+    "X-Regression",
+]
+author = "dhenneke"
+created_at = "2022-03-21T15:41:12Z"
+updated_at = "2022-03-23T11:28:37Z"
+body = """
+### Steps to reproduce
+
+1. Open a new modal from a widget with `matrixWidgetApi.openModalWidget(...)`.
+2. Await the closing message with `matrixWidgetApi.on('action:close_modal', ...)`.
+3. Close the widget with `matrixWidgetApi.closeModalWidget(...)`.
+
+### Outcome
+
+#### What did you expect?
+
+The close message is received by the event handler.
+
+#### What happened instead?
+
+The event is ignored and element throws an error.
+
+<img width="693" alt="image" src="https://user-images.githubusercontent.com/720821/159290418-f51ba074-f024-4ae3-bff8-e274c778c21f.png">
+
+---
+
+This seems to be introduced by https://github.com/matrix-org/matrix-react-sdk/pull/8052.
+
+In the code, the [`ModalWidgetStore#closeModalWidget()` call](https://github.com/matrix-org/matrix-react-sdk/blob/8cd805ad231761c99f916f98686794809ed78e32/src/stores/ModalWidgetStore.ts#L92) forwards the **optional!** `widgetRoomId` to [`WidgetMessagingStore#getMessaging()`](https://github.com/matrix-org/matrix-react-sdk/blob/8cd805ad231761c99f916f98686794809ed78e32/src/stores/widgets/WidgetMessagingStore.ts#L61-L63) that has a **required!** `widgetRoomId` argument. Finally, [`WidgetUtils#calcWidgetUid(...)`](https://github.com/matrix-org/matrix-react-sdk/blob/8cd805ad231761c99f916f98686794809ed78e32/src/utils/WidgetUtils.ts) returns `user_<widget-id>` instead of `room_<room-id>_<widget-id>`.
+
+The solution seems to be that the `StopGapWidget` [should forward](https://github.com/matrix-org/matrix-react-sdk/blob/develop/src/stores/widgets/StopGapWidget.ts#L241-L253) the correct room id:
+
+```diff
+  private onOpenModal = async (ev: CustomEvent<IModalWidgetOpenRequest>) => {
+      ev.preventDefault();
+      if (ModalWidgetStore.instance.canOpenModalWidget()) {
+-         ModalWidgetStore.instance.openModalWidget(ev.detail.data, this.mockWidget);
++         ModalWidgetStore.instance.openModalWidget(ev.detail.data, this.mockWidget, this.roomId);
+          this.messaging.transport.reply(ev.detail, {}); // ack
+      } else {
+          this.messaging.transport.reply(ev.detail, {
+              error: {
+                  message: "Unable to open modal at this time",
+              },
+          });
+      }
+  };
+```
+
+The `string` vs `string | undefined` situation is still not optimal, but at least the correct id is generated in my tests.
+
+
+
+### Operating system
+
+_No response_
+
+### Browser information
+
+_No response_
+
+### URL for webapp
+
+_No response_
+
+### Application version
+
+_No response_
+
+### Homeserver
+
+_No response_
+
+### Will you send logs?
+
+No"""
+
+[mentions]

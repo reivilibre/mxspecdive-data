@@ -1,0 +1,72 @@
+repository = "element-hq/element-web"
+number = 4997
+title = "Long-term slowdowns in switching room."
+url = "https://github.com/element-hq/element-web/issues/4997"
+state = "open"
+labels = [
+    "A-Performance",
+    "P1",
+    "T-Defect",
+    "T-Task",
+]
+author = "ara4n"
+created_at = "2017-09-07T09:39:01Z"
+updated_at = "2022-03-03T12:00:36Z"
+body = """
+One of the best things about @dbkr's original matrix-react-sdk example app (which turned into Vector/Riot) is that it was ludicrously fast at switching rooms.
+
+So I checked out some older versions of the app to see where it all went wrong.  All tests were done against the same HS (my local dev synapse) on a modest account with 30 rooms, switching between the same pair of rooms (from a single-user room with lots of history to a 14-person room with lots of history), using the same size of screen, using the same type of build (dev) and trying to keep all other things equal (e.g. Left and RightPanel expanded).  Performance was measured as time taken to render the first frame whilst changing rooms (i.e. the big green splodge along the top of the Chrome Dev Tools timeline).  Old copies of the app were built after manually pinning all the deps in their package.json (and one also has to manually delete the copy of react in the matrix-react-sdk instance that the app pulls in, otherwise you end up with two copies and it breaks with addComponentToRefs warnings).
+
+Checking out "protovector" as of 9aa9a603: **50ms** in total to render the frame (of which 36ms is actually handling the click, and 7ms in total is rendering).  It looks like this:
+
+![screen shot 2017-09-07 at 09 51 15](https://user-images.githubusercontent.com/1294269/30154535-1f50e2ce-93b2-11e7-9f40-95efbfb6c6c9.png)
+
+[50ms.json.txt](https://github.com/vector-im/riot-web/files/1284055/50ms.json.txt)
+
+It's important to note that the vertical white stripes in the flamegraph do *not* show consecutive calls to the same stack, but are a bug in the stack unwinding in v8: https://stackoverflow.com/questions/46008547/how-to-interpret-gaps-in-chrome-flame-charts
+
+Moving on to vector 0.1.0 (with matrix-js-sdk 0.2.0): **68ms** in total, of which 46ms is handling the click, and rendering has actually gotten faster to 6.3ms (probably because the very low-density layout means there's less content to render).  There's a bug here that hashChange triggered a setState which wastes 14ms (subsequently fixed years ago), which means in practice it's actually more like **54ms** in total: things are still fast!  At least at this point I hadn't broken everything with horribly clunky flexbox & CSS!  It looks like this:
+
+![screen shot 2017-09-07 at 09 58 34](https://user-images.githubusercontent.com/1294269/30154999-94983a40-93b3-11e7-8592-86957ed7493c.png)
+
+[68ms.json.txt](https://github.com/vector-im/riot-web/files/1284072/68ms.json.txt)
+
+Skipping forwards to current riot-web dev (~0.12.3): **416ms** for the first frame (and then another 135ms spread over two more frames) to switch room.  Of which 370ms is handling the click, and rendering is 65ms.  So, we've got around an order of magnitude slower.  It looks like this:
+
+![screen shot 2017-09-07 at 10 06 48](https://user-images.githubusercontent.com/1294269/30155271-53f716ea-93b4-11e7-9444-e24232169fba.png)
+
+[417ms.json.txt](https://github.com/vector-im/riot-web/files/1284095/417ms.json.txt)
+
+...and trying it again, this time with `?react_perf` turned on (i.e. a URL like https://riot.im/develop/?react_perf/#/room/##testing:sierra): it shows:
+
+![screen shot 2017-09-07 at 10 08 50](https://user-images.githubusercontent.com/1294269/30155384-8fc8aa94-93b4-11e7-98b0-da14706bba4d.png)
+
+[484ms-react-perf.json.txt](https://github.com/vector-im/riot-web/files/1284132/484ms-react-perf.json.txt)
+
+I also compared against riot 0.10.2 prod release, which took 276ms to handle the click (so fairly similar to 0.12.3 when considering it's prod); so good news that Bluebird doesn't seem to have slowed things down much).
+
+I also compared against vector 0.8.4 prod release, which took 173ms to handle the click, which is interesting as it's cosmetically almost identical to what we have today.  Might be worth digging further to see what has changed between 0.8.4 and now.
+
+I've dug around a bit in this trace to see obvious things which are slower than they used to be.  My list is:
+
+* [x] The whole TimelinePanel seems to get updated three times - this is clear in the react_perf flamegraph view; once at mount and twice on update.  The first time takes 63ms, the second is 27ms and the third is 84ms.  I assume part of this is pagination backfilling some of the events from js-sdk; perhaps we can either do these in later clock ticks (to let the frame render earlier), or pull in more data in the first place from js-sdk.
+* [x] The time taken to actually render the EventTiles seems surprisingly high at 3ms per mount (or update). For instance, every invocation of EmojiText takes 1ms (which *everything* gets run through).
+* [ ] Similarly the whole MemberList takes 30ms alone to mount, with each member taking ~2ms. Again, looks like EmojiText is slowing it down, as well as possibly the relatively large level of nesting caused by AccessibleButton and the MemberTile->EntityTile->AccessibleButton->MemberAvatar->BaseAvatar->EmojiText hierarchy.  EmojiText is still using at least half of this though.?
+* [x] LeftPanel rerenders itself entirely, even though it's just changing the focus on two cells, which can be slow if you are in many rooms, but isn't a problem here. This is what I tried to fix in https://github.com/matrix-org/matrix-react-sdk/pull/807 although never landed and needs further thought.
+* [ ] Gemini spends quite a lot of time recalculating layouts (~10ms) whenever it checks the .scrollTop or .scrollOffset of its container.  I tried removing Gemini entirely (by `s/GeminiScrollbar/div/g`) but it didn't make much difference, as it seemed to then just make the .scroll methods in ScrollPanel itself take more time.
+* [ ] ScrollPanel's componentDidUpdate calls checkScrollState() which in turn calls .scroll* which can cause full layout calcs (~10ms).  I had one trace where it did this 5 times in a row as the component gradually updated, which seems like a waste of 50ms - although this was after removing Gemini.
+* [x] addCopyCodeButton takes 25ms(!)
+* [x] Tinting SVGs takes 10ms (we simply should only retint if we're changing colour(!))
+* [ ] Messing with sticky headers in LeftPanel can take up to 10ms (although in this trace it's only 3ms)
+* [ ] Minor GCs of about 10ms; Major GCs of about 20ms.  This probably reflects in part that our heap for this test dataset has grown from 15MB to 70MB between protovector and riot-web 0.12.3.
+* [ ] CSS/DOM complexity has obviously got a lot more complicated, but in practice we're "only" seeing (with react_perf on) 35ms in Layout and 18ms Style and 16ms updating the layer tree and 8ms actually painting & compositing.  *A quick fix would be to probably remove any needless opacity CSS and 'flatten' it into shades of grey*
+
+So, TL;DR: I think we should:
+ * reduce the number of times that TimelinePanel updates itself when changing room
+ * make EmojiText smarter (perhaps something like getting js-sdk to flag whether a string actually contains emoji so we can decide whether to run it through the processor or not)?
+ * and fix LeftPanel from rerendering itself entirely
+ * fix some of the lower hanging silliness like addCopyCodeButton and Tinting SVGs which is just wasting time.
+
+For the layout stuff, I suggest we profile with Advanced Layout in chrome dev tools, which should show a pretty 3D video of what's going on, although I haven't got that far yet."""
+
+[mentions]
