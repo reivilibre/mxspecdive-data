@@ -1,0 +1,264 @@
+base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
+patch_hash = "sha256:744d596bc5d3dcefdee9112a0a386ee207759ec3c9ea65e54701c009149c8dfa"
+alias = []
+notes = [
+    "Tracking of unsent scheduled messages (and editing/cancelling them via redaction) is deferred by the MSC to a future MSC, so no API for it is added.",
+    "MSC3061-style 'sharing room keys for past messages' is referenced but not in the spec; `m.forward_until` is added to `m.room_key` and the backup/export session data only.",
+    "The unstable prefix `org.matrix.msc3277` (unstable feature flag and `org.matrix.msc3277.at` query parameter) is not modelled as a schema change; `unstable_features` is an open map.",
+    "The MSC gives no valid range for the `at` timestamp beyond being milliseconds since the Unix epoch, so no range constraints are added.",
+    "The MSC does not define any API for pending scheduled events (e.g. `/sync` or `/messages` filters), so no changes are made to those.",
+]
+
+[provenance]
+profile = "spec-conversion"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-21T10:50:37Z"
+
+[provenance.inputs]
+base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:025abfb448d1a9d5174823854cae4feb0af396dea6a75b923dc3f559c51f69f0"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[unstable]]
+unstable = "m.forward_until"
+
+[unstable.anchor]
+event = "m.room_key"
+pointer = "/properties/content/properties/m.forward_until"
+
+[[unstable]]
+unstable = "org.matrix.msc3277.at"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "sendMessage"
+pointer = "/parameters/4"
+
+[[unstable]]
+unstable = "org.matrix.msc3277.at"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "setRoomStateWithKey"
+pointer = "/parameters/3"
+
+[[block]]
+text = """
+Scheduled events (sent with the `at` query parameter, see [Scheduled
+events](/client-server-api/#scheduled-events)) differ from delayed events: a
+scheduled event is created and added to the room DAG at the time it is
+scheduled, is treated as soft-failed until its scheduled time, and is sent to
+other room members and over federation at that time."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/delayed_events.md"
+heading = "delayed-events"
+prefix = """
+nts
+
+{{% added-in v="1.20" %}}
+
+"""
+exact = "This module allows clients to schedule events to be sent into a room by the homeserver"
+suffix = """
+
+after a specific delay.
+
+#### C"""
+start = 47
+
+[[block]]
+text = """
+A room event sent as a scheduled event includes a top-level `scheduled: true`
+property until it is sent to the room. Its `origin_server_ts` is set to the
+scheduled send time (the `at` parameter supplied by the client) rather than
+the time the event was created.
+
+Servers MUST treat a scheduled event as soft-failed until its scheduled send
+time: it is not relayed to other room members or sent over federation, but it
+is relayed to the sender's devices as a remote echo. At the scheduled time the
+server re-authenticates the event and, if it still passes authorisation based
+on the current room state, sends it to all room members (local and remote,
+including the sender) and over federation, with the `scheduled` property
+present. If re-authentication fails (for example because the sender has left
+the room, or no longer has sufficient power level), the event is not sent and
+remains soft-failed.
+
+Scheduled events are subject to normal event ID and redaction behaviour.
+Senders can cancel a scheduled event by redacting it, and edit one by
+redacting it and sending a replacement."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "room-event-format"
+prefix = """
+namespace.
+{{% /boxes/note %}}
+
+"""
+exact = "### Room event format"
+suffix = """
+
+
+The "federation" format of a r"""
+start = 130589
+
+[[block]]
+text = """
+For [scheduled events](/client-server-api/#scheduled-events) in rooms with
+history visibility other than `shared` or `world_readable`, the visibility of
+the event is determined by the membership of the room at the scheduled send
+time (the event's `origin_server_ts`) rather than by its position in the DAG.
+A user who joined the room after the scheduled time MUST NOT be allowed to see
+the event, and a user who was a member at the scheduled time is allowed to see
+it."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/history_visibility.md"
+heading = "server-behaviour"
+prefix = """
+tory_visibility` is `joined`.)
+
+"""
+exact = """
+{{% added-in v="1.20" %}} For unexpired [sticky events](#sticky-events),
+the user MUST be allowed to see the event regardless of the room's
+history visibility if they are joined to the room."""
+suffix = """
+
+
+#### Security considerations
+
+"""
+start = 3519
+
+[[block]]
+text = """
+A [scheduled event](/client-server-api/#scheduled-events) whose scheduled send
+time has not yet arrived MUST be treated by the origin server as soft-failed:
+it is added to the room DAG, forwarded to the sender's devices, but not relayed
+to other members of the room or over federation. Once the scheduled send time
+arrives, the origin server re-authenticates the event against the current room
+state and, if it still passes, sends it to the room and over federation with a
+top-level `scheduled: true` property. If re-authentication fails, the event
+remains soft-failed."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "soft-failure"
+prefix = """
+ents.
+{{% /boxes/rationale %}}
+
+"""
+exact = """
+When the homeserver receives a new event over federation it should also
+check whether the event passes auth checks based on the current state of
+the room (as well as based on the state at the event). If the event does
+not pass the auth checks based on the *current state* of the room (but
+does pass the auth checks based on the state at that event) it should be
+"soft failed"."""
+suffix = """
+
+
+When an event is "soft failed""""
+start = 27024
+
+[[block]]
+text = """
+A [scheduled event](/client-server-api/#scheduled-events) is an exception to
+the first half of this rule: it is created and added to the DAG at scheduling
+time, and is relayed to the sender's devices as a remote echo, but is not
+relayed to other room members until its scheduled send time. When that time
+arrives, the origin server re-authenticates the event against the current room
+state; if it passes, it is sent to the room and over federation as normal."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "soft-failure"
+prefix = """
+t) it should be
+"soft failed".
+
+"""
+exact = """
+When an event is "soft failed" it should not be relayed to the client
+nor be referenced by new events created by the homeserver (i.e. they
+should not be added to the server's list of forward extremities of the
+room). Soft failed events are otherwise handled as usual."""
+suffix = """
+
+
+{{% boxes/note %}}
+Soft failed"""
+start = 27402
+
+[[block]]
+text = """
+Servers MUST re-evaluate the soft failure of a [scheduled
+event](/client-server-api/#scheduled-events) when its scheduled send time
+arrives, and relay it to clients and over federation if it passes
+authorisation based on the current room state. Servers SHOULD apply rate
+limiting both when accepting scheduled events and when sending them."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "soft-failure"
+prefix = """
+ %}}
+
+{{% added-in v="1.20" %}}
+"""
+exact = """
+Servers MUST re-evaluate the soft failure of soft failed, unexpired
+[sticky events](#sticky-events) when the authorising state of the event
+changes, and relay the event to clients if it is no longer soft failed."""
+suffix = """
+
+
+Once accepted, an event cannot"""
+start = 30270
+
+[[block]]
+text = """
+For a [scheduled event](/client-server-api/#scheduled-events), the sending
+client MUST create a one-off Megolm session used only for that event, and
+distribute its keys to the devices currently in the room immediately (at
+scheduling time) via `m.room_key` messages carrying an `m.forward_until`
+timestamp equal to the scheduled send time. Normal key-sharing mechanisms
+(including key-share requests and sharing keys for past messages) are used to
+share the session with devices that join before that time; devices that join
+after the timestamp MUST NOT be given the key.
+
+Clients MUST NOT discard an unused Megolm session whose `m.room_key` included
+`m.forward_until`, because it may be shared long in advance of the scheduled
+message being sent."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
+heading = "mmegolmv1aes-sha2"
+prefix = """
+` as its
+`algorithm` property.
+
+"""
+exact = """
+When creating a Megolm session in a room, clients must share the
+corresponding session key using Olm with the intended recipients, so
+that they can decrypt future messages encrypted using this session. An
+[`m.room_key`](#mroom_key) event is used to do this. Clients must also handle
+`m.room_key` events sent by other devices in order to decrypt their
+messages."""
+suffix = """
+
+
+When a client receives a Megol"""
+start = 99052

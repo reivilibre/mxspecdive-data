@@ -1,0 +1,141 @@
+diff --git a/data/api/client-server/definitions/client_event_without_room_id.yaml b/data/api/client-server/definitions/client_event_without_room_id.yaml
+index 37c7a06..d608244 100644
+--- a/data/api/client-server/definitions/client_event_without_room_id.yaml
++++ b/data/api/client-server/definitions/client_event_without_room_id.yaml
+@@ -66,6 +66,14 @@ properties:
+     example: {
+       "membership": "join"
+     }
++  scheduled:
++    type: boolean
++    description: |-
++      If `true`, this event is a [scheduled event](/client-server-api/#scheduled-events)
++      which has not yet been sent to the other members of the room and is only
++      visible to the sender's devices. Once the event is sent to the room, this
++      property is absent.
++    example: true
+   sticky:
+     title: StickyData
+     type: object
+diff --git a/data/api/client-server/definitions/key_backup_session_data.yaml b/data/api/client-server/definitions/key_backup_session_data.yaml
+index 2a38cf0..395aab9 100644
+--- a/data/api/client-server/definitions/key_backup_session_data.yaml
++++ b/data/api/client-server/definitions/key_backup_session_data.yaml
+@@ -49,6 +49,14 @@ properties:
+     description: |-
+       Unpadded base64-encoded session key in [session-export format](https://gitlab.matrix.org/matrix-org/olm/blob/master/docs/megolm.md#session-export-format).
+     example: "AgAAAADxKHa9uFxcXzwYoNueL5Xqi69IkD4sni8Llf..."
++  forward_until:
++    type: integer
++    format: int64
++    description: |-
++      The timestamp (in milliseconds since the unix epoch) at which a session
++      created for a [scheduled event](/client-server-api/#scheduled-events)
++      ceases to be shareable.
++    example: 1636197454551
+   shared_history:
+     x-addedInMatrixVersion: "1.19"
+     type: boolean
+diff --git a/data/api/client-server/room_send.yaml b/data/api/client-server/room_send.yaml
+index 40a9d4f..3d4dcc4 100644
+--- a/data/api/client-server/room_send.yaml
++++ b/data/api/client-server/room_send.yaml
+@@ -90,6 +90,25 @@ paths:
+             type: integer
+             format: int64
+             minimum: 1
++        - in: query
++          name: at
++          description: |-
++            If present, the event is sent as a [scheduled event](/client-server-api/#scheduled-events)
++            intended to be sent to the room at the given time rather than
++            immediately. The value is a timestamp in milliseconds since the unix
++            epoch, and the server MUST set the event's `origin_server_ts` to this
++            value.
++
++            The event is added to the room DAG immediately and relayed to the
++            sender's devices as a remote echo, but is not relayed to other room
++            members or sent over federation until the scheduled time, at which
++            point the server re-authenticates the event and sends it as normal
++            (or leaves it soft-failed if it no longer passes authorisation).
++          required: false
++          example: 1636197454551
++          schema:
++            type: integer
++            format: int64
+       requestBody:
+         content:
+           application/json:
+diff --git a/data/api/client-server/room_state.yaml b/data/api/client-server/room_state.yaml
+index f2d42e9..1d745ef 100644
+--- a/data/api/client-server/room_state.yaml
++++ b/data/api/client-server/room_state.yaml
+@@ -66,6 +66,25 @@ paths:
+           example: "@alice:example.com"
+           schema:
+             type: string
++        - in: query
++          name: at
++          description: |-
++            If present, the event is sent as a [scheduled event](/client-server-api/#scheduled-events)
++            intended to be sent to the room at the given time rather than
++            immediately. The value is a timestamp in milliseconds since the unix
++            epoch, and the server MUST set the event's `origin_server_ts` to this
++            value.
++
++            The event is added to the room DAG immediately and relayed to the
++            sender's devices as a remote echo, but is not relayed to other room
++            members or sent over federation until the scheduled time, at which
++            point the server re-authenticates the event and sends it as normal
++            (or leaves it soft-failed if it no longer passes authorisation).
++          required: false
++          example: 1636197454551
++          schema:
++            type: integer
++            format: int64
+       requestBody:
+         content:
+           application/json:
+diff --git a/data/api/server-server/definitions/components/pdu_base.yaml b/data/api/server-server/definitions/components/pdu_base.yaml
+index e4b4aac..332033e 100644
+--- a/data/api/server-server/definitions/components/pdu_base.yaml
++++ b/data/api/server-server/definitions/components/pdu_base.yaml
+@@ -58,6 +58,13 @@ properties:
+           expired. Whether the event is still sticky, and for how long, is determined
+           independently by each server as described [here](/client-server-api/#determining-whether-an-event-is-sticky).
+         example: 600000
++  scheduled:
++    type: boolean
++    description: |-
++      If `true`, this event is a [scheduled event](/client-server-api/#scheduled-events)
++      whose scheduled send time has arrived, being sent over federation at that
++      time rather than at its creation time.
++    example: true
+   hashes:
+     $ref: "event_hash.yaml"
+   signatures:
+diff --git a/data/event-schemas/schema/m.room_key.yaml b/data/event-schemas/schema/m.room_key.yaml
+index 696a288..207d4e3 100644
+--- a/data/event-schemas/schema/m.room_key.yaml
++++ b/data/event-schemas/schema/m.room_key.yaml
+@@ -25,6 +25,20 @@ properties:
+       session_key:
+         type: string
+         description: The key to be exchanged.
++      m.forward_until:
++        type: integer
++        format: int64
++        description: |-
++          The timestamp (in milliseconds since the unix epoch) at which the
++          session ceases to be shareable, because it was created to encrypt a
++          [scheduled event](/client-server-api/#scheduled-events) and is only
++          shared with members of the room who joined before the scheduled
++          send time.
++
++          Clients MUST NOT discard an unused session whose `m.room_key` had
++          this field, as it may be shared long before the scheduled message is
++          sent.
++        example: 1636197454551
+       shared_history:
+         x-addedInMatrixVersion: "1.19"
+         type: boolean
