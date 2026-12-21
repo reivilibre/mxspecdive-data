@@ -1,0 +1,317 @@
+diff --git a/data/api/client-server/definitions/m.login.srp6a.register_params.yaml b/data/api/client-server/definitions/m.login.srp6a.register_params.yaml
+new file mode 100644
+index 0000000..224358f
+--- /dev/null
++++ b/data/api/client-server/definitions/m.login.srp6a.register_params.yaml
+@@ -0,0 +1,64 @@
++# Copyright 2025 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++type: object
++title: m.login.srp6a params
++description: |-
++  Schema for the `m.login.srp6a.register` entry in the `params` object of a
++  User-Interactive Authentication response, advertising the options the client
++  may choose from when registering an SRP 6a verifier.
++required:
++  - groups
++  - passwordhash
++  - hash
++properties:
++  groups:
++    type: array
++    description: |-
++      The SRP groups the homeserver supports, referenced by name as specified
++      in the [SRP specification](https://datatracker.ietf.org/doc/html/rfc5054#page-16)
++      or [RFC 3526](https://datatracker.ietf.org/doc/html/rfc3526).
++      The `1024` and `1536` groups are excluded, as they are too small to
++      provide practical security.
++    items:
++      type: string
++      enum:
++        - "2048"
++        - "3072"
++        - "4096"
++        - "6144"
++        - "8192"
++        - "1536MODP"
++        - "2048MODP"
++        - "3072MODP"
++        - "4096MODP"
++        - "6144MODP"
++        - "8192MODP"
++    example: ["2048", "3072", "4096"]
++  passwordhash:
++    type: array
++    description: |-
++      The password hash functions (`PH`) the homeserver supports for
++      calculating the verifier.
++    items:
++      type: string
++    example: ["pbkdf2", "bcrypt"]
++  hash:
++    type: array
++    description: |-
++      The hash functions (`H`) the homeserver supports for all other hash
++      calculations in the SRP 6a flow.
++    items:
++      type: string
++    example: ["SHA256", "SHA512"]
+diff --git a/data/api/client-server/definitions/m.login.srp6a_params.yaml b/data/api/client-server/definitions/m.login.srp6a_params.yaml
+new file mode 100644
+index 0000000..f670ea5
+--- /dev/null
++++ b/data/api/client-server/definitions/m.login.srp6a_params.yaml
+@@ -0,0 +1,48 @@
++# Copyright 2025 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++type: object
++title: SRP 6a parameters
++description: |-
++  Parameters describing how a password was hashed and which SRP 6a group the
++  corresponding verifier was calculated in, as used by the `m.login.srp6a`
++  authentication type.
++required:
++  - group
++  - passwordhash
++  - hash_iterations
++  - hash
++properties:
++  group:
++    type: string
++    description: |-
++      The SRP group, referenced by name. See the
++      [SRP specification](https://datatracker.ietf.org/doc/html/rfc5054#page-16) or
++      [RFC 3526](https://datatracker.ietf.org/doc/html/rfc3526).
++    example: "2048"
++  passwordhash:
++    type: string
++    description: |-
++      The password hash function (`PH`) used to calculate the verifier.
++    example: "pbkdf2"
++  hash_iterations:
++    type: integer
++    description: The number of iterations used with the password hash function.
++    example: 100000
++  hash:
++    type: string
++    description: |-
++      The hash function (`H`) used for all other hash calculations in the SRP
++      6a flow.
++    example: "SHA256"
+diff --git a/data/api/client-server/login.yaml b/data/api/client-server/login.yaml
+index cadf812..38afffe 100644
+--- a/data/api/client-server/login.yaml
++++ b/data/api/client-server/login.yaml
+@@ -156,6 +156,29 @@ paths:
+                 token:
+                   type: string
+                   description: Required when `type` is `m.login.token`. Part of Token-based login.
++                username:
++                  type: string
++                  description: |-
++                    Required when `type` is `m.login.srp6a.init`. The user's
++                    username (localpart or Matrix ID) whose SRP 6a parameters are
++                    being requested.
++                  example: cheeky_monkey
++                evidence_message:
++                  type: string
++                  description: |-
++                    Required when `type` is `m.login.srp6a.verify`. The base64-encoded
++                    client evidence message `M1`.
++                client_value:
++                  type: string
++                  description: |-
++                    Required when `type` is `m.login.srp6a.verify`. The base64-encoded
++                    public client value `A`.
++                session:
++                  type: string
++                  description: |-
++                    Required when `type` is `m.login.srp6a.verify`. The session
++                    identifier returned by the server in response to
++                    `m.login.srp6a.init`.
+                 device_id:
+                   type: string
+                   description: |-
+@@ -236,10 +259,43 @@ paths:
+                       form as the one returned from .well-known autodiscovery.
+                     allOf:
+                       - $ref: definitions/wellknown/full.yaml
+-                required:
+-                  - access_token
+-                  - device_id
+-                  - user_id
++                  params:
++                    description: |-
++                      The SRP 6a parameters to use, returned when `type` is
++                      `m.login.srp6a.init`.
++                    allOf:
++                      - $ref: definitions/m.login.srp6a_params.yaml
++                  salt:
++                    type: string
++                    description: |-
++                      The base64-encoded stored salt `s` for the user, returned when
++                      `type` is `m.login.srp6a.init`.
++                  server_value:
++                    type: string
++                    description: |-
++                      The base64-encoded public server value `B`, returned when
++                      `type` is `m.login.srp6a.init`.
++                  session:
++                    type: string
++                    description: |-
++                      The session identifier of the SRP 6a authentication flow,
++                      returned when `type` is `m.login.srp6a.init` and to be echoed
++                      back in the `m.login.srp6a.verify` request.
++                  evidence_message:
++                    type: string
++                    description: |-
++                      The base64-encoded server evidence message `M2`, returned when
++                      `type` is `m.login.srp6a.verify`.
++                oneOf:
++                  - required:
++                      - access_token
++                      - device_id
++                      - user_id
++                  - required:
++                      - params
++                      - salt
++                      - server_value
++                      - session
+               examples:
+                 response:
+                   value: {
+@@ -257,6 +313,18 @@ paths:
+                       }
+                     }
+                   }
++                srp6a_init_response:
++                  value: {
++                    "params": {
++                      "group": "2048",
++                      "passwordhash": "pbkdf2",
++                      "hash_iterations": 100000,
++                      "hash": "SHA256"
++                    },
++                    "salt": "c2FsdA==",
++                    "server_value": "QvB1",
++                    "session": "12345"
++                  }
+         "400":
+           description: |-
+             Part of the request was invalid. For example, the login type may not be recognised.
+@@ -284,6 +352,8 @@ paths:
+               * `M_USER_DEACTIVATED`: The user has been deactivated.
+                 Servers MAY instead use `M_FORBIDDEN` when they can no longer authenticate
+                 the deactivated user (e.g. their password has been wiped).
++              * `M_UNAUTHORIZED`: With `type` set to `m.login.srp6a.init`, the user
++                has not registered with SRP.
+           content:
+             application/json:
+               schema:
+diff --git a/data/api/client-server/password_management.yaml b/data/api/client-server/password_management.yaml
+index 0c00c67..ce51033 100644
+--- a/data/api/client-server/password_management.yaml
++++ b/data/api/client-server/password_management.yaml
+@@ -52,6 +52,28 @@ paths:
+                   type: string
+                   description: The new password for the account.
+                   example: ihatebananas
++                auth_type:
++                  type: string
++                  description: |-
++                    The authentication type the new credentials are in. Set to
++                    `m.login.srp6a` when supplying an SRP 6a verifier.
++                  example: m.login.srp6a
++                verifier:
++                  type: string
++                  description: |-
++                    The base64-encoded SRP 6a verifier `v`, required when
++                    `auth_type` is `m.login.srp6a`.
++                salt:
++                  type: string
++                  description: |-
++                    The base64-encoded salt `s` used to calculate the verifier,
++                    required when `auth_type` is `m.login.srp6a`.
++                params:
++                  description: |-
++                    The SRP 6a parameters used to calculate the verifier, required
++                    when `auth_type` is `m.login.srp6a`.
++                  allOf:
++                    - $ref: definitions/m.login.srp6a_params.yaml
+                 logout_devices:
+                   type: boolean
+                   description: |-
+@@ -66,8 +88,14 @@ paths:
+                     authentication API.
+                   allOf:
+                     - $ref: definitions/auth_data.yaml
+-              required:
+-                - new_password
++              oneOf:
++                - required:
++                    - new_password
++                - required:
++                    - auth_type
++                    - verifier
++                    - salt
++                    - params
+         required: true
+       responses:
+         "200":
+diff --git a/data/api/client-server/registration.yaml b/data/api/client-server/registration.yaml
+index baf4212..cdc1ec4 100644
+--- a/data/api/client-server/registration.yaml
++++ b/data/api/client-server/registration.yaml
+@@ -121,6 +121,28 @@ paths:
+                   type: string
+                   description: The desired password for the account.
+                   example: ilovebananas
++                auth_type:
++                  type: string
++                  description: |-
++                    The authentication type the credentials are supplied for.
++                    Set to `srp6a` when registering with an SRP 6a verifier.
++                  example: srp6a
++                verifier:
++                  type: string
++                  description: |-
++                    The base64-encoded SRP 6a verifier `v`, when registering with
++                    `auth_type` set to `srp6a`.
++                salt:
++                  type: string
++                  description: |-
++                    The base64-encoded salt `s` used to calculate the verifier,
++                    when registering with `auth_type` set to `srp6a`.
++                params:
++                  description: |-
++                    The SRP 6a parameters used to calculate the verifier, when
++                    registering with `auth_type` set to `srp6a`.
++                  allOf:
++                    - $ref: definitions/m.login.srp6a_params.yaml
+                 device_id:
+                   type: string
+                   description: |-
