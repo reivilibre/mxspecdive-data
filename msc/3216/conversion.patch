@@ -1,0 +1,365 @@
+diff --git a/data/api/client-server/space_hierarchy.yaml b/data/api/client-server/space_hierarchy.yaml
+index c0a3be0..c217ce4 100644
+--- a/data/api/client-server/space_hierarchy.yaml
++++ b/data/api/client-server/space_hierarchy.yaml
+@@ -216,6 +216,175 @@ paths:
+                 $ref: definitions/errors/rate_limited.yaml
+       tags:
+         - Spaces
++  "/spaces/{spaceId}/set_power_levels":
++    post:
++      summary: Set the power levels for the rooms in a space.
++      description: |-
++        Replicates the given power levels to every room in the space, by inserting them
++        into the `space_defaults` property of each room's
++        [`m.room.power_levels`](/client-server-api/#mroompower_levels) event. Child spaces
++        and their rooms, to arbitrary depth, are included.
++
++        The changes are made directly by the requesting user: the user's homeserver sends
++        the updated `m.room.power_levels` events on their behalf. If the user does not have
++        the necessary power level to change power levels in some of the rooms, the operation
++        fails unless `allow_partial_update` is set. If the change fails in all rooms, the
++        operation fails completely, with or without `allow_partial_update`.
++
++        The resulting Space-level power levels are also stored in the space as an
++        [`m.space.power_levels`](/client-server-api/#mspacepower_levels) state event.
++      operationId: setSpacePowerLevels
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: spaceId
++          description: The room ID of the space to set the power levels for.
++          required: true
++          example: "!space:example.org"
++          schema:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                power_levels:
++                  type: object
++                  title: Power Levels
++                  description: |-
++                    The new power levels to apply to the space's rooms. These are inserted into
++                    the `space_defaults` property of each room's `m.room.power_levels` event.
++                  properties:
++                    ban:
++                      description: The level required to ban a user.
++                      type: integer
++                    events:
++                      additionalProperties:
++                        type: integer
++                      description: The level required to send specific event types. This is a mapping from event type to power level required.
++                      title: Event power levels
++                      type: object
++                    events_default:
++                      description: The default level required to send message events. Can be overridden by the `events` key.
++                      type: integer
++                    invite:
++                      description: The level required to invite a user.
++                      type: integer
++                    kick:
++                      description: The level required to kick a user.
++                      type: integer
++                    redact:
++                      description: The level required to redact an event sent by another user.
++                      type: integer
++                    state_default:
++                      description: The default level required to send state events. Can be overridden by the `events` key.
++                      type: integer
++                    users:
++                      patternProperties:
++                        "^@":
++                          x-pattern-format: mx-user-id
++                          type: integer
++                      description: The power levels for specific users. This is a mapping from `user_id` to power level for that user.
++                      title: User power levels
++                      type: object
++                    users_default:
++                      description: The power level for users in the room whose `user_id` is not mentioned in the `users` key.
++                      type: integer
++                    notifications:
++                      properties:
++                        room:
++                          type: integer
++                          description: The level required to trigger an `@room` notification.
++                      additionalProperties:
++                        type: integer
++                      description: |-
++                        The power level requirements for specific notification types.
++                        This is a mapping from `key` to power level for that notifications key.
++                      title: Notifications
++                      type: object
++                allow_partial_update:
++                  type: boolean
++                  description: |-
++                    If `true`, the operation succeeds even if the user does not have the necessary
++                    power level to change power levels in some of the rooms. Defaults to `false`.
++                  example: false
++              required:
++                - power_levels
++        required: true
++      responses:
++        "200":
++          description: |-
++            The power levels were applied. Either all rooms or, if `allow_partial_update` was
++            set, some rooms were updated.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  partialSuccess:
++                    type: boolean
++                    description: |-
++                      Whether only some rooms succeeded (`true`) or *all* rooms succeeded
++                      (`false`).
++                  failedRooms:
++                    type: array
++                    description: |-
++                      A list of room IDs of those rooms whose power levels could *not* be
++                      updated.
++                    items:
++                      type: string
++                      format: mx-room-id
++                      pattern: "^!"
++                required:
++                  - partialSuccess
++                  - failedRooms
++              examples:
++                response:
++                  value: {
++                    "partialSuccess": true,
++                    "failedRooms": [
++                      "!room1:homeserver.tld",
++                      "!room2:homeserver.tld",
++                      "!room4:homeserver.tld"
++                    ]
++                  }
++        "403":
++          description: |-
++            The user does not have the necessary access to change power levels in the
++            rooms in the space. A meaningful `errcode` and description error text will be
++            returned. The possible error codes are:
++
++            - `M_FORBIDDEN`: reserved for Space-level permission issues. This is not
++              currently defined.
++            - `M_ALL_FORBIDDEN`: the user does not have the necessary access to change
++              power levels in *any* of the rooms in the space. Retrying with
++              `allow_partial_update` will still fail.
++            - `M_PARTIALLY_FORBIDDEN`: the user does not have the necessary access to
++              change power levels in *some* of the rooms in the space. Retrying with
++              `allow_partial_update` will likely succeed, though a client should still
++              account for receiving `M_ALL_FORBIDDEN` in that case.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_PARTIALLY_FORBIDDEN",
++                    "error": "You do not have permission to change power levels in some of the rooms in this space."
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - Spaces
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+diff --git a/data/event-schemas/examples/m.space.power_levels.yaml b/data/event-schemas/examples/m.space.power_levels.yaml
+new file mode 100644
+index 0000000..476ff60
+--- /dev/null
++++ b/data/event-schemas/examples/m.space.power_levels.yaml
+@@ -0,0 +1,24 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.space.power_levels",
++  "state_key": "",
++  "content": {
++    "ban": 50,
++    "events": {
++      "m.room.name": 100,
++      "m.room.power_levels": 100
++    },
++    "events_default": 0,
++    "invite": 50,
++    "kick": 50,
++    "redact": 50,
++    "state_default": 50,
++    "users": {
++      "@example:localhost": 100
++    },
++    "users_default": 0,
++    "notifications": {
++      "room": 20
++    }
++  }
++}
+diff --git a/data/event-schemas/schema/m.room.power_levels.yaml b/data/event-schemas/schema/m.room.power_levels.yaml
+index 22a6aa0..95b8537 100644
+--- a/data/event-schemas/schema/m.room.power_levels.yaml
++++ b/data/event-schemas/schema/m.room.power_levels.yaml
+@@ -126,6 +126,70 @@ properties:
+             This is a mapping from `key` to power level for that notifications key.
+         title: Notifications
+         type: object
++      space_defaults:
++        description: |-
++          The power levels replicated from the [Space](/client-server-api/#spaces) that contains this
++          room. It may contain all of the same keys that this event's `content` may contain directly,
++          except for `space_defaults` itself.
++
++          Power levels explicitly given in this event always take precedence over the values in
++          `space_defaults`.
++        properties:
++          ban:
++            description: The level required to ban a user. Defaults to 50 if unspecified.
++            type: integer
++          events:
++            additionalProperties:
++              type: integer
++            description: The level required to send specific event types. This is a mapping from event type to power level required.
++            title: Event power levels
++            type: object
++          events_default:
++            description: |-
++              The default level required to send message events. Can be
++              overridden by the `events` key. Defaults to 0 if unspecified.
++            type: integer
++          invite:
++            description: The level required to invite a user. Defaults to 0 if unspecified.
++            type: integer
++          kick:
++            description: The level required to kick a user. Defaults to 50 if unspecified.
++            type: integer
++          redact:
++            description: The level required to redact an event sent by another user. Defaults to 50 if unspecified.
++            type: integer
++          state_default:
++            description: |-
++              The default level required to send state events. Can be overridden
++              by the `events` key. Defaults to 50 if unspecified.
++            type: integer
++          users:
++            patternProperties:
++              "^@":
++                x-pattern-format: mx-user-id
++                type: integer
++            description: The power levels for specific users. This is a mapping from `user_id` to power level for that user.
++            title: User power levels
++            type: object
++          users_default:
++            description: |-
++              The power level for users in the room whose `user_id` is not mentioned in the `users` key. Defaults to 0 if
++              unspecified.
++            type: integer
++          notifications:
++            properties:
++              room:
++                type: integer
++                description: The level required to trigger an `@room` notification. Defaults to 50 if unspecified.
++            additionalProperties:
++              type: integer
++            description: |-
++              The power level requirements for specific notification types.
++              This is a mapping from `key` to power level for that notifications key.
++            title: Notifications
++            type: object
++        title: Space power levels defaults
++        type: object
+     type: object
+   state_key:
+     description: A zero-length string.
+diff --git a/data/event-schemas/schema/m.space.power_levels.yaml b/data/event-schemas/schema/m.space.power_levels.yaml
+new file mode 100644
+index 0000000..7732cad
+--- /dev/null
++++ b/data/event-schemas/schema/m.space.power_levels.yaml
+@@ -0,0 +1,74 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  Stores the most recent power levels replicated to the rooms of a
++  [space](/client-server-api/#spaces). This event does not take part in state
++  resolution and only serves as a way for clients to learn what the most recent
++  Space-level power levels were set to, for UI and display purposes.
++
++  Its `content` has the same shape as the `space_defaults` property of
++  [`m.room.power_levels`](/client-server-api/#mroompower_levels).
++properties:
++  content:
++    properties:
++      ban:
++        description: The level required to ban a user.
++        type: integer
++      events:
++        additionalProperties:
++          type: integer
++        description: The level required to send specific event types. This is a mapping from event type to power level required.
++        title: Event power levels
++        type: object
++      events_default:
++        description: The default level required to send message events. Can be overridden by the `events` key.
++        type: integer
++      invite:
++        description: The level required to invite a user.
++        type: integer
++      kick:
++        description: The level required to kick a user.
++        type: integer
++      redact:
++        description: The level required to redact an event sent by another user.
++        type: integer
++      state_default:
++        description: The default level required to send state events. Can be overridden by the `events` key.
++        type: integer
++      users:
++        patternProperties:
++          "^@":
++            x-pattern-format: mx-user-id
++            type: integer
++        description: The power levels for specific users. This is a mapping from `user_id` to power level for that user.
++        title: User power levels
++        type: object
++      users_default:
++        description: The power level for users in the room whose `user_id` is not mentioned in the `users` key.
++        type: integer
++      notifications:
++        properties:
++          room:
++            type: integer
++            description: The level required to trigger an `@room` notification.
++        additionalProperties:
++          type: integer
++        description: |-
++          The power level requirements for specific notification types.
++          This is a mapping from `key` to power level for that notifications key.
++        title: Notifications
++        type: object
++    type: object
++  state_key:
++    description: A zero-length string.
++    pattern: '^$'
++    type: string
++  type:
++    enum:
++      - m.space.power_levels
++    type: string
++title: Stores the most recent power levels replicated to a space.
++type: object
