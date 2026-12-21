@@ -1,0 +1,182 @@
+diff --git a/data/api/identity/v2_establish_associations.yaml b/data/api/identity/v2_establish_associations.yaml
+new file mode 100644
+index 0000000..8d73742
+--- /dev/null
++++ b/data/api/identity/v2_establish_associations.yaml
+@@ -0,0 +1,101 @@
++# Copyright 2023 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Identity Service Establishing Associations API
++  version: 2.0.0
++paths:
++  /lookups:
++    post:
++      summary: Declare hashes which resolve to a given identity server.
++      description: |-
++        Declares a list of hashes which are owned by the server making the
++        request, allowing other identity servers to point clients at this
++        server when they cannot resolve an address themselves.
++
++        Hashes are calculated using the pepper of the recipient identity server.
++
++        Only trusted servers are permitted to call this endpoint, in order to
++        prevent conversation hijacking.
++      operationId: establishAssociationsV2
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        required: true
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                algorithm:
++                  type: string
++                  description: |-
++                    The algorithm used to encode the hashes in `mappings`. This should
++                    be one of the available options from the recipient server's
++                    `/hash_details`.
++                  example: sha256
++                pepper:
++                  type: string
++                  description: |-
++                    The pepper from the recipient server's `/hash_details`, used to
++                    calculate the hashes in `mappings`.
++                  example: matrix_rocks
++                mappings:
++                  type: object
++                  description: |-
++                    The hashes owned by the server making the request, keyed by the
++                    `server_name` of the server they are to be sent to.
++                  additionalProperties:
++                    type: array
++                    items:
++                      type: string
++              required:
++                - algorithm
++                - pepper
++                - mappings
++      responses:
++        "200":
++          description: The hashes were accepted.
++        "400":
++          description: |-
++            The client's request was invalid in some way. `M_INVALID_PEPPER` can be
++            returned if the `pepper` is unknown to the server, and `M_INVALID_PARAM`
++            if the `algorithm` is unknown to the server.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++        "403":
++          description: |-
++            The server is not trusted to declare hashes.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8090
++      basePath:
++        default: /_matrix/identity/v2
++components:
++  securitySchemes:
++    accessTokenBearer:
++      $ref: definitions/security.yaml#/accessTokenBearer
+diff --git a/data/api/identity/v2_lookup.yaml b/data/api/identity/v2_lookup.yaml
+index 5c68aa6..744c18d 100644
+--- a/data/api/identity/v2_lookup.yaml
++++ b/data/api/identity/v2_lookup.yaml
+@@ -49,6 +49,14 @@ paths:
+                     items:
+                       type: string
+                     description: The algorithms the server supports. Must contain at least `sha256`.
++                  alt_lookup_peppers:
++                    type: array
++                    items:
++                      type: string
++                    description: |-
++                      Alternative peppers the server also accepts in the `pepper` field
++                      of a `/lookup` request, in addition to `lookup_pepper`. These
++                      allow associations to be kept when the pepper changes.
+                 required:
+                   - lookup_pepper
+                   - algorithms
+@@ -59,6 +67,9 @@ paths:
+                     "algorithms": [
+                       "none",
+                       "sha256"
++                    ],
++                    "alt_lookup_peppers": [
++                      "oldmatrixrocks"
+                     ]
+                   }
+   /lookup:
+@@ -68,6 +79,9 @@ paths:
+         Looks up the set of Matrix User IDs which have bound the 3PIDs given, if
+         bindings are available. Note that the format of the addresses is defined
+         later in this specification.
++
++        Where the server does not have a mapping for an address, it may return
++        the address, hashed for another identity server, in `third_party_mappings`.
+       operationId: lookupUsersV2
+       security:
+         - accessTokenBearer: []
+@@ -125,6 +139,23 @@ paths:
+                     title: AssociatedMappings
+                     additionalProperties:
+                       type: string
++                  third_party_mappings:
++                    type: object
++                    description: |-
++                      For addresses the server does not have a mapping for, the known
++                      addresses of identity servers which may be able to resolve them.
++                      The key is the `server_name` of the identity server and the value
++                      is the list of hashed addresses the server provided for that
++                      identity server.
++
++                      The hashes are not valid on the other identity server: the client
++                      MUST obtain that server's `hash_details` and calculate new hashes
++                      with its pepper and algorithm before querying it.
++                    title: ThirdPartyMappings
++                    additionalProperties:
++                      type: array
++                      items:
++                        type: string
+                 required:
+                   - mappings
+               examples:
+@@ -132,6 +163,11 @@ paths:
+                   value: {
+                     "mappings": {
+                       "4kenr7N9drpCJ4AfalmlGQVsOn3o2RHjkADUpXJWZUc": "@alice:example.org"
++                    },
++                    "third_party_mappings": {
++                      "matrix.domain.com:8448": [
++                        "nlo35_T5fzSGZzJApqu8lgIudJvmOQtDaHtr-I4rU7I"
++                      ]
+                     }
+                   }
+         "400":
