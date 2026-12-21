@@ -1,0 +1,123 @@
+msc = 3883
+base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
+patch_hash = "sha256:d2e84e2936718a2233862b72fb7b890af76a1414b5e8b9889f389ef268b09bab"
+
+[[change]]
+change = "event-added"
+event = "m.room.member_edu"
+file = "data/event-schemas/schema/m.room.member_edu.yaml"
+schema_json = '''
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "allOf": [
+    {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The basic set of fields all events must have.",
+      "properties": {
+        "content": {
+          "description": "The fields in this object will vary depending on the type of event. When interacting with the REST API, this is the HTTP body.",
+          "type": "object"
+        },
+        "type": {
+          "description": "The type of event, as defined by [the event type specification](/client-server-api/#types-of-room-events).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "content"
+      ],
+      "title": "Event",
+      "type": "object"
+    }
+  ],
+  "description": "An ephemeral event which tells the servers in a room that a user's membership\nstate in the room has changed. It is sent in place of the `m.room.member`\nstate event for membership changes other than joins: kicks, bans, invites,\nleaves, knocks, and changes to a membership's `displayname` or `avatar_url`.\n\nMembership changes are coordinated with EDUs rather than `m.room.member`\nstate events, so they do not form part of the room's state or timeline. Each\nserver is responsible for tracking the membership changes of its own users.\n\nThe receiving server MUST apply the membership change to the membership state\nit holds for its own user. When the event changes the `displayname` or\n`avatar_url` of a user, the receiving server MUST query the\n[`/profile`](/client-server-api/#get_matrixclientv3profileuserid) API of the\n`origin` server to obtain the new values.",
+  "properties": {
+    "content": {
+      "properties": {
+        "avatar_url": {
+          "description": "The avatar URL for this user, if any.",
+          "format": "mx-mxc-uri",
+          "pattern": "^mxc:\\/\\/",
+          "type": "string"
+        },
+        "displayname": {
+          "description": "The display name for this user, if any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "membership": {
+          "description": "The membership state of the user.",
+          "enum": [
+            "invite",
+            "join",
+            "knock",
+            "leave",
+            "ban"
+          ],
+          "type": "string"
+        },
+        "reason": {
+          "description": "Optional user-supplied text for why their membership has changed. For\nkicks and bans, this is typically the reason for the kick or ban.",
+          "type": "string"
+        },
+        "room_id": {
+          "description": "The room in which the membership has changed.",
+          "format": "mx-room-id",
+          "pattern": "^!",
+          "type": "string"
+        },
+        "user_id": {
+          "description": "The user whose membership state has changed.",
+          "format": "mx-user-id",
+          "pattern": "^@",
+          "type": "string"
+        }
+      },
+      "required": [
+        "room_id",
+        "user_id",
+        "membership"
+      ],
+      "type": "object"
+    },
+    "sender": {
+      "description": "The user who caused the membership to change. This is the user themselves\nwhen they change their own membership, such as when accepting an invite or\nchanging their profile.",
+      "format": "mx-user-id",
+      "pattern": "^@",
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "m.room.member"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "sender",
+    "content"
+  ],
+  "title": "Membership Change",
+  "type": "object"
+}'''
+
+[[change]]
+change = "schema-changed"
+old_json = '''"Adjusts the membership state for a user in a room. It is preferable to use the membership APIs\n(`/rooms/<room id>/invite` etc) when performing membership actions rather than adjusting the\nstate directly as there are a restricted set of valid transformations. For example, user A cannot\nforce user B to join a room, and trying to force this state change directly will fail.\n\nThe following membership states are specified:\n\n- `invite` - The user has been invited to join a room, but has not yet joined it. They may not\n  participate in the room until they join.\n- `join` - The user has joined the room (possibly after accepting an invite), and may participate\n  in it.\n- `leave` - The user was once joined to the room, but has since left (possibly by choice, or\n  possibly by being kicked).\n- `ban` - The user has been banned from the room, and is no longer allowed to join it until they\n  are un-banned from the room (by having their membership state set to a value other than `ban`).\n- `knock` - The user has knocked on the room, requesting permission to participate. They may not\n  participate in the room until they join.\n\nThe `third_party_invite` property will be set if this invite is an `invite` event and is the\nsuccessor of an [`m.room.third_party_invite`](/client-server-api/#mroomthird_party_invite) event,\nand absent otherwise.\n\nThis event may also include an `invite_room_state` key inside the event's `unsigned` data.\nIf present, this contains an array of [stripped state events](/client-server-api/#stripped-state)\nto assist the receiver in identifying the room.\n\nThe user for which a membership applies is represented by the `state_key`. Under some conditions,\nthe `sender` and `state_key` may not match - this may be interpreted as the `sender` affecting\nthe membership state of the `state_key` user.\n\nThe `membership` for a given user can change over time. The table below represents the various changes\nover time and how clients and servers must interpret those changes. Previous membership can be retrieved\nfrom the `prev_content` object on an event. If not present, the user's previous membership must be assumed\nas `leave`.\n\n|                   | to `invite`          | to `join`                              | to `leave`                                                                                                                              | to `ban`                    | to `knock`           |\n|-------------------|----------------------|----------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|-----------------------------|----------------------|\n| **from `invite`** | No change.           | User joined the room.                  | If the `state_key` is the same as the `sender`, the user rejected the invite. Otherwise, the `state_key` user had their invite revoked. | User was banned.            | User is re-knocking. |\n| **from `join`**   | Must never happen.   | `displayname` or `avatar_url` changed. | If the `state_key` is the same as the `sender`, the user left. Otherwise, the `state_key` user was kicked.                              | User was kicked and banned. | Must never happen.   |\n| **from `leave`**  | New invitation sent. | User joined.                           | No change.                                                                                                                              | User was banned.            | User is knocking.    |\n| **from `ban`**    | Must never happen.   | Must never happen.                     | User was unbanned.                                                                                                                      | No change.                  | Must never happen.   |\n| **from `knock`**  | Knock accepted.      | Must never happen.                     | If the `state_key` is the same as the `sender`, the user retracted the knock. Otherwise, the `state_key` user had their knock denied.   | User was banned.            | No change.           |"'''
+new_json = '''"Adjusts the membership state for a user in a room. It is preferable to use the membership APIs\n(`/rooms/<room id>/invite` etc) when performing membership actions rather than adjusting the\nstate directly as there are a restricted set of valid transformations. For example, user A cannot\nforce user B to join a room, and trying to force this state change directly will fail.\n\nOnly `join` and the accepting of an invite are sent as `m.room.member` state events. Other\nmembership changes are sent as `m.room.member` ephemeral events instead; see\n[Membership updates](#membership-updates).\n\nThe following membership states are specified:\n\n- `invite` - The user has been invited to join a room, but has not yet joined it. They may not\n  participate in the room until they join.\n- `join` - The user has joined the room (possibly after accepting an invite), and may participate\n  in it.\n- `leave` - The user was once joined to the room, but has since left (possibly by choice, or\n  possibly by being kicked).\n- `ban` - The user has been banned from the room, and is no longer allowed to join it until they\n  are un-banned from the room (by having their membership state set to a value other than `ban`).\n- `knock` - The user has knocked on the room, requesting permission to participate. They may not\n  participate in the room until they join.\n\nThe `third_party_invite` property will be set if this invite is an `invite` event and is the\nsuccessor of an [`m.room.third_party_invite`](/client-server-api/#mroomthird_party_invite) event,\nand absent otherwise.\n\nThis event may also include an `invite_room_state` key inside the event's `unsigned` data.\nIf present, this contains an array of [stripped state events](/client-server-api/#stripped-state)\nto assist the receiver in identifying the room.\n\nThe user for which a membership applies is represented by the `state_key`. Under some conditions,\nthe `sender` and `state_key` may not match - this may be interpreted as the `sender` affecting\nthe membership state of the `state_key` user.\n\nThe `membership` for a given user can change over time. The table below represents the various changes\nover time and how clients and servers must interpret those changes. Previous membership can be retrieved\nfrom the `prev_content` object on an event. If not present, the user's previous membership must be assumed\nas `leave`.\n\n|                   | to `invite`          | to `join`                              | to `leave`                                                                                                                              | to `ban`                    | to `knock`           |\n|-------------------|----------------------|----------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|-----------------------------|----------------------|\n| **from `invite`** | No change.           | User joined the room.                  | If the `state_key` is the same as the `sender`, the user rejected the invite. Otherwise, the `state_key` user had their invite revoked. | User was banned.            | User is re-knocking. |\n| **from `join`**   | Must never happen.   | `displayname` or `avatar_url` changed. | If the `state_key` is the same as the `sender`, the user left. Otherwise, the `state_key` user was kicked.                              | User was kicked and banned. | Must never happen.   |\n| **from `leave`**  | New invitation sent. | User joined.                           | No change.                                                                                                                              | User was banned.            | User is knocking.    |\n| **from `ban`**    | Must never happen.   | Must never happen.                     | User was unbanned.                                                                                                                      | No change.                  | Must never happen.   |\n| **from `knock`**  | Knock accepted.      | Must never happen.                     | If the `state_key` is the same as the `sender`, the user retracted the knock. Otherwise, the `state_key` user had their knock denied.   | User was banned.            | No change.           |"'''
+
+[change.anchor]
+event = "m.room.member"
+pointer = "/description"
+
+[[change]]
+change = "schema-changed"
+old_json = '''"This event specifies the minimum level a user must have in order to perform a\ncertain action. It also specifies the levels of each user in the room.\n\nIf a `user_id` is in the `users` list, then that `user_id` has the\nassociated power level. Otherwise they have the default level\n`users_default`. If `users_default` is not supplied, it is assumed to be\n0. If the room contains no `m.room.power_levels` event, the room's creator has\na power level of 100, and all other users have a power level of 0.\n\nExcept for membership events and redactions, the level required to\nsend a certain event is governed purely by `events`, `state_default`\nand `events_default`. If an event type is specified in `events`, then\nthe user must have at least the level specified in order to send that\nevent. If the event type is not supplied, it defaults to `events_default`\nfor message events and `state_default` for state events.\n\nIf there is no `state_default` in the `m.room.power_levels` event, or\nthere is no `m.room.power_levels` event, the `state_default` is 50.\nIf there is no `events_default` in the `m.room.power_levels` event,\nor there is no `m.room.power_levels` event, the `events_default` is 0.\n\nMembership events are not subject to `events`, `events_default`, or\n`state_default`. Instead, the power level required to invite a user\nto the room, kick a user from the room, or ban a user from the room\nis defined by `invite`, `kick`, and `ban`, respectively. The levels\nfor `kick` and `ban` default to 50 if they are not specified in the\n`m.room.power_levels` event, or if the room contains no\n`m.room.power_levels` event. `invite` defaults to 0 in either case.\nOther membership values are handled during event authorisation. See\nthe authorisation rules in [room versions](/rooms) for further details.\n\nFor redactions of a user's own events, the required power level is\ndetermined by the `m.room.redaction` event power level, as per `events`\nand `events_default`. The power level required to redact an event sent\nby another user is _additionally_ governed by `redact`. The level for\n`redact` defaults to 50 if it is not specified in the `m.room.power_levels`\nevent, or if the room contains no `m.room.power_levels` event.\n\n**Note:**\n\nThe allowed range for power level values is `[-(2**53)+1, (2**53)-1]`,\nas required by the [Canonical JSON specification](/appendices/#canonical-json)."'''
+new_json = '''"This event specifies the minimum level a user must have in order to perform a\ncertain action. It also specifies the levels of each user in the room.\n\nIf a `user_id` is in the `users` list, then that `user_id` has the\nassociated power level. Otherwise they have the default level\n`users_default`. If `users_default` is not supplied, it is assumed to be\n0. If the room contains no `m.room.power_levels` event, the room's creator has\na power level of 100, and all other users have a power level of 0.\n\nExcept for membership events and redactions, the level required to\nsend a certain event is governed purely by `events`, `state_default`\nand `events_default`. If an event type is specified in `events`, then\nthe user must have at least the level specified in order to send that\nevent. If the event type is not supplied, it defaults to `events_default`\nfor message events and `state_default` for state events.\n\nIf there is no `state_default` in the `m.room.power_levels` event, or\nthere is no `m.room.power_levels` event, the `state_default` is 50.\nIf there is no `events_default` in the `m.room.power_levels` event,\nor there is no `m.room.power_levels` event, the `events_default` is 0.\n\nMembership events are not subject to `events`, `events_default`, or\n`state_default`. Instead, the power level required to invite a user\nto the room, kick a user from the room, or ban a user from the room\nis defined by `invite`, `kick`, and `ban`, respectively. The levels\nfor `kick` and `ban` default to 50 if they are not specified in the\n`m.room.power_levels` event, or if the room contains no\n`m.room.power_levels` event. `invite` defaults to 0 in either case.\nOther membership values are handled during event authorisation. See\nthe authorisation rules in [room versions](/rooms) for further details.\n\nSending a state event requires a power level greater than 50. If the\nlevel required to send an event (including `state_default` or a level\nin `events`) is 50 or lower, a power level strictly greater than 50 is\nrequired instead.\n\nFor redactions of a user's own events, the required power level is\ndetermined by the `m.room.redaction` event power level, as per `events`\nand `events_default`. The power level required to redact an event sent\nby another user is _additionally_ governed by `redact`. The level for\n`redact` defaults to 50 if it is not specified in the `m.room.power_levels`\nevent, or if the room contains no `m.room.power_levels` event.\n\n**Note:**\n\nThe allowed range for power level values is `[-(2**53)+1, (2**53)-1]`,\nas required by the [Canonical JSON specification](/appendices/#canonical-json)."'''
+
+[change.anchor]
+event = "m.room.power_levels"
+pointer = "/description"

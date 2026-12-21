@@ -1,0 +1,207 @@
+diff --git a/data/api/server-server/definitions/event-schemas/m.room.member.yaml b/data/api/server-server/definitions/event-schemas/m.room.member.yaml
+new file mode 100644
+index 0000000..42a99b2
+--- /dev/null
++++ b/data/api/server-server/definitions/event-schemas/m.room.member.yaml
+@@ -0,0 +1,67 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++type: object
++title: m.room.member
++description: |-
++  An EDU representing a change to the membership state of a user in a room.
++  Membership changes are coordinated between servers as `m.room.member` EDUs
++  rather than as `m.room.member` state events in the room.
++allOf:
++  - $ref: ../edu.yaml
++  - type: object
++    properties:
++      edu_type:
++        type: string
++        enum: ['m.room.member']
++        description: The string `m.room.member`
++        example: "m.room.member"
++      content:
++        type: object
++        description: The membership change.
++        title: Membership Change
++        properties:
++          room_id:
++            type: string
++            format: mx-room-id
++            pattern: "^!"
++            description: The room in which the membership has changed.
++            example: "!somewhere:matrix.org"
++          user_id:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++            description: The user whose membership state has changed.
++            example: "@john:matrix.org"
++          membership:
++            type: string
++            enum: ['invite', 'join', 'knock', 'leave', 'ban']
++            description: The new membership state of the user.
++            example: "join"
++          avatar_url:
++            type: string
++            format: mx-mxc-uri
++            pattern: "^mxc:\\/\\/"
++            description: The new avatar URL for the user, if any.
++            example: "mxc://example.org/SEsfnsuifSDFSSEF"
++          displayname:
++            type: [ "string", "null" ]
++            description: The new display name for the user, if any.
++            example: "Alice Margatroid"
++          reason:
++            type: string
++            description: |-
++              Optional user-supplied text for why the membership has changed. For
++              kicks and bans, this is typically the reason for the kick or ban.
++            example: "Looking for support"
++        required: ['room_id', 'user_id', 'membership']
++      sender:
++        type: string
++        format: mx-user-id
++        pattern: "^@"
++        description: |-
++          The user who caused the membership to change. This is the user
++          themselves when they change their own membership, such as when
++          accepting an invite or changing their profile.
++        example: "@alice:example.org"
++    required: ['sender']
+diff --git a/data/event-schemas/examples/m.room.member_edu.yaml b/data/event-schemas/examples/m.room.member_edu.yaml
+new file mode 100644
+index 0000000..dbf7d2d
+--- /dev/null
++++ b/data/event-schemas/examples/m.room.member_edu.yaml
+@@ -0,0 +1,12 @@
++{
++  "$ref": "core/room_edu.json",
++  "sender": "@alice:example.org",
++  "type": "m.room.member",
++  "content": {
++    "room_id": "!636q39766251:example.com",
++    "user_id": "@alice:example.org",
++    "membership": "join",
++    "avatar_url": "mxc://example.org/SEsfnsuifSDFSSEF",
++    "displayname": "Alice Margatroid"
++  }
++}
+diff --git a/data/event-schemas/schema/m.room.member.yaml b/data/event-schemas/schema/m.room.member.yaml
+index 7be9c1c..6e17cb1 100644
+--- a/data/event-schemas/schema/m.room.member.yaml
++++ b/data/event-schemas/schema/m.room.member.yaml
+@@ -9,6 +9,10 @@ description: |-
+   state directly as there are a restricted set of valid transformations. For example, user A cannot
+   force user B to join a room, and trying to force this state change directly will fail.
+ 
++  Only `join` and the accepting of an invite are sent as `m.room.member` state events. Other
++  membership changes are sent as `m.room.member` ephemeral events instead; see
++  [Membership updates](#membership-updates).
++
+   The following membership states are specified:
+ 
+   - `invite` - The user has been invited to join a room, but has not yet joined it. They may not
+diff --git a/data/event-schemas/schema/m.room.member_edu.yaml b/data/event-schemas/schema/m.room.member_edu.yaml
+new file mode 100644
+index 0000000..b54846e
+--- /dev/null
++++ b/data/event-schemas/schema/m.room.member_edu.yaml
+@@ -0,0 +1,79 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/event.yaml
++description: |-
++  An ephemeral event which tells the servers in a room that a user's membership
++  state in the room has changed. It is sent in place of the `m.room.member`
++  state event for membership changes other than joins: kicks, bans, invites,
++  leaves, knocks, and changes to a membership's `displayname` or `avatar_url`.
++
++  Membership changes are coordinated with EDUs rather than `m.room.member`
++  state events, so they do not form part of the room's state or timeline. Each
++  server is responsible for tracking the membership changes of its own users.
++
++  The receiving server MUST apply the membership change to the membership state
++  it holds for its own user. When the event changes the `displayname` or
++  `avatar_url` of a user, the receiving server MUST query the
++  [`/profile`](/client-server-api/#get_matrixclientv3profileuserid) API of the
++  `origin` server to obtain the new values.
++properties:
++  content:
++    type: object
++    properties:
++      room_id:
++        type: string
++        format: mx-room-id
++        pattern: "^!"
++        description: The room in which the membership has changed.
++      user_id:
++        type: string
++        format: mx-user-id
++        pattern: "^@"
++        description: The user whose membership state has changed.
++      membership:
++        type: string
++        enum:
++          - invite
++          - join
++          - knock
++          - leave
++          - ban
++        description: The membership state of the user.
++      avatar_url:
++        type: string
++        format: mx-mxc-uri
++        pattern: "^mxc:\\/\\/"
++        description: The avatar URL for this user, if any.
++      displayname:
++        type:
++          - "string"
++          - "null"
++        description: The display name for this user, if any.
++      reason:
++        type: string
++        description: |-
++          Optional user-supplied text for why their membership has changed. For
++          kicks and bans, this is typically the reason for the kick or ban.
++    required:
++      - room_id
++      - user_id
++      - membership
++  sender:
++    type: string
++    format: mx-user-id
++    pattern: "^@"
++    description: |-
++      The user who caused the membership to change. This is the user themselves
++      when they change their own membership, such as when accepting an invite or
++      changing their profile.
++  type:
++    type: string
++    enum:
++      - m.room.member
++required:
++  - sender
++  - content
++title: Membership Change
++type: object
+diff --git a/data/event-schemas/schema/m.room.power_levels.yaml b/data/event-schemas/schema/m.room.power_levels.yaml
+index 22a6aa0..caf031d 100644
+--- a/data/event-schemas/schema/m.room.power_levels.yaml
++++ b/data/event-schemas/schema/m.room.power_levels.yaml
+@@ -35,6 +35,11 @@ description: |-
+   Other membership values are handled during event authorisation. See
+   the authorisation rules in [room versions](/rooms) for further details.
+ 
++  Sending a state event requires a power level greater than 50. If the
++  level required to send an event (including `state_default` or a level
++  in `events`) is 50 or lower, a power level strictly greater than 50 is
++  required instead.
++
+   For redactions of a user's own events, the required power level is
+   determined by the `m.room.redaction` event power level, as per `events`
+   and `events_default`. The power level required to redact an event sent
