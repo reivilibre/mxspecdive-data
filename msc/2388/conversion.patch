@@ -1,0 +1,343 @@
+diff --git a/data/api/application-service/transactions.yaml b/data/api/application-service/transactions.yaml
+index 2951297..dd6d66f 100644
+--- a/data/api/application-service/transactions.yaml
++++ b/data/api/application-service/transactions.yaml
+@@ -48,8 +48,7 @@ paths:
+               example: {
+                 "ephemeral": [
+                   {
+-                    "$ref": "../../event-schemas/examples/m.receipt.yaml",
+-                    "room_id": "!jEsUZKDJdhlrceRyVU:example.org"
++                    "$ref": "../../event-schemas/examples/m.typing.yaml"
+                   },
+                   {
+                     "$ref": "../../event-schemas/examples/m.presence.yaml"
+@@ -77,10 +76,9 @@ paths:
+                     A list of ephemeral data, if the `receive_ephemeral` setting was enabled in the
+                     [registration](/application-service-api/#registration) file.
+ 
+-                    There are only three event types that can currently occur in this list: `m.presence`,
+-                    `m.typing`, and `m.receipt`. Room-scoped ephemeral data (`m.typing` and
+-                    `m.receipt`) MUST include a `room_id` property to identify the room that they
+-                    were sent in.
++                    There are only two event types that can currently occur in this list: `m.presence`
++                    and `m.typing`. Room-scoped ephemeral data (`m.typing`) MUST include a `room_id`
++                    property to identify the room that they were sent in.
+ 
+                     This property can be omitted if it would be empty.
+                   items:
+diff --git a/data/api/client-server/filter.yaml b/data/api/client-server/filter.yaml
+index 4c32014..66e063c 100644
+--- a/data/api/client-server/filter.yaml
++++ b/data/api/client-server/filter.yaml
+@@ -68,7 +68,6 @@ paths:
+                   },
+                   "ephemeral": {
+                     "types": [
+-                      "m.receipt",
+                       "m.typing"
+                     ],
+                     "not_rooms": [
+@@ -172,7 +171,6 @@ paths:
+                       },
+                       "ephemeral": {
+                         "types": [
+-                          "m.receipt",
+                           "m.typing"
+                         ],
+                         "not_rooms": [
+diff --git a/data/api/client-server/sync.yaml b/data/api/client-server/sync.yaml
+index 9a38958..c83b857 100644
+--- a/data/api/client-server/sync.yaml
++++ b/data/api/client-server/sync.yaml
+@@ -300,7 +300,7 @@ paths:
+                                   aren't recorded in the timeline or state of the
+                                   room). In this version of the spec, these are
+                                   [typing notification](/client-server-api/#typing-notifications)
+-                                  and [read receipt](/client-server-api/#receipts) events.
++                                  events.
+                                 allOf:
+                                   - $ref: definitions/event_batch.yaml
+                               account_data:
+@@ -618,9 +618,6 @@ paths:
+                             "events": [
+                               {
+                                 "$ref": "../../event-schemas/examples/m.typing.yaml"
+-                              },
+-                              {
+-                                "$ref": "../../event-schemas/examples/m.receipt.yaml"
+                               }
+                             ]
+                           },
+diff --git a/data/api/server-server/definitions/event-schemas/m.receipt.yaml b/data/api/server-server/definitions/event-schemas/m.receipt.yaml
+index 60bff32..4d51d62 100644
+--- a/data/api/server-server/definitions/event-schemas/m.receipt.yaml
++++ b/data/api/server-server/definitions/event-schemas/m.receipt.yaml
+@@ -15,85 +15,52 @@
+ type: object
+ title: m.receipt
+ description: |-
+-  An EDU representing receipt updates for users of the sending homeserver.
+-  When receiving receipts, the server should only update entries that are
+-  listed in the EDU. Receipts previously received that do not appear in the
+-  EDU should not be removed or otherwise manipulated.
+-allOf:
+-  - $ref: ../edu.yaml
+-  - type: object
++  Read receipts are sent as room events of type `m.receipt` rather than as an
++  EDU. Within the content of the event, an `m.relates_to` object with a
++  `rel_type` of `m.read` provides the event being acknowledged, alongside the
++  `ts` and, optionally, `thread_id` of the receipt.
++properties:
++  content:
++    type: object
++    description: |-
++      The receipt update. The event ID of the event the receipt applies to is
++      given by the `event_id` of `m.relates_to`.
+     properties:
+-      edu_type:
+-        type: string
+-        enum: ['m.receipt']
+-        description: The string `m.receipt`
+-        example: "m.receipt"
+-      content:
++      m.relates_to:
+         type: object
++        title: ReceiptRelatesTo
++        description: The event being acknowledged, and the type of receipt.
++        properties:
++          rel_type:
++            type: string
++            enum: ["m.read"]
++            description: The relationship type. A read receipt always uses `m.read`.
++          event_id:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++            description: The event ID of the event that this receipt acknowledges.
++        required: ["rel_type", "event_id"]
++      ts:
++        type: integer
++        format: int64
++        description: The timestamp the receipt was sent at.
++      thread_id:
++        type: string
+         description: |-
+-          Receipts for a particular room. The string key is the room ID for
+-          which the receipts under it belong.
+-        patternProperties:
+-          "^!":
+-            x-pattern-format: mx-room-id
+-            type: object
+-            title: Room Receipts
+-            properties:
+-              # We strongly define the receipt type to help spec future ones later
+-              # on. At that point, m.read can become optional (maybe).
+-              "m.read":
+-                type: object
+-                description: |-
+-                  Read receipts for users in the room. The string key is the user
+-                  ID the receipt belongs to.
+-                patternProperties:
+-                  "^@":
+-                    x-pattern-format: mx-user-id
+-                    type: object
+-                    title: User Read Receipt
+-                    properties:
+-                      event_ids:
+-                        type: array
+-                        description: |-
+-                          The extremity event IDs that the user has read up to.
+-                        minItems: 1
+-                        maxItems: 1
+-                        items:
+-                          type: string
+-                        example: ['$read_this_event:matrix.org']
+-                      data:
+-                        type: object
+-                        description: Metadata for the read receipt.
+-                        title: Read Receipt Metadata
+-                        properties:
+-                          ts:
+-                            type: integer
+-                            format: int64
+-                            description: |-
+-                              A POSIX timestamp in milliseconds for when the user read
+-                              the event specified in the read receipt.
+-                            example: 1533358089009
+-                          thread_id:
+-                              type: string
+-                              x-addedInMatrixVersion: "1.4"
+-                              description: |-
+-                                  The root thread event's ID (or `main`) for which
+-                                  thread this receipt is intended to be under. If
+-                                  not specified, the read receipt is *unthreaded*
+-                                  (default).
+-                              example: "$threadroot"
+-                        required: ['ts']
+-                    required: ['event_ids', 'data']
+-            required: ['m.read']
+-        example: {
+-          "!some_room:example.org": {
+-            "m.read": {
+-              "@john:matrix.org": {
+-                "event_ids": ["$read_this_event:matrix.org"],
+-                "data": {
+-                  "ts": 1533358089009
+-                }
+-              }
+-            }
+-          }
+-        }
++          The [thread root](/client-server-api/#threading)'s
++          [event ID](/appendices#event-ids) (or `main`) for which thread this
++          receipt is intended to be under. If not specified, the read receipt
++          is *unthreaded* (default).
++    required: ["m.relates_to"]
++  sender:
++    type: string
++    format: mx-user-id
++    pattern: "^@"
++    description: The user ID of the user who sent the receipt.
++  type:
++    type: string
++    enum: ['m.receipt']
++    description: The string `m.receipt`
++    example: "m.receipt"
++required: ['type', 'content', 'sender']
+diff --git a/data/event-schemas/examples/m.receipt.yaml b/data/event-schemas/examples/m.receipt.yaml
+index f09872b..8c16913 100644
+--- a/data/event-schemas/examples/m.receipt.yaml
++++ b/data/event-schemas/examples/m.receipt.yaml
+@@ -1,18 +1,13 @@
+ {
+-  "$ref": "core/room_edu.json",
++  "$ref": "core/room_event.json",
++  "sender": "@erikj:jki.re",
++  "origin_server_ts": 1436451550453,
+   "type": "m.receipt",
+   "content": {
+-    "$1435641916114394fHBLK:matrix.org": {
+-      "m.read": {
+-        "@erikj:jki.re": {
+-          "ts": 1436451550453
+-        }
+-      },
+-      "m.read.private": {
+-        "@self:example.org": {
+-          "ts": 1661384801651
+-        }
+-      }
+-    }
++    "m.relates_to": {
++      "rel_type": "m.read",
++      "event_id": "$1435641916114394fHBLK:matrix.org"
++    },
++    "ts": 1436451550453
+   }
+ }
+diff --git a/data/event-schemas/schema/m.receipt.yaml b/data/event-schemas/schema/m.receipt.yaml
+index c817e46..04f1037 100644
+--- a/data/event-schemas/schema/m.receipt.yaml
++++ b/data/event-schemas/schema/m.receipt.yaml
+@@ -2,64 +2,53 @@ $schema: https://json-schema.org/draft/2020-12/schema
+ 
+ type: object
+ title: Receipt Event
+-description: Informs the client of new receipts.
+-x-changedInMatrixVersion:
+-    "1.4": |
+-        Added `m.read.private` receipts to the event's `content`.
++description: |-
++  Informs the client of new receipts. Read receipts are room events: they
++  replace the `m.receipt` EDU of the same name, which is no longer sent.
+ allOf:
+-    - $ref: "core-event-schema/event.yaml"
++    - $ref: "core-event-schema/room_event.yaml"
+ properties:
+     content:
+         type: object
+         description: |-
+-            The mapping of event ID to a collection of receipts for this
+-            event ID. The event ID is the ID of the event being acknowledged
++            The receipt that was updated. The event ID of the event the
++            receipt applies to is given by the `event_id` of `m.relates_to`
+             and *not* an ID for the receipt itself.
+-        patternProperties:
+-            "^\\$":
++        properties:
++            m.relates_to:
+                 type: object
+-                x-pattern-format: "mx-event-id"
+-                title: Event Receipts
++                title: ReceiptRelatesTo
+                 description: |-
+-                    The collection of receipts for this event ID.
++                    The event being acknowledged, and the type of receipt.
+                 properties:
+-                    "m.read":
+-                        type: object
++                    rel_type:
++                        type: string
++                        enum: ["m.read"]
+                         description: |-
+-                            A collection of users who have sent `m.read` receipts for
+-                            this event. The string key is the user ID the receipt
+-                            belongs to.
+-                        patternProperties:
+-                            "^@": &receiptUserMap
+-                                type: object
+-                                title: Receipt
+-                                description: |-
+-                                    The mapping of user ID to receipt. The user ID is the
+-                                    entity who sent this receipt.
+-                                x-pattern-format: "mx-user-id"
+-                                properties:
+-                                    ts:
+-                                        type: integer
+-                                        format: int64
+-                                        description: The timestamp the receipt was sent at.
+-                                    thread_id:
+-                                        type: string
+-                                        x-addedInMatrixVersion: "1.4"
+-                                        description: |-
+-                                            The [thread root](/client-server-api/#threading)'s
+-                                            [event ID](/appendices#event-ids) (or `main`) for which
+-                                            thread this receipt is intended to be under. If not
+-                                            specified, the read receipt is *unthreaded* (default).
+-                    "m.read.private":
+-                        type: object
++                            The relationship type. A read receipt always uses
++                            `m.read`.
++                    event_id:
++                        type: string
++                        format: mx-event-id
++                        pattern: "^\\$"
+                         description: |-
+-                            Similar to `m.read`, the users who have sent `m.read.private`
+-                            receipts for this event. Due to the nature of private read
+-                            receipts, this should only ever have the current user's ID.
+-                        patternProperties:
+-                            "^@": *receiptUserMap
+-        additionalProperties: false
++                            The event ID of the event that this receipt
++                            acknowledges.
++                required: ["rel_type", "event_id"]
++            ts:
++                type: integer
++                format: int64
++                description: The timestamp the receipt was sent at.
++            thread_id:
++                type: string
++                description: |-
++                    The [thread root](/client-server-api/#threading)'s
++                    [event ID](/appendices#event-ids) (or `main`) for which
++                    thread this receipt is intended to be under. If not
++                    specified, the read receipt is *unthreaded* (default).
++        required: ["m.relates_to"]
+     type:
+         type: string
+-        enum: ["m.receipt", "m.receipt.private"]
++        enum: ["m.receipt"]
++        description: The string `m.receipt`.
+ required: ["type", "content"]
