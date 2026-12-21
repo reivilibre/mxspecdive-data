@@ -1,0 +1,117 @@
+repository = "element-hq/element-x-android"
+number = 8418
+title = "Room list permanently stuck on skeleton placeholders due to Dispatchers.Default self-deadlock in DefaultWorkManagerScheduler.hasPendingWork() (WorkManager 2.12.0)"
+url = "https://github.com/element-hq/element-x-android/issues/8418"
+state = "open"
+labels = []
+author = "Neboer"
+created_at = "2026-12-21T05:34:01Z"
+updated_at = "2026-12-21T05:48:39Z"
+body = """
+> *Note: This report was drafted with AI assistance to organize the analysis and redact logs, based on a real bug captured and verified via live debugging on an affected device.*
+
+## Summary
+
+After a burst of high-priority FCM push notifications, the room list in Element X Android becomes permanently stuck on grey skeleton placeholders until the app is force-stopped. No offline or error banner is displayed, the unread badge count remains visible, and the Matrix Rust SDK continues completing `simplified_msc3575/sync` requests with HTTP `200`.
+
+Live thread-dump inspection (`debuggerd -b`), `androidx.work.workdb` state, rolling app logs, and verification against the `v26.12.0` source show a **self-deadlock on `Dispatchers.Default`**:
+
+1. `DefaultPushHandler.handle()` runs on `dispatchers.computation` (`Dispatchers.Default`) and calls `DefaultWorkManagerScheduler.hasPendingWork()` inside `handleInternal()`.
+2. `hasPendingWork()` synchronously blocks on WorkManager's `ListenableFuture` via `.get()` (`AbstractResolvableFuture.get()`), instead of suspending with `.await()` or switching off `Dispatchers.Default`.
+3. `ElementXApplication` initializes `androidx.work.Configuration` with only `MetroWorkerFactory` (no custom `taskExecutor` or `executor`). In `androidx.work:work-runtime:2.12.0`, `Configuration` defaults `workerCoroutineContext`, `taskExecutor`, and `executor` to `Dispatchers.Default`.
+4. When a push burst blocks all 8 core `Dispatchers.Default` permits inside `hasPendingWork()`, WorkManager's own `mBackgroundExecutor` (backed by the same `Dispatchers.Default` pool) can never run to complete `loadStatusFuture`. Coroutines driving the room list UI on `Dispatchers.Default` also starve indefinitely.
+
+In addition, `DefaultSyncPendingNotificationsRequestBuilder` enqueues `FetchPendingNotificationsWorker` using `ExistingWorkPolicy.APPEND_OR_REPLACE`, which had built up a **1,021-node linked dependency chain** under `notifications-<user-id>`.
+
+These code paths and `work = "2.12.0"` are still present on `main` (`3725ebb6c`) as of this report.
+
+## Environment
+
+| Component | Version / Details |
+| --- | --- |
+| **App** | Element X Android `26.12.0` (`io.element.android.x`) |
+| **Matrix Rust SDK** | `058d6ce64` |
+| **WorkManager** | `androidx.work:work-runtime:2.12.0` |
+| **Device** | Xiaomi `25098PN5AC` (8 CPU cores) |
+| **OS** | Android `17` (`CP2A.260605.016`) |
+| **Homeserver** | Synapse `1.167.0` (native MSC4186 / `simplified_msc3575` sliding sync, reachable with HTTP `200`) |
+| **Push provider** | Firebase Cloud Messaging (FCM) |
+| **Process uptime at capture** | `1d 22h 38m 56s` |
+
+## Screenshot
+
+The room list remains on grey skeleton placeholders across background/foreground transitions while the unread badge (`80`) is still rendered.
+
+<img width="1220" height="2656" alt="Screenshot_2026-12-21-12-40-42-107_io element and" src="https://github.com/user-attachments/assets/e3eac452-673b-46aa-8a6b-d5226d9987e6" />
+
+## How the Deadlock Happens
+
+```mermaid
+flowchart TD
+    FCM["Burst of 24 high-priority FCM pushes (141 ms)"] --> Handler["DefaultPushHandler.handleInternal() (on Dispatchers.Default)"]
+    Handler --> Check["DefaultWorkManagerScheduler.hasPendingWork()"]
+    Check --> Block["Blocking AbstractResolvableFuture.get() (holds all 8/8 Dispatchers.Default permits)"]
+    Block -. "Waits for loadStatusFuture" .-> WMExec["WorkManager mBackgroundExecutor (SerialExecutorImpl)"]
+    WMExec -. "Needs a free Dispatchers.Default permit (work-runtime:2.12.0 default)" .-> Pool["Dispatchers.Default (8/8 permits blocked)"]
+    Pool --> UI["RoomList / Compose coroutines starved -> permanent skeleton screen"]
+    Pool --> PushSvc["FetchPushForegroundService hits 180 s wakelock timeout"]
+    Rust["Matrix Rust SDK (tokio threads)"] --> Sync["simplified_msc3575/sync HTTP 200 continues"]
+```
+
+### Relevant Code Paths
+
+- [`DefaultPushHandler.kt` (`v26.12.0`, lines 71 & 148–151)](https://github.com/element-hq/element-x-android/blob/v26.12.0/libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/push/DefaultPushHandler.kt#L71) — `handle()` switches to `dispatchers.computation` (`Dispatchers.Default`), and `handleInternal()` calls `workManagerScheduler.hasPendingWork(userId, WorkManagerRequestType.NOTIFICATION_SYNC)` directly on that dispatcher:
+  ```kotlin
+  override suspend fun handle(pushData: PushData, providerInfo: String): Boolean = withContext(dispatchers.computation) {
+      // ...
+  }
+
+  // inside handleInternal():
+  if (!workManagerScheduler.hasPendingWork(userId, WorkManagerRequestType.NOTIFICATION_SYNC)) {
+      Timber.d("No pending worker for push notifications found")
+      workManagerScheduler.submit(syncPendingNotificationsRequestFactory.create(userId))
+  }
+  ```
+- [`DefaultWorkManagerScheduler.kt` (`v26.12.0`, lines 66–76)](https://github.com/element-hq/element-x-android/blob/v26.12.0/libraries/workmanager/impl/src/main/kotlin/io/element/android/libraries/workmanager/impl/DefaultWorkManagerScheduler.kt#L66-L76) — synchronously calls `.get()` on `getWorkInfosByTag(...)` instead of suspending:
+  ```kotlin
+  override fun hasPendingWork(sessionId: SessionId, requestType: WorkManagerRequestType): Boolean {
+      val workInfos = workManager.getWorkInfosByTag(workManagerTag(sessionId, requestType)).get().orEmpty()
+      // ...
+  }
+  ```
+- [`SyncPendingNotificationsRequestBuilder.kt` (`v26.12.0`, lines 63–66)](https://github.com/element-hq/element-x-android/blob/v26.12.0/libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/workmanager/SyncPendingNotificationsRequestBuilder.kt#L63-L66) — enqueues unique notification sync work using `ExistingWorkPolicy.APPEND_OR_REPLACE`, passed to `workManager.enqueueUniqueWork(...)` in [`DefaultWorkManagerScheduler.kt` (lines 46–64)](https://github.com/element-hq/element-x-android/blob/v26.12.0/libraries/workmanager/impl/src/main/kotlin/io/element/android/libraries/workmanager/impl/DefaultWorkManagerScheduler.kt#L46-L64).
+- [`ElementXApplication.kt` (`v26.12.0`, lines 44–46)](https://github.com/element-hq/element-x-android/blob/v26.12.0/app/src/main/kotlin/io/element/android/x/ElementXApplication.kt#L44-L46) — configures `androidx.work.Configuration` with only `MetroWorkerFactory`, without overriding `taskExecutor` or `executor`.
+- [`gradle/libs.versions.toml` (`main`, line 20)](https://github.com/element-hq/element-x-android/blob/3725ebb6ca59226d992b1b204b72fb69efa59585/gradle/libs.versions.toml#L20) — pins `work = "2.12.0"`. In `androidx.work:work-runtime:2.12.0`, `Configuration` defaults:
+  - `workerCoroutineContext = Dispatchers.Default`
+  - `taskExecutor = Dispatchers.Default.getExecutor()` (backs `mBackgroundExecutor`)
+  - `executor = Dispatchers.Default.limitedParallelism(min(4, max(1, cpus - 1))).getExecutor()`
+
+## Steps to Reproduce
+
+1. Run Element X Android `26.12.0` (`work-runtime:2.12.0`) on an 8-core device with FCM enabled.
+2. Receive a rapid burst of high-priority FCM pushes (in this case, 24 messages within ~141 ms).
+3. Subsequent `FetchPushForegroundService` runs begin hitting the 180 s wakelock timeout on every push.
+4. Open the app: the room list stays permanently on grey skeleton placeholders until force-stopped.
+
+## Outcome
+
+- **Expected**: Incoming push handling does not block `Dispatchers.Default` or deadlock against WorkManager's executor; the room list loads normally.
+- **Actual**: All 8 core `Dispatchers.Default` threads block permanently in `AbstractResolvableFuture.get()`.
+
+## Evidence
+
+### 1. Live Backtrace (`debuggerd -b`)
+
+All 8 core `Dispatchers.Default` worker threads (`sysTid`s: `9020`, `18880`, `18965`, `23652`, `24219`, `24220`, `25237`, `26522`) are blocked on the identical stack:
+
+```text
+"DefaultDispatch" sysTid=9020
+    #04 boot.oat (java.util.concurrent.locks.LockSupport.park+236)
+    #05 base.odex (androidx.concurrent.futures.AbstractResolvableFuture.get+368)
+    #06 base.odex (io.element.android.libraries.workmanager.impl.DefaultWorkManagerSchedule…"""
+
+[mentions]
+mscs = [
+    3575,
+    4186,
+]
