@@ -1,0 +1,157 @@
+diff --git a/data/api/server-server/definitions/components/pdu_base.yaml b/data/api/server-server/definitions/components/pdu_base.yaml
+index e4b4aac..d33d588 100644
+--- a/data/api/server-server/definitions/components/pdu_base.yaml
++++ b/data/api/server-server/definitions/components/pdu_base.yaml
+@@ -58,6 +58,15 @@ properties:
+           expired. Whether the event is still sticky, and for how long, is determined
+           independently by each server as described [here](/client-server-api/#determining-whether-an-event-is-sticky).
+         example: 600000
++  hub_server:
++    type: string
++    format: mx-server-name
++    description: |-
++      The [server name](/appendices/#server-name) of the hub server which
++      linearized the event. Present only on events in linearized matrix room
++      versions; see the [event format](/rooms/v10#event-format) of room version
++      10 for details.
++    example: "hub.example.org"
+   hashes:
+     $ref: "event_hash.yaml"
+   signatures:
+@@ -85,6 +94,17 @@ properties:
+         type: integer
+         description: The number of milliseconds that have passed since this message was sent.
+         example: 4612
++      insert_after:
++        type:
++          - "string"
++          - "null"
++        description: |-
++          The event ID which precedes this event in the linearized linked list of
++          the room, as determined by the DAG-capable server which linearized the
++          room. Present only on events in linearized matrix room versions.
++
++          If the event is or has become rejected on the DAG side, this is `null`.
++        example: "$some_event:example.org"
+ required:
+   - sender
+   - origin_server_ts
+diff --git a/data/api/server-server/definitions/keys.yaml b/data/api/server-server/definitions/keys.yaml
+index c3f7108..f57a98b 100644
+--- a/data/api/server-server/definitions/keys.yaml
++++ b/data/api/server-server/definitions/keys.yaml
+@@ -84,6 +84,13 @@ properties:
+       type: object
+       additionalProperties:
+         type: string
++  m.linearized:
++    description: |-
++      Whether the server is not DAG-capable. If present and `true`, the server
++      is a linearized matrix server; if absent or `false`, the server is
++      assumed to be DAG-capable.
++    type: boolean
++    example: true
+   valid_until_ts:
+     type: integer
+     format: int64
+diff --git a/data/event-schemas/examples/m.room.hub.yaml b/data/event-schemas/examples/m.room.hub.yaml
+new file mode 100644
+index 0000000..4de3b75
+--- /dev/null
++++ b/data/event-schemas/examples/m.room.hub.yaml
+@@ -0,0 +1,6 @@
++{
++  "$ref": "core/state_event.json",
++  "type": "m.room.hub",
++  "state_key": "",
++  "content": {}
++}
+diff --git a/data/event-schemas/schema/core-event-schema/sync_room_event.yaml b/data/event-schemas/schema/core-event-schema/sync_room_event.yaml
+index bf36d18..b8801f0 100644
+--- a/data/event-schemas/schema/core-event-schema/sync_room_event.yaml
++++ b/data/event-schemas/schema/core-event-schema/sync_room_event.yaml
+@@ -43,6 +43,14 @@ allOf:
+       format: int64
+     unsigned:
+       $ref: unsigned_prop.yaml
++    hub_server:
++      description: |-
++        The [server name](/appendices/#server-name) of the hub server which
++        linearized the event. Present only on events in linearized matrix room
++        versions; see the [event format](/rooms/v10#event-format) of room version
++        10 for details.
++      type: string
++      format: mx-server-name
+   required:
+   - event_id
+   - sender
+diff --git a/data/event-schemas/schema/core-event-schema/unsigned_prop.yaml b/data/event-schemas/schema/core-event-schema/unsigned_prop.yaml
+index 1d21277..bdf1f2f 100644
+--- a/data/event-schemas/schema/core-event-schema/unsigned_prop.yaml
++++ b/data/event-schemas/schema/core-event-schema/unsigned_prop.yaml
+@@ -21,3 +21,15 @@ properties:
+     description: The time in milliseconds that has elapsed since the event was
+       sent.
+     type: integer
++  insert_after:
++    description: |-
++      The event ID which precedes this event in the linearized linked list of
++      the room, as determined by the DAG-capable server which linearized the
++      room. Present only on events in linearized matrix room versions.
++
++      If the event is or has become rejected on the DAG side, this is `null`.
++    type:
++      - "string"
++      - "null"
++    format: mx-event-id
++    pattern: "^\\$"
+diff --git a/data/event-schemas/schema/m.room.hub.yaml b/data/event-schemas/schema/m.room.hub.yaml
+new file mode 100644
+index 0000000..8ca6755
+--- /dev/null
++++ b/data/event-schemas/schema/m.room.hub.yaml
+@@ -0,0 +1,44 @@
++# Copyright 2023 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/state_event.yaml
++description: |-
++  A state event which designates the hub server for a room in a
++  linearized matrix room version.
++
++  The domain implied by the `sender` of this event is the *current room hub
++  origin*. Until this event is present in the room state, the domain implied
++  by the `sender` of the [`m.room.create`](/client-server-api/#mroomcreate)
++  event is used instead.
++
++  To change the hub of a room, both the current hub server and the new hub
++  server sign the event.
++properties:
++  content:
++    type: object
++    title: EventContent
++  state_key:
++    description: A zero-length string.
++    pattern: '^$'
++    type: string
++  type:
++    enum:
++      - m.room.hub
++    type: string
++title: Designates the hub server for the room.
++type: object
