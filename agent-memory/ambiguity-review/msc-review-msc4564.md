@@ -1,0 +1,7 @@
+---
+tags:
+- msd
+- spec_dive
+- workflow
+---
+MSC4564 (agent status in room messages) reviewed 2026-12-22: 16 entries in /work/out/ambiguities.toml, all resolved=false, all new IDs (no /work/previous.toml). High: prompt answers are `m.annotation` reactions keyed by `choices.key` — no tie to the prompt event, duplicate-key collision with `M_DUPLICATE_ANNOTATION`, no restriction to the requester. Medium: no schema/version (`v`) handling; no server validation/error rules; undefined 'one status message' identity; `m.agent` placement on edit (`m.new_content` vs top-level); final-edit `m.replace` aggregation vs snapshot/delta; redacted/orphaned status messages; `choices` element schema/limits; no marker/account-data for trusted agent senders; vendor unstable prefix `org.fluxchat.agent` vs `m.agent`. Spec state v1.20: /spec has no m.agent/m.agent schema or m.agent prose; `event_annotations.md` (dedupe by type+key per event, `M_DUPLICATE_ANNOTATION` 400, key any string); `event_replacements.md` (most recent edit wins by origin_server_ts; edits keep sender/type; redacting latest edit reverts to previous content; `m.relates_to` stays cleartext in encrypted rooms). MSC quotes are exact substrings (tables/backticks included).
