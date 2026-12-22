@@ -1,0 +1,174 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-22T11:00:34Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:b9271c70a4684748cbb558ca4d994a5aa98cd6b63501df77f332b4689316df4a"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "hash-inputs-and-encoding"
+title = "Plaintext structure and binary encoding over which the hash is computed are under-specified"
+category = "unclear-wording"
+severity = "high"
+description = "The formula hashes `canonical_json(plaintext) || ciphertext`, but the MSC never pins down exactly what is concatenated or how bytes are produced. (1) The prose says the hash is over the 'unencrypted message body', while the report example and the verification pseudo-code feed the full plaintext event `{type, content, room_id}` — an implementer could reasonably canonicalise either. (2) Canonical JSON omits `signatures`/`unsigned`, so the event `type`, key ordering and any client-added fields must be reproduced byte-for-byte by the reporter (and the server, from the report); differences such as extra `unsigned` fields or a missing `type` change the hash. (3) `ciphertext` is a string in `content.ciphertext`, and `||` is called 'concatenation', but it is not stated whether the raw string bytes (UTF-8/ASCII of the Base64 text) or the Base64-decoded Megolm message bytes are appended, nor whether `canonical_json(...)` produces UTF-8 bytes. (4) The Base64 output is unspecified: padded or unpadded, standard or URL-safe alphabet, case. Two compliant implementations (server verification vs. client hash generation) can compute different hashes for the same message, making every report fail verification; also `content.ciphertext` for `m.olm.v1.curve25519-aes-sha2` is an object, not a string, and Olm handling is not addressed."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4382/text.md"
+heading = "proposal"
+prefix = """
+s, constructed as follows:
+
+```
+"""
+exact = "verification_hash = base64(SHA-256(canonical_json(plaintext) || ciphertext))"
+suffix = """
+
+```
+
+Where:
+- `plaintext` is th"""
+start = 705
+
+[[ambiguity]]
+id = "plaintext-schema-and-required-fields"
+title = "Required fields and validation of the reported plaintext are unspecified"
+category = "missing-schema"
+severity = "medium"
+description = "The report example supplies `type`, `content` and `room_id`, but the MSC does not require these fields or state whether `sender`, `event_id` or `origin_server_ts` may/must be included, nor whether `room_id` must match the `{roomId}` path parameter. Because the server recomputes the hash from the submitted JSON, any discrepancy between what the client sends and what was originally canonicalised (e.g. presence/absence of optional keys, field types) changes the bytes hashed. The server also has no specified validation or error for a malformed plaintext or mismatched room_id, so two implementations can disagree on whether a given report is verifiable or valid."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4382/text.md"
+heading = "report-endpoint-extension"
+prefix = """
+_id": "!room:server"
+  }
+}
+```
+
+"""
+exact = """
+The `plaintext` field contains the full plaintext event structure that
+was fed into the encryption algorithm"""
+suffix = """
+, as specified in the Megolm
+doc"""
+start = 1670
+
+[[ambiguity]]
+id = "redacted-event-verification"
+title = "Verification expected to work on redacted events is not addressed"
+category = "contradiction"
+severity = "medium"
+description = "The verification process fetches the stored encrypted event and reads `event['content']['ciphertext']` and `event['content']['verification_hash']`, and the MSC presents this as a local database lookup requiring no decryption. However, standard redaction strips all content keys except those required by the protocol, so both `ciphertext` and `verification_hash` are removed once a message is redacted, and the current report endpoint explicitly allows 404 for redacted events. The common moderation case — reporting content that has since been redacted — therefore makes the documented verification impossible or fails with a missing field, and the MSC gives no instructions for retaining these fields on redaction or handling their absence."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4382/text.md"
+heading = "verification-process"
+prefix = """
+ta (all already stored locally)
+"""
+exact = """
+ciphertext = event['content']['ciphertext']
+verification_hash = event['content']['verification_hash']"""
+suffix = """
+
+
+# Compute hash of reported pla"""
+start = 2264
+
+[[ambiguity]]
+id = "report-verdict-behaviour"
+title = "Outcome of verification is not defined in the API or to the client"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The pseudo-code branches on `computed == verification_hash` into 'Report verified' vs 'Report is false - reporter is lying', but the report endpoint's behaviour after that is not specified. The MSC does not say whether a hash mismatch rejects the report (e.g. 4xx), is silently accepted/dropped, or is merely flagged; whether the outcome is reported back to the client (response body field or error); what happens when the reported event has no `verification_hash` (legacy senders); when the event is missing/unverifiable; or whether report success still returns 200 as today. It also does not say what the server should do with a report where `plaintext` is absent (a normal non-encrypted report of the same event type). Implementers will diverge in observable behaviour for both reporters and moderators."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4382/text.md"
+heading = "verification-process"
+prefix = """
+decryption, no network requests
+"""
+exact = """
+if computed == verification_hash:
+    # Report verified - plaintext is authentic
+else:
+    # Report is false - reporter is lying"""
+suffix = """
+
+```
+
+The server never needs dec"""
+start = 2595
+
+[[ambiguity]]
+id = "server-side-data-source-for-ciphertext"
+title = "Verification assumes server storage of encrypted event content that may not be retrievable"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The pseudo-code says all verification data is 'already stored in the database' and that verification is a local fetch. In practice a server receiving a report may not have the event content in its local database (e.g. events it did not store, or content retained only in a form from which `ciphertext` cannot be recovered), and the MSC gives no fallback, error, or requirement that servers persist `ciphertext`/`verification_hash` for all encrypted events. Implementations will diverge on whether verification is possible and on the failure mode when the data is unavailable."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4382/text.md"
+heading = "verification-process"
+prefix = """
+cess to the encryption
+session. """
+exact = """
+All verification data (ciphertext and verification_hash) is
+already stored in the database."""
+suffix = " Verification requires only a lo"
+start = 2805
+
+[[ambiguity]]
+id = "unstable-prefix-for-report-field"
+title = "Report field names are inconsistent between the endpoint extension, the pseudo-code and the unstable prefix"
+category = "contradiction"
+severity = "low"
+description = "The endpoint extension and verification pseudo-code use `plaintext` (`report['plaintext']`), while the unstable prefix section says the report field is `org.matrix.msc4382.plaintext`. There is no statement of which the server should accept (or both), and whether the response/error format should expose the prefixed names. A client using the prefixed key and a server expecting the bare key will not interoperate during the unstable period."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4382/text.md"
+heading = "report-endpoint-extension"
+prefix = """
+_id": "!room:server"
+  }
+}
+```
+
+"""
+exact = "The `plaintext` field contains the full plaintext event structure that"
+suffix = """
+
+was fed into the encryption alg"""
+start = 1670
+
+[[ambiguity]]
+id = "verification-hash-in-report-format"
+title = "Whether verification_hash is a stable field in encrypted events and how it interacts with e2ee schema is unclear"
+category = "missing-schema"
+severity = "medium"
+description = "The field is introduced only in the 'Potential Issues' section as an unstable `org.matrix.msc4382.verification_hash` during the unstable period, but the proposal text, the example event and the verification code all use bare `verification_hash`. It is not specified whether servers/clients must accept both during the transition, whether the unstable name is what clients send, or how the new field is added to the `m.room.encrypted` event schema. Because the field is included in `content` and therefore in the signed object, the exact property name matters for signature verification and for the hash itself (the hash covers `plaintext`, not the outer event, but the event-level field ordering/canonicalisation still matters). Implementers could reasonably send/expect different names."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4382/text.md"
+heading = "potential-issues"
+prefix = """
+l trust when absent. During the
+"""
+exact = "unstable period, use `org.matrix.msc4382.verification_hash`."
+suffix = """
+
+
+**Event size increase**: Adds """
+start = 3928
