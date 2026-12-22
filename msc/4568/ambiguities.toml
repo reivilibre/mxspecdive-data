@@ -1,0 +1,263 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-22T11:19:59Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:076692057eed5a5f98eb60ed6ad6135e96675b3c1f35d25d536098518c9dadea"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "dtmf-capability-location"
+title = "The `dtmf` capability is referenced by MSC4196, which is not merged, and the schema has no place for it"
+category = "missing-schema"
+severity = "medium"
+description = """
+The keypad advertisement is "including `dtmf` in the `capabilities` list of its `m.rtc.member`
+event's `application` object, as defined for `m.call` in [MSC4196]". The current specification's
+`m.rtc.member` schema (data/event-schemas/schema/m.rtc.member.yaml) has no `capabilities` property,
+and MSC4196 is a separate unmerged proposal. Implementers of the current spec have no schema for
+where the capability goes or what shape it takes (a list of strings is implied but not shown). A
+client that cannot parse the `application` object may discard the membership; at minimum the MSC
+should state the type and shape of `capabilities`, and note that this is contingent on MSC4196."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4568/text.md"
+heading = "advertising-a-keypad"
+prefix = "`m.rtc.dtmf` advertises this by "
+exact = """
+including `dtmf` in the `capabilities`
+list of its `m.rtc.member` event's `application` object, as defined for `m.call` in [MSC4196]."""
+suffix = """
+ A
+client SHOULD offer a keypad """
+start = 3496
+
+[[ambiguity]]
+id = "dtmf-command-id-semantics"
+title = "`member_id` is not defined as the event id, whereas `m.rtc.member` uses `member.id` as an idempotency key"
+category = "unclear-wording"
+severity = "medium"
+description = """
+`member_id` is described as "The `member.id` of the sender's `m.rtc.member` event in the slot".
+`member.id` is a random identifier reused by every message that membership sends, not an id unique
+to one `m.rtc.dtmf` event. The MSC gives no idempotency rule for `m.rtc.dtmf`, while `m.rtc.member`
+is a sticky event whose repeated messages are deduplicated by id. Two bridged or relayed clients
+receiving the same event after a sync reconnect, or a client resending on retry, have no stated
+rule for distinguishing a retransmission from a user typing the same digits twice, so a bridge can
+play digits twice or drop a legitimate repeat. The MSC should say whether `m.rtc.dtmf` is
+idempotent per event id (as normal room events) and whether any duplicate suppression is expected."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4568/text.md"
+heading = "the-mrtcdtmf-event"
+prefix = "`member_id` (required, string): "
+exact = """
+The `member.id` of the sender's `m.rtc.member` event in the slot,
+  so that the recipient can match the event to the sender's membership and its media."""
+suffix = """
+
+- `target` (required, object): """
+start = 1367
+
+[[ambiguity]]
+id = "dtmf-legacy-event-shape"
+title = "Appendix treats un-targeted events as addressed to the only bridged member, contradicting the required schema"
+category = "contradiction"
+severity = "medium"
+description = """
+The schema makes `slot_id`, `member_id`, `target.user_id` and `digits` required, and the event is
+only applied if the sender is a current member of the slot. The appendix then says the deployed
+SIP bridge accepts an older shape with only `digits`, and treats an event without `target` as meant
+for the room's only bridged member. That event has no `slot_id` or `member_id`, so a client cannot
+check that the sender is a current member of the slot or match the membership. The MSC should say
+whether the bridge must also verify slot membership for the legacy shape, or explicitly limit the
+legacy fallback to direct-chat rooms, since otherwise a room member could send a bare
+`m.rtc.dtmf` event and have it played."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4568/text.md"
+heading = "appendix-implementation-status"
+prefix = "rties are new in this proposal. "
+exact = """
+The bridge accepts both shapes, treating an event
+without `target` as meant for the room's only bridged member, which is the direct chat case."""
+suffix = """
+
+"""
+start = 6907
+
+[[ambiguity]]
+id = "dtmf-ordering-scope"
+title = "Ordering of digits across events is only defined within one sender's queue"
+category = "undefined-behaviour"
+severity = "low"
+description = """
+"Digits are played after any already queued from the same sender, never interleaved." In a group
+session more than one member may send digits to the same bridge, and the "Several bridged members"
+section
+leaves sending to several recipients to the client. The MSC does not say whether digits
+from two different senders may interleave at the far end, whether a recipient serialises them,
+or how stale digits are discarded when the sender's membership has gone (the MSC says a stale
+event "is dropped", but not when that check is made relative to the queue). A bridge may play
+digits from one caller after a call leg has ended or mix digits from two senders."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4568/text.md"
+heading = "the-mrtcdtmf-event"
+prefix = ", whichever its leg negotiated. "
+exact = """
+Digits are played after any
+already queued from the same sender, never interleaved."""
+suffix = " There is no acknowledgement: a "
+start = 2876
+
+[[ambiguity]]
+id = "dtmf-recipient-not-sender"
+title = "Unclear which endpoint plays the digits: the target or the sender's membership"
+category = "unclear-wording"
+severity = "high"
+description = """
+The event is described twice as naming the sender's membership. `slot_id` says it is "as in
+`m.rtc.member`" and that "A recipient not joined to that slot ignores the event", and `member_id`
+is defined as the sender's own `member.id` so the recipient can match the event to the sender's
+membership and media. The only recipient described is therefore the member that sent the event,
+which contradicts the rest of the proposal: the event is point-to-point and aimed at `target`,
+other members MUST ignore it, and the recipient is a member that "stands in for" a non-Matrix
+endpoint (a SIP bridge) and relays the digits to the endpoint it is bridged to. A client or bridge
+implementing the schema text literally would have the sender's own member act on the event, and a
+member checking only the generic clause "A recipient not joined to that slot ignores the event"
+would conclude a non-bridge member cannot interpret a keypad event at all. The MSC needs to say
+plainly that the recipient is the targeted member and that `slot_id` and `member_id` identify the
+originating membership (and constrain the sender to be a current member), not the recipient's."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4568/text.md"
+heading = "the-mrtcdtmf-event"
+prefix = "- `slot_id` (required, string): "
+exact = """
+The `state_key` of the `m.rtc.slot` event the session takes place
+  in, as in `m.rtc.member`. A recipient not joined to that slot ignores the event."""
+suffix = """
+
+- `member_id` (required, string"""
+start = 1184
+
+[[ambiguity]]
+id = "dtmf-security-group-session-rule"
+title = "Security guidance conflicts with the group-session use case"
+category = "contradiction"
+severity = "medium"
+description = """
+The security section says a recipient SHOULD only act on events "from the member it is actually
+bridged to (in a direct chat, the other user; in a group session, a member with a live leg to
+it), never from an arbitrary room member". In a group call where a client sends digits to the
+session's SIP bridge (a member the client is not bridged to, but which is bridged to the phone
+being called), the sender is an arbitrary other member, and the rule as written tells the bridge
+to ignore the event that the rest of the proposal exists to deliver. The proposal does not explain
+when a member is "bridged to" another member or what "a live leg to it" means, so a bridge
+implementer cannot tell which senders to accept. Either the rule should be scoped to the bridged
+endpoint side rather than the sender, or the conditions for accepting an event from another
+member should be defined."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4568/text.md"
+heading = "security-considerations"
+prefix = "current member of the slot, and "
+exact = """
+SHOULD only
+act on events from the member it is actually bridged to (in a direct chat, the other user; in a
+group session, a member with a live leg to it), never from an arbitrary room member."""
+suffix = """
+
+
+`member_id` is asserted by the"""
+start = 5648
+
+[[ambiguity]]
+id = "dtmf-target-disambiguation"
+title = "No rule for resolving `target` when `member_id` is omitted or the target has several memberships"
+category = "undefined-behaviour"
+severity = "medium"
+description = """
+`target.member_id` MAY be omitted "when the user has a single membership in the slot". The MSC
+does not say what a member does when the targeted user currently has more than one joined
+membership (for example the user's phone and laptop are both in the slot, or a stale membership has
+not yet expired), nor when the optional `member_id` names a membership that is not currently
+joined. Should the recipient ignore the event, apply it to every membership of that user, or fall
+back to another rule? Implementations would diverge, and a bridge could relay digits to a member
+the sender did not intend."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4568/text.md"
+heading = "the-mrtcdtmf-event"
+prefix = "`member_id` (optional, string): "
+exact = """
+Narrows the target to one of that user's memberships. MAY be
+    omitted when the user has a single membership in the slot."""
+suffix = """
+
+- `digits` (required, string): """
+start = 1780
+
+[[ambiguity]]
+id = "dtmf-timing-limits"
+title = "No bounds or error behaviour for `duration_ms` and `gap_ms`"
+category = "missing-limit"
+severity = "low"
+description = """
+`duration_ms` and `gap_ms` are optional integers with no stated range, and the recipient "clamps
+them to what the far end accepts". An implementer cannot tell what values (zero, negative,
+extremely large, non-integer numbers) are legal, what a value that is ignored or clamped means
+for a queued batch, or whether an out-of-range value makes the event invalid. Because the defaults
+are given and clamping is mandated, a sender does not know what timing the far end will use when
+it is not the default."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4568/text.md"
+heading = "the-mrtcdtmf-event"
+prefix = ", `gap_ms` (optional, integer): "
+exact = """
+The tone length and the silence between tones, in
+  milliseconds. Default to 100 and 70 respectively. Recipients clamp them to what the far end accepts"""
+suffix = """
+
+  ([RFC 4733] allows 40 ms to s"""
+start = 2108
+
+[[ambiguity]]
+id = "dtmf-unknown-characters"
+title = "Unspecified handling of characters outside the allowed digit set"
+category = "undefined-behaviour"
+severity = "medium"
+description = """
+`digits` is constrained to `0`-`9`, `*`, `#`, `A`-`D` and `,`, but the MSC does not say what a
+recipient does with a string containing anything else (for example a space, a lowercase letter,
+`B`-`F` style pause characters used by some `tel:` conventions, or a `,` not between digits). It
+also does not say whether a `,` at the beginning or end is valid. Ignoring unknown characters and
+rejecting the whole event lead to visibly different behaviour (wrong digits reaching an IVR), and
+a schema with a pattern is missing."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4568/text.md"
+heading = "the-mrtcdtmf-event"
+prefix = """
+
+- `digits` (required, string): """
+exact = """
+One or more of `0`-`9`, `*`, `#` and `A`-`D`, played in order. A `,`
+  is a one second pause, as in `tel:` URIs ([RFC 3966])."""
+suffix = """
+
+- `duration_ms`, `gap_ms` (opti"""
+start = 1935
