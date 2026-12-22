@@ -1,0 +1,65 @@
+repository = "element-hq/element-x-android"
+number = 8422
+title = "Accepting an invite leaves the progress dialog up for good after signing out and back in as the same user"
+url = "https://github.com/element-hq/element-x-android/issues/8422"
+state = "open"
+labels = ["T-Defect"]
+author = "ara4n"
+created_at = "2026-12-21T21:57:33Z"
+updated_at = "2026-12-21T21:57:33Z"
+body = """
+### Steps to reproduce
+
+Seen once, not yet reproduced a second time, so treat the trigger as a hypothesis.
+
+1. Sign in.
+2. Sign out, and sign in again as the same user, without the app process being restarted in between.
+3. Be invited to a room.
+4. Accept the invite from the room list.
+
+### Outcome
+
+#### What did you expect?
+
+The progress dialog closes once the room is joined.
+
+#### What happened instead?
+
+The join succeeds (the room moves to the joined rooms in the list behind the dialog, and its latest message preview keeps updating), but the modal progress dialog never goes away. Restarting the app clears it, and the room is joined.
+
+What the logs and a thread dump showed:
+
+- `DefaultJoinRoom` got as far as `[Analytics] capture(JoinedRoom(... trigger=Invite))`, so `client.joinRoom` had returned successfully.
+- Nothing was logged after that, no error dialog appeared, and `AcceptDeclineInvitePresenter`'s `acceptAction` stayed `Loading`.
+- No thread was blocked in app code: the coroutine was suspended, not stuck on a blocking call.
+- What is left in `DefaultAcceptInvite` after the join is `notificationCleaner.clearMembershipNotificationForRoom(...)` and `seenInvitesStore.markAsUnSeen(roomId)`.
+- In the app's `files/datastore` directory there was no `session_<hash>_seen-invites` file, although the other per-session stores for that user were there.
+
+Guess at the cause: `DefaultSeenInvitesStore` registers a `SessionListener` that deletes its DataStore file on `onSessionDeleted` and never unregisters it, and it creates its DataStore on the session's coroutine scope. After a sign-out and sign-in as the same user in one process, the new session's store uses the same file name as the old one, and `store.edit` in `markAsUnSeen` appears never to complete. Since `runUpdatingState` only leaves `Loading` when the block returns or throws, the dialog then stays up for good.
+
+### Your phone model
+
+Android emulator (arm64)
+
+### Operating system version
+
+Android 17 (API 37)
+
+### Application version and app store
+
+A debug build of a fork based on `develop` at 1b8f262437 (2026-12-17). In this code path the fork changes only the error message shown by `AcceptDeclineInviteView`; the accept use case, notification cleaning and the seen-invites store are as upstream.
+
+### Homeserver
+
+matrix.org
+
+### Will you send logs?
+
+No
+
+### Will you submit a Pull Request?
+
+No
+"""
+
+[mentions]
