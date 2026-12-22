@@ -1,0 +1,172 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-22T11:28:26Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:e11497b94b4aa7d7944b3896b4c8e184aaa1915725a21641d8f395001c39c832"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "client-error-when-all-resolution-fails"
+title = "Client-facing error when the origin is unreachable and no proxy resolves the alias"
+category = "missing-error"
+severity = "low"
+description = "The text defines what the sending server returns when it trusts no other server (`M_NOT_FOUND`) and what a proxy returns when resolution is impossible (`502 M_NOT_FOUND`), but not what the sending server returns to its client when the origin is unreachable and every trusted proxy is unreachable or returns 502/unusable data. Returning `M_NOT_FOUND` suggests the alias does not exist, which is false, whereas a different errcode would signal a transient federation failure. Implementers will diverge between 404 M_NOT_FOUND, 502 M_NOT_FOUND (the proxy wording) and 500/504, affecting client retry behaviour and user messaging."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4473/text.md"
+heading = "new-room-alias-resolution-steps"
+prefix = """
+& summaries. If the server does
+"""
+exact = "not trust any other servers, it should return `M_NOT_FOUND` to the requesting client. Proxy servers"
+suffix = """
+
+MUST NOT attempt to query other"""
+start = 10470
+
+[[ambiguity]]
+id = "expires-ts-validation"
+title = "expires_ts beyond the 7-day maximum is not treated as invalid"
+category = "missing-limit"
+severity = "medium"
+description = "The origin MUST set an expiry no more than 7 days away and at least 1 minute away, but nothing says what a receiving server should do when `expires_ts` violates the maximum (or the 1-minute minimum). The Signing & Expiry checks only mention an expiry already in the past. An origin, or a cached response from a compromised origin, could therefore effectively lock a proxy's cache entry indefinitely while it remains unreachable, whereas implementers who read the maximum as a cap on trust would clamp the TTL; they would then diverge on when cached aliases stop resolving."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4473/text.md"
+heading = "signing--expiry"
+prefix = """
+ach an expiry to the response -
+"""
+exact = "the recommended (and maximum) time period is **7 days**, but it MUST be no less than 1 minute."
+suffix = """
+
+The server MUST then [sign the """
+start = 7750
+
+[[ambiguity]]
+id = "key-expiry-undefined"
+title = "No definition of when a signing key 'expired' relative to the request"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The text rejects a response when 'the key used to sign the response expired before the request was made', and caps cache TTL on the signing key's own expiry. Federation signing keys (/_matrix/key/v2/server) publish `valid_until_ts`, which is advisory and may be short-lived and may be refreshed to extend the same key ID's validity. It is not stated whether 'expired' means `valid_until_ts` before the request time, whether a later refresh of the same key extends validity, how `old_verify_keys` (valid only for events) are treated, or that the verifier must have fetched keys fresh enough to know. Sending servers could reject valid responses or keep stale ones depending on the interpretation."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4473/text.md"
+heading = "signing--expiry"
+prefix = """
+rom other servers are ignored).
+"""
+exact = "If the signature cannot be verified, or the key used to sign the response expired before the request"
+suffix = """
+
+was made, the response is disca"""
+start = 8536
+
+[[ambiguity]]
+id = "no-fallback-when-origin-reachable-but-fails"
+title = "Whether resolution halts when the origin is reachable but returns an unusable response"
+category = "contradiction"
+severity = "high"
+description = "The numbered steps instruct the sending server, when the origin returns an invalid or non-signed response or 'some other error', only to 'discard the response and continue', i.e. move on to trusted proxy servers. The Signing & Expiry section instead says that a server MAY abort further resolution on account of the origin itself being reachable, and the stated reason for doing so (a third party is unlikely to hold a fresher response) means a stale or invalid signed response from a reachable origin should never be superseded by a proxy's cache. Implementers will diverge on whether such a response, or a 404 M_NOT_FOUND without a valid signature, is terminal or triggers fallback to proxies; if a proxy answers in that case, stale or rewritten aliases can be served despite the origin being reachable. Nothing also says whether the direct v1 fallback is tried when the origin returned an invalid v2 response rather than M_UNRECOGNIZED."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4473/text.md"
+heading = "new-room-alias-resolution-steps"
+prefix = """
+the process ends
+      here.
+   """
+exact = "4. If the response is invalid, or some other error is returned, discard the response and continue."
+suffix = """
+
+3. If the proxy server has a ca"""
+start = 11614
+
+[[ambiguity]]
+id = "origin-404-payload-omission"
+title = "No rule on what a proxy must send when the origin is known to have 404ed or if a proxy returns an unsigned 404"
+category = "missing-error"
+severity = "low"
+description = "The text does not say whether the proxy must verify the signed 404's signature before forwarding it (it says only 'valid signed' in one place, while the signing section says sending servers verify any signed response), nor whether an unsigned 404 from a proxy should be treated by the sending server as a terminal alias-not-found or discarded as an invalid response and retried with another proxy. Implementations will differ on whether an unsigned 404 aborts discovery, which lets a compromised proxy terminate resolution of a valid alias or lets a broken proxy be ignored."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4473/text.md"
+heading = "new-room-alias-resolution-steps"
+prefix = """
+
+   is now a *proxy server*.
+   """
+exact = "1. If the room alias origin responds with a [valid signed](#signing--expiry) `404 M_NOT_FOUND`,"
+suffix = """
+
+      this is returned to the s"""
+start = 11185
+
+[[ambiguity]]
+id = "proxy-cache-serving-inconsistent"
+title = "Whether a proxy server may serve a cached response without consulting the origin"
+category = "contradiction"
+severity = "high"
+description = "Step 3 says the proxy server MAY return a cached response that passes the checks, and the following paragraph says servers MAY decline to return cached aliases they cannot find in m.room.canonical_alias state. Later paragraphs say any server acting as a proxy MUST run the full flow and that the authoritative origin MUST always be contacted before serving from a cache. The text does not resolve which rule wins or state the conditions under which caching is permitted, so a proxy that cannot reach the origin cannot tell whether it is allowed to serve its cache or must return 502. Implementations following the mandatory paragraph will never serve from cache, defeating the mechanism, while those following the earlier steps will."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4473/text.md"
+heading = "new-room-alias-resolution-steps"
+prefix = """
+card the response and continue.
+"""
+exact = "3. If the proxy server has a cached entry for the queried room alias, AND it passes"
+suffix = """
+
+   [the same checks](#signing--"""
+start = 11713
+
+[[ambiguity]]
+id = "sunset-period-for-unstable-endpoint"
+title = "How long the unstable endpoint must remain available after stabilisation"
+category = "missing-limit"
+severity = "low"
+description = "Servers SHOULD continue to accept the unstable endpoint 'for a period of time', entirely at the implementation's discretion. An implementer choosing to remove it immediately after the v2 endpoint stabilises will withdraw support from sending servers that only query the unstable prefix, and the spec gives no expected minimum overlap to plan deployments against. Combined with the missing stable-path fallback for proxies that only expose the unstable prefix, this determines whether newly stabilised proxies are reachable."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4473/text.md"
+heading = "unstable-prefix"
+prefix = """
+out.msc4473/query/directory` |
+
+"""
+exact = "After the proposal is stabilised, servers SHOULD continue to accept requests to the unstable"
+suffix = """
+
+endpoint for a period of time, """
+start = 16865
+
+[[ambiguity]]
+id = "unstable-endpoint-not-negotiated"
+title = "No fallback to the unstable endpoint or distinction for proxies without v2"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The 'Servers that don't support v2' section treats a 404 M_UNRECOGNIZED as meaning the server lacks the endpoint: an origin server falls back to v1, and a proxy server is skipped. During the unstable period, however, a proxy newly implementing this MSC exposes only the unstable prefix and answers a stable v2 request with 404 M_UNRECOGNIZED, so sending servers that skip it will never use the feature. Nor is there any stated way for a proxy to signal that it supports v2 differently from being unreachable, and because M_UNRECOGNIZED is unsigned, a party on the path can return it to make a sending server skip a working proxy."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4473/text.md"
+heading = "servers-that-dont-support-v2"
+prefix = """
+t returns `404 M_UNRECOGNIZED`,
+"""
+exact = "the sending server SHOULD re-try the request with a different proxy server, and assume that the one"
+suffix = """
+
+that returned the error does no"""
+start = 14186
