@@ -1,0 +1,139 @@
+repository = "element-hq/element-web"
+number = 19833
+title = "Add proper support for Mentions (through matching MXID on both `formatted_body` and `body`)"
+url = "https://github.com/element-hq/element-web/issues/19833"
+state = "closed"
+labels = [
+    "A-Notifications",
+    "A-Pills",
+    "O-Frequent",
+    "T-Enhancement",
+    "X-Spec-Changes",
+]
+author = "ShadowJonathan"
+created_at = "2021-11-21T18:19:57Z"
+updated_at = "2022-05-17T05:29:56Z"
+body = '''
+### Your use case
+
+This ticket is a few issues, and one recommendation, rolled into one.
+
+First, i've always been annoyed by the inconsistent mention system, which currently supports 3 methods of pinging;
+- Display name
+- Username
+- `@room`
+- Keywords
+
+None of these do what i otherwise expect, coming from discord; Explicit mentions.
+
+Element has these, but none of above notification options explicitly target that.
+
+The illusion of explicit mentions is created by the fact that two of the above options overlap separately with a mention's content.
+
+A message with a mention looks like the following;
+```json
+{
+	  "body": "Jonathan",
+	  "format": "org.matrix.custom.html",
+	  "formatted_body": "<a href=\"https://matrix.to/#/@jboi:jboi.nl\">Jonathan</a>",
+	  "msgtype": "m.text"
+}
+```
+
+Here, I will get pinged on the `Displayname` category, as Element's pushers will match on `body`, check my displayname, and ping me when it contains that displayname.
+
+This is alright, if it werent for the fact that the following can also happen;
+
+```json
+{
+	  "body": "> <@jonathan:selea.se> It is used as a cache since 1.27.0\n\nThen the documentation needs to be updated.\n\nIt currently lists redis as only needed if you use workers.",
+	  "format": "org.matrix.custom.html",
+	  "formatted_body": "<mx-reply><blockquote><a href=\"https://matrix.to/#/!ehXvUhWNASUkSLvAGP:matrix.org/$gF9M-GRijYTtl15rL_EdcZg1xT7vrSmnxSIj4cdovqg?via=fariszr.com&via=matrix.org&via=matrix.breakpointingbad.com\">In reply to</a> <a href=\"https://matrix.to/#/@jonathan:selea.se\">@jonathan:selea.se</a><br />It is used as a cache since 1.27.0</blockquote></mx-reply>Then the documentation needs to be updated.\n\nIt currently lists redis as only needed if you use workers.",
+	  "m.relates_to": {
+	    "m.in_reply_to": {
+	      "event_id": "$gF9M-GRijYTtl15rL_EdcZg1xT7vrSmnxSIj4cdovqg"
+	    }
+	  },
+	  "msgtype": "m.text"
+}
+```
+
+![image](https://user-images.githubusercontent.com/22740616/142773714-30766bbb-1df2-4658-a465-d977103905a4.png)
+
+This is a reply, notice how the `body` of it contains "jonathan" as well, although embedded inside a few characters. This pinged me as well, because of my display name, this makes choosing that option annoying to me.
+
+Now, consider the next case, my username is `jboi` on my instance, and this problem popped up the first few moments i turned on a bridge;
+
+```json
+{
+	  "msgtype": "m.text",
+	  "body": "> <@whatsapp_[REDACTED]:jboi.nl> Waar ga je anders je cod coins aan uitgeven?\n\nIdk",
+	  "format": "org.matrix.custom.html",
+	  "formatted_body": "<mx-reply><blockquote><a href=\"https://matrix.to/#/[REDACTED]\">In reply to</a> <a href=\"https://matrix.to/#/@whatsapp_[REDACTED]:jboi.nl\">@whatsapp_[REDACTED]:jboi.nl</a><br>Waar ga je anders je cod coins aan uitgeven?</blockquote></mx-reply>Idk",
+	  "m.relates_to": {
+	    "m.in_reply_to": {
+	      "event_id": "$PqFsOb15D8CAsgDHh1W3zC8-seNFKMEWtjIxksPQXJQ"
+	    },
+	    "rel_type": "net.maunium.reply",
+	    "event_id": "$PqFsOb15D8CAsgDHh1W3zC8-seNFKMEWtjIxksPQXJQ"
+	  }
+}
+```
+
+![image](https://user-images.githubusercontent.com/22740616/142773857-a7ad0b9d-45dd-4001-8ba1-6b8fdaf744cf.png)
+
+The `jboi.nl` part of my bridge's domain name caused the pusher to match on these messages. Admittedly, this is a bridge problem as well, but it made me unable to enable that particular notification option.
+
+---
+
+Second, I sometimes don't get pinged.
+
+This is a rare enough occurrence that i don't have data on it (sorry), but what I do know is that every time there were pills involved.
+
+In the meantime, i have display name notifications enabled, and i tried enabling a "keyword" with my username (`@jboi:jboi.nl`), but that one didn't seem to work.
+
+However, i've figured out why;
+
+Pushers only match on `body`.
+
+Look at this following event format, for this experiment, i had disabled display name notifications;
+
+```json
+{
+	  "body": "Jonathan",
+	  "format": "org.matrix.custom.html",
+	  "formatted_body": "<a href=\"https://matrix.to/#/@jboi:jboi.nl\">Jonathan</a>",
+	  "msgtype": "m.text"
+}
+```
+
+This event should in *theory* be pinging me, because i enabled the keyword. However, because of rich message fallbacks, the keywords only get matched on `body`, and the `formatted_body` is completely ignored.
+
+The following event, however, does ping me;
+
+```json
+{
+	  "body": "@jboi:jboi.nl",
+	  "msgtype": "m.text"
+}
+```
+
+---
+
+Third, here is my suggestion on how to fix this, and fulfil a feature request;
+
+Add an extra notification option, which creates a pusher which matches the user's `MXID` on both `body` and `formatted_body`.
+
+The rationale for this is that, while keywords dont work on `formatted_body` (though that could be an alternative), users will expect mentions/pings/pills to "just work", this was my first expectation with element as well, and the above cases of Display Name and Username pinging, with more false positives than not, have soured my satisfaction on that front a lot.
+
+So, add a "Mention" option that "Just Works", which will be a hack (as it is a glorified keyword match on `body` and `formatted_body`), but until proper mention support arrives (where a ping is not an `<a>` HTML tag, but a numerated list, for example), I think this is a shiny low-hanging fruit.
+
+### Have you considered any alternatives?
+
+_No response_
+
+### Additional context
+
+_No response_'''
+
+[mentions]

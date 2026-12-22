@@ -1,0 +1,157 @@
+repository = "element-hq/element-web"
+number = 21932
+title = "element-desktop is consuming of a 100% CPU core"
+url = "https://github.com/element-hq/element-web/issues/21932"
+state = "closed"
+labels = ["T-Defect"]
+author = "motiejus"
+created_at = "2022-04-26T13:41:26Z"
+updated_at = "2022-04-26T14:03:54Z"
+body = '''
+### Steps to reproduce
+
+1. Where are you starting? What can you see?
+
+As soon as I open `element-desktop`, the renderer thread starts consuming 100% of a CPU core. Snippet from `ps aux`:
+
+
+```
+USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
+motiejus 2150260 87.8  1.3 44496032 435468 ?     Rl   16:28   1:06 /opt/Element/element-desktop --type=renderer --enable-crashpad --enable-crash-reporter=abeced28-0a0f-47c1-bb7d-5e60b5cedda3,no_channel --user-data-dir=/home/motiejus/.config/Element --standard-schemes=vector --enable-sandbox --secure-schemes=vector --bypasscsp-schemes --cors-schemes --fetch-schemes=vector --service-worker-schemes --streaming-schemes --app-path=/opt/Element/resources/app.asar --lang=en-US --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=5 --launch-time-ticks=867975940930 --shared-files=v8_context_snapshot_data:100 --field-trial-handle=0,460837469301980375,2615675478976599615,131072 --enable-features=WebRTCPipeWireCapturer --disable-features=HardwareMediaKeyHandling,MediaSessionService,PlzServiceWorker,SpareRendererForSitePerProcess
+```
+
+### strace
+
+Looping with this:
+
+```
+$ strace -tt -p <pid>
+16:44:48.175338 futex(0x7ffcb780b240, FUTEX_WAIT_BITSET_PRIVATE, 0, {tv_sec=868927, tv_nsec=623115603}, FUTEX_BITSET_MATCH_ANY) = 0
+16:44:48.181430 futex(0x7ffcb780b1f0, FUTEX_WAKE_PRIVATE, 1) = 0
+16:44:48.187270 futex(0x7fa09e581540, FUTEX_WAKE_PRIVATE, 2147483647) = 1
+16:44:48.187618 futex(0x7fa09e5814f0, FUTEX_WAKE_PRIVATE, 1) = 1
+16:44:48.187891 futex(0x242e0026f278, FUTEX_WAKE_PRIVATE, 1) = 1
+16:44:48.193020 futex(0x7fa09e581540, FUTEX_WAKE_PRIVATE, 2147483647) = 1
+16:44:48.193227 futex(0x7fa09e5814f0, FUTEX_WAKE_PRIVATE, 1) = 1
+16:44:48.193358 futex(0x7ffcb780aea0, FUTEX_WAIT_PRIVATE, 0, NULL) = 0
+16:44:48.193537 futex(0x7ffcb780ae50, FUTEX_WAKE_PRIVATE, 1) = 0
+16:44:48.193721 getrandom("\xc2\xd9\x5d\x71\x10\x3c\x89\x28", 8, 0) = 8
+16:44:48.193949 futex(0x7ffcb780b240, FUTEX_WAIT_BITSET_PRIVATE, 0, {tv_sec=868927, tv_nsec=623116539}, FUTEX_BITSET_MATCH_ANY) = 0
+16:44:48.198434 futex(0x7ffcb780b1f0, FUTEX_WAKE_PRIVATE, 1) = 0
+16:44:48.204267 futex(0x7fa09e581540, FUTEX_WAKE_PRIVATE, 2147483647) = 1
+16:44:48.208593 futex(0x7fa09e581540, FUTEX_WAKE_PRIVATE, 2147483647) = 1
+16:44:48.208959 futex(0x7fa09e5814f0, FUTEX_WAKE_PRIVATE, 1) = 1
+16:44:48.209271 futex(0x242e0026f278, FUTEX_WAKE_PRIVATE, 1) = 1
+16:44:48.209452 futex(0x7ffcb780aea0, FUTEX_WAIT_PRIVATE, 0, NULL) = -1 EAGAIN (Resource temporarily unavailable)
+16:44:48.209606 futex(0x7ffcb780ae50, FUTEX_WAKE_PRIVATE, 1) = 0
+16:44:48.209852 getrandom("\xc9\x17\x7c\x77\xf4\x44\x20\xc3", 8, 0) = 8
+```
+
+Here is some misc bpfcc observability. Note that the system during the measurements is doing almost nothing.
+
+### klockstat-bpfcc
+```
+$ klockstat-bpfcc -s 10 -n 2 -d 5 -S acq_count,hld_total
+Tracing lock events... Hit Ctrl-C to end.
+
+                                  Caller   Avg Spin  Count   Max spin Total spin
+                       b'mutex_lock+0x5'        452  66222     135306   29974802
+                  b'flush_to_ldisc+0x26'
+               b'process_one_work+0x1b6'
+                   b'worker_thread+0x53'
+                        b'kthread+0x11b'
+                   b'ret_from_fork+0x1f'
+                       b'mutex_lock+0x5'        460  56851      54560   26171302
+                    b'n_tty_write+0x1cd'
+     b'file_tty_write.constprop.0+0x1a7'
+                 b'new_sync_write+0x11c'
+                      b'vfs_write+0x1c2'
+                      b'ksys_write+0x5f'
+                   b'do_syscall_64+0x33'
+  b'entry_SYSCALL_64_after_hwframe+0x44'
+
+                                  Caller   Avg Hold  Count   Max hold Total hold
+                       b'mutex_lock+0x5'       1334  66222      30628   88394094
+                  b'flush_to_ldisc+0x26'
+               b'process_one_work+0x1b6'
+                   b'worker_thread+0x53'
+                        b'kthread+0x11b'
+                   b'ret_from_fork+0x1f'
+                       b'mutex_lock+0x5'       2075  56851      38218  117975849
+                    b'n_tty_write+0x1cd'
+     b'file_tty_write.constprop.0+0x1a7'
+                 b'new_sync_write+0x11c'
+                      b'vfs_write+0x1c2'
+                      b'ksys_write+0x5f'
+                   b'do_syscall_64+0x33'
+  b'entry_SYSCALL_64_after_hwframe+0x44'
+```
+
+### vfscount-bpfcc
+```
+$ vfscount-bpfcc  10 | tac
+ffffffff962c2d01 b'vfs_write'                 107894
+ffffffff962c0a61 b'vfs_readv'                  62954
+ffffffff962c2a11 b'vfs_read'                   29287
+ffffffff962c7db1 b'vfs_getattr_nosec'           2742
+ffffffff962bea71 b'vfs_open'                    1554
+ffffffff962c8e81 b'vfs_fstat'                   1545
+ffffffff962c8731 b'vfs_statx'                   1498
+ffffffff962f0611 b'vfs_getxattr'                1312
+ffffffff962c1481 b'vfs_writev'                  1133
+ffffffff962d6b61 b'vfs_readlink'                 412
+ffffffff962d25c1 b'vfs_unlink'                    16
+ffffffff962d3891 b'vfs_rename'                    10
+ffffffff96302321 b'vfs_statfs.part.0.isra.0'        4
+ffffffff962bce71 b'vfs_fallocate'                  2
+ADDR             FUNC                          COUNT
+```
+
+### vfsstat-bpfcc
+
+```
+$ vfsstat-bpfcc 2 10
+TIME         READ/s  WRITE/s  FSYNC/s   OPEN/s CREATE/s
+11:14:35:      1327    12165        0      417        0
+11:14:37:       453    13587        0        3        0
+11:14:39:       424     9304        0        4        0
+11:14:41:      1093     9630        0      193        0
+11:14:43:       703     9507        0        7        0
+11:14:45:       846     9348        0      179        0
+11:14:47:       713    12895        0      162        0
+11:14:49:       427    14237        0      296        0
+11:14:51:       572    10193        0        7        0
+11:14:53:       616    11741        0      151        0
+```
+
+### Outcome
+
+#### What did you expect?
+
+Reasonable CPU usage.
+
+#### What happened instead?
+
+element-desktop renderer thread pegs at 100% of a core.
+
+### Operating system
+
+debian bullseye x86_64
+
+### Application version
+
+element-desktop 1.10.10, olm 3.2.8
+
+### How did you install the app?
+
+via https://packages.riot.im/debian/ debian main
+
+### Homeserver
+
+synapse 1.57.0
+
+### Will you send logs?
+
+Yes'''
+
+[mentions]
