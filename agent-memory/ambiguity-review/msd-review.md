@@ -1,8 +1,6 @@
 ---
-tags:
-- msd
-- spec_dive
-- workflow
+tags: {}
 ---
-- Spec checkout is at /spec (content/, data/api/, data/event-schemas/), not /work/spec. /work/out starts empty; write /work/out/ambiguities.toml; every entry needs resolved = false (place it last: `resolved = false` must be the LAST key of each [[ambiguity]]). Quotes must be exact substrings of /work/msc.md (msc.md wraps at ~80 cols: multi-line quotes need \n inside TOML basic string, built by slicing lines). Validate with python3 tomllib + substring check before finishing.
+- Spec checkout is at /spec (content/, data/api/, data/event-schemas/), not /work/spec. /work/out starts empty; write /work/out/ambiguities.toml; every entry needs resolved = false (place it last: `resolved = false` must be the LAST key of each [[ambiguity]]). Quotes must be exact substrings of /work/msc.md (msc.md wraps at ~80 cols: multi-line quotes need \n inside TOML basic string, built by slicing lines; in blockquote lines the exact text includes the leading "> "). Validate with python3 tomllib + substring check before finishing.
 - MSC4243 (account keys) reviewed 2026-12-22: ~15 entries (slug prefix account-key-*). Key spec facts: room v12 currently states "Events must be signed by the server denoted by the sender property"; v5-signing-requirements fragment embedded in v12; invite v2 state_key validation in data/api/server-server/invites-v2.yaml; PDU signatures keyed by entity in definitions/components/pdu_base.yaml; restrict rooms rules rooms/v12.md rule 5.2.2.
+- MSC4587 reviewed 2026-12-22 (6 entries): /spec/data/api/client-server/cross_signing.yaml carries the current/MSC3967 deterministic exceptions (no master key yet; identical key set => idempotent); MSC replaces with a bare server MAY, so the questions are what old exemptions remain, whether 401 UIA is the only response, and absence of any client discovery mechanism. Prose in content/client-server-api/_index.md §User-Interactive Authentication API: 401 challenge body (flows/params/session), the m.oauth note at the upload endpoint.
