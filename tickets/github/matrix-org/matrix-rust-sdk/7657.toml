@@ -1,0 +1,79 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7657
+title = "Recovery::disable sets the default key to {}, old key ID sticks around"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7657"
+state = "open"
+labels = []
+author = "erubi"
+created_at = "2026-12-21T22:26:03Z"
+updated_at = "2026-12-21T22:26:03Z"
+body = """
+Recovery::disable sets the default key to {}, that fails to parse, so the base client never stores it and the old key ID sticks around. Repro test below.
+
+Tested on `main` at 0b5a3e131fd3ea1ab707f39b9e39266ac6842e96.
+
+- `Recovery::disable`: `crates/matrix-sdk/src/encryption/recovery/mod.rs` L325-326
+- `Global::process`: `crates/matrix-sdk-base/src/response_processors/account_data/global.rs` L55-59
+
+Log on the third sync:
+
+```
+WARN matrix_sdk_base::response_processors::account_data::global: Failed to deserialize a global account data event: missing field `key` at line 1 column 2 event_type="m.secret_storage.default_key"
+```
+
+| synced content | `account().account_data::<SecretStorageDefaultKeyEventContent>()` |
+|---|---|
+| `{"key":"key_one"}` | `{"key":"key_one"}` |
+| `{"key":"key_two"}` | `{"key":"key_two"}` |
+| `{}` | `{"key":"key_two"}` |
+
+Also affected:
+
+- FFI `Client::account_data("m.secret_storage.default_key")` (same store) returns the old content
+- FFI `Client::observe_account_data_event(SecretStorageDefaultKey)` doesn't fire for `{}`; checked with `client.observe_events::<GlobalAccountDataEvent<SecretStorageDefaultKeyEventContent>, ()>()`
+
+Test (written with AI assistance), appended to `crates/matrix-sdk/tests/integration/account.rs`:
+
+```rust
+#[cfg(feature = "e2e-encryption")]
+#[async_test]
+async fn test_repro_cleared_secret_storage_default_key_survives_sync() {
+    use matrix_sdk::Client;
+    use ruma::events::secret_storage::default_key::SecretStorageDefaultKeyEventContent;
+    use serde_json::json;
+
+    let server = MatrixMockServer::new().await;
+    let client = server.client_builder().build().await;
+
+    let stored = |client: Client| async move {
+        client
+            .account()
+            .account_data::<SecretStorageDefaultKeyEventContent>()
+            .await
+            .unwrap()
+            .map(|raw| raw.json().get().to_owned())
+    };
+
+    for content in [json!({ "key": "key_one" }), json!({ "key": "key_two" }), json!({})] {
+        server
+            .mock_sync()
+            .ok_and_run(&client, |builder| {
+                builder.add_custom_global_account_data(json!({
+                    "type": "m.secret_storage.default_key",
+                    "content": content.clone(),
+                }));
+            })
+            .await;
+        println!("synced {content} -> stored {:?}", stored(client.clone()).await);
+    }
+
+    assert_ne!(stored(client.clone()).await.as_deref(), Some(r#"{"key":"key_two"}"#));
+}
+```
+
+```
+cargo test -p matrix-sdk --features testing --test integration test_repro_cleared_secret_storage_default_key -- --nocapture
+```
+"""
+
+[mentions]
