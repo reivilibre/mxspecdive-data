@@ -1,0 +1,299 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-22T11:24:36Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:f27475e3842e6c84f5982dff4f5ad9bb4b7154dcf9e55977b070886d7aa1cbbc"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "extension-omitted-when-no-updates-vs-include-roots"
+title = "`include_roots: true` and zero-update omission conflict"
+category = "contradiction"
+severity = "low"
+description = "The proposal states the `threads` section is omitted entirely when nothing was missed, and also that with `include_roots: true` thread updates that would otherwise be omitted are included. Under the client behaviour section, a device restart calls `/sync` with `include_roots: true` to 'give a list of all the threads that have been updated since the last time'. It is unclear whether `include_roots: true` should return the full set of thread roots in rooms with no updates (all threads), or only roots whose threads were updated; the two sentences pull the implementation in different directions for a freshly logged-in device with no prior sync state."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4360/text.md"
+heading = "sliding-sync-extension"
+prefix = """
+of updated threads to a client.
+"""
+exact = "If the client hasn't missed any thread updates, then this whole section of the response is omitted."
+suffix = """
+
+
+When generating the content of"""
+start = 2415
+
+[[ambiguity]]
+id = "limit-default-and-cap"
+title = "Server-imposed limits are left completely unspecified"
+category = "missing-limit"
+severity = "medium"
+description = "Both the extension and `/thread_updates` allow a server to impose a smaller limit than requested, and `/thread_updates` defaults to 100 when `limit` is absent, but no maximum is stated for either `limit`. A client requesting a huge limit can force a large response (a resource-exhaustion concern for servers), while a server that caps low may make clients loop needlessly over many pages. There is also no rule for how a client can discover the effective limit, unlike the specification's general guidance for `/threads` to 'apply a default value and impose a maximum value' — the MSC specifies neither value, and does not say whether a `limit` of 0 must be rejected or clamped."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4360/text.md"
+heading = "companion-endpoint-for-backpaginating-thread-updates-across-all-rooms"
+prefix = '''
+ \
+  Must be greater than zero. '''
+exact = "Servers may impose a smaller limit than requested."
+suffix = """
+
+  
+
+Response body:
+
+```jsonc
+{
+"""
+start = 9790
+
+[[ambiguity]]
+id = "missing-thread-root-visibility"
+title = "Whether `thread_root` is always included is unclear"
+category = "unclear-wording"
+severity = "medium"
+description = "The `include_roots` flag is described for Sliding Sync only, and the `/thread_updates` response unconditionally shows `thread_root`. But a client that paginates `/thread_updates` without ever enabling the extension (or with `include_roots: false` in its sync request) cannot tell whether it will receive roots, and a server cannot tell which shape the client wants because `/thread_updates` has no `include_roots` parameter. The two implementations that differ on whether `/thread_updates` always bundles the root will produce different response sizes and different data availability for the same client behaviour."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4360/text.md"
+heading = "include_roots-is-set-to-true"
+prefix = """
+nclude_roots` is set to `true`
+
+"""
+exact = "When `include_roots` is `true` the `thread_root` fields are always included in the thread updates"
+suffix = """
+, and thread
+updates that would """
+start = 4505
+
+[[ambiguity]]
+id = "no-response-schema"
+title = "No formal schemas are defined for the new fields"
+category = "missing-schema"
+severity = "low"
+description = "The MSC presents the request and response bodies as annotated `jsonc` blocks only. There is no object schema for the `threads` extension (its `enabled`/`include_roots`/`limit` types and requiredness), none for the `updates` map (including whether room IDs and thread root IDs are optional keys, or whether empty maps are emitted), none for `/thread_updates`'s `chunk`/`next_batch` (required or optional), and no enum for `dir`. Implementers generating clients from OpenAPI will have to invent the types, and the specification's own `/threads` endpoint schema requires `chunk` while the MSC only requires `next_batch` implicitly."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4360/text.md"
+heading = "extension-format"
+prefix = """
+ "limit": 100,
+    }
+  }
+}
+```
+
+"""
+exact = "The response format is then extended to compensate:"
+suffix = """
+
+
+```jsonc
+{
+  // ...
+
+  "extens"""
+start = 6066
+
+[[ambiguity]]
+id = "per-thread-prev-batch-presence"
+title = "When the per-thread `prev_batch` is present depends on an undefined 'missed' notion"
+category = "unclear-wording"
+severity = "low"
+description = "The MSC says the per-thread `prev_batch` is present only if there was 'at least one other event in the thread' besides the latest, which is a per-thread total rather than the set of events missed since the last sync. A client reading this literally could expect a token whenever a thread has more than one event, while another server implementation could omit it when no *new* events were missed. The same ambiguity applies to the extension-level `prev_batch`, which is described as present when updates were missed because there were 'too many of them' — without saying whether the list was truncated at all, or whether an empty-but-present list counts."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4360/text.md"
+heading = "extension-format"
+prefix = """
+.
+            //
+            // """
+exact = "Optional. Only present in the response if the client missed some events, i.e. there"
+suffix = """
+
+            // was at least one"""
+start = 7312
+
+[[ambiguity]]
+id = "sync-prev-batch-overlap"
+title = "Missing updates alongside an unsupplied Sliding Sync `pos` are lost"
+category = "undefined-behaviour"
+severity = "high"
+description = "The response comment tells the client to pass `pos` of the *request* as `to` when backpaginating with the extension's `prev_batch`, and the expected client behaviour says pagination ends when it 'reached `pos`'. The very first Sliding Sync request that establishes the connection has no `pos`. For that first sync a server that omits more than `limit` thread updates provides a `prev_batch` with nothing for the client to pass as `to`, so the client has no defined way to page to the end, and a server that uses an implicit cutoff can either return items the client already has (duplicates) or stop early (missed updates). The MSC does not say which, and does not say whether the `prev_batch` from the extension and the token from `/thread_updates` are interchangeable in the `from`/`to` parameters."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4360/text.md"
+heading = "extension-format"
+prefix = """
+from`, with `dir`=`b`.
+      // """
+exact = "The `pos` parameter in the **request** would be used for the `to`"
+suffix = """
+
+      // parameter.
+      //
+  """
+start = 7989
+
+[[ambiguity]]
+id = "thread-prev-batch-start-event"
+title = "The per-thread `prev_batch` for `/relations` is described ambiguously"
+category = "unclear-wording"
+severity = "medium"
+description = "The format comment describes the per-thread token as pointing to 'the prior-to-latest event', while the format says it is for other updates 'that occurred since the last sync but that were not included in this response'. `/relations` with `dir=b` and a token equal to the latest event would re-include that event (the client already has it) or exclude it, depending on how the server interprets the token. Implementers must guess whether the token points *at* the most recent returned event or *before* it, and whether using it returns the events already bundled in the `thread_root`'s `latest_event`."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4360/text.md"
+heading = "extension-format"
+prefix = """
+he latest event.
+            // """
+exact = "In other words, the `prev_batch` points to the prior-to-latest event."
+suffix = """
+
+            "prev_batch": "OPAQ"""
+start = 7503
+
+[[ambiguity]]
+id = "thread-update-definition"
+title = "What counts as a thread update is never defined"
+category = "undefined-behaviour"
+severity = "high"
+description = "The MSC is built entirely on the notion of a thread 'having updates', but never states which events produce an update. An implementer must guess whether edits, redactions, reactions, bundled aggregations, and events in other relationship types (for example `m.replace` of a thread event, or `m.reference`) count; whether events sent by ignored users count; and whether state events or events hidden by history visibility are considered. Two servers making different choices will report different thread lists, thread-root `latest_event` values, and `count` fields to the same client, so clients will disagree about which threads have new activity."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4360/text.md"
+heading = "proposal"
+prefix = """
+ client's terms.
+
+
+## Proposal
+
+"""
+exact = "The `threads` Sliding Sync extension adds additional output to the `/sync` response as well as a new `/thread_updates` companion endpoint"
+suffix = """
+
+that can be used to paginate th"""
+start = 1547
+
+[[ambiguity]]
+id = "thread-updates-error-behaviour"
+title = "Error responses for `/thread_updates` are unspecified"
+category = "missing-error"
+severity = "medium"
+description = "The MSC names the new endpoint but says nothing about what happens with invalid or inconsistent `dir`, `from`, `to` and `limit` values. It does not say which `errcode`/HTTP status a server returns for `dir` other than `b`, a malformed or expired `from` or `to`, `limit` of zero or a negative value, a `from` token from a different user or device, a `to` older than `from`, or a client that is not joined to any room. Compare the `/threads` and `/messages` endpoints, which document `M_INVALID_PARAM`/400 for bad limits. Implementations will return different codes and clients cannot handle them uniformly."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4360/text.md"
+heading = "companion-endpoint-for-backpaginating-thread-updates-across-all-rooms"
+prefix = """
+rom a Sliding Sync response.
+
+- """
+exact = "`limit` (int, optional; default `100`): a maximum number of thread updates to fetch"
+suffix = '''
+
+  in one response. \
+  Must be '''
+start = 9656
+
+[[ambiguity]]
+id = "thread-updates-ordering"
+title = "Ordering of `chunk` entries in `/thread_updates` is unspecified"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The response nests threads inside rooms (`chunk` is an object of room ID to thread ID to update), but neither the shape's ordering guarantees nor the meaning of `limit` in the presence of the `chunk` limit is defined. The MSC does not say whether entries are ordered by the thread's `latest_event` timestamp (as `/threads` orders by `latest_event`), by the time the update was received, or not at all, yet `limit` truncation combined with `to`/`from` tokens depends on a total order for cursor correctness. Two servers can truncate at different points, so the same client sees different thread lists at different times."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4360/text.md"
+heading = "companion-endpoint-for-backpaginating-thread-updates-across-all-rooms"
+prefix = """
+hread updates across all rooms
+
+"""
+exact = "A new `/thread_updates` endpoint is added to allow a client to obtain missing thread updates for a client."
+suffix = """
+
+The new endpoint operates as a """
+start = 8352
+
+[[ambiguity]]
+id = "thread-updates-pagination-token-lifecycle"
+title = "Lifetime and reuse of the extension's `prev_batch` tokens is undefined"
+category = "undefined-behaviour"
+severity = "medium"
+description = "A `prev_batch` from a Sliding Sync response is handed to `/thread_updates` as `from` (and to `/relations` per-thread), but the MSC does not say how long these tokens remain valid, whether they survive a user leaving/joining a room, or whether a `from` token can be reused across rooms or across requests after new events arrive. A server that expires or re-scopes tokens (for example, per-room or per-device) will cause clients that follow the expected client behaviour to fail when they later paginate after a restart, and the MSC gives no error or recovery rule."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4360/text.md"
+heading = "companion-endpoint-for-backpaginating-thread-updates-across-all-rooms"
+prefix = '''
+ to continue backpaginating \
+  '''
+exact = "The token is either acquired from a previous `/thread_updates` response,"
+suffix = """
+
+  or the `prev_batch` in a Slid"""
+start = 9260
+
+[[ambiguity]]
+id = "unstable-prefix-missing-extension-flag"
+title = "Unstable names are given but no unstable feature flag or property prefix scheme"
+category = "unclear-wording"
+severity = "low"
+description = "The unstable prefix section names the extension `io.element.msc4360.threads` and the endpoint `/_matrix/client/unstable/io.element.msc4360/thread_updates`. It does not say whether the *keys inside* the response (`updates`, `chunk`, `prev_batch`, `next_batch`, `thread_root`) also need unstable namespacing for experimental implementations, which the spec's unstable-prefix conventions require for new properties and parameters. Implementations that namespace the request extension key only will interoperate with servers that namespace the response keys differently, so experimental clients cannot be sure which field names to read."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4360/text.md"
+heading = "unstable-prefix"
+prefix = """
+xperimental implementations:
+
+- """
+exact = "the Sliding Sync extension is called `io.element.msc4360.threads` instead of `threads`"
+suffix = """
+
+- the companion endpoint is cal"""
+start = 13555
+
+[[ambiguity]]
+id = "update-source-cutoff"
+title = "When the extension's view of missed updates starts is never defined"
+category = "undefined-behaviour"
+severity = "high"
+description = "The extension presents threads that have had updates since 'the last time `/sync` was called', and `/thread_updates` with `to` is supposed to stop 'since the previous time'. The MSC never says what that reference point is or how a server can determine it: there is no per-extension token in the response (only an optional `prev_batch`), so a server cannot know which Sliding Sync `pos` a client last used, or whether the client ever called `/sync` before. A server that tracks a single global marker per user will miss updates when a client switches device or connection, while a server that derives a cutoff from the supplied `pos`/`prev_batch` will disagree with the tracked-marker behaviour described in the proposal. The result is non-deterministic 'missed updates' lists between restarts."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4360/text.md"
+heading = "sliding-sync-extension"
+prefix = """
+of updated threads to a client.
+"""
+exact = "If the client hasn't missed any thread updates, then this whole section of the response is omitted."
+suffix = """
+
+
+When generating the content of"""
+start = 2415
