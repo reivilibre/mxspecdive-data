@@ -1,0 +1,346 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-22T11:05:56Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:2ee5f2468bfefc2711df931de3df5f8fec4d2ca76ff0e57c39218a7e9c276326"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "endpoint-link-typos"
+title = "Endpoint references for the single-event endpoints point at the wrong endpoint"
+category = "other"
+severity = "low"
+description = "The reference definitions `[getevent]` and `[getroomevent]` both point at the anchor for `GET /_matrix/client/v3/events`, the deprecated long-polling event stream, and the prose also writes the first as `GET /_matrix/client/v3/rooms/{roomId}/events/{eventId}` (path and plural mismatch). The endpoints meant are the single-event `GET /_matrix/client/v3/events/{eventId}` (an MSC-era endpoint not in `/spec`) and `GET /_matrix/client/v3/rooms/{roomId}/event/{eventId}`. A reader following the links cannot tell whether the long-polling `/events` stream or a single-event endpoint is intended, and the first URL as written resolves to no endpoint in the current specification."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4406/text.md"
+heading = "proposal"
+prefix = """
+ntId` has an ignored `sender`:
+
+"""
+exact = "* [`/_matrix/client/v3/events/{eventId}`][getevent]"
+suffix = """
+
+* [`/_matrix/client/v3/rooms/{r"""
+start = 1656
+
+[[ambiguity]]
+id = "error-sender-property-optional"
+title = "The sender property that distinguishes the error is only a SHOULD"
+category = "missing-error"
+severity = "medium"
+description = "The only thing that establishes why the event is unavailable and allows a client to offer an un-ignore button is the `sender` property, yet the MSC only says the error response SHOULD contain it. The standard Matrix error object (`errcode`, `error`) has no such property and the response has no schema, so a server that omits it is fully compliant and a client written against the example cannot rely on it. Nothing says whether `sender` is the user ID of the event's sender, whether it must be a valid user ID, whether other fields are permitted, or whether the `sender` is omitted when the reason is something other than a direct ignore (for example a server-wide block)."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4406/text.md"
+heading = "proposal"
+prefix = """
+ype}/{eventType}`][relations3]
+
+"""
+exact = "Errors with `M_SENDER_IGNORED` SHOULD include a `sender` property in their error response, like so:"
+suffix = """
+
+
+```json
+{
+    "errcode": "M_SE"""
+start = 2093
+
+[[ambiguity]]
+id = "event-id-endpoints-contradiction"
+title = "Event-ID endpoints are required to both return 404 and filter events out of the result"
+category = "contradiction"
+severity = "high"
+description = "`/rooms/{roomId}/context/{eventId}` and the three `/rooms/{roomId}/relations/{eventId}...` endpoints appear in both the list of endpoints that MUST return `404 / M_SENDER_IGNORED` when the addressed event's sender is ignored, and the list of endpoints that MUST instead filter events from ignored senders out of their result. `/context` returns the addressed event as `event`, and `/relations` returns it as a parameter rather than as a result, so filtering cannot satisfy the first list. A server author must choose which list to follow: clients expecting `M_SENDER_IGNORED` will not see it if these endpoints only filter, and the TIP box's reading (error only when the event addressed by `eventId` is ignored) is stated only as a note."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4406/text.md"
+heading = "proposal"
+prefix = """
+/event.rs#L32-L34
+
+## Proposal
+
+"""
+exact = """
+This proposal amends [Section 10.26.3: Ignoring Users: Server Behaviour][spec1] to clarify
+that servers MUST NOT serve ignored events via the following endpoints by returning
+`404 / M_SENDER_IGNORED` if the event at `eventId` has an ignored `sender`:"""
+suffix = """
+
+
+* [`/_matrix/client/v3/events/"""
+start = 1404
+
+[[ambiguity]]
+id = "events-sender-obscured"
+title = "Exposing the event's sender on `/events` and `/rooms/{roomId}/event` has privacy consequences"
+category = "other"
+severity = "low"
+description = "The endpoints that now must return `M_SENDER_IGNORED` previously gave a generic error (`M_NOT_FOUND` or a permission error) for events the user could not see for any reason (for example an event hidden by history visibility, in a room the user has not joined, or before they joined). Returning the error code plus the `sender` property reveals both that an event exists and who sent it to anyone able to call the endpoint, including users who have no other way of knowing the event exists. The Security considerations section says `None`, and the MSC does not say whether an ignored-sender event that is also invisible for another reason returns `M_SENDER_IGNORED` or stays `M_NOT_FOUND`, nor whether the existence of the event and its sender may be disclosed."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4406/text.md"
+heading = "security-considerations"
+prefix = """
+stion.
+
+## Alternatives
+
+None.
+
+"""
+exact = """
+## Security considerations
+
+None."""
+suffix = """
+
+
+## Unstable prefix
+
+| Stable |"""
+start = 5666
+
+[[ambiguity]]
+id = "filtering-and-pagination"
+title = "How filtering interacts with `limit`, pagination tokens and `count` is unspecified"
+category = "undefined-behaviour"
+severity = "medium"
+description = "For `/messages`, `/relations`, `/context` and `/search`, the MSC says events from ignored senders are omitted 'as if they simply didn't exist', but the existing APIs apply `limit` to returned events (`/context`'s limit applies to the sum of `events_before` and `events_after`, `/messages`' `limit` is the maximum returned) and derive pagination tokens from the events actually returned. It is not stated whether `limit` counts before or after filtering (so a page can be short or empty while more history exists, and a client that treats an empty `chunk` as the end of the timeline stops paginating), whether the returned tokens position the next page relative to the ignored events or require skipping them server-side, or whether search's approximate `count`, highlights and group `order`/`results` exclude ignored senders. Implementers will diverge in ways that change the page contents users see."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4406/text.md"
+heading = "proposal"
+prefix = """
+icher information to the user.
+
+"""
+exact = """
+Endpoints that return multiple, potentially unrelated events, MUST instead filter out events
+from ignored senders, as if they simply didn't exist."""
+suffix = """
+
+
+* [`/_matrix/client/v3/sync`]["""
+start = 2527
+
+[[ambiguity]]
+id = "filtering-under-account-data"
+title = "Filtering is required for all listed endpoints even though existing ignore behaviour is optional there"
+category = "contradiction"
+severity = "medium"
+description = "The current specification only requires servers not to send room invites from ignored users to `/sync`, and puts the work of hiding events from ignored senders on the client: `ignore_users.md` says clients hide previous content, `/search` says the server returns events the user is allowed to see (ignoring is a client-side filter), and `/messages`/`/context` have no ignore requirement at all. The proposal now requires servers to filter these endpoints, including for events already stored and already sent to the client, with no transition rule. In particular, a server that already sends an ignored sender's events in `/sync` (permitted today) becomes non-compliant immediately, and it is not stated whether this applies retroactively to `/search` indexes or paginated history, leaving clients and servers built to the previous division of labour diverging from ones built to the MSC."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4406/text.md"
+heading = "proposal"
+prefix = """
+icher information to the user.
+
+"""
+exact = """
+Endpoints that return multiple, potentially unrelated events, MUST instead filter out events
+from ignored senders, as if they simply didn't exist."""
+suffix = """
+
+
+* [`/_matrix/client/v3/sync`]["""
+start = 2527
+
+[[ambiguity]]
+id = "initial-sync-state-note"
+title = "The state-events note does not exempt `/initialSync`, which lists state events"
+category = "unclear-wording"
+severity = "low"
+description = "`/rooms/{roomId}/initialSync` returns the room state (the same events as `/sync`'s `state`), but the MSC lists it among the endpoints that must omit ignored senders' events. The NOTE saying state events must still be included names only `/sync` and `/messages`; an implementer applying the list literally to `/initialSync` will omit state events whose sender is ignored, making the room name or avatar disappear until the client joins."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4406/text.md"
+heading = "proposal"
+prefix = """
+ be omitted instead.
+
+> [!NOTE]
+"""
+exact = """
+> For endpoints like `/sync` and `/messages`, state events from ignored senders MUST still be
+> included for the same reason currently specified:"""
+suffix = """
+
+>
+> > State events will still b"""
+start = 3545
+
+[[ambiguity]]
+id = "m-sender-ignored-on-nested-events"
+title = "Nested events in `/context` and `/search` responses have no defined handling"
+category = "undefined-behaviour"
+severity = "medium"
+description = "`/context` returns three event arrays (`events_before`, `events_after`, `state`) around the addressed event, and each `/search` result carries `context` with `events_before`, `events_after`, `profile_info` and optional room `state`. The TIP says events that 'end up being in the relations or context MUST be omitted instead', but it is not explicit whether this covers the `events_before`/`events_after` and `state` arrays, and whether the `profile_info` map (keyed by the sender) should drop ignored senders. State events in these arrays conflict with the rule that state events from ignored users are still sent. An implementer has to guess, and clients will see ignored content (or profiles) leak through these nested fields."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4406/text.md"
+heading = "proposal"
+prefix = """
+ntType}`][relations3]
+
+> [!TIP]
+"""
+exact = """
+> `/context/` and `/relations/...` MUST only return `M_SENDER_IGNORED` if the sender of the event
+> with the ID `eventId` is ignored - events that end up being in the relations or context
+> MUST be omitted instead."""
+suffix = """
+
+
+> [!NOTE]
+> For endpoints like"""
+start = 3319
+
+[[ambiguity]]
+id = "missing-openapi-error-response"
+title = "OpenAPI definitions are not updated to include the new error response or error code"
+category = "missing-schema"
+severity = "medium"
+description = "The MSC amends server behaviour but does not say how the OpenAPI definitions for the affected endpoints should change: the `404` responses (and the `404` response of `/rooms/{roomId}/event/{eventId}`, whose example is `M_NOT_FOUND`) need a response that lists `M_SENDER_IGNORED` and its optional `sender` property, and the shared error object and the error-code list in the specification need entries. Implementers who generate client bindings from the OpenAPI spec will not see the new error code at all, and clients will not know `sender` is permitted in the error response object."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4406/text.md"
+heading = "proposal"
+prefix = """
+[spec1] to clarify
+that servers """
+exact = """
+MUST NOT serve ignored events via the following endpoints by returning
+`404 / M_SENDER_IGNORED` if the event at `eventId` has an ignored `sender`:"""
+suffix = """
+
+
+* [`/_matrix/client/v3/events/"""
+start = 1508
+
+[[ambiguity]]
+id = "no-guidance-to-remove-from-messages"
+title = "Removing previously returned events from `/messages` has no guidance"
+category = "undefined-behaviour"
+severity = "low"
+description = "The MSC now requires servers to filter ignored senders' events from `/rooms/{roomId}/messages` and `/search` unconditionally, but a client may have fetched a sender's events before the user ignored them or hold pagination tokens from before the change. Whether old events from a newly ignored sender must also be filtered (and whether pagination tokens returned before a change to `m.ignored_user_list` remain valid or should be re-issued) is not stated, nor is the effect on `/search`'s approximate `count` or on room previews fetched by unjoined guests. Implementers will differ in whether the change is retroactive, so the same request can return different histories across servers and after the account data change."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4406/text.md"
+heading = "proposal"
+prefix = """
+trix/client/v3/search`][search]
+"""
+exact = "* [`/_matrix/client/v3/rooms/{roomId}/messages`][messages]"
+suffix = """
+
+* [`/_matrix/client/v1/rooms/{r"""
+start = 2791
+
+[[ambiguity]]
+id = "state-events-error-or-include"
+title = "State events sent by ignored users: error or included via single-event endpoints"
+category = "contradiction"
+severity = "medium"
+description = "The current specification and the NOTE in the MSC say servers must still send state events sent by ignored users, because ignoring must not change the room name or other room state. The proposal nonetheless requires `/rooms/{roomId}/event/{eventId}` and `/events/{eventId}` to answer `404 / M_SENDER_IGNORED` whenever the sender is ignored, with no carve-out for state events; `/rooms/{roomId}/initialSync` (which returns state) and `/search` (which matches `content.name`/`content.topic` of state events) are told to filter state events out completely. An implementer cannot tell whether a state event that is also returned by one of these endpoints should be served normally, filtered out, or refused with `M_SENDER_IGNORED`."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4406/text.md"
+heading = "proposal"
+prefix = """
+e reason currently specified:
+>
+"""
+exact = """
+> > State events will still be sent to the client, even if the user is ignored. This is to ensure
+> > parts, such as the room name, do not appear different to the user just because they ignored 
+> > the sender."""
+suffix = """
+
+
+Future endpoints that deal wit"""
+start = 3693
+
+[[ambiguity]]
+id = "sync-response-parts"
+title = "Which parts of the `/sync` response the ignored-sender filter applies to is unstated"
+category = "unclear-wording"
+severity = "low"
+description = "In an incremental `/sync`, state events are returned in `state` (the delta over a gap), and the server also includes a `sticky.events` section and bundled `m.relations` aggregations. The MSC's blanket 'filter out events from ignored senders' for `/sync` does not state which parts of the response it applies to: the NOTE says state events in `/sync` are still included, while `sticky.events` must omit them, and the `state` delta, `timeline` and `m.relations` are listed in the existing specification separately. Implementers may diverge on whether the filter applies to `timeline`, `state`, `sticky.events` and `m.relations` consistently."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4406/text.md"
+heading = "proposal"
+prefix = """
+s if they simply didn't exist.
+
+"""
+exact = "* [`/_matrix/client/v3/sync`][sync]"
+suffix = """
+
+* [`/_matrix/client/v3/events`]"""
+start = 2675
+
+[[ambiguity]]
+id = "timestamp-to-event-filtering"
+title = "No defined behaviour when the closest event is from an ignored sender"
+category = "undefined-behaviour"
+severity = "medium"
+description = "`/rooms/{roomId}/timestamp_to_event` only returns the ID of one event, so 'filter out events from ignored senders' could mean never select an ignored sender's event, or select it and return `M_NOT_FOUND`. The response is `event_id` plus `origin_server_ts`, with a `404` when nothing matches; if ignored events are skipped the result is the next closest event outside the requested direction or range, and if not the client gets an event it is then told `M_SENDER_IGNORED` for. The MSC gives no preference."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4406/text.md"
+heading = "proposal"
+prefix = """
+s/{roomId}/messages`][messages]
+"""
+exact = "* [`/_matrix/client/v1/rooms/{roomId}/timestamp_to_event`][timestamp_to_event]"
+suffix = """
+
+* [`/_matrix/client/v3/rooms/{r"""
+start = 2850
+
+[[ambiguity]]
+id = "unstable-prefix-must-not"
+title = "Unstable error code cannot be returned given the MUST in the proposal"
+category = "contradiction"
+severity = "low"
+description = "The proposal tells servers they MUST return `M_SENDER_IGNORED`, while its unstable prefix table maps the stable code to `UK.TIMEDOUT.MSC4406.SENDER_IGNORED`. Nothing says whether an implementation should emit the unstable code before the proposal is merged, or how a client should recognise it. An implementer following the MUST would never emit the unstable code, and an implementer emitting the unstable code would violate the MUST; implementations testing against each other will use different strings."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4406/text.md"
+heading = "unstable-prefix"
+prefix = """
+nstable |
+| -------- | ------ |
+"""
+exact = "| `M_SENDER_IGNORED` | `UK.TIMEDOUT.MSC4406.SENDER_IGNORED` |"
+suffix = """
+
+
+## Dependencies
+
+None
+"""
+start = 5765
