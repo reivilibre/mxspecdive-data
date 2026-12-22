@@ -1,0 +1,161 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-22T11:22:13Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:d5c150f3dbd1169157a22536152b0ff78cf811cdf3eaa305a28878546d42690a"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "bot-verification-303-flow-completion"
+title = "How the verification completes after a 303 redirect is left open"
+category = "undefined-behaviour"
+severity = "high"
+description = "When the server responds with 303 and a `Location`, the client opens the URL in a browser for the human to verify their identity. The MSC does not say how the client then learns that verification succeeded or failed: there is no specified callback, message or timeout, no indication of whether the client should keep the verification open while the browser flow runs, and no statement that the client must wait for the bot to proceed before computing MACs. It also does not say whether the client should POST again after the browser step. The bot is merely told to 'ensure that the identity given in this way matches the expected identity, or record that the given identity is associated with the human's Matrix ID' — but nothing tells the bot how the browser session is tied to this particular verification and device (e.g. via the transaction ID or nonce), so a bot cannot reliably complete the two-sided flow. The `Location` URL's format and any state it must carry are unspecified."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3062/text.md"
+heading = "verifying-the-human"
+prefix = """
+log into their
+GitLab account.
+
+"""
+exact = """
+If the bot wishes to do this, then it must respond to the HTTPS request with a
+status code of `303` and a `Location` header pointing to a URL."""
+suffix = """
+  The human's
+client then opens """
+start = 3521
+
+[[ambiguity]]
+id = "bot-verification-cancel-handling"
+title = "Bot behaviour on wrong transaction IDs or mismatch is not tied to cancel messages"
+category = "missing-error"
+severity = "low"
+description = "The HTTP 404 response covers an unknown `transaction_id` and 400 covers mismatched keys, but the MSC does not map these bot-side results to the verification protocol: it does not say whether the bot should also send `m.key.verification.cancel` (with which code, e.g. `m.unknown_transaction` or `m.key_mismatch`) when it answers the HTTP request with 404 or 400, or what happens to the verification if the human's client never makes the POST request (timeout/cancel). Conversely, the human's client is told to send `m.key_mismatch` only when the MACs fail, not for the HTTP 400 case, so the bot and human could be left in different states."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3062/text.md"
+heading = "proposal"
+prefix = """
+the `transaction_id` is unknown
+"""
+exact = "- `400` if the keys do not match the expected values"
+suffix = """
+
+- `303` if the server wants the"""
+start = 1727
+
+[[ambiguity]]
+id = "bot-verification-device-identity"
+title = "How the bot's device and user are identified in the URL-verification handshake is unclear"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The human sends `from_device` (the device ID the human is using) and `keys` in the POST body, but the bot needs to know which of the human's keys are being attested and which verification session this is. The `transaction_id` is included, so the bot can look up the session; however, the MSC does not say whether the POST body is authenticated (e.g. signed) or whether a bot may trust the `keys` map as the human's real keys, nor what the bot should do if the `keys` map is empty or contains key IDs it does not recognise. It also does not state whether the URL is per-bot, per-session, or reused across verifications; this affects whether a bot can validate a URL from a previous session and whether the human should be warned that the URL has been seen before."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3062/text.md"
+heading = "proposal"
+prefix = """
+vice ID that the human is using
+"""
+exact = """
+- `keys`: a map of key ID to public key for each key that the client wants to
+  attest to"""
+suffix = """
+
+
+The HTTPS server responds with"""
+start = 1498
+
+[[ambiguity]]
+id = "bot-verification-http-status-handling"
+title = "Client behaviour for unexpected HTTP responses and non-HTTPS URLs is undefined"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The server response is specified for 200, 303, 400 and 404 only. A bot could return 401, 403, 405, 429, 500, 501, a redirect other than 303, a 200 with a non-JSON body, or fail to be reachable at all; the MSC says nothing about how the human's client should react (cancel, retry, show an error, with which reason code). Likewise the URL is required to be HTTPS, but it is not said what the client does if the `url` field is absent, is not HTTPS, or fails certificate validation. Since the whole mechanism relies on the human comparing the URL's domain, it is not stated either whether the client must display the full URL (including scheme, host, port, path and query) before sending the request, or whether the POST should carry `transaction_id`, `from_device` etc. even when the URL was not displayed."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3062/text.md"
+heading = "proposal"
+prefix = """
+he client wants to
+  attest to
+
+"""
+exact = "The HTTPS server responds with an HTTP code of:"
+suffix = """
+
+
+- `200` if the keys match the """
+start = 1589
+
+[[ambiguity]]
+id = "bot-verification-mac-info-encoding"
+title = "MAC info string concatenation and base64 variants are not specified precisely"
+category = "unclear-wording"
+severity = "medium"
+description = "The HKDF info parameter is built by concatenating user IDs, device IDs, transaction IDs and key IDs with `|` separators. The spec's SAS HKDF calculation for the same format names the encoding of the user ID (it is a UTF-8 string) and the MSC does not restate it; more importantly it does not say which device's ID goes in each position, since the SAS version includes both sides (`user who sent start`, its device, other user, other device). Here only one device ID appears (the human's), and it is not stated whether this is the device that accepted the verification request or the one whose keys are being attested. Similarly the MSC references SAS's MAC calculation but does not state which base64 variant the bot's MACs use (`hkdf-hmac-sha256` padding bug vs `hkdf-hmac-sha256.v2`, i.e. padded or unpadded), nor whether the bot's MAC is over its device key, master signing key, or another key set; the human's client must pick the same set to verify."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3062/text.md"
+heading = "proposal"
+prefix = """
+given in the HTTPS
+request, and """
+exact = "the info parameter composed by concatenating:"
+suffix = """
+
+
+- the string `MATRIX_KEY_VERIF"""
+start = 2233
+
+[[ambiguity]]
+id = "bot-verification-mac-message-format"
+title = "Which keys go in the bot's MAC message, and its transaction_id, are unspecified"
+category = "missing-schema"
+severity = "medium"
+description = "The MSC says the bot's `m.key.verification.mac` has 'the same format as the message used in SAS verification', but SAS's MAC message format contains a `mac` map keyed by key ID (e.g. `ed25519:<keyid>`), `keys` containing the MAC of the sorted list of those key IDs, and a `transaction_id`. It is not stated which key IDs the bot must attest to (its device Ed25519 key only, or also the master signing key for cross-signing), whether the bot may include keys the human did not ask for, or whether the human's client should reject a MAC message listing unexpected key IDs. The `keys` list must match the human's `keys` request; how a client reacts if they differ is not specified beyond a generic `m.key_mismatch`. Nor is it stated that the bot's MAC message is sent to-device with the `transaction_id` of the start message versus in-room, and which order relative to `m.key.verification.done`."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3062/text.md"
+heading = "proposal"
+prefix = "message to the human's client.  "
+exact = """
+The format is the same
+as the format of the message used in SAS verification"""
+suffix = """
+, but the MAC keys are
+produced """
+start = 2046
+
+[[ambiguity]]
+id = "bot-verification-nonce-generated-by"
+title = "Nonce is sent to the bot but the bot's MACs are derived from it"
+category = "contradiction"
+severity = "high"
+description = "The human's client chooses the `nonce` in the POST request, and only after that does the bot send its `m.key.verification.mac`, with HKDF salt equal to that nonce. The bot must therefore learn the nonce from the POST before computing the MACs, but the MSC does not say this explicitly and the request is described as being made only after the URL has been accepted. In practice the order is forced and implementers will agree, but the nonce's length and encoding are not specified either: the bot has to use it as an HKDF salt (RFC 5869 defines salt as an opaque byte string) while it travels in JSON, and the MAC inputs include base64-encoded public keys with a definition of base64 that is not given. A client that generates e.g. 16 random bytes and hex- or base64-encodes them, or a bot that decodes the string differently, produces different MAC keys and MACs and verification fails."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3062/text.md"
+heading = "proposal"
+prefix = """
+y.verification.start`
+  message
+"""
+exact = "- `nonce`: a random nonce"
+suffix = """
+
+- `from_device`: the device ID """
+start = 1417
