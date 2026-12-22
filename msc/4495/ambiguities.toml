@@ -1,0 +1,378 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-22T10:51:03Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:9d1514396afbdb9f0b911d7c77a71348e605133f477f553a6dfcd36ae07f4d16"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "edu-per-recipient-server-stream"
+title = "Stream sequencing and storage per destination server is undefined"
+category = "unclear-wording"
+severity = "medium"
+description = "The text says 'emit a presence EDU for each destination of the recipients', with prev_id 'set to the last stream_id sent to the destination'. This implies a per-destination stream, but the query endpoint returns a single recipient set for the requester and the inbound side stores one set per origin user, not per local recipient. It is unclear whether stream_id is globally sequential per user and reused for all destinations, and how a receiving server handles an EDU from a different destination's stream, gaps in stream IDs, or a server that misses an EDU when the sender believes it already sent the previous ID. Without this, deltas can be applied to the wrong set."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4495/text.md"
+heading = "dispatch-algorithm"
+prefix = " `stream_id` for the new state. "
+exact = """
+Emit a presence EDU for each destination of the
+recipients in these updates, with `prev_id` set to the last `stream_id` sent to the destination if applicable,"""
+suffix = """
+
+`stream_id` set according to th"""
+start = 10375
+
+[[ambiguity]]
+id = "fallback-legacy-presence-distribution"
+title = "Legacy fallback for stream_id-less EDUs conflicts with privacy goal"
+category = "contradiction"
+severity = "medium"
+description = "The inbound processing rule says that when stream_id is missing servers SHOULD distribute presence to every local user sharing a room with the user, 'following current presence behaviour'. This means a new server talking to an old server, or any peer that omits stream_id, broadcasts presence to all room members, and the receiver cannot tell whether the sender is old or malicious. The MSC also does not say how long this fallback must be kept, whether new servers should send stream_id-less EDUs to old servers, or whether the sender should detect capability via unstable_features. Implementations may enable the fallback indefinitely or remove it, producing different privacy properties."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4495/text.md"
+heading = "inbound-processing"
+prefix = """
+t/v3/presence/{userId}/status`:
+"""
+exact = """
+* **`stream_id` missing:** Servers SHOULD distribute the presence transition to every local user that shares a room
+  with the `user_id` of the EDU, following current presence behaviour."""
+suffix = """
+
+* **`recipients` missing, `prev"""
+start = 10866
+
+[[ambiguity]]
+id = "federation-auth-and-query-availability"
+title = "Authentication and discovery for the new federation query are not specified"
+category = "missing-error"
+severity = "medium"
+description = "The federation endpoint is declared 'Requires authentication: Yes' but the MSC does not say whether it is signed with the standard server-server request signing (X-Matrix), whether a homeserver must advertise support before another server queries it, or what happens when the origin server does not implement the endpoint (old servers will return 404, indistinguishable from the specified 'no recipient set available' 404). Servers cannot distinguish 'user has no set' from 'remote does not support selective presence', which affects whether the recipient set should be treated as empty or the legacy fallback invoked."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4495/text.md"
+heading = "server-server-endpoint-get-_matrixfederationv1querypresence_recipients"
+prefix = """
+/v1/query/presence_recipients`
+
+"""
+exact = """
+Servers that do not recognise a `stream_id` or `prev_id` in an incoming `m.presence` EDU need a way to ask the origin
+server for the user's latest `stream_id` and a snapshot of its recipient user set."""
+suffix = """
+ This proposal introduces a new
+"""
+start = 12037
+
+[[ambiguity]]
+id = "initial-state-prev-id-missing"
+title = "Handler for recipients present with prev_id missing is underspecified"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The inbound rule for 'recipients present, prev_id missing' says servers MUST initialise a new set if they have no existing state, and only distribute to added users. It does not define what a server does when it already has state for the user (for example when prev_id was dropped because the sender lost the server's stream or a different server relays), whether the existing set is replaced, merged or ignored, and whether the recipient set is treated as the full set or only as additions (the field is an incremental add/delete map, so an absent delete list is ambiguous between 'no deletions' and 'complete snapshot')."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4495/text.md"
+heading = "inbound-processing"
+prefix = """
+e change to users in the set.
+* """
+exact = """
+**`recipients` present, `prev_id` missing:** Servers MUST initialise this as a new set using `recipients` if they
+  have no existing state for the user, and only distribute the presence change to users added by `recipients`."""
+suffix = """
+
+* **`recipients` present, `prev"""
+start = 11269
+
+[[ambiguity]]
+id = "local-share-scope"
+title = "Meaning of 'local users' and share_locally is ambiguous for federated rooms"
+category = "unclear-wording"
+severity = "medium"
+description = "The share_locally property says it shares presence with all users with mutual rooms on the local homeserver, while dispatch step 3 says 'include all local users if share_locally is true' and then 'Servers SHOULD only include local users that the sender shares at least one room with'. Since the sender sends EDUs to remote servers, it is unclear whether share_locally only affects presence delivered to local users (via /sync and the local presence endpoint), whether remote users with mutual rooms are excluded, and whether local users in rooms with a 'forbid' hint are still included through share_locally. The precedence between share_locally and the room hint is not stated."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4495/text.md"
+heading = "user-presence-sharing-preferences"
+prefix = """
+ent contains four properties:
+* """
+exact = """
+The OPTIONAL boolean `share_locally` enables sharing presence with all users with mutual rooms on the local homeserver
+  (default `false`)"""
+suffix = """
+
+* Three OPTIONAL **presence sha"""
+start = 2741
+
+[[ambiguity]]
+id = "no-sharing-event-behaviour"
+title = "Behaviour when m.presence.sharing is absent is only stated in Alternatives"
+category = "contradiction"
+severity = "high"
+description = "The proposal says an existing user without m.presence.sharing has missing properties defaulted (share_locally false, empty maps), which would mean the user shares nothing. However, the Fallback Behaviours section says a server that finds no m.presence.sharing configuration MUST NOT send presence at all, and the dispatch algorithm does not state whether a default-config user (empty maps, share_locally false) produces an empty recipient set or no EDUs/stream_ids at all. Implementers could either start emitting stream_ids with empty recipient sets or send nothing; the latter also needs to define what happens to previously known stream state. The normative rule also sits in a non-normative 'Fallback Behaviours' alternative section rather than the proposal body."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4495/text.md"
+heading = "server-server-dispatch"
+prefix = "ogether, defeating its purpose. "
+exact = """
+Therefore, this proposal
+opts to forbid sending presence for users that have not set an `m.presence.sharing` configuration."""
+suffix = """
+
+
+## Security considerations
+
+Th"""
+start = 21671
+
+[[ambiguity]]
+id = "presence-get-visibility"
+title = "Presence visibility over GET /presence/{userId}/status not defined"
+category = "undefined-behaviour"
+severity = "high"
+description = "The MSC only changes how presence updates are distributed over /sync and federation EDUs. The existing GET /_matrix/client/v3/presence/{userId}/status endpoint (and the spec's rule that presence is sent to users who share a room) is not mentioned: it is unclear whether a server may return a remote user's presence to a local user not in the sender's recipient set, whether it may query another homeserver, and whether servers should reject such queries with M_FORBIDDEN. Leaving it unchanged would let any user in a public room fetch presence by polling, defeating the privacy goal, and implementations may clamp the response to the local server's last known state or refuse it."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4495/text.md"
+heading = "proposal"
+prefix = """
+rge public rooms.
+
+## Proposal
+
+"""
+exact = """
+The [Presence module] of the Client-Server API and the [Presence section] of the Server-Server API are adjusted as
+follows."""
+suffix = " Implementations of Matrix spec "
+start = 2240
+
+[[ambiguity]]
+id = "presence-recipients-query-scope"
+title = "presence_recipients endpoint scope, auth and recipient representation unclear"
+category = "unclear-wording"
+severity = "medium"
+description = "The query endpoint takes a user_id and says the response contains a snapshot of the recipient user set 'for the sending server', but the schema describes recipients as an array of local recipients. It does not say whether an unknown requesting server gets 404 or 200 with only users the requester is entitled to see, whether the requester must be authenticated as a server sharing a room or the origin domain, whether the requester can learn the existence of users they share no room with, or how the server decides the exact 'recipients' list (only local users? all recipients including remote ones?). The 404 error body is only referenced as 'the same format as in the existing query endpoints', without naming it."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4495/text.md"
+heading = "responses"
+prefix = """
+------------------------------|
+"""
+exact = "| `200`  | The corresponding user's latest `stream_id` and recipient user set for the sending server. |"
+suffix = """
+
+| `404`  | The user does not ha"""
+start = 13215
+
+[[ambiguity]]
+id = "presence-shared-rooms-rule"
+title = "Inconsistency over whether explicit user/room allows require a shared room"
+category = "unclear-wording"
+severity = "medium"
+description = "Step 1 of the dispatch algorithm includes all members of allowed rooms without any shared-room qualification, whereas step 3 and step 4 use SHOULD for 'only include local users/users that the sender shares at least one room with' (the step 3 text refers to 'local users' for remote recipients too). The algorithm also does not say what happens to a user ID allowed via the 'users' map when the sender and recipient no longer share a room, or whether the recipient remains in the set (affecting the delta stream) or is dropped. Implementations differ on whether such recipients receive updates, which is observable in delivery."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4495/text.md"
+heading = "dispatch-algorithm"
+prefix = """
+hare_locally` set to `true`.
+   """
+exact = "Servers SHOULD only include local users that the sender shares at least one room with."
+suffix = """
+
+4. Include all **users listed a"""
+start = 9311
+
+[[ambiguity]]
+id = "presence-sharing-event-validation"
+title = "Invalid m.presence.sharing values and limits not specified"
+category = "missing-error"
+severity = "medium"
+description = "The MSC states that servers and rooms may only use 'deny'/'allow', but does not say what a server does with an m.presence.sharing account_data event containing other state strings, malformed keys (invalid user IDs, room IDs or server names), or a share_locally value of the wrong type. It also sets no maximum number of entries per map, no maximum size of the event, and no error response when a client PUTs an invalid event. Implementations could reject the event with M_INVALID_PARAM, ignore the invalid entries, or treat the whole event as absent (which, per the fallback behaviour, stops presence entirely), and without limits one user's account data can create arbitrarily large recipient sets and EDU fan-out."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4495/text.md"
+heading = "user-presence-sharing-preferences"
+prefix = """
+key in a presence sharing map.
+
+"""
+exact = "The string values of these presence sharing maps may be any of the following:"
+suffix = """
+
+* `"deny"`: Explicitly forbid s"""
+start = 3641
+
+[[ambiguity]]
+id = "presence-sharing-prompted-removal"
+title = "No way or rule for removing entries from m.presence.prompted"
+category = "undefined-behaviour"
+severity = "medium"
+description = "m.presence.prompted records that a prompt was dismissed for a user or room, and clients MUST NOT prompt again for entities in that array. The MSC does not say whether a client or server may remove an entry (for example when the user joins or leaves a room, becomes friends, or the room's hint changes from forbid to suggest), nor whether the server validates the list. Because the prompt condition is only 'not in prompted and not in sharing map', a dismissed prompt can never reappear even after the relevant entity changes, and there is no defined behaviour for stale room IDs (for example from an upgraded room)."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4495/text.md"
+heading = "presence-sharing-prompts"
+prefix = """
+haring` is set to `"suggest"`
+* """
+exact = "The relevant entity is not in the user's corresponding `m.presence.prompted` array or `m.presence.sharing` map"
+suffix = """
+
+
+Clients MAY wish to check room"""
+start = 5996
+
+[[ambiguity]]
+id = "prompt-mutual-rooms-direct"
+title = "Presence prompt target in group DMs and for upgraded rooms is ambiguous"
+category = "unclear-wording"
+severity = "low"
+description = "The prompt trigger says the relevant entity is 'the user in an m.direct room with exactly one other joined user or the room itself otherwise'. It does not define behaviour when more than two users are in an m.direct room, when an m.direct room's presence_sharing is not 'suggest', when a user is already in the users map for a room despite the room being suggested, or exactly how a client maps a room returned by m.direct to a user (m.direct is a map of user ID to room ID arrays, but room IDs may be upgraded). Clients may prompt for different entities or not at all."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4495/text.md"
+heading = "presence-sharing-prompts"
+prefix = 's room?" for a relevant entity, '
+exact = """
+which is the user in an `m.direct` room with **exactly one** other
+joined user or the room itself otherwise"""
+suffix = ", in the following circumstances"
+start = 5799
+
+[[ambiguity]]
+id = "recipient-change-trigger"
+title = "When a recipient set change triggers a new stream_id is left open"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The dispatch section says that when the recipient user set changes to include new recipients a presence update SHOULD be sent within a reasonable time frame (recommended 30 minutes), but does not state when the stream_id is advanced, who computes recipient set changes that arise from room membership or account-data changes rather than the user's own presence transition, or what happens for deletions. Servers may recompute only on presence transitions, while others could push prompt updates asynchronously, leading to different stream IDs and recipient sets between servers; the 30-minute recommendation is non-normative for deletions."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4495/text.md"
+heading = "dispatch-algorithm"
+prefix = """
+esence.sharing` configuration.
+
+"""
+exact = """
+In addition to current presence update triggers, when a recipient user set changes to include new recipients, an
+update containing the user's presence state SHOULD be sent to those recipients' servers within a reasonable time
+frame."""
+suffix = " This is to prevent poor UX with"
+start = 9687
+
+[[ambiguity]]
+id = "recipient-set-unchanged-edu"
+title = "EDU with unchanged recipient set and no stream_id is not handled on receipt"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The sender rule says that when the recipient set is unchanged it emits an EDU with only the prior stream_id and no recipients and no prev_id. The inbound rules, however, do not describe this case: 'recipients missing, prev_id missing: if stream_id matches the server's latest known ID' only covers matching IDs, and the next sentence says to query the origin server if stream_id is present on its own but unrecognised. It is left unclear whether an unrecognised stream_id with no prev_id and no recipients means the recipient set should be used as-is or requires a presence_recipients query, and what a server does if it receives a message whose stream_id is older than its latest known ID."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4495/text.md"
+heading = "inbound-processing"
+prefix = """
+tion.
+
+#### Inbound Processing
+
+"""
+exact = """
+When a server receives a `m.presence` EDU over federation, servers MUST follow these rules for distributing the presence
+change over both `/sync` and `/_matrix/client/v3/presence/{userId}/status`:"""
+suffix = """
+
+* **`stream_id` missing:** Serv"""
+start = 10669
+
+[[ambiguity]]
+id = "room-hint-default-and-preset"
+title = "m.room.presence_sharing schema, defaults and preset mapping incomplete"
+category = "missing-schema"
+severity = "low"
+description = "The new state event is described only in prose; there is no schema or event type definition. Its content field is optional with default 'forbid', and the presets table says create_room SHOULD set the state event, but it does not say what happens if a client supplies a preset plus an initial_state entry for m.room.presence_sharing, what happens when no preset is supplied (the default create_room preset is private_chat), or whether existing rooms without the event are treated identically to explicit 'forbid'. Room upgrade transfer is only SHOULD, leaving upgraded rooms to fall back to forbid."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4495/text.md"
+heading = "room-presence-sharing-hints"
+prefix = """
+## Room Presence Sharing Hints
+
+"""
+exact = """
+A new room state event is introduced, `m.room.presence_sharing`. This state event contains one OPTIONAL field,
+`presence_sharing`, which is a string with two possible values: `"suggest"` and `"forbid"`."""
+suffix = """
+ If the event is not
+present, or"""
+start = 4311
+
+[[ambiguity]]
+id = "stream-id-type-and-wraparound"
+title = "stream_id and prev_id type, uniqueness and comparison rules inconsistent"
+category = "missing-limit"
+severity = "medium"
+description = "The EDU section calls stream_id and prev_id 'a pair of integer identifiers', the schema example shows JSON numbers, and schema says 'unique per user_id', but it does not define the integer width/range, whether IDs are opaque to receivers, how a server compares them (ordering is explicitly not required), whether concurrent updates to the same user can allocate IDs out of order, or whether the origin must keep IDs globally unique across all users. The query response says 'A unique identifier for the user's current recipient user set', while the EDU says 'unique per user_id'. Servers cannot implement reliable supersession without consistent uniqueness scope and may reject or misinterpret large values from other implementations."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4495/text.md"
+heading = "modifications-to-the-mpresence-edu"
+prefix = """
+  server, `add` and `delete`.
+* """
+exact = "A pair of integer identifiers, a REQUIRED `stream_id` and OPTIONAL `prev_id`, which are unique per `user_id`."
+suffix = """
+ These
+  values do not need to b"""
+start = 7196
+
+[[ambiguity]]
+id = "stream-id-unstable-prefix-coverage"
+title = "Unstable identifier mapping does not cover endpoint or account data consistently"
+category = "missing-schema"
+severity = "low"
+description = "The unstable prefix table maps field and event names, and the text maps the query endpoint, but it does not say that account data event types themselves (m.presence.sharing, m.presence.prompted, m.room.presence_sharing) are sent under the unstable identifier as a whole, nor how clients discover the unstable account data type (e.g. via unstable_features or by reading the table). It also does not say whether the stable names can be used before the MSC is accepted (the spec's unstable prefix convention), leaving client/server negotiation unclear."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4495/text.md"
+heading = "unstable-prefix"
+prefix = """
+c4495.room.presence_sharing` |
+
+"""
+exact = """
+Servers may advertise support for Selective Presence by listing `org.continuwuity.presence_v2.msc4495` in the
+`unstable_features` section of the response to [`GET /_matrix/client/versions`][cs-versions]."""
+suffix = """
+
+
+The stable endpoint `/_matrix/"""
+start = 23504
