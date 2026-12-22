@@ -1,0 +1,157 @@
+repository = "element-hq/synapse"
+number = 11777
+title = "Potentially replacing `twisted` with `asyncio`-based code"
+url = "https://github.com/element-hq/synapse/issues/11777"
+state = "open"
+labels = [
+    "T-Enhancement",
+    "Z-Dev-Wishlist",
+]
+author = "matrixbot"
+created_at = "2023-12-19T07:51:06Z"
+updated_at = "2024-05-21T11:53:39Z"
+body = """
+This issue has been migrated from [#11777](https://github.com/matrix-org/synapse/issues/11777).
+
+---
+
+This is an issue that'll collect all potential technical issues that removing `twisted` will encounter, and try to provide suitable solutions for those.
+
+---
+
+Ever since I've seen `synapse`, I've poked at trying to replace its asynchronous execution framework, `twisted`, with the standard `asyncio` library.
+
+However, i've gotten to realise that replacing `twisted` is a much more involved task.
+
+Specifically, twisted covers four main problem domains;
+- Asynchronous Execution
+\t- `Deferred`, mainly, but also by providing IO primitives and such.
+- Web Frameworks
+\t- `twisted.web`; Resources, routing, servelets, etc.
+- Database Interaction
+    - `twisted.enterprise.dbapi` provides a wrapper around any [DB-APIv2](https://www.python.org/dev/peps/pep-0249/)-compatible database driver, making sure any blocking calls are executed on a threadpool, while returning an awaitable.
+- Integrated Testing
+    - Twisted's trial, working through a large body of tests under `tests/`
+
+I was initially mainly focused on the first one, with asyncio replacing twisted's asynchronous primitives. This was a naive approach, though now that I know better, I'll write down my findings on the rest.
+
+---
+
+I'll first explain each domain, how twisted handles it, and how an asyncio-equivalent could replace it.
+
+# Asynchronous Execution
+
+Twisted provides `Deferred`, which provides callback-based asynchronous support.
+
+It has been sugared over the years to program the same as asyncio's (and python 3.4+'s) `coroutine`, first via `@inlineCallbacks` (which provided a way to `yield` a `Deferred` to the executor, to resume processing once that deferred has finished, de-callback-ing the function signature, very much like `await`), and then ultimately also supporting `async`/`await` natively.
+
+This all does not do away with `Deferred`'s callback-based nature, and a bunch of hacks exist in the synapse codebase to deal with this in a 'sane' manner.
+
+Enter `asyncio`, which has three async primitives;
+- `coroutine`, a language-internal object, essentially a more opinionated generator.
+- `asyncio.Future`, a low-level callback-based async primitive, mainly used for IO-based operations, cross-thread execution, and other black magic.
+- `asyncio.Task`, an object wrapping any awaitable, this will run on the loop until completion. Any other async thread can await this object at any time to yield until the result is ready. (Even after the task has finished, then it returns immediately).
+
+As a rule of thumb, `Future` is a low-level plumbing object, while `Task` is used to drive coroutines forward concurrently (and can be used to keep track of these threads of execution).
+
+All are [awaitable](https://docs.python.org/3/library/typing.html#typing.Awaitable), which is to say that `await` is able to be used on them while running in an event loop, and that loop will handle that object.
+
+Specifically, this addresses these major uses of twisted in synapse;
+- `Reactor` => Event Loop
+- `IDelayedCall` => `Task` + `asyncio.sleep()` or `loop.call_later`
+- `LoopingCall` => `Task` + `while True:`
+- `Failure` => simple exception raising
+- `defer.gatherResults` => `asyncio.gather`
+
+# Web Frameworks
+
+Twisted provides an extensive web framework, based around servelets, `Resources` which can respond to HTTP `Request`s (which synapse subclasses with `SynapseRequest`, to add additional details.)
+
+This is by far the most extensive and integrated bit of twisted, which made it somewhat hard to find a suitable replacement.
+
+By far, python has a *ton* of microservice frameworks, notably all similarly derived from the same idea that [flask](https://flask.palletsprojects.com/en/2.0.x/) brings; annotation-based path routing.
+
+I found two libraries which somewhat could fit the niche that synapse requires;
+
+## Tornado
+
+[Tornado](https://www.tornadoweb.org/en/stable/) provides a somewhat similar interface like `twisted.web`, though in my opinion, it has some problems, such as a stagnated release cycle (the last release was 2 years ago), and some crusted API which hasn't fully reconciled with their migration to asyncio.
+
+This makes me recommend tornado less for a look at the following;
+
+## `aiohttp`
+
+`aiohttp` provides a modest [server module](https://docs.aiohttp.org/en/stable/web.html) with a ton of features.
+
+Most notably, while also adopting the annotation-based routing that flask does, aiohttp does two things which i think help it adapt to synapse's usecase;
+
+First, it allows "Views", these look very similar to applets;
+
+```py
+class MyView(web.View):
+    async def get(self):
+        return await get_resp(self.request)
+
+    async def post(self):
+        return await post_resp(self.request)
+```
+
+Second, it allows `RouteTableDef`, which is an object that collects routes, using annotations which self-document the route it is getting.
+
+```py
+routes = web.RouteTableDef()
+
+@routes.get('/get')
+async def handle_get(request):
+    ...
+
+
+@routes.post('/post')
+async def handle_post(request):
+    ...
+
+app.router.add_routes(routes)
+```
+
+This can also be applied to views;
+
+```py
+@routes.view("/view")
+class MyView(web.View):
+    async def get(self):
+        ...
+
+    async def post(self):
+        ...
+```
+
+Returning this object and collating it all into a generic `add_routes` on the app router could replace `register_servlets`.
+
+Possibly, things like [nested applications](https://docs.aiohttp.org/en/stable/web_advanced.html#nested-applications) can logically separate large parts of the codebase, such as the admin apis, these could then be re-added as follows; `app.add_subapp('/_synapse/admin/', admin)`.
+
+`aiohttp` is a plenty old library, but it also finds a niche between simple and involved, I think it'll be maintained for a very long time.
+
+# Database Interaction
+
+This is a bit of a tricky one, the main way where synapse touches twisted here is through `twisted.enterprise.dbapi`, which provides a DB-APIv2 wrapper around blocking calls, automatically placing this on a threadpool.
+
+I've tried to find a replacement, but ultimately came up short, I think that there are a few reasons for this;
+- First, DB-API was created to harmonise the python ecosystem around database adapters, making it possible to create `twisted.enterprise.dbapi` in the first place. This has largely been obsoleted by asyncio, as it provides IO primitives instead.
+- An asynchronous version of DB-API was never created, while I remember encountering a draft somewhere, I can't find it again. Regardless, nothing of the sort exists in the PEP.
+- Large databases nowadays are abstracted behind ORMs, which provide more pythonic and friendlier interfaces, instead of directly interfacing with the databases themselves.
+
+Regardless, `.dbapi` ultimately only provides a thin wrapper around the DB-API actual, scheduling blocking calls on threads.
+
+`asyncio` largely obsoletes this, by instead inlining the IO into the current event loop.
+
+While this might look like a performance hit on first glance, i *think* that it might actually become a slight improvement, as asyncio would be able to cooperatively advance execution on every single connection at once every loop, and an alternate IO-optimised loop (such as `uvloop`) could bring even further improvements.
+
+`psycopg3` [provides an asyncio interface](https://www.psycopg.org/psycopg3/docs/advanced/async.html#async), which will largely mirror its existing interface, only with `async def` in front of most operations.
+
+For sqlite, [aiosqlite](https://github.com/omnilib/aiosqlite) exists, scheduling all calls onto a single thread, allowing the event loop to continue while it churns away.
+
+# Integrated Testing
+
+This is the bit i'm not entirely sure sure about yet, excluding the costs of rewriting a large amount of twisted-dominated test code with a `pytest`-esc equivalent (or the likes), synapse make heavy use of `pump`, basically time-travelling the reactor to …"""
+
+[mentions]

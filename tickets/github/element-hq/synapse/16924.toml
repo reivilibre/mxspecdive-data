@@ -1,0 +1,112 @@
+repository = "element-hq/synapse"
+number = 16924
+title = "Handling Non-Local `user_id` in Room Actions Causes Internal Server Error - validation"
+url = "https://github.com/element-hq/synapse/issues/16924"
+state = "closed"
+labels = [
+    "O-Uncommon",
+    "S-Minor",
+    "T-Defect",
+    "good first issue",
+]
+author = "TrevisGordan"
+created_at = "2024-02-15T11:29:11Z"
+updated_at = "2024-08-29T14:34:31Z"
+body = """
+### Description
+
+I've identified an issue with the  `[POST /_matrix/client/v3/rooms/{roomId}/-action-]` endpoint, where submitting a payload containing a `user_id` from a different home server or an invalid (non-local) user ID results in an Internal Server Error.
+
+The root cause of this issue lies within `roommember.py` in the function `get_local_current_membership_for_user_in_room`, which raises an unhandled standard Exception when encountering a non-local user.
+
+Current exception raising:
+```python
+if not self.hs.is_mine_id(user_id):
+\traise Exception(
+\t\t"Cannot call 'get_local_current_membership_for_user_in_room' on "
+\t\t"non-local user %s" % (user_id,),
+\t)
+```
+(Source: [synapse / get_local_current_membership_for_user_in_room](https://github.com/element-hq/synapse/blob/0621e8eb0eaf20c88b2ebfc07d3a643340093839/synapse/storage/databases/main/roommember.py#L562))
+
+To resolve this issue, I suggest two potential approaches:
+
+1. **Modify the Existing Exception Handling:** Replace the standard Exception within `get_local_current_membership_for_user_in_room` with a `SynapseError`, providing a clear and specific error message to the API consumer. For instance:
+   ```python
+   message = f"Provided user_id {user_id} is a non-local user"
+   raise SynapseError(HTTPStatus.BAD_REQUEST, message, errcode=Codes.M_INVALID_USERNAME)
+   ```
+
+2. **Handle the Exception at the Caller Function:** Alternatively, the exception could be caught and handled appropriately within the functions that call `get_local_current_membership_for_user_in_room`, ensuring that a `SynapseError` is raised there instead.
+
+This should improve error handling and user feedback when encountering non-local `user_id`s in room action requests, and better input validation preventing the generic Internal Server Error.
+
+
+### Steps to reproduce
+
+- Post non local user id to rooms endpoint.
+- Reproduce with: 
+```shell
+curl -X POST -H 'Content-Type: application/json' -d '{"reason": "They'"'"'ve been banned long enough", "user_id": "@cheeky_monkey:ma!trix.org"}' 'http://matrix.localhost/_matrix/client/v3/rooms/!e42d8c:matrix.org/unban?access_token=<TOKEN>'
+```
+
+
+### Homeserver
+
+local
+
+### Synapse Version
+
+1.94.0
+
+### Installation Method
+
+Docker (matrixdotorg/synapse)
+
+### Database
+
+PostgreSQL
+
+### Workers
+
+Multiple workers
+
+### Platform
+
+K8t
+
+### Configuration
+
+_No response_
+
+### Relevant log output
+
+```shell
+'''
+2024-01-31 08:26:30,491 - synapse.http.server - 140 - ERROR - POST-122111 - Failed handle request via 'RoomMembershipRestServlet': <XForwardedForRequest at 0x7fffbe6206d0 method='POST' uri='/_matrix/client/v3/rooms/!e42d8c:matrix.org/unban?access_token=<redacted>' clientproto='HTTP/1.1' site='8083'>
+'''
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.9/dist-packages/synapse/http/server.py", line 326, in _async_render_wrapper
+    callback_return = await self._async_render(request)
+  File "/usr/local/lib/python3.9/dist-packages/synapse/http/server.py", line 538, in _async_render
+    callback_return = await raw_callback_return
+  File "/usr/local/lib/python3.9/dist-packages/synapse/rest/client/room.py", line 1072, in on_POST
+    return await self._do(request, requester, room_id, membership_action, None)
+  File "/usr/local/lib/python3.9/dist-packages/synapse/rest/client/room.py", line 1045, in _do
+    await self.room_member_handler.update_membership(
+  File "/usr/local/lib/python3.9/dist-packages/synapse/handlers/room_member.py", line 640, in update_membership
+    result = await self.update_membership_locked(
+  File "/usr/local/lib/python3.9/dist-packages/synapse/handlers/room_member.py", line 1024, in update_membership_locked
+    ) = await self.store.get_local_current_membership_for_user_in_room(
+  File "/usr/local/lib/python3.9/dist-packages/synapse/storage/databases/main/roommember.py", line 540, in get_local_current_membership_for_user_in_room
+    raise Exception(
+Exception: Cannot call 'get_local_current_membership_for_user_in_room' on non-local user @cheeky_monkey:matrix.org
+```
+
+
+### Anything else that would be useful to know?
+
+_No response_"""
+
+[mentions]
+endpoints = ["client-server/unban"]

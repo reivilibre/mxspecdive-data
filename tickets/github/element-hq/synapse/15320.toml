@@ -1,0 +1,197 @@
+repository = "element-hq/synapse"
+number = 15320
+title = """"Your server isn't divulging details about prev_events referenced in this event" upon join, when other servers create events without incrementing `depth` """
+url = "https://github.com/element-hq/synapse/issues/15320"
+state = "open"
+labels = [
+    "A-DAG",
+    "A-Federated-Join",
+    "A-Federation",
+    "O-Uncommon",
+    "S-Major",
+    "T-Defect",
+]
+author = "matrixbot"
+created_at = "2023-12-21T01:24:44Z"
+updated_at = "2023-12-21T23:40:25Z"
+body = """
+This issue has been migrated from [#15320](https://github.com/matrix-org/synapse/issues/15320).
+
+---
+
+### Description
+
+Under some circumstances involving a custom resident homeserver, Synapse rejects the join of another homeserver, as well as the first `m.room.message` following the join, with "Your server isn't divulging details about prev_events referenced in this event", even though it successfully persisted these prev_events.
+
+Most curiously, this goes away if either:
+
+1. if `hs-s` sends two messages instead of one only errors on the join, then manages to recover from the error when receiving the two PDUs with `m.room.message` (even though both are sent in the same transaction)
+2. if `hs-r` is running any commit before https://github.com/matrix-org/synapse/commit/ecb6fe9d9cf8375b760eb727be0e1dec3612e026 then the error does not happen at all
+
+### Steps to reproduce
+
+1. custom homeserver `hs-c` creates a room
+2. Synapse `hs-r` joins it (`make_join` + `send_join` to `hs-c`)
+3. Synapse `hs-s` joins it (ditto; and it sees `hs-r`'s `m.room.member` in `make_join`'s reply); `hc-c` forwards it to `hs-r`
+4. `hs-s` then sends a `m.room.message` to the room
+5. Client waits forever for `hs-r` to get the message
+
+`hs-r` then fails to process both events from `hs-s` with: `ERROR 403: Your server isn't divulging details about prev_events referenced in this event.`
+
+
+
+Here is an example session (`c-r` and `c-s` are shorthands for `@receiver:hs-c` and `@sender:hs-s`).
+
+First, hs-r joins the room as expected:
+
+```json5
+ c-r -> hs-r: POST http://localhost:34745/_matrix/client/v3/join/%23testroom%3Ahs-c.localhost%3A49005
+
+hs-r -> hc-c: GET /_matrix/federation/v1/query/directory?room_alias=%23testroom%3Ahs-c.localhost%3A49005
+hs-c -> hs-r: HTTP/1.1" 200 - { "room_id": "!roomid:hs-c.localhost:49005", "servers": [ "hs-c.localhost:49005" ] }
+
+hs-r -> hs-c: GET /_matrix/federation/v1/make_join/%21roomid%3Ahs-c.localhost%3A49005/%40receiver%3Ahs-r.localhost%3A37051?ver=1&ver=2&ver=3&ver=4&ver=5&ver=6&ver=org.matrix.msc2176&ver=7&ver=8&ver=9&ver=org.matrix.msc3787&ver=10&ver=org.matrix.msc2716v4
+hc-c -> hs-r: HTTP/1.1" 200 -
+    {
+      "event": {
+        "auth_events": [
+          "$HhL8VDbLxXnA20bDBotKPvN5nA9g3dQVd9Z4AdLt9wI",
+          "$jlJY1i6dkKcPD4mdyUGndklDpTWlXbCe2Wb_8y3hAYc",
+          "$lWiBmqqAmCrLeslJyrclIRArVc2aSsiQwkpeExK2U8I"
+        ],
+        "depth": 0,
+        "prev_events": [ "$lWiBmqqAmCrLeslJyrclIRArVc2aSsiQwkpeExK2U8I" ],
+        "content": { "membership": "join" },
+        "origin": "example.org",
+        "origin_server_ts": 1679676912146,
+        "room_id": "!roomid:hs-c.localhost:49005",
+        "sender": "@receiver:hs-r.localhost:37051",
+        "state_key": "@receiver:hs-r.localhost:37051",
+        "type": "m.room.member"
+      },
+      "room_version": "9"
+    }
+
+[omitted: request to v2 send_join errors with 400 M_UNRECOGNIZED]
+
+hs-r -> hs-c: PUT https://hs-c.localhost:49005/_matrix/federation/v1/send_join/%21roomid%3Ahs-c.localhost%3A49005/%24XIUf0Jg_6IW7ScFWOsQd83kQX69w3L4Z-UAECIj-sCo
+    {
+      "auth_events": [
+        "$HhL8VDbLxXnA20bDBotKPvN5nA9g3dQVd9Z4AdLt9wI",
+        "$jlJY1i6dkKcPD4mdyUGndklDpTWlXbCe2Wb_8y3hAYc",
+        "$lWiBmqqAmCrLeslJyrclIRArVc2aSsiQwkpeExK2U8I"
+      ],
+      "content": { "avatar_url": null, "displayname": "receiver", "membership": "join" },
+      "depth": 0,
+      "hashes": { "sha256": "08fI2+ZK3iHS7v5BUEsmAuDnCGVVw91OoPCO53TUsFc" },
+      "origin": "hs-r.localhost:37051",
+      "origin_server_ts": 1679676912146,
+      "prev_events": [ "$lWiBmqqAmCrLeslJyrclIRArVc2aSsiQwkpeExK2U8I" ],
+      "room_id": "!roomid:hs-c.localhost:49005",
+      "sender": "@receiver:hs-r.localhost:37051",
+      "signatures": { "hs-r.localhost:37051": { "ed25519:a_mpCA": "+1KgWZ995c2z0Z2Tv6fWRr7lpxqjXjSsYzoGMsNvpzUVZGQwb2LqAxyDDXIkP4RrzH+dYibVLDHcX41nxaWzCQ" } },
+      "state_key": "@receiver:hs-r.localhost:37051",
+      "type": "m.room.member",
+      "unsigned": { "age": 1 }
+    }
+hs-c -> hs-r:HTTP/1.1" 200 -
+->  [
+      200,
+      {
+        "auth_chain": [ ],
+        "origin": "hs-c.localhost:49005",
+        "state": [
+          {
+            "auth_events": [ ],
+            "depth": 0,
+            "prev_events": [ ],
+            "content": { "creator": "@creator:hs-c.localhost:49005", "room_version": "9" },
+            "origin_server_ts": 1679676912146,
+            "room_id": "!roomid:hs-c.localhost:49005",
+            "sender": "@creator:hs-c.localhost:49005",
+            "state_key": "",
+            "type": "m.room.create",
+            "hashes": { "sha256": "JBn9JBE0nuiPgoNdmfOVJtmO3FDSTogFUuT+uqxt2XA" },
+            "signatures": { "hs-c.localhost:49005": { "ed25519:1": "TzmRDngHKWgkzj4cVAnsZySQr+Ppv8XM+yG1XhpWdbYPTPuGtPZHPsnCOrrORQDG8vCimOJRPtgD8ge6ZyePAA" } }
+          } /* X event id: $HhL8VDbLxXnA20bDBotKPvN5nA9g3dQVd9Z4AdLt9wI */,
+          {
+            "auth_events": [ "$HhL8VDbLxXnA20bDBotKPvN5nA9g3dQVd9Z4AdLt9wI" ],
+            "depth": 0,
+            "prev_events": [ "$HhL8VDbLxXnA20bDBotKPvN5nA9g3dQVd9Z4AdLt9wI" ],
+            "content": { "membership": "join" },
+            "origin_server_ts": 1679676912146,
+            "room_id": "!roomid:hs-c.localhost:49005",
+            "sender": "@creator:hs-c.localhost:49005",
+            "state_key": "@creator:hs-c.localhost:49005",
+            "type": "m.room.member",
+            "hashes": { "sha256": "V15kvJOsf2PZXTPUzmUEI/zyyeKZxzKjLKr59jmC6qE" },
+            "signatures": { "hs-c.localhost:49005": { "ed25519:1": "Z7mwmLtzXPZ1QhjvcP8QlNK0/M8wgBXGBDfl4hKXdhsfsz4dGCezIaUlxC16CktfMWHhS031FFP+uR40bIjoCg" } }
+          } /* X event id: $5K5xj1rzu7bOXIA_Q2a2DRtnxImWW8i1pPpioD-XrFU */,
+          {
+            "auth_events": [ "$HhL8VDbLxXnA20bDBotKPvN5nA9g3dQVd9Z4AdLt9wI", "$5K5xj1rzu7bOXIA_Q2a2DRtnxImWW8i1pPpioD-XrFU" ],
+            "depth": 0,
+            "prev_events": [ "$5K5xj1rzu7bOXIA_Q2a2DRtnxImWW8i1pPpioD-XrFU" ],
+            "content": {
+              "ban": 50,
+              "events": { "m.room.name": 100, "m.room.power_levels": 100 },
+              "events_default": 0,
+              "invite": 50,
+              "kick": 50,
+              "notifications": { "room": 20 },
+              "redact": 50,
+              "state_default": 50,
+              "users": { "@creator:hs-c.localhost:49005": 100 },
+              "users_default": 0
+            },
+            "origin_server_ts": 1679676912146,
+            "room_id": "!roomid:hs-c.localhost:49005",
+            "sender": "@creator:hs-c.localhost:49005",
+            "state_key": "",
+            "type": "m.room.power_levels",
+            "hashes": { "sha256": "Zlbuqzb+PzM9xkSYrlobEgXWEtKMGSy4dm9/ygIKIXU" },
+            "signatures": { "hs-c.localhost:49005": { "ed25519:1": "ADU+fZWY6mBWdr28N7g2zH+Q/4hmPf3cErLVr1lLuPHwFFsqIrRBioN+A3N2aRszYIrIEkn3TlqvpBbKS4JbAw" } }
+          } /* X event id: $jlJY1i6dkKcPD4mdyUGndklDpTWlXbCe2Wb_8y3hAYc */,
+          {
+            "auth_events": [
+              "$HhL8VDbLxXnA20bDBotKPvN5nA9g3dQVd9Z4AdLt9wI",
+              "$5K5xj1rzu7bOXIA_Q2a2DRtnxImWW8i1pPpioD-XrFU",
+              "$jlJY1i6dkKcPD4mdyUGndklDpTWlXbCe2Wb_8y3hAYc"
+            ],
+            "depth": 0,
+            "prev_events": [ "$jlJY1i6dkKcPD4mdyUGndklDpTWlXbCe2Wb_8y3hAYc" ],
+            "content": { "join_rule": "public" },
+            "origin_server_ts": 1679676912146,
+            "room_id": "!roomid:hs-c.localhost:49005",
+            "sender": "@creator:hs-c.localhost:49005",
+            "state_key": "",
+            "type": "m.room.join_rules",
+            "hashes": { "sha256": "fHTo5qMD0tLMEMANGd5kwh3GOk8a5wOVP5U0f+Q3f3w" },
+            "signatures": { "hs-c.localhost:49005": { "ed25519:1": "nludaLrT3J/6Ink4TomFjBeAS2pI9XrX4VBq5axXqdLWmmRXJ5UWzOyZKWBo2/Kjj6v8H4oPpurhldySCrLeCw" } }
+          } /* X event id: $lWiBmqqAmCrLeslJyrclIRArVc2aSsiQwkpeExK2U8I */,
+          {
+            "auth_events": [
+              "$HhL8VDbLxXnA20bDBotKPvN5nA9g3dQVd9Z4AdLt9wI",
+              "$5K5xj1rzu7bOXIA_Q2a2DRtnxImWW8i1pPpioD-XrFU",
+      …"""
+
+[mentions]
+mscs = [
+    2176,
+    2716,
+    3787,
+]
+endpoints = [
+    "client-server/joinRoom",
+    "server-server/makeJoin",
+    "server-server/queryInfo",
+    "server-server/queryRoomDirectory",
+    "server-server/sendJoinV2",
+]
+events = [
+    "m.room.create",
+    "m.room.join_rules",
+    "m.room.member",
+    "m.room.message",
+    "m.room.name",
+    "m.room.power_levels",
+]

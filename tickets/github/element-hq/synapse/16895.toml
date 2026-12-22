@@ -1,0 +1,168 @@
+repository = "element-hq/synapse"
+number = 16895
+title = "Synapse main worker locks up in sync_partial_state_room while persisting outliers"
+url = "https://github.com/element-hq/synapse/issues/16895"
+state = "closed"
+labels = []
+author = "ggogel"
+created_at = "2024-02-09T16:42:13Z"
+updated_at = "2024-03-12T15:07:37Z"
+body = """
+### Description
+
+I've noticed an issue on my homeserver when joining some large public rooms. I tested several rooms.
+
+These rooms are causing the issue:
+- #fdroid:f-droid.org
+- #ecips:matrix.org
+- #ipfs-chatter:ipfs.io
+
+Joining these similar large rooms works fine:
+- #jellyfin-troubleshooting:matrix.org
+- #jellyfin:matrix.org
+- #kubernetes:matrix.org
+
+First, the homeserver starts the partial sync and gets the state events from another homeserver. This works fine. Then it starts persisting these events. Shortly after, the main worker locks up, blocking any incoming connection. `Persisting x remaining outliers` is logged, then the log stops.
+
+I first noticed this because the main worker was constantly killed by Kubernetes due to the liveness probe set on `/health`. I tried to remove the liveness probe but even after 30 minutes, it didn't finish persisting the events.
+
+All clients lose connection to the server.
+
+### Steps to reproduce
+
+- Join one of the large public rooms listed above
+
+
+### Homeserver
+
+gogel.me
+
+### Synapse Version
+
+1.100.0
+
+### Installation Method
+
+Docker (matrixdotorg/synapse)
+
+### Database
+
+PostgreSQL (single server on K8s)
+
+I migrated from SQLite years ago
+
+### Workers
+
+Multiple workers
+
+### Platform
+
+Kubernetes
+Helm chart: https://artifacthub.io/packages/helm/ananace-charts/matrix-synapse
+values.yaml
+```
+matrix-synapse:
+  serverName: gogel.me
+  publicServerName: matrix.gogel.me
+  enable_registration: false
+  ingress:
+    annotations:
+      nginx.ingress.kubernetes.io/use-regex: "true"
+      nginx.ingress.kubernetes.io/proxy-body-size: 50m
+      kubernetes.io/ingress.class: nginx
+      nginx.ingress.kubernetes.io/upstream-hash-by: $http_x_forwarded_for
+  extraConfig:
+    max_upload_size: 50M
+    media_retention:
+      remote_media_lifetime: 30d
+    turn_uris: [ "turn:turn.gogel.me:3478?transport=udp", "turn:turn.gogel.me:3478?transport=tcp" ]
+    turn_shared_secret: "xxxxxxx"
+    turn_user_lifetime: 86400000
+    turn_allow_guests: true
+    email:
+      smtp_host: xxxxxxxx
+      smtp_port: 587
+      smtp_user: xxxxxx
+      smtp_pass: xxxxxxxx
+      require_transport_security: true
+      notif_from: "%(app)s homeserver <xxxx@gogel.me>"
+      app_name: matrix.gogel.me
+  postgresql:
+    enabled: true
+    auth:
+      password: xxxx
+      username: xxxxx
+      database: xxxxx
+    primary:
+      initdb:
+        args: "--lc-collate=C --lc-ctype=C"
+      persistence:
+        size: 64Gi
+      extendedConfiguration: |-
+        shared_buffers = 8GB
+        effective_cache_size = 16GB
+        work_mem = 128MB
+        maintenance_work_mem = 2GB
+        autovacuum_work_mem = 1GB
+        max_connections = 200
+  persistence:
+    enabled: true
+    accessMode: ReadWriteOnce
+    size: 64Gi
+  signingkey:
+    job:
+      enabled: false
+    existingSecret: matrix-synapse-signingkey
+    existingSecretKey: signing.key
+  workers:
+    default:
+      replicaCount: 3
+    generic_worker:
+      enabled: true
+    media_repository:
+      enabled: true
+      listeners: [media]
+      replicaCount: 1
+      strategy:
+        type: "Recreate"
+      csPaths:
+        - "/_matrix/media/.*"
+        - "/_synapse/admin/v1/purge_media_cache$"
+        - "/_synapse/admin/v1/room/.*/media"
+        - "/_synapse/admin/v1/user/.*/media"
+        - "/_synapse/admin/v1/media/"
+        - "/_synapse/admin/v1/quarantine_media/"
+        - "/_synapse/admin/v1/users/.*/media$"
+      paths:
+        - "/_matrix/media/.*"
+  synapse:
+    strategy:
+      type: "Recreate"
+    startupProbe:
+      failureThreshold: 30
+      tcpSocket:
+        port: 8008
+      httpGet: null
+      periodSeconds: 1
+      successThreshold: 1
+      timeoutSeconds: 1
+    readinessProbe: null
+    livenessProbe: null
+```
+
+### Configuration
+
+No unusual or experimental config options. No synapse modules. See the provided values.yaml.
+
+### Relevant log output
+
+```shell
+2024-02-09 15:59:16,108 - synapse.handlers.federation_event - 1690 - INFO - sync_partial_state_room-2-$aCnx8OjNdO_Fd74ZxCQEI1EXwqLkr0OynU0yD7akAGE-$pH9lk8e5fzXCbafTDdlIIXWZrx9pEhWnib0NKX6dj4U- Persisting 136364 remaining outliers: ['$--1iDJXV5FvFrdT60dRrgMQIYQXBbSyCyLDAUHsVJYQ', '$--UdJrmHk606c69XoQ0UkIhQXOAzOm1FMBnw03j5yv4', '$-0JOiFZFWU3j_8UgNrxXHewWd2Kotvhg5FOw8P9AXR8', '$-0NJlSuAyk3HLJrC-cRB61OioZvp7P3O4Cq0pi1OHAk', '$-187dTMhg_EUlD7SVyP3b1U-8Lf5pAubXNF7-odcKcM', ...]
+```
+
+
+### Anything else that would be useful to know?
+
+_No response_"""
+
+[mentions]

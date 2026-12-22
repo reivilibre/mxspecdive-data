@@ -1,0 +1,87 @@
+repository = "element-hq/synapse"
+number = 16830
+title = "Empty room history on new session after message redaction and purge history call"
+url = "https://github.com/element-hq/synapse/issues/16830"
+state = "closed"
+labels = []
+author = "szilardx"
+created_at = "2024-01-21T15:41:32Z"
+updated_at = "2024-05-31T10:11:00Z"
+body = """
+### Description
+
+I am writing a "message removal" script for a non federated server that will be used for compliance reasons.
+Let's say we want 3 month old messages removed from the server and also from the clients. I found that the only sure and convenient way to remove messages form clients is to get a user token through Admin API and  redact messages in the given room. The mass redact script works fine, but after running Purge History API call on that room, new sessions find that room empty, not containing the remaining message history.
+
+Thank you!
+
+### Steps to reproduce
+
+- take a config and db backup from the production server
+- restore config and db to local development copy (Docker)
+- login with an admin user - rooms, room history looks okay
+- select a room for testing - one to one message room with the admin and an another user
+- get a user auth token for the other user `POST /_synapse/admin/v1/users/<user_id>/login`
+- list all messages in the room `_synapse/admin/v1/rooms/${roomId}/messages?limit=10000&filter={%22types%22:[%22m.room.message%22]}&dir=b`
+- redact messages older than 3 month `_matrix/client/v3/rooms/${roomId}/redact/${eventId}/${randomUUID()`
+- up to this point everything is okay. Element clients already logged in show the redactions. New logins will load room history with the redaction info
+- run Purge History API call on the room, with the 'purge_up_to_ts' parameter being the timestamp 3 months ago `_synapse/admin/v1/purge_history/${roomId}`
+- checking the given room with existing Element login show no difference from the previous state. (I guess this is expected, as Purge History API call is a server cleanup call, not a redaction call, so Element clients are NOT expected to remove messages)
+- New Element login, or simply running "Clear cache and reload" is causing the purged room to behave weirdly:
+  - room history is totally blank
+  - when hitting search in the room, there is an up arrow with a green dot in the upper right corner. Pressing that will make the room show proper history. But navigation to an another room and coming back will make the room blank again. 
+  - New messages are showing, but they disappear when history is loaded with the previous method. So either history (as before the purge) or new messages (after the new login) are showing.
+- Doing this whole process without the redactions part - so only running Purge History API call results in proper operation:
+  - already logged in Element client shows the purged messages in the room history
+  - new login /  "Clear cache and reload" results in purged messages missing from room history - as expected
+
+### Homeserver
+
+local
+
+### Synapse Version
+
+1.99.0
+
+### Installation Method
+
+Docker (matrixdotorg/synapse)
+
+### Database
+
+PostgreSQL
+
+### Workers
+
+Single process
+
+### Platform
+
+Docker on MacOS as a testing environment.
+
+### Configuration
+
+I had to change this to enable mass redaction:
+rc_message:
+  per_second: 40
+  burst_count: 99999
+
+First I was trying this, but was still rate limited:
+rc_admin_redaction:
+  per_second: 40
+  burst_count: 99999
+
+### Relevant log output
+
+```shell
+Lots of log. Can send privately.
+```
+
+
+### Anything else that would be useful to know?
+
+I could not really figure out if this was an Element client or server issue. Maybe both. Client seems to get an empty response when getting messages for the given room on the new login.
+
+Edit: I just tested that enabling purge in the server config after the mass redaction results in the same behavior."""
+
+[mentions]

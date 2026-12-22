@@ -1,0 +1,91 @@
+repository = "element-hq/synapse"
+number = 17267
+title = "Backoffs and 429s on /keys/claim over federation causes UTDs"
+url = "https://github.com/element-hq/synapse/issues/17267"
+state = "closed"
+labels = [
+    "A-E2EE",
+    "O-Occasional",
+    "T-Defect",
+    "z-uisi",
+]
+author = "kegsay"
+created_at = "2024-06-05T13:14:15Z"
+updated_at = "2024-10-17T14:14:20Z"
+body = """
+### Description
+
+Debugging a UTD ([rageshake](https://github.com/matrix-org/element-ios-rageshakes/issues/29829)) and the cause of this appears to be `/keys/claim` failing with:
+```
+failures={"connecteu.rs": Object {"message": String("Not ready for retry"), "status": Number(503)}, "sw1v.org": Object {"message": String("Not ready for retry"), "status": Number(503)}}
+```
+
+This happens again 40 minutes later, which feels very wrong if the retry period is 40mins+.
+
+A long retry period like this will cause UTDs because the sender cannot claim the OTK for one or more of the device's recipients.
+
+The error message originates [here](https://github.com/element-hq/synapse/blob/fcbc79bb87d08147e86dafa0fee5a9aec4d3fc23/synapse/handlers/e2e_keys.py#L1614) which is called from [here](https://github.com/element-hq/synapse/blob/fcbc79bb87d08147e86dafa0fee5a9aec4d3fc23/synapse/handlers/e2e_keys.py#L743) for claiming keys. This calls through to the [transport layer](https://github.com/element-hq/synapse/blob/fcbc79bb87d08147e86dafa0fee5a9aec4d3fc23/synapse/federation/federation_client.py#L311) which does [post_json](https://github.com/element-hq/synapse/blob/fcbc79bb87d08147e86dafa0fee5a9aec4d3fc23/synapse/federation/transport/client.py#L678) which shows it can throw [NotRetryingDestination](https://github.com/element-hq/synapse/blob/fcbc79bb87d08147e86dafa0fee5a9aec4d3fc23/synapse/http/matrixfederationclient.py#L583).
+
+It seems to be thrown in [get_retry_limiter](https://github.com/element-hq/synapse/blob/fcbc79bb87d08147e86dafa0fee5a9aec4d3fc23/synapse/http/matrixfederationclient.py#L610) [here](https://github.com/element-hq/synapse/blob/fcbc79bb87d08147e86dafa0fee5a9aec4d3fc23/synapse/util/retryutils.py#L105). The retry interval controls the duration, which seems to be [persisted](https://github.com/element-hq/synapse/blob/fcbc79bb87d08147e86dafa0fee5a9aec4d3fc23/synapse/storage/databases/main/transactions.py#L198). This is loaded [here](https://github.com/element-hq/synapse/blob/fcbc79bb87d08147e86dafa0fee5a9aec4d3fc23/synapse/util/retryutils.py#L158) and is modified according to:
+```py
+                self.retry_interval = int(
+                    self.retry_interval
+                    * self.destination_retry_multiplier
+                    * random.uniform(0.8, 1.4)
+                )
+```
+
+The retry multiplier is a [configurable value](https://matrix-org.github.io/synapse/latest/usage/configuration/config_documentation.html#federation-1) and retry interval defaults to the min: `self.retry_interval = self.destination_min_retry_interval_ms`. So what's matrix.org's config?
+
+### Steps to reproduce
+
+I'm guessing:
+ - make your server go offline for a bit
+ - come back online
+ - have it not retry for ages?
+
+### Homeserver
+
+matrix.org
+
+### Synapse Version
+
+Whatever was running on May 30
+
+### Installation Method
+
+I don't know
+
+### Database
+
+postgres
+
+### Workers
+
+Multiple workers
+
+### Platform
+
+?
+
+### Configuration
+
+_No response_
+
+### Relevant log output
+
+```shell
+client-side:
+
+`2024-05-30 09:29:57.003 Element[7064:2329509] [MXCryptoSDK] DEBUG receive_keys_claim_response ... failures={"connecteu.rs": Object {"message": String("Not ready for retry"), "status": Number(503)}, "sw1v.org": Object {"message": String("Not ready for retry"), "status": Number(503)}}`
+```
+
+
+### Anything else that would be useful to know?
+
+
+Proposed solution here would be to ignore the backoff for `/keys/claim` requests, as if they fail it will definitely cause a UTD. If we don't want to do that, having a suitably low retry period (capped in the order of minutes) could be a viable alternative.
+
+Alternatively, I had assumed that Synapse cleared backoffs when the other HS sent something to matrix.org..? Surely this would have happened here?"""
+
+[mentions]
