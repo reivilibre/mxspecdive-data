@@ -1,0 +1,198 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-22T10:54:11Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:0de3db1a3229f81ecb01a3ec58ba046487df357a89898bb86a52f8592ed5b160"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "backoff-no-origin-on-storage-pressure"
+title = "Storage limits at capacity can be silently different between peers with no reconciliation"
+category = "unclear-wording"
+severity = "low"
+description = "At capacity, implementations MAY decline to admit new key evidence or new events, and MUST NOT evict event-backed bodies. The MSC says 'This is a difference in available evidence, not a difference in verification policy' and accepts divergence, but gives no way for peers to tell a transient capacity drop from an origin with no key, nor any retry for 'declined to admit'. It does not say whether a declined admission of a new body should count as a failed fetch for backoff purposes or whether the body may be retried. A peer under storage pressure could stay permanently unable to verify a room's history and its operators are not told which event is likely to fail. This is low, since it is explicitly allowed, but the boundary (when to retry declined admissions, how logged) is still guessable."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4499/text.md"
+heading = "storage-limits"
+prefix = """
+d and re-admitted if
+permitted. """
+exact = """
+At capacity, implementations MUST NOT evict a body needed to verify an accepted event they still retain; they
+MAY decline to admit new key evidence or new events instead."""
+suffix = " Event-backed bodies are exempt "
+start = 23602
+
+[[ambiguity]]
+id = "clamp-origin-fetched-or-receiver-fetched"
+title = "Which 'fetched' time the seven-day clamp uses when a payload is relayed via a notary"
+category = "unclear-wording"
+severity = "medium"
+description = "The clamp is 'no more than seven days from when it was fetched'. For a payload received from a notary, it was originally fetched by the notary from the origin, then relayed to the receiver. The MSC never says whether 'when it was fetched' is the notary's origin fetch time or the receiver's receipt time. A notary does not relay its own fetch time in a signed way; including the unmodified payload leaves the receiver no trustworthy way to know it. Clamping at receipt extends the seven-day revocation window for a payload the notary cached days earlier (the very thing the clamp exists to prevent: the current spec says 'the lesser of this field and 7 days into the future'), while clamping at origin-disclosed fetch time isn't implementable. State whether the clamp is measured from the receiver's observation time (and whether a notary responses's `valid_until_ts` should already reflect the notary's own clamp)."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4499/text.md"
+heading = "caching-keys"
+prefix = """
+-fetch timestamp alongside it.
+
+"""
+exact = "A cached response's lifetime MUST be clamped to no more than seven days from when it was fetched."
+suffix = """
+ Homeservers SHOULD
+refresh befo"""
+start = 2388
+
+[[ambiguity]]
+id = "include-historical-false-semantics"
+title = "Behaviour when include_historical is present with value false"
+category = "missing-schema"
+severity = "medium"
+description = "The two names may appear with Boolean values, and the notary MUST reject *conflicting* values with 400 `M_INVALID_PARAM`, which implies `{false}` or `{true, true}` are valid requests. The MSC never states what `include_historical: false` does. Presumably it is an ordinary query, but a supporting notary could read 'a requester may ask for retained history by adding ... include_historical' and either return history anyway, or reject an explicit false. Also states nothing about non-Boolean values (e.g. string, number) or about whether a single name with a non-Boolean value is `M_INVALID_PARAM`. Define the accepted shape and the effect for each combination, and update the OpenAPI query criteria schema in `keys_query.yaml` to describe the new properties instead of leaving them undocumented additional properties."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4499/text.md"
+heading = "notary-queries"
+prefix = ") to a key ID's query criteria. "
+exact = """
+A request MAY include both names only when their
+Boolean values agree; a notary MUST reject conflicting values with HTTP 400 and `M_INVALID_PARAM`."""
+suffix = """
+ A supporting notary
+MUST return"""
+start = 10745
+
+[[ambiguity]]
+id = "live-payload-freshness-wrong-clock-or-no-live-to-refresh"
+title = "Live-payload selection is empty without fresh responses and cannot self-repair"
+category = "undefined-behaviour"
+severity = "high"
+description = "X-Matrix authentication only considers payloads whose *clamped* `valid_until_ts` is at or after the receiver's current clock. That class is empty whenever the origin's own `valid_until_ts` has passed (no fresh response can be fetched), or the receiver's clock runs ahead of the origin's by more than the origin's validity margin (the spec only recommends origins 'should avoid returning responses that expire in less than an hour'). In that state every request from that origin fails authentication and goes through the refresh path on every request, even though a valid direct payload within the seven-day clamp is held and would have been accepted by the pre-MSC spec (which required `valid_until_ts >= origin_server_ts` for events only and did not time-gate request authentication). The MSC does not say whether a stale-but-within-clamp payload may authenticate a request, nor define how the requester is told (401?) or how often it may retry. Implementations must guess; users see losing federation because of small clock skew."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4499/text.md"
+heading = "event-and-request-verification"
+prefix = "ot by trying historical bodies. "
+exact = """
+Among admitted payloads for that origin whose clamped `valid_until_ts` is greater than
+or equal to the receiver's current time, select the live payload as follows"""
+suffix = ": if any were fetched directly f"
+start = 13991
+
+[[ambiguity]]
+id = "notary-coverage-of-kinds"
+title = "Notaries only retain payloads for bodies they retain, not all origin history"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The notary query section requires a notary to retain, and later return, at least one complete signed payload per body, and the historical query returns 'for each retained body under that key ID'. It does not require a notary to retain the *current* payload it serves, or payloads for bodies it evicted because of its own storage limit (the text openly allows evicting the only signed payload containing a body, which is the failure this MSC tries to avoid). It also does not say whether a notary that caches only the `current_payload` (the selection rule refers to `current_payload` and to 'retained payloads that list a retained body'; ordinary queries onto named IDs choose among them) must satisfy an ordinary query for a known key ID for which only historical payloads are retained; the ordinary query may return a historical payload (with a smaller `valid_until_ts`), and there is no minimum to reject it. Clarify that 'retained body' implies keeping any complete signed payload listing it, how long, and that a historical query per body covers bodies known only from `old_verify_keys` (there is no explicit rule that requires the notary to record a body first seen in `old_verify_keys` as a body with an active historical payload if one was seen)."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4499/text.md"
+heading = "notary-queries"
+prefix = "eturn the ordinary payload and, "
+exact = "for each retained body under that key ID, up to two distinct historical payloads:"
+suffix = """
+
+
+- the payload with the greates"""
+start = 10951
+
+[[ambiguity]]
+id = "notary-history-records-without-historical-evidence"
+title = "Notary is not required to record before answering historical queries"
+category = "undefined-behaviour"
+severity = "high"
+description = "A supporting notary MUST return, for each retained body under the queried key ID, historical payloads showing the greatest `valid_until_ts` that listed the body in `verify_keys` and the greatest `expired_ts` that listed it in `old_verify_keys`. But nothing requires a notary to start keeping those payrolls until it *supports historical queries*. Until a notary answers a query with `include_historical` it can keep only the current payload, then answer the first such query with the ordinary payload and no history: a requester cannot tell that notary apart from one that never saw earlier payloads, and a new notary gives no retroactive coverage. This directly undermines the MSC's stated reason for notary history (helping peers that never cached a key). The text says 'This applies to observations from the time the rule is deployed' only for bodies retained after a collision, and only says notaries 'MUST persist the complete origin-signed payloads required by [Notary queries](#notary-queries) for each body they retain', which is circular. Fix: require notaries to start recording historical maximums for all bodies immediately, before they advertise support."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4499/text.md"
+heading = "notary-queries"
+prefix = "HTTP 400 and `M_INVALID_PARAM`. "
+exact = """
+A supporting notary
+MUST return the ordinary payload and, for each retained body under that key ID, up to two distinct historical payloads:"""
+suffix = """
+
+
+- the payload with the greates"""
+start = 10893
+
+[[ambiguity]]
+id = "notary-response-authentication"
+title = "How a requester authenticates notary responses and which notaries are trusted"
+category = "undefined-behaviour"
+severity = "medium"
+description = "Step 5 of the acceptance rules says 'the notary signature is valid'. It does not say against which key, or which notaries may act as trusted sources. Direct fetches are authenticated by federation transport for the requested server name; notary responses are signed by 'the notary's own key' (a server the requester supposedly configured). The MSC never says notary keys must be fetched, cached or trusted directly (the pre-existing notary usage is authenticated by the requester's configured set of notaries). When a notary server's signed response is received, must the receiver establish the notary key via a direct fetch, remember pre-configured keys, or is any valid server signature on the response sufficient? If the notary signature is only checked 'against the notary's key', an attacker could run any server to forge payloads for arbitrary origins (precisely the compromise the MSC warns against); but if only configured direct-authenticated notaries are allowed the text should say so. Also undefined: whether a response from a notary that actually served an origin's payload directly (origin replayed by notary?) or not."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4499/text.md"
+heading = "accepting-key-responses"
+prefix = " for the requested server name. "
+exact = """
+For a notary
+   response, the notary signature is valid and the origin-signed payload is preserved unchanged."""
+suffix = """
+
+
+A payload that fails validatio"""
+start = 5446
+
+[[ambiguity]]
+id = "old-verify-keys-event-freshness"
+title = "In room version 5+, an active-listed body retired in the covering payload remains eligible past expired_ts?"
+category = "contradiction"
+severity = "medium"
+description = "The eligibility rule says for room versions 5 and later the receiver 'needs an admitted payload listing that exact body in `verify_keys` with `valid_until_ts >= T`', and that a body with an observed `expired_ts` is usable when `T <= expired_ts` and unusable when `T > expired_ts`. It does not say whether a retired body may be listed in `verify_keys` of a later payload (retirement rule says once `expired_ts` is observed it cannot be cleared by listing as active, so this can happen). Read together, `T > expired_ts` forbids use even if a payload covers T; the table confirms 'Body is unusable'. But for a body only ever seen in `old_verify_keys`, no admitted payload lists it in `verify_keys`, so the room v5 rule 'needs an admitted payload listing that exact body in `verify_keys`' can never be satisfied and the body can never verify an event, even though the whole point of `old_verify_keys` is to verify historical events. The intent is plainly that the freshness requirement applies only to unretired bodies, but the sentence does not say so. Implementers have had to add exceptions; state explicitly that a body with an observed `expired_ts` needs no covering `verify_keys` payload and is governed solely by `T <= expired_ts`."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4499/text.md"
+heading = "event-and-request-verification"
+prefix = """
+eplace this retirement
+  bound.
+"""
+exact = """
+- For an unretired body in room versions 5 and later, the receiver needs an admitted payload listing that exact body in
+  `verify_keys` with `valid_until_ts >= T`. If it has no such payload, it MUST refresh before accepting the signature.
+  If no covering payload can be obtained, the signer is `Unresolved`."""
+suffix = """
+
+- In room versions 1-4, `valid_"""
+start = 12989
+
+[[ambiguity]]
+id = "retry-cache-exemption-scope"
+title = "Permanent rejection cache exemption only for Failed events"
+category = "undefined-behaviour"
+severity = "medium"
+description = "Implementations that cache permanent rejections by event ID MUST exempt `Failed` events. The MSC also says an `Unresolved` event MUST NOT be permanently rejected, so one would expect `Unresolved` to be exempt as well; the sentence mentions only `Failed`. A receiver that saw an event signature verify against no eligible body (Unresolved because no retained key covers T) has every reason to keep a permanent 'already rejected' marker; if it did so, later evidence would never be applied. State explicitly that both `Unresolved` and `Failed` (and `Invalid` events whose auth signer was `Unresolved`) must be exempt from any permanent rejection or 'already processed' cache, and that once a rejection cache records a dependent rejected for its auth event's `Unresolved` status it too must be revisited."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4499/text.md"
+heading = "event-and-request-verification"
+prefix = """
+ted is a separate
+local error.
+
+"""
+exact = """
+Implementations that cache permanent rejections by event ID MUST exempt `Failed` events, so new evidence or a later
+presentation can trigger a fresh verification."""
+suffix = """
+
+
+For the same retained payloads"""
+start = 17399
