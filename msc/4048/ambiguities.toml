@@ -1,0 +1,281 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-22T10:50:03Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:5a065e6086eb56532f352fbf4afec100183c3f3a224e5bc8d40ee04bfe390251"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "auth-data-trust-not-defined-for-server"
+title = "Server acceptance rules for the new algorithm's auth_data are not defined"
+category = "undefined-behaviour"
+severity = "low"
+description = "The MSC says `auth_data` is the same as for `m.megolm_backup.v1.curve25519-aes-sha2`, but the server must make decisions for a new algorithm name: whether to accept a backup whose `algorithm` is `m.backup.v2.curve25519-aes-sha2` with `auth_data` from another algorithm, what `auth_data` content it should validate (the current OpenAPI schema for POST `/room_keys/version` lists only the v1 algorithm, so a server that follows the schema literally has no defined validation for the new algorithm name), and whether existing clients that do not know the new algorithm should see the backup. The MSC does not say whether legacy clients should be blocked or how they should react to a backup they do not understand."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4048/text.md"
+heading = "mbackupv2curve25519-aes-sha2"
+prefix = """
+ that cannot be authenticated.
+
+"""
+exact = "The `auth_data` is the same as with `m.megolm_backup.v1.curve25519-aes-sha2`."
+suffix = """
+
+
+The `session_data` is construc"""
+start = 2767
+
+[[ambiguity]]
+id = "authenticated-on-reupload"
+title = "Property stating a key is authenticated is not preserved on re-upload"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The definition of `unauthenticated` says a key is authenticated if it was downloaded from the backup 'where it is marked as authenticated, and the data can be authenticated'. Nothing states that a client re-uploading a key it downloaded from an authenticated backup (or received via a valid Olm `m.room_key` and marked authenticated) must omit `unauthenticated`, or whether an existing `unauthenticated: m.legacy-v1` is cleared after the key is authenticated. A client that copies a downloaded session verbatim will upload it with the old `unauthenticated` value, leaving it permanently marked untrusted in the new backup. Conversely, a client that authenticates a previously-unauthenticated key cannot tell whether it should remove the property or set it to `m.undefined`."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4048/text.md"
+heading = "mbackupv2curve25519-aes-sha2"
+prefix = """
+is is
+  `m.megolm.v1.aes-sha2`.
+"""
+exact = """
+- `unauthenticated`: (optional string) if not present, the key is considered to
+  be authenticated, that is, the device that uploaded the key to the backup"""
+suffix = """
+
+  believes that the key belongs"""
+start = 5253
+
+[[ambiguity]]
+id = "backup-mac-canonical-json-form"
+title = "Canonical JSON for unsigned sessions has no defined serialisation for the MAC input"
+category = "unclear-wording"
+severity = "medium"
+description = "The MAC is computed over the `session_data` encoded 'as would be done when signing JSON', referring to the Appendices' signing procedure. The signing procedure in the spec is defined for signed JSON objects and is typically implemented as a tree walk that drops `unsigned` and `signatures` and sorts keys; here the object being signed *is* the `session_data`, and the exact serialisation (in particular: are the unsigned and ephemeral keys included in the input? is the top-level `session_data` wrapper included? are numbers/HTML escapes normalised?) is not spelled out, so a client that computes the canonical JSON from the full `session_data` (including `unsigned`) and a client that serialises only the encrypted properties will produce different MACs for the same key and each will reject the other's keys. The MSC should state the exact input object for HMAC calculation."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4048/text.md"
+heading = "mbackupv2curve25519-aes-sha2"
+prefix = """
+property of the `session_data`.
+"""
+exact = """
+5. Encode the `session_data` as canonical JSON, as would be done when [signing
+   JSON](https://spec.matrix.org/unstable/appendices/#signing-details), and"""
+suffix = """
+
+   calculate the HMAC-SHA-256 M"""
+start = 3958
+
+[[ambiguity]]
+id = "backup-mac-excluded-from-mac"
+title = "`backup_mac` is excluded from the canonical JSON it authenticates"
+category = "contradiction"
+severity = "high"
+description = "Step 5 of `m.backup.v2.curve25519-aes-sha2` (and step 6 for `m.megolm_backup.v1`) says `backup_mac` is placed in the `unsigned` property. The next paragraph says that when verifying the MAC, `session_data` is re-encoded as canonical JSON including every property except `signatures` and `unsigned`. `unsigned` is therefore stripped, so `backup_mac` is computed over a JSON object that does not contain `backup_mac` at all — exactly the same data as when the MAC was computed before `backup_mac` was added. This leaves the MAC detached from the object that carries it: nothing in the MAC covers the `backup_mac` property itself, so its value is not bound to the ciphertext (`backup_mac` is not covered by its own HMAC input, and any value for it is as valid as the original). It also contradicts the stated intent that a MAC is 'calculated after encryption' and 'verified before decryption' — after stripping `unsigned` the input is only `ephemeral` and `ciphertext`. An implementer cannot tell whether the MAC input is supposed to include `unsigned` (and hence the `backup_mac` itself, which is circular) or whether `unsigned` should be stripped, and the two readings interoperate only by accident (the stripped version) or not at all."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4048/text.md"
+heading = "mbackupv2curve25519-aes-sha2"
+prefix = """
+ncorrect MAC,
+must be ignored.
+
+"""
+exact = """
+When verifying the MAC, the `session_data` is encoded as canonical JSON,
+following the procedure as when signing JSON.  That is, any additional
+properties, other than `signatures` and `unsigned`, are included.  By putting
+the MAC in `unsigned` this allows clients to reuse existing code used for
+serializing JSON for signing."""
+suffix = """
+
+
+The `SessionDataV2` has algori"""
+start = 4549
+
+[[ambiguity]]
+id = "backup-mac-not-checked-upload"
+title = "Server-side MAC verification on upload is an open FIXME"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC leaves it unresolved whether the server should compare `unsigned`.`backup_mac` when a client uploads a key, to decide whether to keep or replace an existing key. The current specification says the server compares `is_verified`, `first_message_index` and `forwarded_count`, but the server has no backup MAC key and cannot verify the HMAC, so it cannot distinguish an authenticated key from a forged one with a well-formed `backup_mac`. Two implementations could therefore either trust the client's `backup_mac` field (letting an attacker overwrite a good key by uploading a key with a lower index) or ignore it. Implementers need a definite rule on whether the server treats `backup_mac` at all."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4048/text.md"
+heading = "mmegolm_backupv1curve25519-aes-sha2"
+prefix = """
+d` property of `session_data`.
+
+"""
+exact = """
+FIXME: should the server compare the `unsigned`.`backup_mac` property when a
+client uploads a key to the backup, when deciding whether to keep the existing
+key or replace it with a new key?"""
+suffix = """
+
+
+To simplify logic, clients may"""
+start = 8904
+
+[[ambiguity]]
+id = "backup-mac-server-key-distribution"
+title = "No protocol for obtaining the backup MAC key when it is not in Secret Storage"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MAC key is defined as derivable from the backup decryption key, and the MSC says it 'can be shared' via Secret Storage under `m.megolm_backup.v1.mac`, but it does not say what a client should do when the decryption key is held by another device (e.g. a user who has multiple clients, or a bot granted write-only access). The 'Potential issues' section acknowledges that a client has no way of knowing which other clients hold the key, and does not resolve it. Without a defined distribution mechanism (a secret request, a device-to-device request, or writing to the backup version), a new device cannot upload keys to an authenticated backup, so its messages will not appear in other devices' backups. The MSC should either specify how a client asks for the MAC key or state that clients must derive it and that possession of the decryption key is required."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4048/text.md"
+heading = "proposal"
+prefix = """
+, "MATRIX_BACKUP_MAC_KEY", 32)
+
+"""
+exact = """
+The backup MAC key can be shared using [the Secrets
+module](https://spec.matrix.org/unstable/client-server-api/#secrets) using the
+name `m.megolm_backup.v1.mac`.  Note that if the backup decryption key (the"""
+suffix = """
+
+secret using the name `m.megolm"""
+start = 1779
+
+[[ambiguity]]
+id = "backup-sessiondata-schema-missing"
+title = "No schema for the v2 `session_data` / `SessionData` objects or backup algorithm"
+category = "missing-schema"
+severity = "medium"
+description = "The MSC defines `SessionDataV2`/`SessionData` in prose only and does not update the `BackedUpSessionData` definition or the `key_backup.yaml` OpenAPI algorithm enums, which remain limited to `m.megolm_backup.v1.curve25519-aes-sha2`. A server validating `auth_data` or clients consuming a v2 backup cannot tell whether unknown properties are allowed, whether `unauthenticated` is a string enum (`m.undefined`, `m.legacy-v1`, `m.forwarded_room_key`), or what `mac`/`backup_mac` types are. The examples in the `session_data` schema still use the v1 `mac` property. The affected schema files are `data/api/client-server/definitions/key_backup_session_data.yaml` and `data/api/client-server/key_backup.yaml`."
+
+[[ambiguity]]
+id = "backup-v1-v2-format-versioning"
+title = "When a `m.megolm_backup.v1.curve25519-aes-sha2` backup may be treated as v2 is optional"
+category = "unclear-wording"
+severity = "medium"
+description = "The MSC says clients 'may treat' `m.backup.v2.curve25519-aes-sha2`-format keys in a `m.megolm_backup.v1.curve25519-aes-sha2` backup as unauthenticated 'regardless of the presence or absence' of `backup_mac`. Because it is optional, one client may treat such keys as authenticated (when a valid MAC is present) while another always treats them as unauthenticated; the same key then appears as 'authenticated' in one client's UI and as untrusted in another. The paragraph also does not define what a `m.backup.v2...`-format key is when the backup's algorithm is the v1 name: is it a key uploaded with the v2 `session_data` layout (no `mac`, has `backup_mac`) into a v1 backup, and may the server accept it? The behaviour should be a MUST or a MUST NOT, with the algorithm consistency rule stated."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4048/text.md"
+heading = "mmegolm_backupv1curve25519-aes-sha2"
+prefix = """
+ or replace it with a new key?
+
+"""
+exact = """
+To simplify logic, clients may treat `m.backup.v2.curve25519-aes-sha2`-format
+keys with the same semantics as `m.megolm_backup.v1.curve25519-aes-sha2` keys
+when they are in a `m.megolm_backup.v1.curve25519-aes-sha2` backup.  That is,
+clients may treat all keys in a `m.megolm_backup.v1.curve25519-aes-sha2` backup
+as being unauthenticated, regardless of the presence or absence of the
+`unsigned`.`backup_mac` property in the cleartext `session_data` property."""
+suffix = """
+
+
+#### Migrating keys
+
+When migr"""
+start = 9095
+
+[[ambiguity]]
+id = "migrate-key-mac-missing"
+title = "Migration behaviour when the MAC is absent or invalid is ambiguous"
+category = "undefined-behaviour"
+severity = "medium"
+description = "For keys migrated from a `m.megolm_backup.v1.curve25519-aes-sha2` backup, keys without a `unsigned`.`backup_mac` or with an invalid MAC 'must have' `unauthenticated` set to `m.legacy-v1` and a `unsigned`.`backup_mac` added. It is not said whether this applies to keys that originally had an `unauthenticated` property (e.g. `m.forwarded_room_key` or a client-specific value): 'regardless of whether' says a value is set to `m.legacy-v1`, which would erase a more specific source, or whether the existing value is preserved when it is present. It is also not stated whether a client may add a *valid* `backup_mac` to a key that had none (which would make it look authenticated) or must only add an invalid one; the phrase 'a ... property added' has no value specified. Implementers will differ on whether migrated keys keep their `unauthenticated` source."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4048/text.md"
+heading = "migrating-keys"
+prefix = """
+property.
+
+#### Migrating keys
+
+"""
+exact = """
+When migrating keys from a `m.megolm_backup.v1.curve25519-aes-sha2` backup to a
+`m.backup.v2.curve25519-aes-sha2` backup, keys without a
+`unsigned`.`backup_mac` property in the cleartext `session_data` property, or
+with an invalid MAC, must have the `unauthenticated` property set to
+`m.legacy-v1` in the encrypted `SessionData`, regardless of whether the key
+originally had an `unauthenticated` property, and a `unsigned`.`backup_mac`
+property added to the cleartext `session_data`.  If the same backup decryption"""
+suffix = """
+
+key is used for the old and new"""
+start = 9577
+
+[[ambiguity]]
+id = "unauthenticated-java-naming"
+title = "Client-specific `unauthenticated` values use an undefined convention"
+category = "unclear-wording"
+severity = "low"
+description = "The MSC permits clients to create other values for `unauthenticated` 'using the Java package naming convention' and says clients should treat unknown values as `m.undefined`. The Matrix specification uses reverse DNS (`org.example.foo`) rather than Java package names, and no registry or validity rule is given. A client emitting e.g. `com.example.myclient` expects other clients to ignore it, but a strict implementation might send it back or strip it differently. This matters little today but is a divergence between implementations that produce and consume source values."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4048/text.md"
+heading = "mbackupv2curve25519-aes-sha2"
+prefix = """
+.  (FIXME: do we also want to
+  """
+exact = """
+encode the source of the key forward?)  Clients may create other values to
+  specify other sources, using the Java package naming convention; clients
+  should treat unknown values as `m.undefined`."""
+suffix = """
+
+
+For the `m.megolm.v1.aes-sha2`"""
+start = 6512
+
+[[ambiguity]]
+id = "unstable-migrate-room-keys-format"
+title = "Stable-name migration does not cover keys in legacy backups"
+category = "missing-limit"
+severity = "low"
+description = "The 'Migration to stable names' section says keys that use unstable property names should be re-uploaded using the stable names, including `org.matrix.msc4048.curve25519-aes-sha2`-format keys uploaded to `m.megolm_backup.v1.curve25519-aes-sha2` backups. It does not say whether the unstable algorithm name may be used in a backup's `auth_data`/`algorithm` while the backup is v1, nor how a server that does not recognise the unstable name should respond (the existing API returns 400 for a mismatched algorithm). Clients that accepted the unstable name during the MSC period may have written backups the stable-name protocol cannot read; the MSC should state how long the unstable names must be accepted."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4048/text.md"
+heading = "migration-to-stable-names"
+prefix = """
+of
+  `m.megolm_backup.v1.mac`.
+
+"""
+exact = """
+### Migration to stable names
+
+After this MSC is accepted, clients that understand the
+`org.matrix.msc4048.curve25519-aes-sha2` algorithm name should
+migrate the user to a backup using the accepted version of the
+`m.backup.v2.curve25519-aes-sha2` algorithm.  Keys that use the unstable
+property names should be re-uploaded using the stable names.
+
+This includes migrating
+`org.matrix.msc4048.curve25519-aes-sha2`-format keys uploaded to
+`m.megolm_backup.v1.curve25519-aes-sha2` backups."""
+suffix = """
+
+
+## Dependencies
+
+None
+"""
+start = 14195
