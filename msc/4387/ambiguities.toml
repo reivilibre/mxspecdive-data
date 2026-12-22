@@ -1,0 +1,281 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-22T11:21:07Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:b864eba467f6302394d0a4a2ae1817e6c97be1698108a0d5a9acfcbafe133a7e"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "endpoint-list-is-client-and-federation-mix"
+title = "The list of endpoints mixes Client-Server and Server-Server APIs, and omits related endpoints"
+category = "missing-schema"
+severity = "medium"
+description = "The MSC lists Client-Server endpoints alongside `POST /_matrix/federationv1/publicRooms`, but does not say whether `GET` publicRooms, the federated media download/thumbnail endpoints, or other read paths should also return `M_SAFETY`. More importantly, it allows 'other endpoints' to adopt the code but gives no rule for when a client may receive `M_SAFETY` on endpoints not in the list, so clients cannot know whether to parse the new fields from any 400 response or only the listed endpoints. A server returning `M_SAFETY` on, say, message search or alias creation is permitted by the prose but clients would not expect the `harms`/`expiry` fields there."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4387/text.md"
+heading = "proposal"
+prefix = """
+av3thumbnailservernamemediaid)
+
+"""
+exact = """
+Other endpoints, if not most of the Client-Server API, are likely good places to also receive this
+new error code capability."""
+suffix = " Future MSCs are expected to add"
+start = 2894
+
+[[ambiguity]]
+id = "error-message-required-not-in-schema"
+title = "`error` is required for `M_SAFETY` but the generic error schema only requires `errcode`"
+category = "missing-schema"
+severity = "low"
+description = "The MSC says the `error` message MUST be present for `M_SAFETY` responses. The current standard error schema (`definitions/errors/error.yaml`) has only `errcode` as required, and the common error response prose says that some `errcode`s define additional keys without providing one for `M_SAFETY`. The MSC does not state that a dedicated error schema (with `error`, optional `harms`, optional `expiry`) will be added to the OpenAPI definitions, nor whether `error` should be omitted when a client can render from `harms`. This leaves the API contract and validation incomplete."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4387/text.md"
+heading = "proposal"
+prefix = """
+searches for
+illegal material.
+
+"""
+exact = "When the server responds with `400 M_SAFETY`, the `error` message MUST be present."
+suffix = """
+ `harms` (described
+below) SHOUL"""
+start = 3763
+
+[[ambiguity]]
+id = "expiry-semantics-optionality"
+title = "Missing `expiry` means permanent, but `harms`/`expiry` are only SHOULD"
+category = "unclear-wording"
+severity = "medium"
+description = "The prose says `harms` and `expiry` SHOULD be present, and that a missing or null `expiry` means an effectively permanent result, but there is no MUST obligation or rule for what a client should do when the server provides no `expiry` at all versus `expiry: null` versus a past timestamp. Because the examples show both the omission and an explicit `null`, and the field is optional, clients cannot rely on any distinction; servers may choose either form. It is also unspecified what happens to a client that retries a 'permanent' request after an `expiry` timestamp or one whose `expiry` is in the past."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4387/text.md"
+heading = "proposal"
+prefix = "error` message MUST be present. "
+exact = """
+`harms` (described
+below) SHOULD also be present alongside `expiry` if applicable."""
+suffix = " `expiry` is the approximate uni"
+start = 3846
+
+[[ambiguity]]
+id = "expiry-timestamp-units-and-clock"
+title = "`expiry` is an approximate Unix millisecond timestamp, with no precision or server-clock guidance"
+category = "missing-limit"
+severity = "low"
+description = "The MSC defines `expiry` as an approximate Unix timestamp in milliseconds but gives no bounds on acceptable precision or clock skew, and tells clients not to assume the timestamp is precise. It does not specify behaviour when the timestamp is malformed, in the past, or absurdly far in the future, nor whether it is a deadline for a retry or an expected time when the condition clears. Implementations may compare client clocks with server clocks and display diverging countdowns."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4387/text.md"
+heading = "proposal"
+prefix = """
+bably get a different
+response. """
+exact = "Clients SHOULD NOT assume that the timestamp is precise."
+suffix = " If the same input is unlikely t"
+start = 4067
+
+[[ambiguity]]
+id = "federation-error-http-status"
+title = "Federation endpoint is listed with HTTP 400, but federation errors use 403 for refusals"
+category = "contradiction"
+severity = "medium"
+description = "The MSC says an `M_SAFETY` error has HTTP status 400 and applies it to `POST /_matrix/federationv1/publicRooms`, yet the current Server-Server API uses 403 for server-level refusals (e.g. joins, invites, and other `M_FORBIDDEN` responses). There is no guidance on whether a refusing homeserver answering a federated directory search returns 400 (as the MSC's own rule says) or 403 (as the rest of the federation API does), nor on what status the requesting server should expect. Implementations following the two readings will see different statuses, and requesting servers that special-case 403 will miss `M_SAFETY` (or treat a 400 as a bad request and retry differently)."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4387/text.md"
+heading = "proposal"
+prefix = """
+s)
+  (room directory searching)
+"""
+exact = "* [`POST /_matrix/federationv1/publicRooms`]"
+suffix = "(https://spec.matrix.org/v1.16/s"
+start = 1014
+
+[[ambiguity]]
+id = "federation-error-proxying"
+title = "Federation `M_SAFETY` proxying to clients has no mechanism or scope defined"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC mandates that `M_SAFETY` from federation requests be proxied to the associated client request(s), but does not say which federation calls have 'linked' client requests, how the remote error is carried back (e.g. as the request error, as an `error` field, or as a generic 502), or what a homeserver does when the remote server's error cannot be represented in a client response. It also does not address the common case where the client request is not a direct federation request, e.g. sending an event that the receiving server's policy rejects during later federation or `send_join`. Implementations would diverge on whether the error is propagated verbatim, trimmed, or replaced by `M_UNKNOWN`/`M_FORBIDDEN`, which is what clients see."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4387/text.md"
+heading = "proposal"
+prefix = """
+ invites, alias creation, etc.
+
+"""
+exact = """
+The `M_SAFETY` error should be proxied from federation requests to the associated Client-Server API
+request(s), if that federation request is linked to a client request."""
+suffix = """
+ Servers SHOULD trim the error
+t"""
+start = 3179
+
+[[ambiguity]]
+id = "harms-source-external"
+title = "Taxonomy of `harms` values is deferred to another unmerged MSC"
+category = "missing-schema"
+severity = "medium"
+description = "The allowable values for `harms` are said to be defined by MSC4456, which is not part of this MSC or the current specification. Without the list, a server implementing `M_SAFETY` cannot validate or emit harm identifiers, and clients cannot know which identifiers to recognise or how to render them; the examples use values such as `m.child_safety.csam`, `m.spam`, `m.spam.fraud`, `m.spam.flooding` and `m.violence.threats` that are not defined anywhere in the spec. The MSC should at least define the allowed form of harm strings (namespaced? `m.` prefix? fixed set?) and note that clients must tolerate unknown ones."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4387/text.md"
+heading = "proposal"
+prefix = """
+ This makes `expiry` optional.
+
+"""
+exact = "The allowable values for `harms` are defined by [MSC4456](https://github.com/matrix-org/matrix-spec-proposals/pull/4456)."
+suffix = """
+
+
+An example of a permanent fail"""
+start = 4339
+
+[[ambiguity]]
+id = "m-safety-vs-rate-limit"
+title = "Boundary with `M_LIMIT_EXCEEDED` and rate limiting is prose-only"
+category = "contradiction"
+severity = "low"
+description = "The security considerations say `M_SAFETY` must not replace `M_LIMIT_EXCEEDED`, and the proposal uses `M_SAFETY` with `expiry` for a temporary cooldown ('Try again in 5 minutes'). An implementer deciding whether a throttled request gets 429 `M_LIMIT_EXCEEDED` (with `Retry-After`) or 400 `M_SAFETY` (with `expiry`) has no test the server can apply: both are described as temporary, discouraging conditions. The result is that clients see different error codes for behaviour that looks the same."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4387/text.md"
+heading = "security-considerations"
+prefix = """
+h.
+
+## Security considerations
+
+"""
+exact = "This MSC should *not* be used as a replacement for [`M_LIMIT_EXCEEDED`](https://spec.matrix.org/v1.16/client-server-api/#rate-limiting)"
+suffix = """
+,
+which is an error code specifi"""
+start = 9184
+
+[[ambiguity]]
+id = "no-maximum-harms-list"
+title = "No limit on the number or size of entries in `harms`"
+category = "missing-limit"
+severity = "low"
+description = "The MSC allows multiple harms in the `harms` array and servers MAY omit it, but sets no maximum count or length for harm identifiers, and no rule for deduplication or ordering. A server can return an unbounded list and a client rendering each entry (as in the example loop) would have no limit to work with. This is a minor resource concern compared with other limits, but an implementer has to choose one."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4387/text.md"
+heading = "proposal"
+prefix = """
+ don't override the rendering.
+
+"""
+exact = "Multiple harms can be specified in the `harms` array"
+suffix = " to help indicate to the client "
+start = 6090
+
+[[ambiguity]]
+id = "safety-and-retry-after-header"
+title = "No guidance on HTTP retry headers or client retry behaviour for `M_SAFETY`"
+category = "missing-error"
+severity = "low"
+description = "`M_SAFETY` uses a JSON `expiry` field rather than the `Retry-After` header used for 429 responses, and the MSC does not say whether servers should also send `Retry-After`, whether clients should wait until `expiry` before retrying, or what a client should do with no `expiry`. The generic error handling section of the spec covers status codes and `errcode` but not this field, so clients necessarily implement their own policy."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4387/text.md"
+heading = "proposal"
+prefix = "ongside `expiry` if applicable. "
+exact = """
+`expiry` is the approximate unix
+timestamp in milliseconds for when the user can retry the request and probably get a different
+response."""
+suffix = " Clients SHOULD NOT assume that "
+start = 3929
+
+[[ambiguity]]
+id = "trim-error-unspecified"
+title = '"Trim the error to the schema" does not define what may be dropped'
+category = "unclear-wording"
+severity = "medium"
+description = "Servers SHOULD trim a proxied `M_SAFETY` error to the schema described by the MSC, but the schema is only sketched in prose and examples. It does not say which fields may be stripped (e.g. `error`, `harms`, `expiry`, or the harm identifiers), whether an error with a schema-invalid `harms` value or non-integer `expiry` should be rejected or reduced to `M_FORBIDDEN`/`M_UNKNOWN`, or whether unknown harm values are to be removed before sending to clients. Two servers proxying the same remote error could give clients different payloads, and a client's handling of harm identifiers is unspecified for server-authored strings."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4387/text.md"
+heading = "proposal"
+prefix = " is linked to a client request. "
+exact = """
+Servers SHOULD trim the error
+to the schema described by this MSC before sending it to clients."""
+suffix = """
+
+
+`M_SAFETY` is used when the se"""
+start = 3349
+
+[[ambiguity]]
+id = "unstable-prefix-harms-definition"
+title = "Unstable prefix applies to error codes, but the unstable form of `harms` identifiers is unspecified"
+category = "unclear-wording"
+severity = "low"
+description = "The unstable prefix section says implementations should return `ORG.MATRIX.MSC4387_SAFETY` and that `harms` should contain both unstable and stable variants of relevant harms, but it does not define the unstable prefix for harm identifiers (e.g. `ORG.MATRIX.MSC4456.M_SPAM` or another form), nor whether `M_SAFETY` and `ORG.MATRIX.MSC4387_SAFETY` must appear together on the same response or are alternatives. Without an exact format, servers and clients implementing the unstable period cannot agree on what a `harms` entry looks like."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4387/text.md"
+heading = "unstable-prefix"
+prefix = """
+an action.
+
+## Unstable prefix
+
+"""
+exact = """
+While this proposal is not considered stable, implementations should use `ORG.MATRIX.MSC4387_SAFETY`
+instead of `M_SAFETY`."""
+suffix = """
+
+
+When transitioning from unstab"""
+start = 9576
+
+[[ambiguity]]
+id = "unstable-transition-deadline"
+title = "The 3-month unstable-prefix transition is a SHOULD-style deadline with no defined start point"
+category = "unclear-wording"
+severity = "low"
+description = "The MSC tells implementations not to spend longer than 3 months returning unstable prefixes after the relevant spec release, but does not say when that clock starts (spec release date, changelog entry, or first stable-capable release), what happens to clients that keep sending/reading unstable error codes after that period, or whether servers may stop accepting requests involving unstable `harms` entries. It also conflicts slightly with the preceding bullet saying servers 'should' return the unstable error code for a short while after the error becomes stable."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4387/text.md"
+heading = "unstable-prefix"
+prefix = """
+`, for maximum client support.
+
+"""
+exact = """
+Implementations should not spend longer than 3 months after the relevant spec release returning unstable
+prefixes alongside stable ones."""
+suffix = " Completing the transition soone"
+start = 10057
