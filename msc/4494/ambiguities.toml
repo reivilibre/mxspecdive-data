@@ -1,0 +1,114 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-22T11:30:23Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:f0efa6e71a470d04f54041512b03cc9842966eef841884ecbd5aec06afc64243"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "error-response-for-deny-public"
+title = "Error code, status and detail not specified for `deny_public` rejections"
+category = "missing-error"
+severity = "medium"
+description = "The proposal requires the homeserver to reject the invitation but does not state the Matrix error code or HTTP status, nor what detail is returned to the inviter (and hence over federation to the inviter's server). MSC4380 uses HTTP 403 with `M_INVITE_BLOCKED`; an implementer has to guess whether to reuse `M_INVITE_BLOCKED`, return `M_FORBIDDEN`, or use a new code, and whether the error message may reveal that the rejection was due to the invitee's invite settings, their shared-room list, or ordinary room permissions. Error details are forwarded to the inviter's homeserver and clients, so the answer is observable and can leak the invitee's room membership if written carelessly. Different implementations will return different codes and details for the same situation."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4494/text.md"
+heading = "proposal"
+prefix = "join rule that is not `public`, "
+exact = "the homeserver MUST reject the invitation"
+suffix = """
+. Otherwise,
+the invite is permi"""
+start = 2296
+
+[[ambiguity]]
+id = "knock-join-rules-allowed-as-private"
+title = "`knock` and `knock_restricted` join rules are treated as non-public"
+category = "contradiction"
+severity = "medium"
+description = "The proposal says `deny_public` allows invites when the invitee and inviter share a room with a non-public join rule, explicitly listing `knock` and `knock_restricted` alongside `invite` and `restricted`, yet the stated goal is to limit invites to rooms with 'higher membership standards' and resist scrapers who can freely join rooms and read member lists. A `knock` room is precisely a room anyone may request to join, and its room list is as enumerable as any directory-listed room (the room directory exposes `join_rule: knock`). An implementer following the literal list admits invites from users who merely knocked on a room's member list; one following the stated security goal excludes knock rooms. The two readings differ visibly for users (spam via knockable rooms versus rejected legitimate invites)."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4494/text.md"
+heading = "proposal"
+prefix = """
+those which share a room with a
+"""
+exact = "non-`public` join rule (i.e. `invite`, `knock`, `restricted`, or `knock_restricted`)"
+suffix = """
+, which are
+typically room with """
+start = 1661
+
+[[ambiguity]]
+id = "shared-room-membership-definition"
+title = "No definition of when the invitee and inviter 'share' a room"
+category = "unclear-wording"
+severity = "high"
+description = "The check is described as filtering 'the mutual rooms the invitee and inviter share' and allowing the invite if any such room has a non-public join rule. It is not stated whether the inviter must currently be joined (rather than invited, knocked, banned or having left), nor whether the invitee must currently be joined, nor whether a room the invitee has left still counts because the inviter remains a member, nor what happens when the inviter's membership is stale or only partially known to the invitee's homeserver. These readings give different answers for common cases: an inviter who joined and then left or was kicked from the invitee's private room would still be allowed by a server scanning the invitee's room history, but denied by a server requiring current shared membership. Security depends on the check; the MSC does not specify the membership conditions or the state snapshot to use."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4494/text.md"
+heading = "proposal"
+prefix = """
+ invite blocking
+configuration, """
+exact = "the server will filter the mutual rooms the invitee and inviter share"
+suffix = """
+. If none of
+them have a join ru"""
+start = 2170
+
+[[ambiguity]]
+id = "sources-of-room-state-and-federation"
+title = "Which room state the homeserver may use and whether remote state is fetched"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The proposal does not say how the invitee's homeserver determines the set of shared rooms and their join rules, particularly when the inviter is on another server and the shared room is hosted on a third server. Existing Matrix APIs do not let a server query another server for a user's room memberships or for arbitrary room join rules without leaking those memberships. An implementer might consult only locally stored room state (which may be incomplete or stale, and may lack rooms the user left), or invent federation queries, or use the public room directory. These differ in results and in privacy: querying remote servers reveals which rooms the invitee is in to the inviter's or third-party servers. The MSC should state that the check uses state the invitee's homeserver already holds and what to do when that state is unavailable."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4494/text.md"
+heading = "proposal"
+prefix = """
+
+configuration, the server will """
+exact = "filter the mutual rooms the invitee and inviter share"
+suffix = """
+. If none of
+them have a join ru"""
+start = 2186
+
+[[ambiguity]]
+id = "third-party-invites-and-create-room-self-share"
+title = "Third-party invites and whether the new room counts for `createRoom` invites"
+category = "undefined-behaviour"
+severity = "low"
+description = "The proposal does not mention third-party invites (`third_party_invite` membership events, which are sent by a server other than the inviting user's) or guest invites, so it is unclear whether they are subject to `deny_public` or bypass it. It also does not address the common flow of creating an invite-only room and inviting the target in the same request: the new room is itself a room with a non-public join rule that the inviter joins at creation, so if the room is considered among the rooms the two users share, the invite succeeds, whereas if the check is done before the room's state exists it fails. The MSC does not say which; the existing invite-blocking spec mentions `createRoom` but not this ordering question."
+
+[[ambiguity]]
+id = "unknown-join-rule-and-missing-state"
+title = "Handling of unknown join rules or rooms without visible join rules"
+category = "undefined-behaviour"
+severity = "medium"
+description = "Only `public` is excluded; the membership ruleset in the current spec also allows `private` (reserved, no meaning) and future values, and a homeserver may not have `m.room.join_rules` state for every room a user has joined (e.g. very old rooms, room versions without join rules, or rooms learned through partial state). The proposal does not say whether such an unknown or missing rule counts as 'not public' (allowing the invite) or as failing the check (rejecting it). Because join rules are set by the room creator (an attacker can create a room with an arbitrary rule value and invite the target), choosing fail-open lets an attacker bypass `deny_public` by creating a room with an unrecognised join rule or simply not setting one in a room version where that is possible; choosing fail-closed rejects invites from rooms whose rule could not be determined. Implementers will diverge and one choice is a bypass."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4494/text.md"
+heading = "proposal"
+prefix = """
+ inviter share. If none of
+them """
+exact = "have a join rule that is not `public`, the homeserver MUST reject the invitation."
+suffix = """
+ Otherwise,
+the invite is permit"""
+start = 2257
