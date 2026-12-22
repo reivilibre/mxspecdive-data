@@ -1,0 +1,168 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-22T11:20:52Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:bdff653d9be64fe436782b55e9a3b6f6f2fd263700115344afa8439564723d94"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "early-member-leave-check"
+title = "Early-member 'left' rule reads the progress state inverted"
+category = "unclear-wording"
+severity = "medium"
+description = "The amended requirement says: if there is an m.rtc.member leave event sent by the user after the invite, 'the user has an m.rtc.invite_progress entry for the invite with that member.id and state ringing'. Read literally this asks whether a ringing entry exists, not whether its current state is ringing. Under the ephemeral map there is at most one entry per (sender, type, sticky_key), so a device that reported ringing and then answer has state 'answer'; the literal clause then fails and the leave is treated as 'answered and left', the opposite of the stated intent ('an early member leaving again does not count as having answered and left'). The intended condition must be that the entry's current state is ringing. It is also unclear whether 'an m.rtc.member event ... for the slot' means the event currently joined at the time of the leave (ephemeral-map winner) or any leave event in the timeline."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4566/text.md"
+heading = "answering-and-early-media"
+prefix = """
+ the invite as defined above.
+- """
+exact = """
+If there is an `m.rtc.member` event sent by the user in the ephemeral sticky events map that has a
+  membership of `leave` for the slot and whose `origin_server_ts` is greater than that of the invite
+  event, the user has an `m.rtc.invite_progress` entry for the invite with that `member.id` and
+  `state` `ringing`."""
+suffix = " That is, an early member leavin"
+start = 10632
+
+[[ambiguity]]
+id = "invite-progress-ordering-behaviour"
+title = "No rule for duplicate or backwards progress reports"
+category = "undefined-behaviour"
+severity = "low"
+description = "'Progress only moves forward' is stated, but the MSC does not say what a receiver does with an out-of-order report (ringing arriving after answer, a failure after answer for the same member_id), a duplicate report from the same device, or how clients that do not implement the [MSC4354] ephemeral-map tie-break choose between two progress events with the same sticky_key and different origin_server_ts. It is also not stated whether progress sent by a device that is no longer in the room (or whose membership changed) is accepted."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4566/text.md"
+heading = "invite-progress"
+prefix = """
+   "sip_status": 180
+  }
+}
+```
+
+"""
+exact = """
+Progress only moves forward. `ringing` may be followed by `answer` or by one of the failure states,
+and a device SHOULD send each state at most once per invite."""
+suffix = " Devices SHOULD NOT report progr"
+start = 6925
+
+[[ambiguity]]
+id = "invite-progress-schema"
+title = "m.rtc.invite_progress has no JSON schema, only a prose bullet list"
+category = "missing-schema"
+severity = "medium"
+description = "The event description is given only as a bullet list and one example. It is not stated that unlisted top-level content properties are forbidden or allowed, whether reason has a maximum length (and what happens with very long SIP status lines), the bound or sign of sip_status (SIP codes are 100-699) and q850_cause (0-255), whether state is a closed enum that future proposals may extend, or whether the reason object must be present with a failure state. Without a schema, senders and validators differ on what is well-formed, and clients cannot reliably reject malformed or spoofed progress."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4566/text.md"
+heading = "invite-progress"
+prefix = """
+c/rfc3398
+
+### Invite progress
+
+"""
+exact = "The schema of `m.rtc.invite_progress` is as follows:"
+suffix = """
+
+
+- `m.relates_to` (required, ob"""
+start = 4941
+
+[[ambiguity]]
+id = "progress-sticky-duration-shorter"
+title = "Progress sticky duration may be shorter than the invite it reports on"
+category = "undefined-behaviour"
+severity = "medium"
+description = "Only a SHOULD ('SHOULD NOT be smaller than the lifetime of the invite it reports on') is given. If a device sends a shorter duration, [MSC4354] tie-breaking (highest origin_server_ts + sticky.duration_ms) can let an earlier progress event with the same key win over the new one, so the inviter sees stale state (e.g. ringing after answer, or busy after the user answered on another device). The MSC does not say whether the device must re-send with the remaining invite lifetime or how a receiver resolves a losing replacement."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4566/text.md"
+heading = "stickiness-and-encryption"
+prefix = """
+ associated
+delivery guarantee. """
+exact = """
+The sticky duration of an `m.rtc.invite_progress` event SHOULD NOT be smaller
+than the `lifetime` of the invite it reports on"""
+suffix = ", and the sticky duration of an "
+start = 11791
+
+[[ambiguity]]
+id = "progress-sticky-key"
+title = "invite_progress sticky_key is not a member.id, but member events key by member.id"
+category = "contradiction"
+severity = "high"
+description = "Progress events are keyed in the ephemeral sticky map by (sender, type, sticky_key) = (sender, m.rtc.invite_progress, invite_id|member_id), while m.rtc.member events are keyed by (sender, m.rtc.member, member_id) because [MSC4143] requires m.rtc.member's sticky_key to equal member.id. The early-member definition, the amended 'not yet acted' rule and the leave rule all say the user has an m.rtc.invite_progress entry 'with that member.id' / 'from that user', which under the ephemeral-map algorithm is a different map key from the entry the device actually wrote. A receiver that walks the map looking up member.id finds nothing (so every join, including a bridge's early-media join after ringing, is read as an answer); a receiver that strips the invite-ID prefix must apply an unstated rule. This is the central answer-versus-early-media decision, so implementations will diverge and interoperability breaks."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4566/text.md"
+heading = "invite-progress"
+prefix = """
+tly as `member.id` has to be.
+- """
+exact = """
+`sticky_key` (required, string): The event's sticky key as per [MSC4354]. MUST be equal to the
+  event ID of the `m.rtc.invite` event, followed by `|`, followed by `member_id`."""
+suffix = """
+ As the ephemeral map
+  is keyed"""
+start = 5488
+
+[[ambiguity]]
+id = "receiver-target-definition"
+title = "'targeted by the referenced invite' is used but never defined here"
+category = "unclear-wording"
+severity = "medium"
+description = "Receivers MUST ignore m.rtc.invite_progress and m.rtc.decline events whose sender is not 'targeted by the referenced invite'. Targeting (the invite's mentions/room recipients) is defined only in [MSC4075] and this MSC does not restate whether it means the invite's m.mentions or room membership, nor how a receiver treats a sender who is a room member but not mentioned, or a mentioned user who has left the room since the invite. A client that accepts progress from any room member will accept forged outcomes from a bystander; one that requires current room membership will drop legitimate late progress from a device/user who has left."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4566/text.md"
+heading = "early-media"
+prefix = """
+a ringing phone from a person.
+
+"""
+exact = """
+Receivers MUST ignore `m.rtc.invite_progress` and `m.rtc.decline` events whose sender is not targeted
+by the referenced invite (see [security considerations])."""
+suffix = """
+
+
+[RFC 3960]: https://www.rfc-ed"""
+start = 20585
+
+[[ambiguity]]
+id = "unstable-prefix-gaps"
+title = "Unstable identifiers missing for some content keys and state values"
+category = "missing-schema"
+severity = "low"
+description = "The unstable prefix table maps the event type, member_id, answer/no_answer, decline_reason, withdraw_reason and sip_status/q850_cause, but gives no unstable names for the content keys sticky_key, state, reason, member.id-related fields in this event, or for the states ringing, busy and unreachable (only answer/no_answer are listed). It also does not say whether the unstable form is used for the content keys inside both stable and unstable event types. Implementations that need to interwork before stabilisation cannot tell which field names to emit or accept."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4566/text.md"
+heading = "unstable-prefix"
+prefix = """
+g.matrix.msc4566.q850_cause` |
+
+"""
+exact = """
+The unstable identifier for `m.rtc.invite_progress` uses the number of [MSC4075] because the event
+was first implemented as part of that proposal before being split out into this one."""
+suffix = """
+ The states
+`ringing`, `busy` an"""
+start = 38688
