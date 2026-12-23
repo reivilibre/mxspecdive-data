@@ -1,0 +1,203 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-23T02:01:38Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:ebb5699610c504c3c228c479bd7fc3960eb1e70f5d5df813cb76da6bb64c4543"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "federation-not-affected"
+title = "Whether gaps affect federation or state resolution is unstated"
+category = "undefined-behaviour"
+severity = "low"
+description = "The proposal touches only the client-server `/messages` response. It does not state that gaps are purely a client-facing view and that federation backfill, `/get_missing_events`, state resolution and the `prev_batch` semantics of `/sync` are unchanged. An implementer might reasonably wonder whether a gap should be reflected in `limited` timeline responses from `/sync` or whether the tokens are the same kind as `prev_batch` and therefore valid federation pagination tokens."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3871/text.md"
+heading = "security-considerations"
+prefix = """
+.
+
+
+## Security considerations
+
+"""
+exact = "Only your own homeserver controls whether a gap is added to the `/messages`"
+suffix = """
+
+response so there shouldn't be """
+start = 12660
+
+[[ambiguity]]
+id = "filtered-events-not-gaps"
+title = "Whether events hidden by `filter` count as gaps is not stated"
+category = "undefined-behaviour"
+severity = "low"
+description = "`/messages` accepts a `filter`, so the server can have events it deliberately does not return. The MSC says a gap is where 'those homeservers are unreachable and no one else knows about the event', implying filtered-out events are not gaps, but a server that treats any missing event in the linearised DAG (including filtered ones) as a gap would report gaps that are not really gaps, or clients might show gap markers where a filter simply hid messages. This should be stated explicitly."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3871/text.md"
+heading = "proposal"
+prefix = "field is an array of `GapEntry` "
+exact = "indicating where missing events in the"
+suffix = """
+
+timeline are as defined below.
+"""
+start = 1881
+
+[[ambiguity]]
+id = "gap-only-token-error-handling"
+title = "Errors and behaviour when a gap token is rejected or the gap cannot be fetched are undefined"
+category = "missing-error"
+severity = "low"
+description = "Nothing says what happens when a server cannot fill a gap from `prev_pagination_token`/`next_pagination_token` (e.g. the referenced events are still unreachable), whether it must return the same `GapEntry` again or a different response, whether tokens that have expired or were never issued return `M_INVALID_PARAM` or some other error, or whether there is a retry rate limit. Since the stated purpose is to let clients 'retry fetching', the behaviour of retries and error codes matters for client UI and for avoiding hammering servers."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3871/text.md"
+heading = "msc3871-gappy-timeline"
+prefix = """
+ication of where
+the gaps are.
+
+"""
+exact = "This way, clients know where they are missing events and can even retry fetching"
+suffix = """
+
+by perhaps adding some UI to th"""
+start = 778
+
+[[ambiguity]]
+id = "gaps-data-model-and-ordering-undefined"
+title = "What `gaps` entries describe, which way their tokens point, and how they are ordered is unclear"
+category = "unclear-wording"
+severity = "high"
+description = "The body defines a `GapEntry` as an `event_id` plus a token 'before the given `event_id` in the `chunk`' and a token 'after the given `event_id` in the `chunk`', and says omitting a token 'just means there is no gap on this side'. In the examples, however, an entry is emitted for every event that has a missing predecessor in the DAG, and the tokens are the gap's own boundaries (the `prev_events` side and the known continuation on the other side), not positions next to the event in the returned `chunk`. In `/messages?dir=b` the entry for `$corge` (the first event in `chunk`) carries the caller's own `from` token `t6` as `prev_pagination_token`, which can be neither 'before the given event_id in the chunk' nor a place to paginate to fill the gap. A server reading the table could omit entries whose gap does not sit inside the chunk, or emit tokens around the event's position; a client cannot tell which interpretation a server used, so retries may re-fetch the same events endlessly or skip the gap. The examples also list `gaps` in request order (reverse-chronological for `dir=b`, chronological for `dir=f`) while the entries themselves are tied to DAG direction; the ordering is not stated, and the example responses are not valid JSON (missing commas after the `chunk` arrays and trailing commas)."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3871/text.md"
+heading = "gapentry"
+prefix = "` | string | Pagination token | "
+exact = "A pagination token that represents the spot in the DAG before the given `event_id` in the `chunk`."
+suffix = " Omitting this field just means "
+start = 2479
+
+[[ambiguity]]
+id = "gaps-with-limit-and-filter"
+title = "Interaction of `gaps` with `limit`, `filter`, `to` and the response `end` token is undefined"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The examples are one-shot responses with no `start`/`end` tokens and no `limit`. Not specified: whether `limit` counts only events or also gaps; whether a gap encountered mid-pagination is surfaced as a `GapEntry` or by halting the page at the gap and returning the gap as `end`; whether a filter that removes all events leaves gaps that are or are not reported; and how `to` bounds the chunk and the gaps. Clients receiving a chunk that stops at a gap cannot tell whether the gap is fully described by `gaps` or whether the `end` token itself points into a gap, and servers could return different chunk boundaries for the same request, producing different client state."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3871/text.md"
+heading = "200-response"
+prefix = """
+- | ---
+`gaps` | `[GapEntry]` | """
+exact = "A list of gaps indicating where events are missing in the `chunk`"
+suffix = """
+ | no
+
+
+#### `GapEntry`
+
+key | t"""
+start = 2150
+
+[[ambiguity]]
+id = "no-gap-in-response-shape"
+title = "Whether `gaps` may be omitted or present but empty is not specified, and the unstable prefix aliasing is unclear"
+category = "missing-schema"
+severity = "low"
+description = "`gaps` is marked optional, but the MSC does not say whether a server that supports the feature should omit the field when there are no gaps, or return an empty array, nor whether `gaps` is a top-level sibling of `chunk` only (not part of `RoomEvent` etc.). On the unstable prefix: it says 'the `gaps` field can be used as `org.matrix.msc3871.gaps`', which is ambiguous between replacing the field (there is then no stable `gaps` field) and duplicating it, and whether each `GapEntry`'s property names (`event_id`, `prev_pagination_token`, `next_pagination_token`) are prefixed."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3871/text.md"
+heading = "unstable-prefix"
+prefix = """
+omething.
+
+
+## Unstable prefix
+
+"""
+exact = "While this feature is in development, the `gaps` field can be used as"
+suffix = """
+
+`org.matrix.msc3871.gaps`
+
+### """
+start = 12872
+
+[[ambiguity]]
+id = "pagination-token-dependencies"
+title = "Which pagination tokens can be used with `/messages`, and whether they stay valid, is unspecified"
+category = "missing-schema"
+severity = "high"
+description = "The tokens placed in `GapEntry` are whatever tokens the server has for positions in the DAG that are not events it returned (the missing events' `prev_events`). The spec only says `from` accepts a `prev_batch`/`next_batch` from `/sync` or an `end` token from a previous `/messages`, and that servers are not required to accept a `start` token, and the DAG positions of the gaps may never have been exposed as a `/sync` batch token. Nothing says these tokens must be accepted as `from` on `/messages`, in either direction, nor whether they may expire (as `/sync` tokens do). If clients cannot rely on them the whole retry mechanism fails; if a server accepts them only for the original direction, a client wanting to fill from the other side (the stated motivation) cannot. The request does not say whether `/messages` should behave differently when the client supplies such a token."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3871/text.md"
+heading = "messages-response-examples"
+prefix = """
+city:0.8,fill:transparent;
+```
+
+"""
+exact = "The idea is to be able to keep paginating from"
+suffix = """
+
+`prev_pagination_token`/`next_p"""
+start = 3644
+
+[[ambiguity]]
+id = "root-of-timeline-gap-unrepresented"
+title = "No way to indicate the absence of events at the oldest or newest end of the chunk"
+category = "undefined-behaviour"
+severity = "medium"
+description = "A chunk can begin or end with an event whose `prev_events` point to events the server does not have (the example diagram marks the oldest and newest positions as gap events), and a gap can lie below the last event returned. Because every `GapEntry` is anchored on an `event_id` returned in the chunk and the token omissions are defined as 'no gap on this side', the examples in fact put the caller's `from` token in the entry for the first/last event and leave any gap beyond the end of the chunk unrepresented. There is no defined entry for a gap at the start or end of the chunk (the rejected alternative explicitly allowed a null anchor; the proposal does not). Implementations will disagree on whether to emit an entry for the boundary event and with which token, and clients cannot learn that the oldest event returned itself has missing ancestors."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3871/text.md"
+heading = "gapentry"
+prefix = """
+red
+--- | --- | --- | --- | ---
+"""
+exact = "`event_id` | string | Event ID | The event ID indicating the position in the `/messages` `chunk` response  | yes"
+suffix = """
+
+`prev_pagination_token` | strin"""
+start = 2312
+
+[[ambiguity]]
+id = "unstable-flag-conditionality"
+title = "Client detection rule requires an `unstable_features` flag without explaining what servers must do when they expose the stable field under an older spec version"
+category = "unclear-wording"
+severity = "low"
+description = "The MSC requires clients to check for `org.matrix.msc3871` until merged (`org.matrix.msc3871.stable` after merge, then the spec version), and requires the unstable prefixes 'during this time'. It does not say whether a server must advertise the flag for the flag to be meaningful, i.e. whether a server that returns the stable `gaps` field under a pre-MSC spec version without the flag is non-conforming, nor whether a server may return `org.matrix.msc3871.gaps` when the `org.matrix.msc3871` flag is absent (or return `gaps` when `org.matrix.msc3871.stable` is absent). Clients that follow the rule could miss the field entirely or see both forms."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3871/text.md"
+heading = "while-the-msc-is-unstable"
+prefix = """
+rt clients should check for the
+"""
+exact = "presence of the `org.matrix.msc3871` flag in `unstable_features` on `/versions`."
+suffix = """
+
+Clients are also required to us"""
+start = 13074
