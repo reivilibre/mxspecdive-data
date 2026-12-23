@@ -1,0 +1,537 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-23T01:55:04Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:6879978ad0d282b967110f0026b00e4a29fe9cf13d46876b113633bd3a68f009"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "basic-credential-format-undefined"
+title = "No format for the Basic MLS credential or its identifier"
+category = "missing-schema"
+severity = "high"
+description = "The MSC leaves the credential format to a TODO and only notes that the trial implementation concatenates the user ID and device ID with `|` as the credential identifier. MLS requires a basic credential to be a non-empty byte string (a serialized `BasicCredential` carrying an identity, which MLS uses as the key package `credential` and as the extension-map/leaf identity), and it is the credential's identity that the app-level binding to a Matrix user ID and device ID must encode. Without a defined byte layout there is no way for a JavaScript or Rust client to be interoperable with the trial implementation, nor for a verifier to check that a device's credential names the device that signed the device keys. The MSC must specify the exact serialization (the MLS `BasicCredential` wire form), the mapping from `(user_id, device_id)` into the identity field, how the signing key is encoded, and what rules apply to the `|` separator given user IDs can contain `|` (existing user IDs with a `|` would be ambiguous when split)."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "credentials"
+prefix = '''
+use basic
+credentials.
+
+\[TODO: '''
+exact = """
+we need to define a format for Basic credentials now - earlier drafts
+defined a format, but the latest draft leaves it up to the application.  We'll
+want the credential to include the user ID, device ID, and the signing key."""
+suffix = """
+
+
+NOTE: the current trial implem"""
+start = 1932
+
+[[ambiguity]]
+id = "ciphersuite-name-mismatch"
+title = "Event algorithm prefix and ciphersuite naming are inconsistent"
+category = "contradiction"
+severity = "medium"
+description = "The ciphersuite section says algorithm names are `m.dmls.v1.<ciphersuite>`, and `m.room.encrypted` events use `m.dmls.v1.<ciphersuite>`, but the Welcome to-device example uses `m.mls.v1.welcome.<ciphersuite>` (an `m.mls` namespace not mentioned in the unstable-prefix section, where only `org.matrix.msc2883.v1.dmls` is given). The MSC also names the ciphersuite both as the MLS identifier `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` and the lower-case fragment `dhkemx25519-aes128gcm-sha256-ed25519`; an implementer has to guess which form is sent on the wire and which the unstable prefix should replace. Because event `type`/`algorithm` and one-time key names all carry this value, servers and clients that differ here cannot exchange key packages or decrypt events."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "enabling-encryption"
+prefix = """
+rary.
+
+### Enabling encryption
+
+"""
+exact = """
+A room will have MLS enabled by including an `encryption` property in its
+`m.room.create` event.  This property must be an object with an `algorithm`
+property set to `m.dmls.v1.[ciphersuite]`"""
+suffix = ", where `[ciphersuite]` is a str"
+start = 4003
+
+[[ambiguity]]
+id = "credential-key-upload-schema"
+title = "Credential upload key not covered by the device key schema and unsigned"
+category = "missing-schema"
+severity = "high"
+description = "The MSC asks devices to publish `m.dmls.v1.credential.<algorithm>:<device_id>` as a property of `keys` on `/keys/upload`, but the current device-keys schema only allows `ed25519:<id>` and `curve25519:<id>` style keys, and the signing identifier used in `signatures` is not described. It is also unclear whether this credential property (and the `m.dmls.v1.<ciphersuite>` algorithm name) is actually signed over in the device keys object, and by which signature identifier: the example's `signatures` map has an entry keyed `m.dmls.v1.credential.ed25519:JLAFKJWSCS` which is not the device's `ed25519:JLAFKJWSCS` signature key and is not named as a key in `keys`. A server or client implementation has to know (a) the exact JSON schema for the credential value (a bare base64 string? an object?), (b) how the signature over the credential key is produced and under which key name it is stored, and (c) whether the value of the `m.dmls.v1.credential...` key must itself be a signed object (as in the example `some+mls+credential` string), because these all affect how `/keys/query` consumers validate the binding between the Matrix device and the MLS signature key."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "credentials"
+prefix = """
+#post_matrixclientv3keysupload)
+"""
+exact = """
+by including an `m.dmls.v1.credential.[signature_algorithm]:[device_id]`
+property in the `keys` property, where `[signature_algorithm]` indicates the
+signature algorithm (e.g. `ed25519`), and the device key object must be signed
+with the credential's signing key, using [signed
+JSON](https://spec.matrix.org/unstable/appendices/#signing-json)."""
+suffix = """
+  The client
+must also include `"""
+start = 2527
+
+[[ambiguity]]
+id = "empty-commit-initial-epoch"
+title = "The 'empty commit' path is undefined in MLS terms"
+category = "undefined-behaviour"
+severity = "medium"
+description = 'The text offers an "empty commit" as one way to broadcast the public group state. MLS has no operation called an empty commit, and the MSC never says whether this means a Commit with no proposals and no UpdatePath (which MLS allows but which recomputes the confirmed transcript and moves the epoch, and whose ciphertext is a handshake message), or a Commit with an empty `proposals` list plus a path, or simply a group state presentation with no cryptographic content. The distinction matters: any subsequent message references this epoch and the `commit_event` event ID, so clients must agree on how the epoch number, `epoch_creator`, and `commit_event` are derived after this event. It must also be specified what the `ciphertext` field holds when there is no MLS ciphertext (the schema requires a string, and the fetch-by-`commit_event` model relies on the event ID).'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "enabling-encryption"
+prefix = "giving the public group state.  "
+exact = """
+It can do this by either sending an empty
+commit and updating the MLS group as defined below, or by sending an event of
+the form:"""
+suffix = """
+
+
+```json
+{
+  "algorithm": "m.dm"""
+start = 5294
+
+[[ambiguity]]
+id = "external-commit-policy-undefined"
+title = "External commits and the optional configuration toggle are undefined"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC describes an external join by fetching the public group state and sending an external commit, and leaves a TODO for a setting controlling whether external commits are allowed. It does not say where that setting lives (room power level? `m.room.create`? room version?), who can change it, what the default is, how a client that joins by external commit gets the room's future commits while it cannot yet read them (its commit is an `m.room.encrypted` event with no MLS group membership yet), or whether the joiner may send an external commit to a room whose membership is `invite`-only. It also does not define what a joiner does when the latest group state is stale (a race between fetching `public_group_state` and another commit): the MLS external join would be rejected, and the MSC gives no retry/error behaviour. These determine whether a room can be joined securely at all in practice."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "external-joins"
+prefix = '''
+up as described above.
+
+\[TODO: '''
+exact = """
+should have a configuration setting that controls whether external
+commits are allowed"""
+suffix = '''
+\]
+
+### Messages
+
+Messages are e'''
+start = 10466
+
+[[ambiguity]]
+id = "group-id-from-room-id"
+title = "MLS group identifier is not defined"
+category = "undefined-behaviour"
+severity = "high"
+description = "MLS identifies a group by a `GroupContext`-embedded identifier fixed at creation, whereas the MSC leaves open whether the group ID is the room ID itself, a hash of the room ID, or something else. The note about simply using the room ID would also make the `room_id` property of the Welcome message redundant, but the property is still sent. Different clients creating the group for the same room (e.g. the room creator and an external joiner, or two devices) would produce incompatible group contexts, commits and external commits would be rejected, and Welcome messages could not be matched to the room. The length/hash question and the encoding of the identifier (the room ID is a human-readable string, not necessarily a valid MLS group ID limit) need a definite answer."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "room-ids"
+prefix = '''
+ }
+  ```
+
+### Room IDs
+
+\[TODO: '''
+exact = """
+In MLS, a group is identified by a <256-byte string.  Matrix does not
+have a limit on the length of room IDs."""
+suffix = "  We should probably set a lengt"
+start = 11551
+
+[[ambiguity]]
+id = "history-visibility-mls-commits"
+title = "History visibility for MLS commits and welcomes is not addressed"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The external-join section relies on clients paginating `/messages` to find an MLS commit event carrying `public_group_state` when the server lacks the search filter. That only works if the room's history visibility allows the newly joining user to see those events; the MSC itself notes the failure for `joined`/`invited` visibility, and suggests the to-device Welcome message includes `public_group_state`, but does not make that mandatory or define how a joining client finds the group state otherwise. Separately, when history visibility is `joined`, a newly joined device cannot see the previous commits that the group state is built on, but the MSC still requires it to process the welcome and decrypt subsequent messages; the MSC does not say whether servers must allow joining devices to fetch state events (the MLS commit events) regardless of visibility, or whether the group state must always be part of the Welcome."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "external-joins"
+prefix = '''
+e break into a separate
+MSC?\]
+
+'''
+exact = """
+If the server does not support the `mls_public_group_state` filter, the client
+can use the `GET /messages` endpoint to paginate backwards through the messages
+to search for an MLS-encrypted event with a `public_group_state`.  However,
+this does not work if the room's history visibility settings prevent the user
+from seeing these events."""
+suffix = """
+
+
+Using the public group state, """
+start = 9972
+
+[[ambiguity]]
+id = "identity-tuple-format"
+title = "Identity representation in event fields is inconsistent and placed in TODO"
+category = "unclear-wording"
+severity = "medium"
+description = 'Event fields such as `epoch_creator` and `sender` are described as arrays of user ID and device ID, while the MSC notes that the implementation concatenates them with `|` into a single string (the credential identifier). The two forms have different JSON types (array vs string) and are not compared anywhere. The examples also contain inconsistencies: in the initial group state example `sender` is `["<user ID>", "<device ID> "]` (with a trailing space in the placeholder), and in the welcome example the second `epoch_creator` entry is `"epoch creator "` rather than a device ID. The result of concatenating user and device IDs with `|` is also ambiguous because user IDs may contain `|`. Since any receiver has to look up the advertised creator to find the commit event, these fields must have one canonical, validated format.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "updating-the-mls-group-state"
+prefix = '''
+the
+  commit resolves.  \[TODO: '''
+exact = """
+determine how identity is represented.  In here, we
+  use a tuple (represented as an array) of the user's ID and device ID."""
+suffix = """
+  In the
+  draft implementation,"""
+start = 7125
+
+[[ambiguity]]
+id = "initial-group-state-event-type"
+title = "Initial public group state event has no event type or algorithm name"
+category = "missing-schema"
+severity = "high"
+description = """The proposal describes how a room creator with no other devices sends an event giving the public group state, but gives only its `content` shape. It does not say what the event's `type` is. The two options in the text are mutually exclusive: it can send an empty commit (type `m.room.encrypted`) or an event "of the form" with the listed fields. The second event is not `m.room.encrypted` (it has no MLS ciphertext; `ciphertext` is the empty string) and no type name is given for it. An implementer cannot choose between a custom event type and reusing `m.room.encrypted`, and a server/clients cannot recognise either. The example in question also has inconsistent identity fields: `epoch_creator` and `sender` are both pairs of the same shape as in the commit form, and the text gives no rules for their values in the empty-room case."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "enabling-encryption"
+prefix = "ese devices, as defined below.  "
+exact = """
+If
+there are no other devices, the room creator must still send an event to the
+room giving the public group state.  It can do this by either sending an empty
+commit and updating the MLS group as defined below, or by sending an event of
+the form:"""
+suffix = """
+
+
+```json
+{
+  "algorithm": "m.dm"""
+start = 5177
+
+[[ambiguity]]
+id = "key-package-expiry-not-specified"
+title = "Key package validity, expiry and upload limits are undefined"
+category = "missing-limit"
+severity = "medium"
+description = "The MSC says servers will need to know about KeyPackages' validity period to avoid serving expired ones and to drop expired ones, and mentions a 'last resort' InitKey mapping to fallback OTKs, but does not say how a server can determine either from the KeyPackage (which field, what lifetime). It also does not specify limits on how many MLS key packages a device may upload, the maximum/unpadded base64 size of a key package, the key package's lifetime, or the error/response when an uploaded package is malformed or has an unsupported ciphersuite. Implementations will each pick their own TTLs and counts, and a client that gets an expired key package from a server (or claims one whose upload was silently ignored) cannot recover with a defined behaviour. The key_id is only 'encouraged' to be unique, and no rule covers collisions."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "key-packages"
+prefix = '''
+ith Olm one-time keys.
+
+\[TODO: '''
+exact = """
+KeyPackages have a validity period, so servers will need to be aware of
+this and 1) not serve out KeyPackages outside of their validity period, and 2)
+drop KeyPackages when they expire."""
+suffix = "  MLS also has the concept of a "
+start = 12848
+
+[[ambiguity]]
+id = "membership-device-sync-undefined"
+title = "Which devices are added to and removed from the MLS group is left open"
+category = "undefined-behaviour"
+severity = "high"
+description = """The updating procedure says to "add any new devices that are in the room (fetching their InitKeys), and remove devices that are no longer in the room". It does not say which membership states count (only `join`? `invite` too?), whether devices of a user who is invited but not joined are added (as Megolm shares keys on invite), how devices are removed when a user leaves (which commit is generated, who must send it), or how the client knows which devices were in the group if it has not processed all prior commits. It also leaves open whether a device that has not yet uploaded a credential/key package is skipped, and what happens to the group if a member's server is unreachable when fetching their InitKey. These choices change the security of removal (whether a departed device can still decrypt future messages) and whether joining clients can decrypt at all, and cannot be inferred from the MLS/DMLS text alone."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "updating-the-mls-group-state"
+prefix = """
+tremities, as defined by DMLS
+* """
+exact = """
+add any new devices that are in the room (fetching their InitKeys), and
+  remove devices that are no longer in the room"""
+suffix = """
+
+* create the new epoch and the """
+start = 5968
+
+[[ambiguity]]
+id = "message-plaintext-format-unclear"
+title = "Message plaintext format and encrypted payload ciphertext shape"
+category = "unclear-wording"
+severity = "low"
+description = "The message procedure serializes a JSON object with `type`, `content` and `room_id`, but the `room_id` duplicates the room in which the event was sent and is not used elsewhere (the event itself has a room). It is not stated whether the plaintext must be exactly that JSON object (canonical JSON? key order?) for MLS AAD/transcript purposes, or whether the `content` is the event content as seen by clients. The proposal also does not say whether the `m.room.encrypted` event's `type` field in the ciphertext is checked against the encrypted event's `type` value (the example uses a placeholder `<the event type>`), which affects whether clients should reject mismatches. These are minor but affect interoperability between clients."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "messages"
+prefix = """
+it event as
+  described above
+* """
+exact = "construct a JSON object of the form:"
+suffix = """
+
+
+  ```json
+  {
+    "type": "<th"""
+start = 10714
+
+[[ambiguity]]
+id = "mls-algorithm-advertisement"
+title = "Supporting-algorithm advertisement for MLS in device keys"
+category = "unclear-wording"
+severity = "low"
+description = "The credentials section requires the client to include `m.dmls.v1.[ciphersuite]` in the `algorithms` property of its device keys, but does not say whether `/keys/query` consumers must filter devices by this entry (as they do for `m.olm.v1`), what happens for a device that publishes MLS credentials but not the algorithm, or how this interacts with the one-time key algorithm `m.dmls.v1.key_package.[ciphersuite]` which is also a separate string in `algorithms`. A client deciding whether to include a device in a new MLS group has two different algorithm strings to check and no rule about which is authoritative."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "credentials"
+prefix = "ble/appendices/#signing-json).  "
+exact = """
+The client
+must also include `m.dmls.v1.[ciphersuite]` in the `algorithms` property."""
+suffix = """
+
+
+For example:
+
+`POST /v3/device"""
+start = 2872
+
+[[ambiguity]]
+id = "mls-commit-event-validation"
+title = "Validation, authentication and redaction of MLS commit events are undefined"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The proposal makes the MLS commit an `m.room.encrypted` event whose content includes `public_group_state`, `commit_event` and `epoch_creator`, and deriving the epoch/commit link relies on the event ID. It does not say whether the commit must be a room event (as opposed to to-device), whether clients must verify that the event's `sender` matches the `sender` field and that the sender is authorised by MLS (e.g. the epoch creator's signature over the ciphertext or credential), how redaction of the event (which strips all content except known keys in the current redaction algorithm, and none of these fields are redaction-safe) affects subsequent lookups of the commit by event ID, or what happens when an MLS commit event is received before its base commit (out-of-order delivery on a DAG with extremities). Any of these affect whether clients accept forged or incomplete epochs."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "updating-the-mls-group-state"
+prefix = """
+t that created the base epoch
+* """
+exact = """
+construct and send a Matrix event of type `m.room.encrypted`, with contents
+  of the form:"""
+suffix = """
+
+
+  ```json
+  {
+    "algorithm":"""
+start = 6404
+
+[[ambiguity]]
+id = "mls-event-schema-missing"
+title = "MLS event content is not added to the event schemas"
+category = "missing-schema"
+severity = "medium"
+description = "The new fields for MLS events (`epoch_creator`, `sender`, `resolves`, `commit_event`, `public_group_state`, `room_id` on Welcome) are described only in examples and prose, and the current `m.room.encrypted`, `m.room.create` and `m.room.encryption` schemas are not updated. In particular the specification's own warning that event bodies are untrusted and must be validated against the schema gives an implementer no schema for the `m.dmls` variant: the `algorithm` enum has no MLS entry, `ciphertext` is typed as a string (the MSC uses a base64 string, but the Welcome is a to-device `m.room.encrypted` event whose content also has `algorithm`, `room_id` etc.), and there is no statement on whether the `epoch_creator`/`sender` arrays may contain arbitrary types. Implementers following the MSC will produce events that strict schema validators reject."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "updating-the-mls-group-state"
+prefix = """
+t that created the base epoch
+* """
+exact = """
+construct and send a Matrix event of type `m.room.encrypted`, with contents
+  of the form:"""
+suffix = """
+
+
+  ```json
+  {
+    "algorithm":"""
+start = 6404
+
+[[ambiguity]]
+id = "mls-filter-support-detection"
+title = "No capability signalling for MLS or the `mls_public_group_state` filter"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The proposal says clients can use the `mls_public_group_state` filter in `/search` and itself notes 'how do clients detect support?', but adds no capability advertisement (e.g. a `GET /_matrix/client/versions` stable feature flag or a server response field), no error behaviour when the server ignores the unknown filter field (the existing search endpoint will accept arbitrary filter JSON and treat the minimum requirement as a valid filter), and no fallback until the filter is implemented. A client that sends `mls_public_group_state` to an old server gets an ordinary empty search result, indistinguishable from 'no MLS events', and has no way to know it should paginate `/messages` instead. It is also unclear whether the filter's result set is limited to events from rooms where the user's membership allows them to see the room's current state, and how the `world_readable`/`shared` history visibility rule is supposed to be applied by a server that does not know MLS events exist."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "external-joins"
+prefix = """
+ a
+`public_group_state` field.  """
+exact = '''
+The server will ignore the history visibility
+settings of rooms that the user is a member of, and will return events as if
+the user were able to view all such events. \[TODO: how do clients detect
+support?\]'''
+suffix = ' \[NOTE: this is not yet impleme'
+start = 9690
+
+[[ambiguity]]
+id = "public-group-state-transport-and-limits"
+title = "Public group state and ratchet tree transport, size and fetching are unresolved"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The public group state and ratchet tree are embedded base64 in `m.room.encrypted` event content, but the size of an MLS group state grows with the number of members and the known Matrix event size limit of 65536 bytes applies. The MSC notes the concern in TODOs but leaves the answer open. There is no specified maximum group size, no fallback mechanism for how clients retrieve an oversized state (media repository URL? chunked event? putting `public_group_state` in `unsigned`?), no rule on whether it must be the `GroupState` as produced by the MLS `GroupInfo` encoding, and no rule that the event's content is authenticated by the sender. Without a decision, two implementations can both follow the MSC and produce events the other cannot fetch or decode. The same applies to the `ratchet tree` copy in the Welcome message, which is not present in the Welcome event example at all."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "updating-the-mls-group-state"
+prefix = '''
+as another property.\]
+
+\[TODO: '''
+exact = """
+Since the event will contain a copy of the ratchet tree (either as part
+of the MLS welcome, or as a separate property), this might exceed Matrix's
+event size limit"""
+suffix = ", so we may want to use another "
+start = 8497
+
+[[ambiguity]]
+id = "resolves-field-semantics"
+title = "The `resolves` field format and meaning are not defined"
+category = "unclear-wording"
+severity = "medium"
+description = """`resolves` is described only by an inline comment as "a list of the epochs that the commit resolves". The example comment `[/* list of ["<epoch number>", ["<epoch creator user ID>", "epoch creator device ID"]] */]` gives an epoch number as a string plus a creator pair, but the MSC does not say how the epoch number is derived (MLS epoch numbers are integers, and the proposal does not give the mapping to the string used here), whether the list may be empty, whether the firing client must send every resolved epoch's creator pair or just the epoch number, and what the receiving device does when `resolves` names an epoch it has not seen. This field is part of every commit and welcome event, so an incompatible interpretation breaks commit detection and DMLS resolution."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "updating-the-mls-group-state"
+prefix = """
+`
+
+  and remember the event ID, """
+exact = """
+where `resolves` is a list of the epochs that the
+  commit resolves."""
+suffix = '  \[TODO: determine how identity'
+start = 7047
+
+[[ambiguity]]
+id = "search-filter-location-unclear"
+title = "`mls_public_group_state` filter location and scope are unclear"
+category = "unclear-wording"
+severity = "low"
+description = "The filter is said to be added to the `Filter` object in `POST /search`, but the search API's `filter` is a Room Event Filter with include/exclude lists, and no location is given for the new field inside that filter (top level? per-room?). The statement that the server will 'ignore the history visibility settings of rooms that the user is a member of' is unclear about the history visibility of non-member rooms (are they excluded? must the user have ever joined?), about rooms with `world_readable` visibility before the user joined (MLS commit events before the user existed are visible to anyone anyway), and about whether the filter requires the user to be joined to the room. These affect whether a client can use the endpoint to find an external-join group state at all."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "external-joins"
+prefix = "easily obtain the commit event, "
+exact = """
+a new field is added to
+the `Filter` object in the `POST /search`: `mls_public_group_state`."""
+suffix = """
+  When set
+to `true`, the server"""
+start = 9490
+
+[[ambiguity]]
+id = "server-key-package-types-and-dpop"
+title = "Server support for MLS key packages and one-time keys is undefined"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The key package section only says clients upload `m.dmls.v1.key_package.<ciphersuite>` as a one-time key. The current `/keys/upload` and `/keys/claim`/`/keys/query` schemas assume one-time key values are strings or signed JSON objects and the servers are required to know how keys are stored and returned; the MSC does not say whether the value is a bare base64 string (as the example suggests), how the server returns it on claim, whether the server understands the `key_id` uniqueness requirement, or how the client's fallback/last-resort key is uploaded (using `fallback` in the KeyPackage object? the `fallback_keys` request property?). Nor does it specify what happens when a client claims a key package whose KeyPackage encodes a credential that does not match the claimed user/device. Without these, `/keys/claim` consumers and servers will disagree about the shape and validation of the returned key."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "key-packages"
+prefix = '''
+age
+event.\]
+
+### Key Packages
+
+'''
+exact = """
+Clients upload key packages as one-time keys using the `/keys/upload` endpoint,
+using an algorithm name of `m.dmls.v1.key_package.[ciphersuite]`."""
+suffix = """
+  Key packages
+are serialized us"""
+start = 11987
+
+[[ambiguity]]
+id = "unstable-prefix-not-applied-everywhere"
+title = "Unstable prefix is specified only for `m.dmls.v1` and not all names"
+category = "unclear-wording"
+severity = "low"
+description = "The unstable prefix section says implementations should use `org.matrix.msc2883.v1.dmls` in place of `m.dmls.v1` until the feature lands. That substitution applies to the algorithm name in `m.room.create` content, `m.room.encrypted` content, and the one-time key algorithm string; the MSC does not say whether the event-level/object property names (`m.dmls.v1.credential.[alg]:[device]` keys in the device keys object) are also replaced by the prefixed name, nor what to do with the `m.mls.v1.welcome` example, nor whether the `encryption` property in `m.room.create` gets a prefix. Implementers of the unstable feature need the exact wire strings, and clients talking to servers that only know the stable or unstable name will fail silently."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "unstable-prefix"
+prefix = '''
+ck OTKs.\]
+
+## Unstable prefix
+
+'''
+exact = """
+Implementations should use the prefix `org.matrix.msc2883.v1.dmls` in place of
+`m.dmls.v1` until this lands in a released version of the specification."""
+suffix = """
+
+
+The prefix `org.matrix.msc2883"""
+start = 13145
+
+[[ambiguity]]
+id = "welcome-recipient-and-room-id"
+title = "Welcome message transport, recipients and room binding are underspecified"
+category = "undefined-behaviour"
+severity = "medium"
+description = """The commit procedure says to send to-device messages "to all new devices", but does not say how the sending client identifies new devices (membership state vs key query; whether devices without MLS credentials are skipped), nor what a recipient does with a Welcome that arrives before it has processed the corresponding commit event (the Welcome carries the commit's event ID, but the recipient may not yet have that event). The Welcome example includes `room_id`, yet the Room IDs section says it is unnecessary if the group ID is the room ID; no client can know which form is valid. The Welcome has type `m.mls.v1.welcome.[ciphersuite]` in to-device `content.algorithm` but the event `type` is not stated (presumably `m.room.encrypted`), which matters for receiving clients filtering to-device messages. No attempt count, retry or expiry is given for undeliverable Welcomes."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2883/text.md"
+heading = "updating-the-mls-group-state"
+prefix = """
+of the `m.room.create` event.
+* """
+exact = """
+send to-device messages to all new devices with type `m.room.encrypted`
+  and with the form:"""
+suffix = """
+
+
+  ```json
+  {
+    "algorithm":"""
+start = 7562
