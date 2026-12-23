@@ -1,0 +1,90 @@
+repository = "element-hq/synapse"
+number = 20657
+title = "Docker image hangs silently at startup (gosu livelock at 100% CPU) on Ubuntu 26.04 kernels / AppArmor stacking"
+url = "https://github.com/element-hq/synapse/issues/20657"
+state = "open"
+labels = []
+author = "immanuelfodor"
+created_at = "2026-12-16T22:29:52Z"
+updated_at = "2026-12-16T22:34:18Z"
+body = """
+### Description
+
+The official `matrixdotorg/synapse` image hangs forever at startup on hosts running Ubuntu 26.04 with kernel 7.0.0-42 or later. Nothing is logged. PID 1 is `gosu 991:991 python -m synapse.app.homeserver ...`. It spins at about 100% CPU and never starts Synapse.
+
+This appears to be an Ubuntu kernel/AppArmor regression, not a bug in Synapse's own code. With AppArmor profile stacking (for example `cri-containerd.apparmor.d//&unconfined`) and `kernel.apparmor_restrict_unprivileged_unconfined=1` (the default), processes in the container can't signal each other. Go's runtime signals every thread when `gosu` changes user, so it livelocks. Other images that use `gosu` (postgres, mariadb, mongo) reportedly hang the same way.
+
+Admins on new Ubuntu hosts get a silent hang with no clue about the cause. I'd like to see one of these:
+- A note in the Docker and Kubernetes docs about the symptom and workaround.
+- Use a different privilege-drop mechanism that is compatible with modern Ubuntu.
+
+Related reports:
+- https://bugs.launchpad.net/ubuntu/+source/linux/+bug/2172422
+- https://github.com/moby/moby/issues/54099
+
+
+### Steps to reproduce
+
+- Use a node running Ubuntu 26.04 with kernel 7.0.0-42 or later and RKE2 (containerd), with default AppArmor settings.
+- Deploy `matrixdotorg/synapse:v1.167.0` with no `securityContext`.
+- The pod goes to Running, but Synapse never starts and there are no logs.
+- Run `ps auxww` in the container and see PID 1 stuck in `gosu` at about 100% CPU.
+- Expected: Synapse starts normally.
+
+Workarounds that fix it:
+- Set `runAsUser: 991` and `runAsGroup: 991` in the pod `securityContext`. This is what I used.
+- Set `sysctl kernel.apparmor_restrict_unprivileged_unconfined=0` on the host.
+- Boot the older kernel 7.0.0-38.
+
+### Homeserver
+
+Self-hosted
+
+### Synapse Version
+
+1.167.0 (probably not specific to this version)
+
+### Installation Method
+
+Docker (matrixdotorg/synapse)
+
+### Database
+
+Synapse never starts, so the database is not involved.
+
+### Workers
+
+Single process
+
+### Platform
+
+Kubernetes (RKE2, containerd) on Ubuntu 26.04, kernel 7.0.0-48-generic, official `ghcr.io/element-hq/synapse:v1.167.0` image.
+
+### Configuration
+
+Nothing unusual. Pod spec before the fix had no `securityContext`. After the fix:
+
+```yaml
+spec:
+  securityContext:
+    runAsUser: 991
+    runAsGroup: 991
+```
+
+
+### Relevant log output
+
+```shell
+The container just hangs. This is the process list from inside the hung container:
+
+
+USER  PID %CPU %MEM    VSZ  RSS TTY  STAT START  TIME COMMAND
+root    1 99.9  0.0 1226448 2888 ?   Rsl  22:28 12:07 gosu 991:991 /usr/local/bin/python -m synapse.app.homeserver --config-path /config/homeserver.yaml
+```
+
+### Anything else that would be useful to know?
+
+Running as non-root from the start avoids the problem, because `gosu` isn't needed to drop privileges thanks to `start.py`.
+"""
+
+[mentions]

@@ -1,0 +1,177 @@
+repository = "element-hq/synapse"
+number = 20584
+title = "Admin API returns HTTP 200 without exposing consent-blocked room profile propagation"
+url = "https://github.com/element-hq/synapse/issues/20584"
+state = "open"
+labels = []
+author = "dtolkunov-cgm"
+created_at = "2026-11-30T15:22:02Z"
+updated_at = "2026-11-30T15:22:02Z"
+body = """
+### Description
+
+Updating another user's display name or avatar with
+PUT /_synapse/admin/v2/users/TARGET_USER_ID returns HTTP 200 and saves the global
+profile even when the authenticating admin has not accepted the current policy.
+Membership-profile updates in existing rooms are rejected by the consent check.
+The response contains no propagation error or warning.
+
+This is a partial-success/reporting issue, not a complete failure to persist the
+user account. The unexpected result is that successful account persistence hides
+failed room propagation from the caller.
+
+The target user has accepted the current policy; it is the authenticating
+technical admin, with ordinary user_type=null, whose consent is missing/outdated.
+The admin is not used for interactive client login.
+
+### Steps to reproduce
+
+Steps to reproduce
+1. Enable consent blocking on an isolated Synapse instance.
+2. Create an ordinary admin account that has not accepted the active policy.
+   Keep user_type=null; do not use an appservice or bot/support account.
+3. Create two ordinary users that have accepted the active policy and join them
+   to an existing DM or private group. Record the target user's global profile
+   and the room's m.room.member content.
+4. Authenticate as the non-consenting admin and update the target's display name:
+
+   PUT /_synapse/admin/v2/users/TARGET_USER_ID
+   Content-Type: application/json
+   Authorization: Bearer ADMIN_TOKEN
+   Body: {"displayname":"Changed synthetic display name"}
+
+   TARGET_USER_ID and ADMIN_TOKEN above are placeholders; no credentials are
+   included in this report.
+5. Observe HTTP 200 and the updated global profile. Existing DM/group membership
+   retains the old display name. No matching changed-name membership event is
+   delivered to the other participant's incremental /sync.
+6. Inspect warnings: room-profile propagation was rejected with HTTP 403 because
+   the authenticated admin has not accepted the current policy.
+7. Repeat with a valid uploaded avatar URL; the same global-versus-room mismatch
+   occurs. Allow asynchronous propagation to settle before checking room state.
+
+Controls
+- Server Notices join membership updates propagate, consistent with the exemption.
+- Accept the current policy as the same ordinary admin and repeat the profile
+  request: existing-room membership updates succeed.
+- Alternatively, assign user_type=bot to this synthetic technical admin and
+  repeat the request: propagation succeeds without recording policy acceptance.
+- Ordinary users without current consent remain blocked.
+
+Expected result / question for maintainers
+Is HTTP 200 intended to mean only that the global account was modified, regardless
+of room-profile propagation?
+
+If this deterministic consent failure is an API error, could it be detected and
+reported before persisting changes? If propagation is intentionally asynchronous
+or best-effort, could the API expose partial success, an observable job failure,
+or documented status/error reporting rather than silently implying completion?
+
+This report does not request disabling consent enforcement or blindly returning
+403 after a mutation has already been persisted.
+
+### Homeserver
+
+Isolated local test homeservers with synthetic accounts; no production data.
+
+### Synapse Version
+
+Reproduced at runtime on 1.134.0 and 1.165.0. As of 30 November 2026, latest stable is 1.166.0. The relevant source paths remain unchanged from 1.165.0, but 1.166.0 was NOT run for this recheck.
+
+### Installation Method
+
+Docker (matrixdotorg/synapse)
+
+### Database
+
+Fresh, disposable SQLite fixtures. SQLite library version not separately recorded. No database import, backup restoration or in-place upgrade in this comparison.
+
+### Workers
+
+Single process
+
+### Platform
+
+Linux containers through Docker in WSL Ubuntu on a Windows host. Requests were
+issued inside the isolated containers. Existing installations were not modified.
+
+### Configuration
+
+- user_consent.version configured with matching policy/consent templates.
+- user_consent.block_events_error enabled.
+- Consent resource and Server Notices configured.
+- Fresh fixture databases and room version 10.
+- No production accounts, custom application data or federation in the fixtures.
+- Signing secrets, access tokens and signed consent links deliberately omitted.
+
+### Relevant log output
+
+```shell
+Synapse 1.165.0, isolated local reproduction, 2026-11-30 (UTC).
+Both requests used an ordinary admin account without current consent.
+
+Client-side HTTP test summary (NOT raw HTTP output or server access logs):
+
+  PUT /_synapse/admin/v2/users/<redacted-target-user-id>
+  Updated field: displayname
+  Observed response status: HTTP 200
+  Response error/warning fields: none
+  Global display name: updated
+  Existing DM/group membership display names: unchanged
+
+  PUT /_synapse/admin/v2/users/<redacted-target-user-id>
+  Updated field: avatar_url (valid uploaded fixture image)
+  Observed response status: HTTP 200
+  Response error/warning fields: none
+  Global avatar: updated
+  Existing DM/group membership avatars: unchanged
+
+Actual server WARNING log from the same run:
+The first two lines are for the display-name update; the next two are for the
+avatar update. Room identifiers and signed consent URLs are redacted.
+The policy message and logging format are defined by the test configuration.
+
+2026-11-30 15:11:30,122 WARNING synapse.handlers.profile Failed to update join event for room <redacted-identity> - 403: You cannot send messages until you consent to the terms at <redacted-url>
+2026-11-30 15:11:30,135 WARNING synapse.handlers.profile Failed to update join event for room <redacted-identity> - 403: You cannot send messages until you consent to the terms at <redacted-url>
+2026-11-30 15:11:30,221 WARNING synapse.handlers.profile Failed to update join event for room <redacted-identity> - 403: You cannot send messages until you consent to the terms at <redacted-url>
+2026-11-30 15:11:30,242 WARNING synapse.handlers.profile Failed to update join event for room <redacted-identity> - 403: You cannot send messages until you consent to the terms at <redacted-url>
+
+The logged 403 concerns internal room-membership propagation. It is not the HTTP
+status returned to the Admin API caller, which received 200 for both requests.
+```
+
+### Anything else that would be useful to know?
+
+Failed to update join event for room <redacted-identity> - 403: You cannot send messages until you consent to the terms at <redacted-url>
+
+Anything else that would be useful to know?
+The source explains the observed sequence:
+- Admin profile updates use the target user for event creation but preserve the
+  original requester.authenticated_entity.
+- Consent enforcement checks that authenticated entity.
+- Global profile persistence precedes room propagation.
+- Per-room exceptions are logged instead of being surfaced in the account response.
+
+In 1.166.0, the asynchronous room-propagation task also returns
+TaskStatus.COMPLETE, None, None after catching those per-room errors. This makes
+the issue broader than simply choosing a different HTTP status for an asynchronous
+operation.
+
+Pinned source links:
+https://github.com/element-hq/synapse/blob/v1.166.0/synapse/handlers/profile.py#L316-L328
+https://github.com/element-hq/synapse/blob/v1.166.0/synapse/handlers/profile.py#L983-L1036
+https://github.com/element-hq/synapse/blob/v1.166.0/synapse/handlers/message.py#L830-L883
+https://element-hq.github.io/synapse/latest/admin_api/user_admin_api.html#create-or-modify-account
+
+Related historical context, not exact duplicates:
+https://github.com/matrix-org/synapse/issues/6572
+The original report used the client profile endpoint and a different permission
+error. Its fix explicitly addressed room-profile updates through the Admin API:
+https://github.com/matrix-org/synapse/pull/6876
+
+The broad profile-propagation symptom has other reports, but a targeted search of
+the current and archived trackers did not find an exact duplicate for the Admin
+API plus auth…"""
+
+[mentions]
+events = ["m.room.member"]

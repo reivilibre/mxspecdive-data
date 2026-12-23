@@ -1,0 +1,101 @@
+repository = "element-hq/synapse"
+number = 20342
+title = "Appservice remains down with queued transactions until another room event is sent"
+url = "https://github.com/element-hq/synapse/issues/20342"
+state = "open"
+labels = ["A-Application-Service"]
+author = "rbondesson"
+created_at = "2026-10-12T13:32:38Z"
+updated_at = "2026-10-13T20:31:19Z"
+body = """
+### Description
+
+I'm implementing a toDevice communication transport flow between element-web and matrix-hookshot.
+
+My `Synapse` appservice, `matrix-hookshot`, became marked as `down` after Hookshot was unavailable... several days ago. Its transaction queue remained `pending` after Hookshot was running and its /ping endpoint responded successfully. Sending a to-device message from `Element-web` was accepted by `Synapse` with HTTP 200. `Synapse` logged that it was checking interested services for `TO_DEVICE`, but Hookshot logged no incoming request. Restarting `Synapse` did not help.
+
+The appservice later recovered after I edited a previous unrelated room message. Afterward, the appservice state was `up` and its transaction queue was empty.
+
+I’m not sure whether the room edit triggered recovery or coincided with it. I’d expect the appservice to recover once its endpoint is available, without requiring an unrelated room event.
+
+### Steps to reproduce
+
+Because this has only happened intermittently, label these as observed step:
+1. Run Synapse with the matrix-hookshot appservice configured and Hookshot unavailable long enough for Synapse to mark it down and queue transactions.
+2. Start Hookshot again and confirm its /ping endpoint responds successfully.
+3. Send a to-device request to the Hookshot bot from Element-web. Synapse returns HTTP 200, but Hookshot logs no incoming transaction and the appservice remains down.
+4. Edit a previous room message.
+5. Observe that the appservice begins working again; the database then reports state up and no queued transactions.
+
+### Homeserver
+
+Locally running homeserver
+
+### Synapse Version
+
+1.162.0
+
+### Installation Method
+
+Debian packages from packages.matrix.org
+
+### Database
+
+SQLite
+
+### Workers
+
+Single process
+
+### Platform
+
+Ubuntu running under Windows WSL
+
+### Configuration
+
+Synapse is configured with SQLite and has `experimental_features.msc2409_to_device_messages_enabled: true`. 
+The Hookshot appservice registration has ephemeral events enabled (`supports_ephemeral: true`). 
+Hookshot’s to-device receiver is enabled.
+
+### Relevant log output
+
+```shell
+Failed appservice transaction while Hookshot was unavailable:
+
+2026-10-09 15:16:52,054 - synapse.appservice.scheduler - 539 - INFO - as-recoverer-16 - Starting retries on matrix-hookshot
+2026-10-09 15:16:52,056 - synapse.appservice.scheduler - 548 - INFO - as-recoverer-16 - Retrying transaction 1 for AS ID matrix-hookshot
+2026-10-09 15:16:52,361 - synapse.http.client - 465 - INFO - as-recoverer-16 - Error sending request to PUT http://127.0.0.1:9993/_matrix/app/v1/transactions/1: ConnectionRefusedError Connection refused
+2026-10-09 15:16:52,362 - synapse.appservice.api - 430 - WARNING - as-recoverer-16 - push_bulk to http://127.0.0.1:9993 threw exception(ConnectionRefusedError) Connection was refused by other side: 111: Connection refused.
+2026-10-09 15:16:52,363 - synapse.appservice.scheduler - 509 - INFO - as-recoverer-16 - Scheduling retries on matrix-hookshot in 512.000000s
+
+To-device request accepted by Synapse:
+
+2026-10-12 14:26:05,528 - synapse.handlers.appservice - 345 - DEBUG - notify_interested_services_ephemeral-11 - Checking interested services for StreamKeyType.TO_DEVICE
+2026-10-12 14:26:05,530 - synapse.access.http.8008 - 643 - INFO - PUT-332 - 127.0.0.1 - 8008 - {[redacted user]} Processed request: 0.019sec/0.001sec ru=(0.001sec, 0.001sec) db=(0.001sec/0.013sec/3) 22B 200 "PUT /_matrix/client/v3/sendToDevice/org.matrix.matrix-hookshot.capabilities.probe/[redacted txn ID] HTTP/1.1" "[redacted user agent]" [0 dbevts]
+
+The database state captured while it was stuck:
+as_id            state
+matrix-hookshot  down
+
+pending  oldest_txn  newest_txn
+2        1           2
+
+txn_id  event_ids
+1       []
+2       ["<redacted event ID>"]
+
+And after it recovered:
+as_id            state
+matrix-hookshot  up
+
+pending
+0
+```
+
+### Anything else that would be useful to know?
+
+_No response_"""
+
+[mentions]
+mscs = [2409]
+endpoints = ["application-service/sendTransaction"]

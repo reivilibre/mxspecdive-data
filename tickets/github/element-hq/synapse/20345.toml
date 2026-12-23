@@ -1,0 +1,49 @@
+repository = "element-hq/synapse"
+number = 20345
+title = "[Server Announcements] Injecting state events and messages into user's `/sync` streams"
+url = "https://github.com/element-hq/synapse/issues/20345"
+state = "open"
+labels = [
+    "A-Server-Announcements",
+    "A-Sync",
+]
+author = "anoadragon453"
+created_at = "2026-10-12T18:23:23Z"
+updated_at = "2026-10-13T20:19:09Z"
+body = """
+*This issue is part of the [Server Announcements Epic](https://github.com/element-hq/synapse/issues/20240).*
+
+When an event is sent in an announcements room, the homeserver needs to distribute it to all users on the homeserver. It can do this by injecting the event (along with some necessary state events) into the response of subsequent `/sync` requests.
+
+The effect of this is "force joining" users to the room and presenting them to event. This is done by:
+
+* Injecting the room and the event that was sent into the user's list of events in joined rooms.
+* Injecting a fake `m.room.member` join event for the user in the room.
+* Injecting the (real) state of the room so the client can render it nicely (name, topic) as well as necessary state (create event, history visibility, join rules, power levels, etc.)
+
+To avoid needing to track which users has received which piece of state somewhere, we can just inject the room's state *every time* an event is sent in the room. While this is extra bandwidth, we expect server-wide announcement events to be fairly rare, and bandwidth is cheap.
+
+### Fake `m.room.member` join event
+
+The event ID is computed from a deterministic set of inputs (a constant string e.g. "fake_event", room ID and user ID), and thus is the same every time. Therefore clients should just ignore subsequent deliveries of the same event.
+
+We need to be prepared for clients to accidentally try and use this fake event ID when calling other endpoints. This is most easily researched once the server-side code has been implemented.
+
+### Incremental sync
+
+The announcement event itself is real, and tracked by the `events` stream. Thus, in order to inject the event into every user's sync stream, we simply need to add the room to the list of those that `/sync` queries events for.
+
+If an event from an announcement room is going to be sent down `/sync`, then we subsequently also inject a fake `m.room.member` event for the syncing user, as well as all current state events in the room.
+
+This method ensures that only new messages are sent down sync, and has the advantage of only making users aware of the announcements room after the first message has been sent. Historical messages of an announcement room can be fetched via `/messages`.
+
+This applies to (legacy) initial syncs as well. If an event from an announcement room is returned, all relevant state should be too.
+
+### Long-polling
+
+Waking up every sync stream on the homeserver after sending an announcement is a performance concern. We shouldn't have events in these rooms wake up the sync streams of users who aren't joined. They won't initially be anyways, as all of the other users aren't actually joined to the room.
+
+Thus, events are only fetched if the stream is woken up by something else. This does have the potential to cause users who aren't in any other rooms/only in low traffic rooms to miss announcements until something else happens. However, they will get a push notification at the very least (assuming they have a device that can receive them)."""
+
+[mentions]
+events = ["m.room.member"]

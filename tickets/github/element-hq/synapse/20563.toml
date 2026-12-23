@@ -1,0 +1,80 @@
+repository = "element-hq/synapse"
+number = 20563
+title = "MSC3814: storing a new dehydrated device announces it before its keys are stored, so other users can miss it for good"
+url = "https://github.com/element-hq/synapse/issues/20563"
+state = "closed"
+labels = [
+    "A-Device-List-Tracking",
+    "A-E2EE",
+]
+author = "plonkus"
+created_at = "2026-11-26T00:55:39Z"
+updated_at = "2026-12-10T17:18:26Z"
+body = """
+### Description
+
+When a client uploads a new dehydrated device (`PUT /_matrix/client/unstable/org.matrix.msc3814.v1/dehydrated_device`), Synapse sends the device-list update for it **before** it stores the device's keys, and sends no second update afterwards. In Synapse 1.165.0:
+
+1. `DeviceHandler.store_dehydrated_device` (`synapse/handlers/device.py`) first calls `check_device_registered`. That stores the device row and calls `notify_device_update`, which puts the user in `device_lists.changed` for everyone who shares a room with them and wakes their syncs.
+2. Only then does it call `self.store.store_dehydrated_device(...)`. That runs `_store_dehydrated_device_txn` (`synapse/storage/databases/main/devices.py`), which writes the device keys, one-time keys and fallback keys. No further notification follows.
+3. If there was an old dehydrated device, `delete_devices(old)` runs next, and that does notify again. So a *replacement* dehydrated device ends up announced after its keys exist. A user's **first** dehydrated device is announced only once, before its keys are stored.
+
+Another user's client that is woken by step 1 and calls `POST /keys/query` before step 2 commits gets the dehydrated device without keys, so it skips the device. It also marks the user's device list as up to date. It does not query again until the user's devices next change. Until then, every room key it shares goes to the user's other devices only, never to the dehydrated device.
+
+### Impact
+
+The dehydrated device exists so that keys sent while every client of the user is offline can be picked up by the user's next client. If a sender lost this race, messages it sends while the user has no client open can't be decrypted by the user's next client. The next client reports: "Unable to decrypt: DecryptionError: This message was sent before this device logged in, and key backup is not working." Key backup can't help, because the sender never backs up keys for the recipient.
+
+The usual way to hit it: the user signs in once, which creates their first dehydrated device, then closes the tab. A bot or another user posts before the user comes back. Every client sharing a room with the user can lose the race, and losing it is permanent until the user's device list changes for another reason.
+
+### Steps to reproduce
+
+1. User A's client uploads their first dehydrated device while user B's client (here matrix-rust-sdk) is long-polling `/sync` in a room shared with A.
+2. B's client is woken by the device-list change and queries A's keys while the `PUT` is still storing keys. The window is the duration of `_store_dehydrated_device_txn`: we measured 0.08 s to 1.4 s on a loaded test machine.
+3. A closes all clients. B sends an encrypted message in the shared room.
+4. A opens a new client, which rehydrates the dehydrated device. B's message can't be decrypted.
+
+Access log from one occurrence (A = `@edtrfq1vh9`, B = `@l6ke2s0ql0`):
+
+```
+08:50:49.848  A  PUT .../dehydrated_device starts (finishes 08:50:50.225, 0.377 s)
+08:50:50.084  B  GET /sync returns (woken by A's device-list change; device_list stream 114 -> 115)
+08:50:50.099  B  POST /keys/query             <- before A's PUT has stored the keys
+08:50:50.225  A  PUT .../dehydrated_device 200
+08:50:51.276  B  POST /keys/claim              <- "Claimed one-time-keys" lists only A's browser device LBULLRDTDD
+08:50:51.558  B  PUT /sendToDevice/m.room.encrypted
+08:50:51.927  B  PUT /rooms/!…/send/m.room.encrypted
+```
+
+With the same code, when B's sync request happened to start just after the `PUT` finished, B queried after the keys were stored and claimed a key for the dehydrated device:
+
+```
+09:08:58.327  A  PUT .../dehydrated_device 200 (0.211 s)
+09:08:58.337  B  GET /sync returns
+09:08:58.353  B  POST /keys/query             <- after the keys are stored
+09:08:58.963  B  POST /keys/claim              <- includes A's dehydrated device
+```
+
+### Expected behaviour
+
+Other users learn of the dehydrated device only once its keys are queryable. That means either notify after `_store_dehydrated_device_txn` commits instead of in `check_device_registered`, or notify again once it commits.
+
+### Version information
+
+- Synapse 1.165.0 (Docker image `matrixdotorg/synapse:v1.165.0`), PostgreSQL.
+- Uploading client: Element Web 1.12.33 (matrix-js-sdk 45, Rust crypto). Sending client: matrix-rust-sdk.
+
+### Workaround
+
+Once the dehydrated device has been stored, the uploading client can change it in a way that notifies again, for example by setting its display name (`PUT /_matrix/client/v3/devices/{deviceId}`), which calls `notify_device_update`. We do this in our client for now.
+
+"""
+
+[mentions]
+mscs = [3814]
+endpoints = [
+    "client-server/deleteDevice",
+    "client-server/getDevice",
+    "client-server/updateDevice",
+]
+events = ["m.room.encrypted"]

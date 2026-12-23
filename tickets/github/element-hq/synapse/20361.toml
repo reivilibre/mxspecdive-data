@@ -1,0 +1,59 @@
+repository = "element-hq/synapse"
+number = 20361
+title = "Add expiration/cleanup mechanism for e2e_room_keys"
+url = "https://github.com/element-hq/synapse/issues/20361"
+state = "open"
+labels = [
+    "A-Database",
+    "A-E2EE",
+    "A-Performance",
+]
+author = "watermelon0339"
+created_at = "2026-10-15T10:20:08Z"
+updated_at = "2026-11-06T15:42:39Z"
+body = """
+## Summary  
+  
+`e2e_room_keys` grows unboundedly on servers with many encrypted rooms. The table  
+records every Megolm session ever uploaded to a user's key backup — one row per  
+`(user_id, room_id, session_id)` — and Synapse has no mechanism to expire rows whose  
+sessions have long been rotated out, even when the server's message retention policy  
+has already deleted the events those keys could decrypt.  
+  
+## Problem  
+  
+- **No timestamp columns.** The schema only stores  
+  `user_id, room_id, session_id, version, first_message_index, forwarded_count,  
+  is_verified, session_data`. There is no way to tell when a session was created or  
+  last backed up.  
+- **`session_data` is opaque.** The encrypted key material is intentionally a black  
+  box to the server (`E2eRoomKeysHandler`: "The actual payload of the encrypted keys  
+  is completely opaque to the handler"), so age cannot be inferred from it either.  
+- **No automatic cleanup** besides `delete_e2e_backup_keys_for_deactivated_users`,  
+  which only covers deactivated accounts. Rows accumulate forever: every Megolm  
+  rotation adds a new row, and re-uploads of an existing session only UPDATE.  
+- **Retention misalignment.** With `retention.max_lifetime` set (e.g. 30d), keys  
+  that can only decrypt already-purged events are dead weight, yet admins have no  
+  safe criterion to remove them.  
+  
+## Suggested approach  
+  
+1. **Add a `ts_last_uploaded_ms` column** to `e2e_room_keys`, populated on INSERT in  
+   `add_e2e_room_keys` and refreshed on UPDATE in `update_e2e_room_key`.  
+2. **Background cleanup task** that deletes rows where `ts_last_uploaded_ms` is  
+   older than a configurable threshold (e.g. room retention + generous safety  
+   margin, such as 90d+).  
+3. **Safety guard**: only delete a row if the same `(user_id, room_id)` has a newer  
+   session row, or the row belongs to a non-current backup version — this avoids  
+   the edge case where a quiet room's current outbound session is itself old.  
+  
+## Alternatives considered  
+  
+- Deleting by `version != current` alone: helps, but doesn't bound growth within a  
+  long-lived current version.  
+- Inferring age from `session_id` or `first_message_index`: not possible; both are  
+  client-generated and carry no time information.  
+
+Relevant chat: [e2e_room_keys](https://matrix.to/#/!aPQx8hPCm0vu6PiwsZbVSsVPlugBWOyanle4y5-8p7Q/$hCBXuRPRI9cWOYZkGlGuDz0w4egbPj4QCieeIQdfzJ4?via=element.io&via=matrix.org&via=tchncs.de)"""
+
+[mentions]

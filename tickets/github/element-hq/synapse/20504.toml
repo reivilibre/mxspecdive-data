@@ -1,0 +1,37 @@
+repository = "element-hq/synapse"
+number = 20504
+title = "Modern data structs for `state_group` storage: the HAMT/CHAMP"
+url = "https://github.com/element-hq/synapse/issues/20504"
+state = "open"
+labels = ["A-Database"]
+author = "gamesguru"
+created_at = "2026-11-10T18:37:50Z"
+updated_at = "2026-11-29T19:24:06Z"
+body = """
+**Description:** Developer feature, perf/opt, possible future wire format. Moves state storage to a more compact, reliable data structure.
+
+This is a local optimization. It uses a hash tree which has persistence properties of a dictionary (fast at point reads and isolating deltas), and also supports instant copies/clones and structural sharing. Provisions are taken to allow potential future wire-compatibility and cross-implementation parity (pending a trie depth grinding concern).
+
+Some degree of PEP implementation is already achieved:
+
+_PEP 550 – Execution Context | peps.python.org_ https://peps.python.org/pep-0550/#appendix-hamt-performance-analysis
+
+_PEP 567 – Context Variables | peps.python.org_ https://peps.python.org/pep-0567/#implementation
+
+I've implemented a Rust equivalent in both my Synapse and Conduwuit forks with all tests passing and at least some manual testing.
+
+---
+
+Moving state to the HAMT unlocks possibilities for even more future optimizations & security enhancements: potentially federation and C2S can exchange the `HamtRoot` and `HamtNode` as JSON, if they need to exchange deltas or recover lost ones; they are immutable and content-addressed by a SHA256 or BLAKE3 hash. This has a number of reliability, consistency, and eventual wire-compatible properties the current homeserver ecosystem lacks. The roots themselves may be involved in later proposals for Merkle proofs. The hashes may be replaced or augmented with an _incremental_ hash, e.g. `LtHash16`, to lessen overhead of materializing `HamtNode` values in CPU cache (it reduces to a single incremental lane-wise hashing operation over a 2 KB state lattice, about ~50 microseconds); the incremental digest is 256-bit just like an `$eventId` today and communicates _between servers_ or to clients if state has _changed_ or is the same, _without_ sending the full state (it's not dependent on the local HAMT optimization, but it certainly can be mutually beneficial or interleaved at a later point).
+
+Each time a new state group is created, a logarithmic number of appends "down the trie" are made, meaning in large rooms we avoid re-writing for example the 50,000 state entries every 100 hops.
+
+A naive implementation writes a new root-to-leaf group each state transition, but this can easily be stored in a temporary ledger up to 100 or 500 before flushing, similar to how Synapse today only writes a full state group every 100 transitions.
+
+Migrations and support for early rooms (e.g., v1 or v2) are two open issues. One idea is to limit the new state store to a new room version, another is to migrate all rooms and groups and deprecate the legacy tables, deleting them outright when the SQL upgrade/release lifecycle hits a major milestone. Allowing new instances to use it is one thing, and providing an offline migration path is not that much harder. But the `bg_updates` model (background work where both tables are simultaneously "live" for a given room) to me was a bit tedious, and at least at the time I didn't have time to set it up properly in good faith. The `ROLLBACK` model for this is also not clearly defined yet, and it's unclear if during the migration any efforts should be done to "correct" state or fill in missing or wrongly rejected auth events or if the original data, even if it has holes, should be preserved and migrated in its full fidelity.
+
+Garbage collection is another open issue. Although it sounds bad, writing a root-to-leaf each time is still massively more efficient and takes up less space over time than writing a full row every 100 hops. In PostgreSQL, the groups can be appended as binary "spine packs" and read via a `recursive CTE` or a custom `VIEW` for partial/point reads or typed/selective reads.
+
+I probably am leaving a lot out and may edit/append or reply to comments, thanks"""
+
+[mentions]

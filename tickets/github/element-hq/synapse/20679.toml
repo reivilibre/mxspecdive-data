@@ -1,0 +1,73 @@
+repository = "element-hq/synapse"
+number = 20679
+title = "IncorrectDatabaseSetup after Postgres switchover back and forth: writer position taken from sequence last_value (pre-logged on promoted standby)"
+url = "https://github.com/element-hq/synapse/issues/20679"
+state = "open"
+labels = []
+author = "andreasheil"
+created_at = "2026-12-19T11:11:48Z"
+updated_at = "2026-12-19T11:11:48Z"
+body = """
+### Description
+
+After a PostgreSQL primary switchover *back and forth* between two nodes, Synapse refuses to start with
+
+```
+synapse.storage.engines._base.IncorrectDatabaseSetup:
+Postgres sequence 'events_stream_seq' is inconsistent with associated stream position
+of 'events' in the 'stream_positions' table.
+```
+
+(the same happened for `account_data_sequence`, `device_lists_sequence` and `device_inbox_sequence`).
+Before the restart, the running Synapse also hands out stream IDs that are *below* positions it has already advertised to clients.
+
+As far as I can tell this is not a database inconsistency. It comes from Synapse reading `last_value` of the sequence and treating it as the writer's current position.
+
+### Cause (as far as I can tell)
+
+1. PostgreSQL WAL-logs sequence values up to 32 ahead (`SEQ_LOG_VALS`). A streaming standby replays that record, so on a standby `last_value` is the *pre-logged* value, not the last value actually handed out.
+2. After a switchover, the promoted standby therefore reports a `last_value` up to ~32 higher than any ID ever returned by `nextval()`.
+3. When Synapse starts while that node is primary, `MultiWriterIdGenerator._load_current_ids()` sets the writer's current position from `SELECT last_value FROM <sequence>` (synapse/storage/util/id_generators.py, v1.167.1, around line 425: "If we're a writer, we can assume we're at the end of the stream ... we can just use the current sequence value as our own position"). That position ends up in `stream_positions`.
+4. If the primary later switches back to the original node (clean shutdown, and no `nextval()` on that sequence while the other node was primary, so no new WAL record for it), that node continues from its real value, below the stored position.
+5. The next start fails in `check_consistency()`. Until then, Synapse allocates IDs between the real sequence value and the stored position, i.e. IDs lower than tokens clients have already synced past. Those rows are probably never sent to clients that already synced past them (to_device, account_data, device list updates).
+
+On a small, mostly idle server this happens almost every time, because many streams see no writes between two switchovers.
+
+### Observed values
+
+Single Synapse instance (`master`, no workers), CloudNativePG cluster with 2 instances (async streaming replication):
+
+| stream | after switchover to node B (position / sequence) | after switchover back to node A (position / sequence) |
+|---|---|---|
+| account_data | 199 / 231 | 231 / 200 |
+| device_lists_stream | 416 / 447 | 447 / 422 |
+| to_device | 101 / 131 | 131 / 103 |
+
+Synapse was restarted (node reboot) while node B was primary; the stored positions equal node B's pre-logged `last_value`.
+
+An earlier occurrence on the same server showed `events` at position 394 and sequence 365, with the events table consistent at a maximum `stream_ordering` of 365 (no dangling references, no missing forward extremities).
+
+### Steps to reproduce
+
+1. PostgreSQL primary A with a streaming standby B; Synapse connected via the primary service.
+2. Switch over to B (`kubectl cnpg promote`, or any planned switchover).
+3. Restart Synapse while B is primary. `stream_positions` now holds B's pre-logged `last_value` for streams without writes since the switchover.
+4. Switch back to A, without writes to those streams in between.
+5. Restart Synapse: `IncorrectDatabaseSetup`.
+
+### Suggestion
+
+Don't use the sequence's `last_value` as the writer's position. It is only an upper bound for allocated IDs, and on a promoted standby it may never have been allocated. The maximum of the stream's tables and `stream_positions` seems the safer starting point. Alternatively, allocate with `nextval()` at startup so the value is real on the current primary.
+
+### Workaround
+
+We run a CronJob every minute that advances lagging sequences with `nextval()` until they reach `MAX(stream_id)` from `stream_positions`. It deliberately avoids `setval()` so it cannot race with Synapse and move a sequence backwards.
+
+### Version information
+
+- Synapse 1.166.0 / 1.167.0 / 1.167.1 (element-hq ESS Community Helm chart 26.12.x), single process
+- PostgreSQL 18.7 (CloudNativePG operator 1.30 and 1.31, image `ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie`), 2 instances, asynchronous streaming replication
+- Kubernetes (Talos Linux), switchovers caused by node drains during upgrades
+"""
+
+[mentions]

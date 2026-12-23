@@ -1,0 +1,157 @@
+repository = "element-hq/synapse"
+number = 18881
+title = "Servers can fail to synchronise after federation outages due to inconsistent state persistence"
+url = "https://github.com/element-hq/synapse/issues/18881"
+state = "open"
+labels = [
+    "A-Federation",
+    "O-Occasional",
+    "S-Major",
+    "T-Defect",
+]
+author = "kegsay"
+created_at = "2025-09-03T14:22:38Z"
+updated_at = "2026-09-14T14:04:39Z"
+body = """
+### Description
+
+Servers are not required to persist all events in a room. They only need to persist the full auth chains for events. This is problematic when Synapse tries to process incoming events via `/send`. The normal flow is:
+ - Server B receives an event from Server A with missing `prev_events` via `/send`
+ - Server B hits `/get_missing_events` on Server A to fetch earlier events to plug the gap
+ - If the gap is not filled, Server B finds `prev_events` for the earliest event returned and hits `/state_ids` on Server A for it to calculate a room state snapshot.
+
+This _assumes_ Server A knows the room state at that event, which it **might not**. If it doesn't, `/state_ids` returns HTTP 404, and the _whole `/send` transaction fails_. This causes Server B to fail to synchronise with Server A. This will persist until such time as the earliest event is something Server A has calculated room state for.
+
+Discovered via Chaos testing with 3 homeservers.
+
+This breaks a fundamental invariant of Chaos, which is:
+ - if all servers can talk to each other (no network partitions or server restarts),
+ - and they each send a message,
+ - they will all see each other's messages _eventually_.
+
+This is broken by this bug.
+
+### Proposal
+
+One way to fix this would be to only return events in `/get_missing_events` for events which we know the room state before that event (i.e they are NOT outliers). I thought we already did this, but we don't, as the SQL is simply:
+
+https://github.com/element-hq/synapse/blob/b2997a8f20d1999ec9f73c3d4a5fb210d4294176/synapse/storage/databases/main/event_federation.py#L1961-L1963
+
+(ignore `is_state`, that's some old thing which isn't used anymore, thanks @MadLittleMods for [amazing commentary](https://github.com/element-hq/synapse/blob/b2997a8f20d1999ec9f73c3d4a5fb210d4294176/synapse/storage/databases/main/event_federation.py#L1279-L1287))
+
+This may mean we return fewer events in `/get_missing_events` than before, but that seems fine, since clients can always `/backfill` to go back further. This would require a spec change however.
+
+Currently Synapse forces servers to return at least the `prev_events` in `/get_missing_events` else the `/send` fails, but since we do full-mesh routing, the PDU in `/send` is always from the sending server, meaning it created it, meaning it must know at least the `prev_events` in that event as they would be the forward extremities for the room prior to sending the event. Therefore, we don't need to remove the check which ensures that `/get_missing_events` returned something.
+
+https://github.com/element-hq/synapse/blob/v1.137.0/synapse/handlers/federation_event.py#L305
+
+As a result, an alternative fix would be:
+ - if `/state_ids` 404s on the earliest `/get_missing_events` event then,
+ - pick a later event and try again. The latest event(s) (the prev_events for the pushed event) must 200 OK on `/state_ids`.
+
+### Steps to reproduce
+
+Run Chaos until it crashes.
+
+
+### Homeserver
+
+Local
+
+### Synapse Version
+
+v1.137.0
+
+### Installation Method
+
+Docker (matrixdotorg/synapse)
+
+### Database
+
+either
+
+### Workers
+
+Single process
+
+### Platform
+
+Chaos setup, so docker-compose
+
+### Configuration
+
+_No response_
+
+### Relevant log output
+
+```shell
+Chaos logs
+----------
+2025/09/03 13:05:29 > GET https://hs2/_matrix/federation/v1/state_ids/%21h4dPpwhT0brRmy5-Aaeb8LObLH9lGvPi5cn19EbFrHQ?event_id=%244WyxjTZbb1VBACti2IWIoXS_Hd0PRL_xqaVJw9Sf8Os
+2025/09/03 13:05:29   @master-1756901029457:hs1 has synchronised
+2025/09/03 13:05:30   @master-1756901029457:hs3 has synchronised
+2025/09/03 13:10:58 Failed to see all event IDs from all servers:
+ map[!h4dPpwhT0brRmy5-Aaeb8LObLH9lGvPi5cn19EbFrHQ:[$L9OOOpEASHq8VM19C9kKteV3jmXQNBCEZ7VhGb_lPdA $pcUW85KM8i_Z3HXe1mrML_OTivgjs_c3U-b130Vct5o $jTArSs0a_Ai9lvLD5GBQhmQFp_yXNaaU-9cthak97GI]]
+
+HS2 events table has:
+ $L9OOOpEASHq8VM19C9kKteV3jmXQNBCEZ7VhGb_lPdA
+ $pcUW85KM8i_Z3HXe1mrML_OTivgjs_c3U-b130Vct5o
+Missing:
+ $jTArSs0a_Ai9lvLD5GBQhmQFp_yXNaaU-9cthak97GI sent by HS3
+
+HS2 did not see the SYNCHRONISE from HS3.
+
+
+----------------
+HS2 logs:
+
+HS3 did send it
+2025-09-03 12:05:02,680 - synapse.federation.federation_server - 1296 - INFO - _process_incoming_pdus_in_room_inner-30 -
+handling received PDU in room !h4dPpwhT0brRmy5-Aaeb8LObLH9lGvPi5cn19EbFrHQ: <FrozenEventV4 event_id=$jTArSs0a_Ai9lvLD5GBQhmQFp_yXNaaU-9cthak97GI, type=m.room.message, state_key=None, outlier=False>
+
+HS2 did /gme
+2025-09-03 12:05:03,129 - synapse.http.matrixfederationclient - 369 - INFO - _process_incoming_pdus_in_room_inner-30-$jTArSs0a_Ai9lvLD5GBQhmQFp_yXNaaU-9ctha
+k97GI - {POST-O-84} [hs3] Completed request: 200 OK in 0.44 secs, got 7386 bytes - POST matrix-federation://hs3/_matrix/federation/v1/get_missing_events/%21
+h4dPpwhT0brRmy5-Aaeb8LObLH9lGvPi5cn19EbFrHQ
+2025-09-03 12:05:03,143 - synapse.handlers.federation_event - 1134 - INFO - _process_incoming_pdus_in_room_inner-30-$jTArSs0a_Ai9lvLD5GBQhmQFp_yXNaaU-9cthak
+97GI-$R_MsPzT8-EAbfE31zvMMpudoaItAP6vfjfrb5epQq8U - 
+Event $R_MsPzT8-EAbfE31zvMMpudoaItAP6vfjfrb5epQq8U is missing prev_events ['$rcDlzIuHU3Bjm-9p7cy8pOB6MtxRJKt9u3QEe2iMCMA']:
+calculating state for a backwards extremity
+
+HS2 did /state_ids
+2025-09-03 12:05:03,143 - synapse.handlers.federation_event - 1156 - INFO - _process_incoming_pdus_in_room_inner-30-$jTArSs0a_Ai9lvLD5GBQhmQFp_yXNaaU-9cthak
+97GI-$R_MsPzT8-EAbfE31zvMMpudoaItAP6vfjfrb5epQq8U - 
+Requesting state after missing prev_event $rcDlzIuHU3Bjm-9p7cy8pOB6MtxRJKt9u3QEe2iMCMA
+2025-09-03 12:05:03,556 - synapse.http.matrixfederationclient - 873 - WARNING - 
+_process_incoming_pdus_in_room_inner-30-$jTArSs0a_Ai9lvLD5GBQhmQFp_yXNaaU-9cthak97GI-$R_MsPzT8-EAbfE31zvMMpudoaItAP6vfjfrb5epQq8U-$rcDlzIuHU3Bjm-9p7cy8pOB6MtxRJKt9u3QEe2iMCMA - {GET-O-85} [hs3] 
+
+..which 404d. Causing the SYNCHRONISE to be dropped.
+Request failed: GET matrix-federation://hs3/_matrix/federation/v1/state_ids/%21h4dPpwhT0brRmy5-Aaeb8LObLH9lGvPi5cn19EbFrHQ?event_id=%24rcDlzIuHU3Bjm-9p7cy8pOB6MtxRJKt9u3QEe2iMCMA: HttpResponseException('404: Not Found')
+
+------------------
+HS3 logs:
+
+2025-09-03 12:05:03,553 - synapse.http.server - 133 - INFO - GET-770 - <SynapseRequest at 0xffff7a396a50 method='GET' uri='/_matrix/federation/v1/state_ids/%21h4dPpwhT0brRmy5-Aaeb8LObLH9lGvPi5cn19EbFrHQ?event_id=%24rcDlzIuHU3Bjm-9p7cy8pOB6MtxRJKt9u3QEe2iMCMA' clientproto='HTTP/1.1' site='443'> 
+SynapseError: 404 - State not known at event $rcDlzIuHU3Bjm-9p7cy8pOB6MtxRJKt9u3QEe2iMCMA
+
+Received TS = 1756901098450 = 12:04:58
+stream ordering = -56491
+outlier = 1
+
+Likely the event was received as part of:
+2025-09-03 12:04:56,893 - synapse.federation.federation_client - 712 - INFO - _process_incoming_pdus_in_room_inner-27-$jJ1dOFaDdpdgwIx8saBg2TrOgjSFxmgRxzNAEAUMcpA-$DPDy9scDWDdXkpxRukgGYcR_xjeNAHcVx7gJq37pi2Q-$qKi-9kNAN8QWXHANSFTJjk61KRhK1hybsoWM
+ChgFjNk - Processing from /state: 15 state events, 655 auth events
+
+..meaning we don't know the state at that event.
+```
+
+### Anything else that would be useful to know?
+
+_No response_"""
+
+[mentions]
+endpoints = [
+    "server-server/getMissingPreviousEvents",
+    "server-server/getRoomStateIds",
+]
+events = ["m.room.message"]

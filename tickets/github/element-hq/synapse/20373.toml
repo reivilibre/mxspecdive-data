@@ -1,0 +1,35 @@
+repository = "element-hq/synapse"
+number = 20373
+title = "TLS listeners only accept P-256 key exchange (no X25519 or X25519MLKEM768)"
+url = "https://github.com/element-hq/synapse/issues/20373"
+state = "closed"
+labels = ["T-Task"]
+author = "bardiharborow"
+created_at = "2026-10-17T13:03:21Z"
+updated_at = "2026-11-03T22:17:29Z"
+body = """
+### Description
+
+[`ServerContextFactory.configure_context`](https://github.com/element-hq/synapse/blob/26a92c711161be9f9b8c69b33144ba7fe5b31063/synapse/crypto/context_factory.py#L77-L81) calls `context.set_tmp_ecdh()` with Twisted's [`_defaultCurveName`](https://github.com/twisted/twisted/blob/twisted-26.4.0/src/twisted/internet/_sslverify.py#L1800), which is `prime256v1`. On OpenSSL 1.1.0 and later, this replaces the whole list of supported groups with that one curve.
+
+So every listener with `tls: true` ([set up here](https://github.com/element-hq/synapse/blob/26a92c711161be9f9b8c69b33144ba7fe5b31063/synapse/app/_base.py#L581)) negotiates only `secp256r1`. It never uses X25519 or the post-quantum hybrid X25519MLKEM768, which OpenSSL 3.5+ and current browsers enable by default. Every TLS 1.3 handshake also costs an extra round trip (a HelloRetryRequest), because clients send X25519MLKEM768 and X25519 key shares upfront.
+
+The call was needed on OpenSSL 1.0.x, which enabled no curves by default. Synapse now requires [`cryptography>=3.4.7`](https://github.com/element-hq/synapse/blob/26a92c711161be9f9b8c69b33144ba7fe5b31063/pyproject.toml#L80), so OpenSSL is always 1.1.0 or later. Twisted's `CertificateOptions` already [skips this step](https://github.com/twisted/twisted/blob/twisted-26.4.0/src/twisted/internet/_sslverify.py#L1848-L1854) on 1.1.0+.
+
+Not affected:
+- Outgoing connections. [`FederationPolicyForHTTPS`](https://github.com/element-hq/synapse/blob/26a92c711161be9f9b8c69b33144ba7fe5b31063/synapse/crypto/context_factory.py#L128-L135) and [`RegularPolicyForHTTPS`](https://github.com/element-hq/synapse/blob/26a92c711161be9f9b8c69b33144ba7fe5b31063/synapse/crypto/context_factory.py#L186) use `CertificateOptions` and already negotiate X25519MLKEM768.
+- Deployments that terminate TLS at a reverse proxy.
+
+### Steps to reproduce
+
+1. Configure a listener with `tls: true`.
+2. Run `openssl s_client -connect host:8448 -brief` (OpenSSL 3.5+).
+3. The output shows `Negotiated TLS1.3 group: secp256r1`. Without the `set_tmp_ecdh` call, it shows `X25519MLKEM768`.
+
+I also confirmed this with a standalone pyOpenSSL server set up the same way as `configure_context` (pyOpenSSL 26.4.0, cryptography 50.0.1 / OpenSSL 4.0.2, Twisted 26.4.0).
+
+### Synapse Version
+
+`develop` at [26a92c7111](https://github.com/element-hq/synapse/commit/26a92c711161be9f9b8c69b33144ba7fe5b31063). Also in v1.163.0."""
+
+[mentions]

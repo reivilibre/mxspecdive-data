@@ -1,0 +1,117 @@
+repository = "element-hq/synapse"
+number = 20278
+title = "MSC4222 state_after loses membership changes when a lazy-loading client re-syncs from an older token"
+url = "https://github.com/element-hq/synapse/issues/20278"
+state = "open"
+labels = [
+    "A-Lazy-Loading",
+    "A-Sync",
+    "T-Defect",
+]
+author = "ara4n"
+created_at = "2026-09-26T21:55:35Z"
+updated_at = "2026-09-26T21:58:45Z"
+body = '''
+When working on VoIP recently, i've repeatedly hit the issue that if you kick a user from a room and then refresh the client, the user reappears on refresh and then can't be either kicked (403 already left) or invited (app thinks the user is already present) unless you clear cache.
+
+Here's Claude's analysis:
+
+### Description
+
+With `org.matrix.msc4222.use_state_after=true` and lazy-loaded members, a membership change (e.g. a kick) is permanently lost by the client if it re-syncs from a `since` token older than the one the change was first delivered on.
+
+The cause is `lazy_loaded_members_cache` in `synapse/handlers/sync.py` (`compute_state_delta`): it records every member event ID sent to a (user, device) and strips matching member events from later `state`/`state_after` blocks. Under `state_after` the deltas returned by `_compute_state_delta_for_incremental_sync` (from `get_current_state_deltas_for_room`) go through that same filter, so a leave that was already sent once is removed from `state_after` on the second delivery. It is still in `timeline`, but MSC4222 clients must not apply timeline state, so the leave is never applied. Without MSC4222 the timeline copy masked this.
+
+This is the same cache as #19978, but with `state_after` the consequence is worse than a missing lazy-loaded member: the client's room state diverges from the server's until it clears its cache.
+
+Real-world trigger: matrix-js-sdk persists its sync store every 5 minutes, so an Element Web refresh normally resumes from an older token than the last live sync. Kick a user, refresh within a few minutes, and Element Web keeps showing the user as joined (re-kick gives 403, invite is refused client-side as "Member already joined") until "Clear cache and reload".
+
+### Steps to reproduce
+
+Against `ghcr.io/element-hq/synapse:latest` (1.161.0) with
+
+```yaml
+experimental_features:
+  msc4222_enabled: true
+caches:
+  sync_response_cache_duration: 0   # the 2 minute response cache hides the bug in quick tests
+```
+
+1. alice creates a room; bob and carol join.
+2. alice syncs with `filter={"room":{"state":{"lazy_load_members":true}}}` and `org.matrix.msc4222.use_state_after=true` until settled: token **T0**.
+3. bob sends a message; alice syncs from T0: token **T1**.
+4. alice kicks carol.
+5. alice syncs from T1: `state_after` contains `carol=leave` (correct).
+6. alice syncs again from **T0** (simulating a client that persisted T0, not T1).
+
+Expected: `state_after` contains `carol=leave`.
+
+Actual:
+
+```
+== live sync from T1 (kick delivered):
+{"state_after_members":["@carol:test=leave"],"timeline_members":["@carol:test=leave"]}
+== re-sync from the older persisted token T0:
+{"state_after_members":[],"timeline_members":["@carol:test=leave"]}
+```
+
+Script:
+
+```bash
+#!/bin/bash
+set -e
+HS=http://localhost:8008
+reg() { curl -s -XPOST $HS/_matrix/client/v3/register -d "{\"username\":\"$1\",\"password\":\"pw\",\"auth\":{\"type\":\"m.login.dummy\"}}" | jq -r .access_token; }
+A=$(reg alice$RANDOM); B=$(reg bob$RANDOM); C=$(reg carol$RANDOM)
+BID=$(curl -s -H "Authorization: Bearer $B" $HS/_matrix/client/v3/account/whoami | jq -r .user_id)
+CID=$(curl -s -H "Authorization: Bearer $C" $HS/_matrix/client/v3/account/whoami | jq -r .user_id)
+ROOM=$(curl -s -XPOST -H "Authorization: Bearer $A" $HS/_matrix/client/v3/createRoom -d "{\"invite\":[\"$BID\",\"$CID\"]}" | jq -r .room_id)
+curl -s -XPOST -H "Authorization: Bearer $B" $HS/_matrix/client/v3/join/$ROOM -d '{}' >/dev/null
+curl -s -XPOST -H "Authorization: Bearer $C" $HS/_matrix/client/v3/join/$ROOM -d '{}' >/dev/null
+FILTER='{"room":{"state":{"lazy_load_members":true}}}'
+sync() { curl -s -G -H "Authorization: Bearer $A" $HS/_matrix/client/v3/sync --data-urlencode "filter=$FILTER" --data-urlencode "org.matrix.msc4222.use_state_after=true" ${1:+--data-urlencode "since=$1"} --data-urlencode "timeout=0"; }
+members() { jq -c --arg r "$ROOM" '.rooms.join[$r] | {state_after_members: [."org.matrix.msc4222.state_after".events[] | select(.type=="m.room.member") | "\(.state_key)=\(.content.membership)"], timeline_members: [.timeline.events[] | select(.type=="m.room.member") | "\(.state_key)=\(.content.membership)"]}'; }
+T0=$(sync | jq -r .next_batch); T0=$(sync $T0 | jq -r .next_batch)
+curl -s -XPUT -H "Authorization: Bearer $B" $HS/_matrix/client/v3/rooms/$ROOM/send/m.room.message/t1 -d '{"msgtype":"m.text","body":"hi"}' >/dev/null
+T1=$(sync $T0 | jq -r .next_batch)
+curl -s -XPOST -H "Authorization: Bearer $A" $HS/_matrix/client/v3/rooms/$ROOM/kick -d "{\"user_id\":\"$CID\"}" >/dev/null
+echo "== live sync from T1 (kick delivered):"; sync $T1 | members
+echo "== re-sync from the older persisted token T0:"; sync $T0 | members
+```
+
+### Suggested fix
+
+Under `use_state_after`, apply the `lazy_loaded_members_cache` filter only to the lazy-loaded fill-in members (`member_ids` for timeline senders), never to the state deltas; or skip the cache entirely in that mode. Fixing #19978 by acknowledging the cache on the next sync would not cover this case, since the second request legitimately comes from an older token.
+
+### Homeserver
+
+Synapse 1.161.0+pro.1; reproduced on ghcr.io/element-hq/synapse:latest 1.161.0
+
+### Synapse Version
+
+1.161.0
+
+### Database
+
+SQLite (repro), PostgreSQL (production)
+
+### Anything else that would be useful to know?
+
+Observed via Element Web rageshakes: after a kick and a page refresh, the encryption target list still includes the kicked user, `/kick` returns 403 and the invite dialog reports "Member already joined" until the cache is cleared.
+'''
+
+[mentions]
+mscs = [4222]
+endpoints = [
+    "client-server/createRoom",
+    "client-server/getTokenOwner",
+    "client-server/joinRoom",
+    "client-server/kick",
+    "client-server/register",
+    "client-server/sendMessage",
+    "client-server/sync",
+]
+events = [
+    "m.room.member",
+    "m.room.message",
+]

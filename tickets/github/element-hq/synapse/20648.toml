@@ -1,0 +1,68 @@
+repository = "element-hq/synapse"
+number = 20648
+title = "Re-joining a room you are already in leaves one unreferenced state group behind per request"
+url = "https://github.com/element-hq/synapse/issues/20648"
+state = "open"
+labels = ["A-Join"]
+author = "MahmoudHassan"
+created_at = "2026-12-16T11:11:05Z"
+updated_at = "2026-12-16T21:55:20Z"
+body = """
+### Description
+
+When a local user who is already joined sends `POST /_matrix/client/v3/join/{roomId}` again, Synapse writes a new state group and then drops the event as a duplicate. The state group stays behind and nothing ever references it. Every repeated join adds one more.
+
+This adds up quickly with clients that join before every send. matrix-hookshot's generic webhooks do that: they call matrix-bot-sdk's `Intent.ensureJoined`, which is now an unconditional `/join`. On our homeserver, one webhook room has **23.8 M state groups, and only 24 of them are referenced by an event**. They make up 12.4 GB of a 14 GB database (`state_groups_state` 6.6 GB, `state_groups` 3.8 GB, `state_group_edges` 2.0 GB).
+
+### Steps to reproduce
+
+Tested on a fresh `ghcr.io/element-hq/synapse:v1.167.0` with SQLite, no workers and the default config.
+
+1. Register two local users, A and B. A creates a room with `{"preset": "public_chat"}`. B joins with `POST /_matrix/client/v3/join/{roomId}` and body `{}`.
+2. B sends the same join 5 more times.
+3. Count rows for the room:
+   ```sql
+   SELECT count(*) FROM state_groups WHERE room_id = '<room>';
+   SELECT count(*) FROM events WHERE room_id = '<room>';
+   SELECT count(*) FROM state_groups sg WHERE room_id = '<room>'
+     AND NOT EXISTS (SELECT 1 FROM event_to_state_groups e WHERE e.state_group = sg.id);
+   ```
+
+| | state groups | events | unreferenced groups |
+|---|---|---|---|
+| after the first join | 7 | 6 | 1 |
+| after 5 more joins with `{}` | 12 | 6 | 6 |
+
+The log shows `Not bothering to persist state event ... duplicated by ...` once per repeated join.
+
+### Why it happens
+
+1. The duplicate check in `update_membership_locked` compares the request content with the stored membership content ([room_member.py#L1023](https://github.com/element-hq/synapse/blob/v1.167.0/synapse/handlers/room_member.py#L1023)). By then the request content has `displayname` and `avatar_url` from the profile (L859–L866), but not `membership`. That key is only added later, in `_local_membership_update` ([L458](https://github.com/element-hq/synapse/blob/v1.167.0/synapse/handlers/room_member.py#L458)). So `{"displayname": "B"}` never equals the stored `{"displayname": "B", "membership": "join"}`, and the early return never happens.
+2. `_local_membership_update` builds the event and calls `unpersisted_context.persist(event)` ([L504](https://github.com/element-hq/synapse/blob/v1.167.0/synapse/handlers/room_member.py#L504)), which stores the state group.
+3. Only after that does `handle_new_client_event` find the duplicate through `deduplicate_state_event` ([message.py#L1580](https://github.com/element-hq/synapse/blob/v1.167.0/synapse/handlers/message.py#L1580)). It returns the old event and drops the new one. The state group from step 2 is never removed.
+
+`develop` has the same code (`room_member.py` is identical to v1.167.0 as of 2026-12-16).
+
+### Possible fix
+
+Compare with the key that will be added anyway:
+
+```python
+same_content = {**content, "membership": effective_membership_state} == old_state.content
+```
+
+With only this change, on the same v1.167.0 setup, 5 more joins added 0 state groups, and the log showed no `Not bothering to persist` lines (the early return now fires). The client still gets the existing event back, as it does today through the dedup path. Guest joins would also need `kind`. Alternatively, the dedup could run before the context is persisted, which would also cover other paths that reach `deduplicate_state_event`.
+
+### Related
+
+- #3364 (unreferenced state groups, general) and #18150 (background cleanup of unreferenced groups). This report is about one concrete source of them.
+- Re-running `mark_unreferenced_state_groups_for_deletion_bg_update` cleans up what has piled up, but the groups come back with the next repeated join.
+
+### Environment
+
+- Synapse 1.167.0 (official image). Production: PostgreSQL, no workers. Reproduced on SQLite.
+- matrix-hookshot 7.6.2 with `@vector-im/matrix-bot-sdk` 0.11.0-element.0 as the client that sends the repeated joins.
+"""
+
+[mentions]
+endpoints = ["client-server/joinRoom"]

@@ -1,0 +1,43 @@
+repository = "element-hq/synapse"
+number = 20290
+title = "Synapse pins transitive dependencies which can be eventually dropped by direct dependencies"
+url = "https://github.com/element-hq/synapse/issues/20290"
+state = "open"
+labels = ["A-Packaging"]
+author = "anoadragon453"
+created_at = "2026-09-30T10:11:16Z"
+updated_at = "2026-10-01T12:17:36Z"
+body = '''
+`gdt`, who maintains [the Synapse package in pkgsrc](https://cdn.netbsd.org/pub/pkgsrc/current/pkgsrc/chat/matrix-synapse/index.html) (NetBSD) [mentioned in the internal Synapse packagers room](https://matrix.to/#/!rh9Uxk45AsPongyP3ypgpsCmuIufiggD6mDXFWh4_FM/$XnFbzCZsB911jYDpjr093qOVCuujYhMCIOz3V2t-R68?via=jki.re&via=matrix.org&via=element.io) that our dependency, `packaging`, has recently dropped `pyparsing` as a dependency.
+
+Typically in this situation, `pkgsrc` would no longer include `pyparsing` as a dependency for Synapse. However, Synapse does actually require `pyparsing` (regardless of not actually needing it) due to it being specified as part of the `dependencies` group in `pyproject.toml`:
+
+https://github.com/element-hq/synapse/blob/b3c67110a5dd30f3b51bd10e5a6f1671a3b6e376/pyproject.toml#L102-L119
+
+[This Synapse code](https://github.com/element-hq/synapse/blob/a61ce0cfd43f9447fcdec8c3bc9f344a8c63d5ca/synapse/util/check_dependencies.py#L255) then checks whether all `dependencies` are installed, and errors out if not.
+
+We missed that `packaging` dropped support for `pyparsing` (in v22.0, [*in 2022*](https://packaging.pypa.io/en/stable/changelog.html#id12)) and that we relied on it as a transitive (yet mandatory) dependency. We also missed a Gentoo maintainer complaining about this [back in January](https://github.com/element-hq/synapse/pull/19289#issuecomment-3751272530).
+
+---
+
+Listing these transitive dependencies was done in https://github.com/element-hq/synapse/pull/19289 as part of improving our "old deps" CI tests, where we run our tests with the lowest dependency versions allowed by `pyproject.toml` (to ensure they're still supported). We found that Synapse actually wouldn't run with the minimum versions of transitive dependencies, and needed to bump them manually. In this sense, they really are minimum, required transitive dependency versions.
+
+"But `pyparsing` was dropped by `packaging` in 2022. Why did we specify it in a PR in 2025?" Annoyingly, our minimum version of `packaging` was 20.0, which still required `pyparsing`. This model ends up breaking if distro packagers try to package a recent version of `packaging` but leave out `pyparsing`. Thus, even if we had some way to know when a transitive dependency was dropped, that would force us to update our direct dependency to latest, which would conflict with the distros we support. Packaging metadata also isn't granular enough for us to say "`pyparsing` has this minimum version iff `packaging` is below this version?".
+
+Thus, it seems that we need to change our model entirely. Instead of making these minimum transitive dependencies mandatory, we should move them to an optional [constraints file](https://pip.pypa.io/en/stable/user_guide/#constraints-files). The `olddeps` CI can then make use of this, and we can document that these minimum transitive dependencies exist and distro packagers/other downstream consumers should be aware of them.
+
+### Proposed TODO list
+
+- [ ] Put the transitive deps minimum in an optional extra and make the `olddeps` workflow use it.
+
+	```
+	uv pip install --system --resolution=lowest \
+	    --constraint .ci/olddeps-constraints.txt \
+	    '.[all,test]'
+	```
+
+- [ ] Devise a workflow which checks that specified transitive dependenciess are still reachable by our direct ones (in the fully supported dependency range). It should only run when `pyproject.toml` has been changed.
+    - This would not have caught `pyparsing` being dropped in this case, as we still support `packaging>=20.0`. But it will alert us when we bumped the minimum of `packaging` in the future.
+- [ ] Remove the transitive deps that are obsolete (`pyrsistent` has also been dropped by recent `jsonschema` versions).'''
+
+[mentions]

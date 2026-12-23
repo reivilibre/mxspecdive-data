@@ -1,0 +1,97 @@
+repository = "element-hq/synapse"
+number = 20552
+title = "`allowed_lifetime_min`/`allowed_lifetime_max` are applied to the default retention policy, unlike in MSC1763"
+url = "https://github.com/element-hq/synapse/issues/20552"
+state = "open"
+labels = [
+    "A-Config",
+    "A-Message-Retention-Policies",
+    "A-Retention",
+]
+author = "mxandreas"
+created_at = "2026-11-24T07:44:08Z"
+updated_at = "2026-12-16T17:08:48Z"
+body = """
+### Description
+
+Synapse applies the `allowed_lifetime_min` and `allowed_lifetime_max` limits to the server's default retention policy (`retention.default_policy`) as well as to rooms' `m.room.retention` policies. [MSC1763](https://github.com/matrix-org/matrix-spec-proposals/blob/f8090875bbb8f6392ec9e6aced22125c9abf1209/proposals/1763-configurable-retention-periods.md) only applies limits to policies from `m.room.retention` events, and clients that implement it (e.g. the js-sdk behind Element Web's `feature_retention`) follow the MSC.
+
+**What MSC1763 says**
+
+- The `limits` returned by `GET /retention/configuration` are "limits to apply to policies defined by `m.room.retention` state events", and policies the server defines in `policies` (including the default `*`) "__must__ comply with the limits" ([L157-L165](https://github.com/matrix-org/matrix-spec-proposals/blob/f8090875bbb8f6392ec9e6aced22125c9abf1209/proposals/1763-configurable-retention-periods.md#L157-L165)).
+- In the algorithm for the effective retention policy of a room ([L227-L267](https://github.com/matrix-org/matrix-spec-proposals/blob/f8090875bbb8f6392ec9e6aced22125c9abf1209/proposals/1763-configurable-retention-periods.md#L227-L267)), a room without an `m.room.retention` event uses the default policy as is. Limits are only considered for a room that has an `m.room.retention` event.
+
+**What Synapse does**
+
+- Config validation doesn't check the default policy against the limits ([`config/retention.py`](https://github.com/element-hq/synapse/blob/a20d6485064d680c34b8e082482e103d44c3e7d6/synapse/config/retention.py#L80) only checks `min_lifetime <= max_lifetime` within each), so a default outside the limits is accepted.
+- Purge jobs use the default `max_lifetime` for rooms without a policy, then clamp it between `allowed_lifetime_min` and `allowed_lifetime_max` ([`pagination.py` L249-L272](https://github.com/element-hq/synapse/blob/a20d6485064d680c34b8e082482e103d44c3e7d6/synapse/handlers/pagination.py#L249-L272)).
+- `GET /_matrix/client/unstable/org.matrix.msc1763/retention/configuration` reports the unclamped default as `policies["*"]` next to `limits` it doesn't comply with ([`rest/client/retention.py` L69-L95](https://github.com/element-hq/synapse/blob/a20d6485064d680c34b8e082482e103d44c3e7d6/synapse/rest/client/retention.py#L69-L95)).
+
+So with a default outside the limits, Synapse purges rooms without a policy at a different time than the one it reports to clients, and clients that follow the MSC use the reported value:
+
+- `default_policy.max_lifetime: 30d` with `allowed_lifetime_max: 7d`: Synapse purges messages after 7 days, while clients (and Synapse's own filtering of events sent to clients, see #20551) treat them as valid for 30 days.
+- `default_policy.max_lifetime: 1h` with `allowed_lifetime_min: 1d`: clients hide messages after an hour, while Synapse keeps them for a day.
+
+A related divergence: for a room whose `m.room.retention` event has no `max_lifetime`, MSC1763 uses the limit's `min` value (or no `max_lifetime` if there's no such limit), whereas Synapse falls back to the default policy's `max_lifetime` and clamps it.
+
+**Possible fix**
+
+Follow the MSC: reject a configuration whose `default_policy` doesn't comply with `allowed_lifetime_min`/`allowed_lifetime_max` (as Synapse already does for other inconsistent retention settings), and stop clamping the default policy at purge time. Rejecting the configuration could break existing deployments, so a deprecation warning first may be needed.
+
+This interacts with #20551: the effective policy used for purging and for hiding events from clients should be computed in one place, following the MSC algorithm.
+
+### Steps to reproduce
+
+1. Configure:
+   ```yaml
+   retention:
+     enabled: true
+     default_policy:
+       max_lifetime: 30d
+     allowed_lifetime_max: 7d
+   ```
+2. Synapse starts without complaining about the default policy exceeding `allowed_lifetime_max`.
+3. `GET /_matrix/client/unstable/org.matrix.msc1763/retention/configuration` returns `policies: {"*": {"max_lifetime": 2592000000}}` with `limits: {"max_lifetime": {"max": 604800000}}`, which the MSC forbids.
+4. In a room without an `m.room.retention` event, messages are purged after 7 days, not the 30 days reported to clients.
+
+### Homeserver
+
+N/A: found by reading the code on `develop` (a20d648506).
+
+### Synapse Version
+
+`develop` at a20d648506 (1.166.0rc1).
+
+### Installation Method
+
+Other (please mention below)
+
+### Database
+
+N/A (found by reading the code).
+
+### Workers
+
+I don't know
+
+### Platform
+
+N/A (found by reading the code).
+
+### Configuration
+
+Message retention, with `default_policy` set together with `allowed_lifetime_min` and/or `allowed_lifetime_max`.
+
+### Relevant log output
+
+```shell
+N/A
+```
+
+### Anything else that would be useful to know?
+
+Found while fixing the retention documentation in #20520, which currently documents the clamping of the default policy as Synapse's behaviour.
+"""
+
+[mentions]
+mscs = [1763]

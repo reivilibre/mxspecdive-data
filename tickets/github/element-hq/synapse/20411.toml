@@ -1,0 +1,74 @@
+repository = "element-hq/synapse"
+number = 20411
+title = "Deleting a user external ID is ignored until restart"
+url = "https://github.com/element-hq/synapse/issues/20411"
+state = "closed"
+labels = ["A-3PID"]
+author = "ghost"
+created_at = "2026-10-27T08:00:14Z"
+updated_at = "2026-10-27T15:01:49Z"
+body = """
+### Description
+
+`RegistrationStore.get_user_by_external_id` is `@cached()` with no expiry. After a row is deleted from `user_external_ids` directly in the database, SSO/OIDC login still resolves the old Matrix user until the Synapse process is restarted.
+
+The cache was added in #18337 (v1.129.0) because legacy MSC3861 delegated auth called this lookup on every authenticated request. That caller was removed in #19895. The remaining callers are not a hot path:
+
+- SSO login (`synapse/handlers/sso.py`, `get_mapped_user_id`)
+- OIDC backchannel logout (`synapse/handlers/oidc.py`)
+- admin lookup of a user by external ID (`synapse/rest/admin/users.py`)
+
+Each call is a primary-key read on `(auth_provider, external_id)`. The process-lifetime cache is what makes a direct `DELETE` invisible until restart. Synapse only invalidates the entry from `record_user_external_id`, `remove_user_external_id`, and `replace_user_external_id`, so an out-of-band SQL delete never reaches it.
+
+Suggested fix: drop `@cached()` from `get_user_by_external_id` and remove the invalidation calls that exist only for that cache.
+
+### Steps to reproduce
+
+- Log in with OIDC so Synapse records a row in `user_external_ids`.
+- Call `get_user_by_external_id` once (a normal SSO login does this) so the mapping is cached.
+- Delete that row in the database, for example `DELETE FROM user_external_ids WHERE auth_provider = ? AND external_id = ?`.
+- Log in with the same OIDC identity again, without restarting Synapse.
+  - **Actual results:** Synapse still treats the deleted mapping as present and reuses the old Matrix user.
+  - **Expected results:** the lookup returns no user, and login follows the usual path for an unknown external ID.
+- Restart Synapse and log in again. The deletion is then visible.
+
+### Homeserver
+
+Identified in element-hq/synapse source. Present since v1.129.0 and still present on master `bcbf26641b` (v1.163.2).
+
+### Synapse Version
+
+v1.129.0 through current master (v1.163.2, `bcbf26641b`).
+
+### Installation Method
+
+Other (please mention below)
+
+### Database
+
+Independent of SQLite or PostgreSQL. The stale value lives in the per-process `@cached()` map, not in the database.
+
+### Workers
+
+Single process
+
+### Platform
+
+Not tied to a particular OS or install. Every process that has served the lookup keeps its own copy until that process restarts, so worker deployments are affected the same way.
+
+### Configuration
+
+OIDC / SSO enabled. The stale mapping is read on the next SSO login.
+
+### Relevant log output
+
+No log line is emitted for the cache hit. The observable symptom is that SSO still logs an existing mapping for an external ID whose `user_external_ids` row has already been deleted.
+
+### Anything else that would be useful to know?
+
+`@cached()` has no TTL (`synapse/util/caches/descriptors.py`). The entry stays until explicit invalidation or eviction.
+
+`get_device`, cached in the same #18337 change, is a separate function and is not part of this report."""
+
+[mentions]
+mscs = [3861]

@@ -1,0 +1,129 @@
+repository = "element-hq/synapse"
+number = 20284
+title = "`SerializationFailure` retries exhausted when trying to reset Sliding Sync connection"
+url = "https://github.com/element-hq/synapse/issues/20284"
+state = "open"
+labels = [
+    "A-Database",
+    "A-Sync",
+    "T-Defect",
+]
+author = "MadLittleMods"
+created_at = "2026-09-28T17:11:43Z"
+updated_at = "2026-10-05T19:54:28Z"
+body = """
+*Spawning from seeing a [customer](https://element-io.atlassian.net/browse/SUP-9244) run into this issue,*
+
+`SerializationFailure: could not serialize access due to concurrent delete` when trying to reset the connection in [`persist_per_connection_state_txn(...)`](https://github.com/element-hq/synapse/blob/929e3524d189bf7d3402866b930cebde6bb54892/synapse/storage/databases/main/sliding_sync.py#L249).
+
+Per @reivilibre's comment in https://github.com/element-hq/synapse/issues/18636#issuecomment-3102540320,
+
+> It's normal to get a small number of these; the queries get retried automatically up to a limit (of 5 times I believe). If one of the retries succeeds, then for the user nothing wrong happens.
+
+When we exhaust the retries, it fails the entire request (`Failed handle request via 'SlidingSyncRestServlet'`).
+
+We also see this on `matrix.org`, https://sentry.tools.element.io/organizations/element/issues/11212450/?project=2 (first seen on 2025-08-21, currently has 65k total events, 194 in the last 30 days)
+<details>
+<summary>Full traceback</summary>
+
+```
+Traceback (most recent call last):
+  File "synapse/http/server.py", line 336, in _async_render_wrapper
+    callback_return = await self._async_render(request)
+  File "synapse/http/server.py", line 577, in _async_render
+    callback_return = await raw_callback_return
+  File "synapse/rest/client/sync.py", line 881, in on_POST
+    ) = await self.sliding_sync_handler.wait_for_sync_for_user(
+  File "synapse/handlers/sliding_sync/__init__.py", line 192, in wait_for_sync_for_user
+    result = await self.current_sync_for_user(
+  File "synapse/logging/opentracing.py", line 949, in _wrapper
+    return await func(*args, **kwargs)
+  File "synapse/handlers/sliding_sync/__init__.py", line 389, in current_sync_for_user
+    connection_position = await self.connection_store.record_new_state(
+  File "synapse/logging/opentracing.py", line 949, in _wrapper
+    return await func(*args, **kwargs)
+  File "synapse/handlers/sliding_sync/store.py", line 120, in record_new_state
+    return await self.store.persist_per_connection_state(
+  File "synapse/storage/databases/main/sliding_sync.py", line 181, in persist_per_connection_state
+    return await self.db_pool.runInteraction(
+  File "synapse/storage/database.py", line 1029, in runInteraction
+    return await delay_cancellation(_runInteraction())
+  File "twisted/internet/defer.py", line 1187, in __iter__
+    yield self
+  File "twisted/internet/defer.py", line 1853, in _inlineCallbacks
+    result = context.run(
+  File "twisted/python/failure.py", line 467, in throwExceptionIntoGenerator
+    return g.throw(self.value.with_traceback(self.tb))
+  File "synapse/storage/database.py", line 995, in _runInteraction
+    result: R = await self.runWithConnection(
+  File "synapse/storage/database.py", line 1131, in runWithConnection
+    return await make_deferred_yieldable(
+  File "twisted/internet/defer.py", line 1187, in __iter__
+    yield self
+  File "twisted/python/threadpool.py", line 269, in inContext
+    result = inContext.theWork()  # type: ignore[attr-defined]
+  File "twisted/python/threadpool.py", line 285, in <lambda>
+    inContext.theWork = lambda: context.call(  # type: ignore[attr-defined]
+  File "twisted/python/context.py", line 117, in callWithContext
+    return self.currentContext().callWithContext(ctx, func, *args, **kw)
+  File "twisted/python/context.py", line 82, in callWithContext
+    return func(*args, **kw)
+  File "twisted/enterprise/adbapi.py", line 282, in _runWithConnection
+    result = func(conn, *args, **kw)
+  File "synapse/storage/database.py", line 1124, in inner_func
+    return func(db_conn, *args, **kwargs)
+  File "synapse/storage/database.py", line 833, in new_transaction
+    r = func(cursor, *args, **kwargs)
+  File "synapse/storage/databases/main/sliding_sync.py", line 249, in persist_per_connection_state_txn
+    self.db_pool.simple_delete_txn(
+  File "synapse/storage/database.py", line 2392, in simple_delete_txn
+    txn.execute(sql, list(keyvalues.values()))
+  File "synapse/storage/database.py", line 466, in execute
+    self._do_execute(self.txn.execute, sql, parameters)
+  File "synapse/storage/database.py", line 534, in _do_execute
+    return func(sql, *args, **kwargs)
+SerializationFailure: could not serialize access due to concurrent delete
+```
+
+</details>
+
+---
+
+To note: A connection being reset, just means they make another initial Sliding Sync request (no `pos`) but use the same `conn_id`
+
+
+### Bad client
+
+Underlying all of this, it sounds like the client is making multiple concurrent requests with the same `conn_id` which clients should not do:
+
+> Clients must only have a single active request in-flight at any time per connection. If a client needs to send another request before receiving a response to an in-flight request (e.g. for retries or to change parameters) the client MUST cancel the in-flight request (at the HTTP level) and MUST NOT process any response it receives for it.
+>
+> *-- [MSC4186](https://github.com/matrix-org/matrix-spec-proposals/pull/4186)*
+
+But a client may accidentally do this if the client saw the connection dropped/timed out at a reverse proxy layer and retried the request while Synapse is still working on the old one.
+
+Perhaps a client change could be exacerbating the problem? From an LLM, it sounds like the [`matrix-rust-sdk`](https://github.com/matrix-org/matrix-rust-sdk) has a few contributing factors:
+
+ - Potential lock problem around notifications where because the current lock is per-process, if there are several push-handler processes or just the app process plus a push-handler process, they can each send their own `"conn_id": "notifications"` Sliding Sync request.
+     - It sounds like iOS is particularly affected as each push creates a new `NSEUserSession` -> [`NotificationClient`](https://github.com/element-hq/element-x-ios/blob/e51d869fdc624d3323c0447d6ba87509e25d4cde/NSE/Sources/NSEUserSession.swift#L83) which each have their own [`notification_sync_mutex`](https://github.com/matrix-org/matrix-rust-sdk/blob/bc2502ee3d3ba1dc687740df5be0f8635032399e/crates/matrix-sdk-ui/src/notification_client.rs#L169-L176) and so each push runs in parallel.
+     - On Android, it seems fine as the `NotificationClient` is created in the main process, pushes are even batched.
+ - A [recent commit](https://github.com/matrix-org/matrix-rust-sdk/commit/ab673a6d7) also cleared the `pos` so everyone would reset their connections after updating.
+ - Another recent commit is [canceling more requests](https://github.com/matrix-org/matrix-rust-sdk/commit/33a512dac) but since Sliding Sync requests in Synapse aren't cancellable, we will continue to work while the new requests arrive. This applies to wherever the client cancels Sliding Sync requests.
+ - The fixed retry/backoff timing probably makes this problem worse as the more requests going to Synapse, means it's working on more requests and potential to hit these errors.
+
+
+### Bad server (Synapse)
+
+Synapse should be able to tolerate bad clients though.
+
+One thing that could help mitigate bad clients is if we made Sliding Sync requests `@cancellable` (see [cancellation docs](https://github.com/element-hq/synapse/blob/929e3524d189bf7d3402866b930cebde6bb54892/docs/development/synapse_architecture/cancellation.md)).
+
+Another layer on top of that would be to add a request linearizer/lock keyed based on `(user_id, effective_device_id, conn_id)`
+
+We could also be better at locking `sliding_sync_connections` at the database level when making various queries. Related to https://github.com/element-hq/synapse/issues/20275 / https://github.com/element-hq/synapse/pull/19826
+
+To note, a slower Synapse/database will also exacerbate this problem.
+"""
+
+[mentions]
+mscs = [4186]

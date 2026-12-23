@@ -1,0 +1,61 @@
+repository = "element-hq/synapse"
+number = 18788
+title = "`get_recent_references_for_event` query is slow"
+url = "https://github.com/element-hq/synapse/issues/18788"
+state = "closed"
+labels = [
+    "A-Performance",
+    "A-Relations",
+    "A-Relations-Endpoint",
+    "O-Frequent",
+    "S-Minor",
+    "T-Defect",
+]
+author = "anoadragon453"
+created_at = "2025-08-06T15:28:54Z"
+updated_at = "2026-11-16T16:59:24Z"
+body = """
+The query run by `get_relations_for_event` seems to be quite slow:
+
+https://github.com/element-hq/synapse/blob/2b73bb0c7876fe3b39d33258d23574d266244553/synapse/storage/databases/main/relations.py#L169-L336
+
+query plan:
+
+```
+SELECT event_id, relation_type, sender, topological_ordering, stream_ordering
+FROM related_events
+INNER JOIN events USING (event_id)
+WHERE room_id = '!redacted:matrix.org'
+ORDER BY topological_ordering DESC, stream_ordering DESC
+LIMIT 6;
+                                                        QUERY PLAN
+--------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=688560.76..688560.77 rows=4 width=107)
+   CTE related_events
+     ->  Recursive Union  (cost=0.70..415192.41 rows=197147 width=104)
+           ->  Index Scan using event_relations_relates on event_relations  (cost=0.70..159.29 rows=77 width=104)
+                 Index Cond: (relates_to_id = '$redactedeventid'::text)
+           ->  Nested Loop  (cost=0.70..41109.02 rows=19707 width=104)
+                 ->  WorkTable Scan on related_events r  (cost=0.00..17.32 rows=257 width=36)
+                       Filter: (depth <= 3)
+                 ->  Index Scan using event_relations_relates on event_relations e  (cost=0.70..158.93 rows=77 width=100)
+                       Index Cond: (relates_to_id = r.event_id)
+   ->  Sort  (cost=273368.36..273368.37 rows=4 width=107)
+         Sort Key: events.topological_ordering DESC, events.stream_ordering DESC
+         ->  Hash Join  (cost=262916.86..273368.32 rows=4 width=107)
+               Hash Cond: (related_events.event_id = events.event_id)
+               ->  CTE Scan on related_events  (cost=0.00..3942.94 rows=197147 width=64)
+               ->  Hash  (cost=259557.48..259557.48 rows=128351 width=84)
+                     ->  Bitmap Heap Scan on events  (cost=4769.43..259557.48 rows=128351 width=84)
+                           Recheck Cond: (room_id = '!redacted:matrix.org'::text)
+                           ->  Bitmap Index Scan on events_room_stream  (cost=0.00..4737.34 rows=128351 width=0)
+                                 Index Cond: (room_id = '!redacted:matrix.org'::text)
+ JIT:
+   Functions: 25
+   Options: Inlining true, Optimization true, Expressions true, Deforming true
+(23 rows)
+```
+
+this is frequently taking >10s to run on matrix.org."""
+
+[mentions]

@@ -1,0 +1,78 @@
+repository = "element-hq/synapse"
+number = 20292
+title = "Sytest run in Twisted trunk workflow is consistently failing"
+url = "https://github.com/element-hq/synapse/issues/20292"
+state = "closed"
+labels = [
+    "A-CI",
+    "A-Testing",
+]
+author = "anoadragon453"
+created_at = "2026-09-30T12:00:35Z"
+updated_at = "2026-10-06T10:46:00Z"
+body = """
+https://github.com/element-hq/synapse/pull/20259 bumped Twisted to the latest release, and as a result we closed the long-standing "CI run against Twisted trunk is failing".
+
+However, annoyingly, it's been re-opened again this morning: https://github.com/element-hq/synapse/issues/20288
+
+The failure case is now that the "sytest" workflow is failing against Twisted trunk. However, [this appears](https://github.com/element-hq/synapse/actions/runs/36689035512/job/109801625370#step:7:50) to be due to an issue with our workflow setup, rather than an actual issue.
+
+Relevant log lines:
+
+```
+Installing Synapse using pip in offline mode...
++ echo 'Installing Synapse using pip in offline mode...'
++ /venv/bin/pip install --no-deps --no-index --find-links /pypi-offline-cache /synapse
+Looking in links: /pypi-offline-cache
+Processing /synapse
+  Installing build dependencies: started
+  Installing build dependencies: finished with status 'error'
+  error: subprocess-exited-with-error
+  
+  × installing build dependencies did not run successfully.
+  │ exit code: 1
+  ╰─> [3 lines of output]
+      Looking in links: /pypi-offline-cache
+      ERROR: Could not find a version that satisfies the requirement maturin<2.0,>=1.0 (from versions: none)
+      ERROR: No matching distribution found for maturin<2.0,>=1.0
+      [end of output]
+  
+  note: This error originates from a subprocess, and is likely not a problem with pip.
+ERROR: Failed to build 'file:///synapse' when installing build dependencies
+```
+
+In [the workflow](https://github.com/element-hq/synapse/blob/b3c67110a5dd30f3b51bd10e5a6f1671a3b6e376/.github/workflows/twisted_trunk.yml#L126-L143), we uninstall the locked version of twisted and then install the latest Twisted `trunk` (development branch tip). We then bootstrap Synapse's sytest dependencies with `OFFLINE=1`.
+
+`bootstrap.sh` runs:
+
+```
+/venv/bin/pip install --no-deps --no-index --find-links /pypi-offline-cache /synapse
+```
+
+`--no-deps` does not exclude build deps. Thus, we need to satisfy our build deps, which are specified as:
+
+https://github.com/element-hq/synapse/blob/32494ab61621157471244d6ecbf430dc161e2ab3/pyproject.toml#L457-L465
+
+But `maturin` isn't included in the Sytest container, and with `OFFLINE=1`, `pip` can't download `maturin`. So it spits out a fatal error.
+
+---
+
+We switched from `poetry-core` to `maturin` in https://github.com/element-hq/synapse/pull/19234, but missed that this started to cause the Sytest container for the Twisted trunk runs to fail. We can fix this by installing `maturin` in the Sytest container's `/pypi-offline-cache` venv. This workflow uses the `matrixdotorg/sytest-synapse:bookworm` container image.
+
+### Why didn't this break our usual Sytest CI?
+
+The usual Sytest CI that runs on every PR [also uses](https://github.com/element-hq/synapse/blob/b3c67110a5dd30f3b51bd10e5a6f1671a3b6e376/.ci/scripts/calculate_jobs.py#L116) `matrixdotorg/sytest-synapse:bookworm`. However, it does not have `OFFLINE=1` specified. You'd think that this would mean that `pip` could thus fetch `maturin`, and the build would succeed.
+
+But no! If `OFFLINE=0`, then we use `poetry` instead of `pip` to install Synapse. And in that case, `poetry` completely bypasses `maturin` and uses `setuptools-rust` instead via:
+
+https://github.com/element-hq/synapse/blob/32494ab61621157471244d6ecbf430dc161e2ab3/pyproject.toml#L234-L257
+
+So `maturin` isn't required.
+
+### Solution
+
+Rather than specifically install `maturin` when using `OFFLINE=1`, we can actually stop using `OFFLINE=1` altogether. The `poetry add` / `poetry remove` lines here already update `poetry.lock` and `pyproject.toml`. `bootstrap.sh` then copied those files into `/synapse`, and `poetry install` (run by `bootstrap.sh`) then keeps the trunk version of Twisted installed.
+
+We can then remove the `OFFLINE` env var as nothing else makes use of it, as a secondary step. While it is a [publicly documented option](https://github.com/matrix-org/sytest/blob/747315856d24eee846c6923b696fff9fae55ca0f/docker/README.md?plain=1#L41), it's been broken since Dec 2025 and nobody has complained about it."""
+
+[mentions]

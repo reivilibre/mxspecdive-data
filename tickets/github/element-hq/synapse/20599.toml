@@ -1,0 +1,143 @@
+repository = "element-hq/synapse"
+number = 20599
+title = "Implement v4 Sync (fka MSC4186 Sliding Sync)"
+url = "https://github.com/element-hq/synapse/issues/20599"
+state = "open"
+labels = []
+author = "reivilibre"
+created_at = "2026-12-04T13:35:28Z"
+updated_at = "2026-12-09T15:34:12Z"
+body = '''
+Noting that Synapse's implementation of v4 Sync (fka MSC4186 Sliding Sync) is divergent from the latest MSC draft
+
+STUB
+
+Known divergences:
+
+- Special values `$LAZY`, `$ME`, `*` are supported in Synapse but were dropped from MSC
+- New draft has other fields for state selection and lazy-loading (TODO what)
+- (TODO) There are many others and a thorough audit should be done before closing
+
+
+## State selection & Special values `$LAZY`, `$ME`, `*`
+
+Using https://github.com/matrix-org/matrix-spec-proposals/blob/1786eeb7fd055b8757f51cb8c19904dd5b293891/proposals/4186-simplified-sliding-sync.md as a reference for the old draft.
+
+### BEFORE:
+
+> `required_state` \[RequiredStateTuple\] Yes Required state for each room returned.
+
+> `RequiredStateTuple`
+> 
+> [](https://github.com/matrix-org/matrix-spec-proposals/blob/1786eeb7fd055b8757f51cb8c19904dd5b293891/proposals/4186-simplified-sliding-sync.md#requiredstatetuple)
+> 
+> An array of event type and state key tuples. Elements in this array are ORd together to produce the final set of state events to return.
+> 
+> For example, the following would return the create event and current power levels:
+> 
+>     {
+>         "required\_state": \[
+>             \["m.room.create", ""\],
+>             \["m.room.power\_levels", ""\]
+>         \]
+>     }
+> 
+> Copy code to clipboard
+> 
+> #### Special values
+> 
+> [](https://github.com/matrix-org/matrix-spec-proposals/blob/1786eeb7fd055b8757f51cb8c19904dd5b293891/proposals/4186-simplified-sliding-sync.md#special-values)
+> 
+> There are a number of special values that the client can use in place of either the event type or state key:
+> 
+> 1.  `"*"` — Can be used in either the type or state key position to match any type or state key.
+> 2.  `"$LAZY"` — Can be used in the state key position when the type is `m.room.member`. This triggers the lazy loading membership behaviour (as in sync v2), described in the next sections.
+> 3.  `"$ME"` — Can be used in the state key position to match the user's full user ID. This is merely a convenience for clients, and has the same semantics as if the client used the full user ID (e.g. `"@user:example.com"`).
+> 
+> #### Wildcards
+> 
+> [](https://github.com/matrix-org/matrix-spec-proposals/blob/1786eeb7fd055b8757f51cb8c19904dd5b293891/proposals/4186-simplified-sliding-sync.md#wildcards)
+> 
+> The wildcard (`"*"`) can be used in either the type or state key position, and matches any type or state key. The client can use `["*", "*"]` to request all state.
+> 
+> There is a special case when `["*", "*"]` is used with additional entries: the additional entries are FILTERED OUT the of the returned set of state events. These additional entries cannot use `*` themselves. For example, `["*", "*"], ["m.room.member", "@alice:example.com"]` will _exclude_ every `m.room.member` event _except_ for `@alice:example.com`, and include every other state event. In addition, `["*", "*"], ["m.space.child", "*"]` is an error, the `m.space.child` filter is not required as it would have been returned anyway.
+> 
+> Note
+> 
+> Synapse doesn't currently support filtering out state, and simply returns all state.
+> 
+> #### Lazy loaded memberships
+> 
+> [](https://github.com/matrix-org/matrix-spec-proposals/blob/1786eeb7fd055b8757f51cb8c19904dd5b293891/proposals/4186-simplified-sliding-sync.md#lazy-loaded-memberships)
+> 
+> Room members can be lazily-loaded by using the special `$LAZY` state key (`["m.room.member", "$LAZY"]`). Typically, when you view a room, you want to retrieve all state events except for m.room.member events which you want to lazily load. To get this behaviour, clients can send the following:
+> 
+>     {
+>         "required\_state": \[
+>             // activate lazy loading
+>             \["m.room.member", "$LAZY"\],
+>             // request all state events \_except\_ for m.room.member events which are lazily loaded
+>             \["\*", "\*"\]
+>         \]
+>     }
+> 
+> Copy code to clipboard
+> 
+> This is (almost) the same as lazy loaded memberships in sync v2. When specified, the server will return the membership events for:
+> 
+> 1.  All the senders of events in `timeline_events` unless previously returned. This ensures that the client can render all the timeline events without having to fetch more events from the server.
+> 2.  The target (i.e. `state_key`) of all membership events in `timeline_events`.
+> 3.  All membership updates since the last sync when `limited` is false (i.e. non-gappy syncs). This allows the client to cache the membership list without requiring the server to send all membership updates for large gaps.
+> 
+> #### Combining `required_state`
+> 
+> [](https://github.com/matrix-org/matrix-spec-proposals/blob/1786eeb7fd055b8757f51cb8c19904dd5b293891/proposals/4186-simplified-sliding-sync.md#combining-required_state)
+> 
+> When combining room configs with different `required_state` fields the result must be the superset of the different sets of `required_state`. There are two approaches server-side for handling this: a) keep the `required_state` sets separates and return any state that matches any set, or b) merge the sets together, however care must be taken to correctly account for wildcards, i.e. one cannot simply join the lists together.
+
+### AFTER:
+
+> `required_state` `RequiredStateRequest` Yes Required state for each room returned.
+
+> ### `RequiredStateRequest`
+> 
+> [](https://github.com/matrix-org/matrix-spec-proposals/blob/main/proposals/4186-simplified-sliding-sync.md#requiredstaterequest)
+> 
+> Describes the set of state that the server should return for the room.
+> 
+> | Name | Type | Required | Comment |
+> | --- | --- | --- | --- |
+> | `include` | `[RequiredStateElement]` | No  | The set of state to return (unless filtered out by `exclude`), if any. |
+> | `exclude` | `[RequiredStateElement]` | No  | The set of state to filter out before returning, if any. |
+> | `lazy_members` | `bool` | No  | Whether to enable lazy loaded membership behaviour. Defaults to `false`. |
+> 
+> #### Lazy loaded memberships
+> 
+> [](https://github.com/matrix-org/matrix-spec-proposals/blob/main/proposals/4186-simplified-sliding-sync.md#lazy-loaded-memberships)
+> 
+> Room members can be lazily-loaded by using the `lazy_members` flag. Typically, when you view a room, you want to retrieve all state events except for `m.room.member` events which you want to lazily load. To get this behaviour, clients can send the following:
+> 
+>     {
+>         "required\_state": {
+>             "include": \[{}\],  // An empty object matches everything
+>             "lazy\_members": true
+>         }
+>     }
+> 
+> Copy code to clipboard
+> 
+> This is (almost) the same as [lazy loaded memberships](https://spec.matrix.org/v1.16/client-server-api/#lazy-loading-room-members) in `/v3/sync`. When specified, the server will return the membership events for:
+> 
+> 1.  All the `senders` of events in `timeline`, excluding membership events that were previously returned. This ensures that the client can render all the timeline events without having to fetch more events from the server.
+> 2.  The target (i.e. `state_key`) of all membership events in `timeline`, excluding membership events previously returned.
+> 3.  All membership updates since the last sync when `limited` is false (i.e. non-gappy syncs). This allows the client to cache the membership list without requiring the server to send all membership updates for large gaps. Caching is useful as it reduces the frequency that clients have to fetch the full membership list from the server, which needs to happen e.g. to send an encrypted message to the room. Note that clients can't rely on seeing membership changes in the `timeline` section to keep the current state up-to-date, due to state resolution.
+>     
+>     Note that the fact that membership updates are _not_ necessarily sent when `limited` is true means that clients must flush any "membership" cache when `limited` is true. This is in contrast to Synapse's implementation of lazy-loading in `/v3/sy…'''
+
+[mentions]
+mscs = [4186]
+events = [
+    "m.room.create",
+    "m.room.member",
+    "m.space.child",
+]

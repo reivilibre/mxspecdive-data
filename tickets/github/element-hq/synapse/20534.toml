@@ -1,0 +1,121 @@
+repository = "element-hq/synapse"
+number = 20534
+title = "Synapse returns 630 main-timeline notifications for a range with only four room events"
+url = "https://github.com/element-hq/synapse/issues/20534"
+state = "closed"
+labels = []
+author = "sandrotanner"
+created_at = "2026-11-18T14:29:31Z"
+updated_at = "2026-11-20T09:04:29Z"
+body = """
+### Description
+
+TL;DR: 
+_Synapse stored and returned a main-timeline notification count of 630, although the range after my read receipt contained only four room events from other senders. Element Web showed an inflated unread-badge, Element X showed 3 (= correct amount!). Opening the room reset the server count to zero, but I don’t yet know what makes it grow.
+There are some similar issues, but none that seem to be a complete duplicate (see at the bottom of this issue)_
+
+----
+
+
+On Synapse v1.165.0, an unencrypted room returned `unread_notifications.notification_count: 630` in `/sync`. The PostgreSQL
+`event_push_summary` row for `thread_id = 'main'` also contained `notif_count = 630`.
+Its receipt watermark matched my stored main-timeline read receipt. A read-only query against the room's events found only **three messages and one membership event** from other senders in the entire summarized range (see my [comment](https://github.com/element-hq/synapse/issues/20534#issuecomment-6981659161) for the query).
+
+On November 18, 2026, the room badge in Element Web v1.12.35 rose from 105 to 159, then 171 and eventually 561, while Element X on Android stayed at 3. Web's local SDK snapshot had a main count of 561, zero highlights, and zero thread notifications. The 630 returned by the one-off `/sync` came from Synapse; it was not calculated by the Web badge. Opening the room normally cleared the badges on both devices, and a fresh `/sync` returned zero.
+
+I first noticed this a couple of days ago. All users of the homeserver seem to be affected. I have seen it in group rooms with about five members as well as rooms with 20 or more, but not in direct messages.
+It sometimes looks like several rooms for one account are affected at once, but I haven't confirmed that pattern or whether it affects all of that account's rooms. I don't have a confirmed unaffected Synapse version.
+
+### Steps to reproduce
+
+This is the observed sequence on a running homeserver, not a reliable recipe for triggering the problem on a fresh instance.
+
+- Use Element Web with an account that belongs to an affected group room.
+  Leave the room and its threads unopened while monitoring the room-list badge.
+- When the badge is unexpectedly high, request a one-off initial
+  `GET /_matrix/client/v3/sync` as that user, with no `since` token, `timeout=0`,
+  a filter for just the affected room, and
+  `room.timeline.unread_thread_notifications: true`. Inspect the room's
+  `unread_notifications` separately from any thread counts.
+- Before opening the room, compare the account's stored `main` receipt and
+  `event_push_summary` row. Count persisted, non-outlier room events from
+  other senders with `stream_ordering > 726720 AND stream_ordering <= 730236`
+  for this capture (use the captured receipt and summary positions in other
+  rooms). This inventory is broader than notifications: it includes thread
+  replies and events that need not trigger a push rule.
+- Open the room normally in Web, then repeat the `/sync` request and the
+  read-only database snapshot.
+
+**Expected:** The main notification count reflects events that actually triggered a notification after the stored receipt. It should not be 630 for this range.
+
+**Actual:** `/sync` returned 630, including zero highlights and no per-thread count field. The `main` summary held the same 630, while the separate thread summary was zero. In the bounded range, only three main-timeline `notif = 1` push-action rows were still present, all for `m.room.message`. Pruning old push-action rows does not by itself explain the separate inventory finding only four persisted room events.
+
+### Anonymized before-and-after evidence
+
+| Observation | Before opening the room | After opening the room |
+| --- | ---: | ---: |
+| One-off `/sync` main notification count | 630 | 0 |
+| `main` receipt event position | 726720 | 730333 |
+| `main` summary receipt watermark | 726720 | 730333 |
+| `main` summary event position | 730236 | 730504 |
+| `main` summary `notif_count` | 630 | 0 |
+
+The receipt-processing cursor was already beyond the older receipt's stream ID in the first database snapshot. The newer receipt and rewritten summary were confirmed in the second snapshot. Reading the room clears the symptom; it does not explain how the summary grew so large.
+
+### Homeserver
+
+Self-hosted homeserver (not matrix.org).
+
+### Synapse Version
+
+v1.165.0
+
+### Installation Method
+
+Docker (matrixdotorg/synapse)
+
+### Database
+
+PostgreSQL 17.10, one database for both `main` and `state`. This deployment has always used PostgreSQL; it was never migrated from SQLite using `portdb`. I think it was previously (long before the bug started appearing) restored from backup,  but I am not 100% sure.
+
+### Workers
+
+Single process
+
+### Platform
+
+Linux container for synapse with Managed PostgreSQL 17.10 on a cloud provider.
+
+
+### Configuration
+
+- Matrix Authentication Service handles authentication.
+- Affected room captured here: room version 10, unencrypted.
+- Other than that only a couple of activated MSCs for Matrix RTC
+
+### Relevant log output
+
+```shell
+No Synapse INFO/DEBUG logs for the notification-summary job were captured during this incident. The sanitized API and PostgreSQL evidence is included above. The one-off initial `/sync` returned these count fields:
+
+
+2026-11-18 13:10:19 UTC: notification_count=630, highlight_count=0; thread field absent
+2026-11-18 13:39:57 UTC: notification_count=0, highlight_count=0; thread field absent
+```
+
+### Anything else that would be useful to know?
+
+- [element-hq/synapse#15698](https://github.com/element-hq/synapse/issues/15698)
+  has similar symptoms after redacting unread messages -> but no such trigger has
+  been confirmed here (hence separeate issue)
+- [element-hq/synapse#19785](https://github.com/element-hq/synapse/pull/19785)
+  and [element-hq/synapse#19834](https://github.com/element-hq/synapse/pull/19834)
+  addressed other inflation cases. This capture differs from the specific
+  NULL-watermark case in
+  [element-hq/synapse#20238](https://github.com/element-hq/synapse/pull/20238):
+  the watermark was non-NULL and matched the applicable stored receipt.
+- This issue was drafted with AI assistance (duh), the observations and read-only query results above came from the actual affected deployment."""
+
+[mentions]
+endpoints = ["client-server/sync"]
+events = ["m.room.message"]

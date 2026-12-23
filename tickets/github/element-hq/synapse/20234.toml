@@ -1,0 +1,122 @@
+repository = "element-hq/synapse"
+number = 20234
+title = "Sliding sync: `ForeignKeyViolation` on `sliding_sync_connection_room_configs_required_state_id_fkey` (the only non-cascading FK in that table group)"
+url = "https://github.com/element-hq/synapse/issues/20234"
+state = "open"
+labels = [
+    "A-Database",
+    "A-Sync",
+    "T-Defect",
+]
+author = "vkrmch"
+created_at = "2026-09-17T20:46:47Z"
+updated_at = "2026-12-04T07:08:28Z"
+body = """
+### Description
+
+`persist_per_connection_state_txn` can fail with a `ForeignKeyViolation` on
+`sliding_sync_connection_room_configs_required_state_id_fkey`, returning a 500 from
+`SlidingSyncRestServlet`. On our (small, 2-user) homeserver this affected up to **75% of
+sliding-sync requests** at peak, making Element X effectively unusable while the server
+itself looked healthy to every external health check.
+
+```
+psycopg2.errors.ForeignKeyViolation: update or delete on table "sliding_sync_connection_required_state" violates foreign key constraint "sliding_sync_connection_room_configs_required_state_id_fkey" on table "sliding_sync_connection_room_configs"
+```
+
+Stack (deepest frames):
+
+```
+synapse/handlers/sliding_sync/__init__.py, line 192, in wait_for_sync_for_user
+synapse/handlers/sliding_sync/__init__.py, line 389, in current_sync_for_user
+synapse/handlers/sliding_sync/store.py,    line 120, in record_new_state
+synapse/storage/databases/main/sliding_sync.py, line 181, in persist_per_connection_state
+synapse/storage/databases/main/sliding_sync.py, line 249, in persist_per_connection_state_txn
+```
+
+### The constraint is the odd one out
+
+Every FK among the `sliding_sync_connection_*` tables cascades on delete — except this one:
+
+```
+child                                   parent                                  on_delete
+sliding_sync_connection_lazy_members    sliding_sync_connection_positions        CASCADE
+sliding_sync_connection_lazy_members    sliding_sync_connections                 CASCADE
+sliding_sync_connection_positions       sliding_sync_connections                 CASCADE
+sliding_sync_connection_required_state  sliding_sync_connections                 CASCADE
+sliding_sync_connection_streams         sliding_sync_connection_positions        CASCADE
+sliding_sync_connection_room_configs    sliding_sync_connection_positions        CASCADE
+sliding_sync_connection_room_configs    sliding_sync_connection_required_state   NO ACTION   <--
+```
+
+So when a `required_state` row is removed while a `room_configs` row still references it,
+the delete is rejected at **end of statement** rather than at COMMIT.
+
+### What we did, and the result
+
+Since `persist_per_connection_state_txn` does all of this inside a single transaction, we
+tested whether the inconsistency is merely *transient within the transaction* by deferring
+the check:
+
+```sql
+ALTER TABLE sliding_sync_connection_room_configs
+  DROP CONSTRAINT sliding_sync_connection_room_configs_required_state_id_fkey;
+
+ALTER TABLE sliding_sync_connection_room_configs
+  ADD CONSTRAINT sliding_sync_connection_room_configs_required_state_id_fkey
+  FOREIGN KEY (required_state_id)
+  REFERENCES sliding_sync_connection_required_state(required_state_id)
+  DEFERRABLE INITIALLY DEFERRED;
+```
+
+Referential integrity is fully preserved — a genuinely dangling reference still fails, just
+at COMMIT instead of mid-statement. No `ON DELETE` action was added; we deliberately avoided
+`CASCADE`, since that would silently delete `room_configs` rows the code appears to intend to
+re-point, converting a loud 500 into quiet state loss.
+
+Measured before/after on the same server, same version, same clients, no other change:
+
+| | violations | requests |
+|---|---|---|
+| 24h before | 252 log entries (~84 failures), mean 5.2/hour, peak ~143/hour | — |
+| 16.5h after | **0** | 252 sliding-sync requests, all 200 |
+
+That is a clean result: **the inconsistency is transient inside the transaction**, and
+end-of-statement checking rejects a state that is consistent by COMMIT.
+
+### Suggested fix
+
+Either make that FK `DEFERRABLE INITIALLY DEFERRED` in a schema delta, or reorder the
+statements in `persist_per_connection_state_txn` so `room_configs` no longer references a
+`required_state` row at the moment it is deleted. The asymmetry with the six sibling FKs
+suggests the current definition may not be deliberate.
+
+### Notes on our environment (in case it is a factor)
+
+The failure rate appeared to track database round-trip latency. We migrated this homeserver
+from a co-located PostgreSQL (sub-millisecond queries) to a managed provider in a different
+cloud (~19 ms/query, ~475 ms of DB time per sliding-sync request). The first violation
+appeared **45 minutes after that cutover** and the rate grew over the following ~60 hours
+until it became user-visible.
+
+We could not reproduce on the old database, but we also cannot prove it never happened there
+— the failure is a 500 that clients silently retry, so at a low rate it is invisible. It is
+plausible this race exists everywhere and only becomes noticeable when per-statement latency
+widens the window.
+
+Things we ruled out with evidence: schema drift from the migration (constraints, columns,
+indexes and `schema_version` were byte-identical between the two databases), connection
+churn (zero connection-level errors), and provider compute suspend (2.5 days continuous
+uptime).
+
+### Version information
+
+- **Homeserver**: self-hosted, 2 users, deployed via `element-hq/ess-helm` `matrix-stack` 26.9.1
+- **Version**: Synapse 1.160.0, `schema_version` 94
+- **Install method**: Kubernetes (official `oci.element.io` images)
+- **Database**: PostgreSQL 17.11 (managed). The same schema also exists on our previous PostgreSQL 16.15 instance.
+- **Clients**: Element X 26.08.4 (iOS, macOS) — simplified sliding sync (`org.matrix.simplified_msc3575`)
+"""
+
+[mentions]
+mscs = [3575]

@@ -1,0 +1,79 @@
+repository = "element-hq/synapse"
+number = 20454
+title = "Appservices stay down indefinitely when an assert aborts the scheduler start loop"
+url = "https://github.com/element-hq/synapse/issues/20454"
+state = "closed"
+labels = ["A-Application-Service"]
+author = "coffee-the-dev"
+created_at = "2026-10-31T14:04:45Z"
+updated_at = "2026-12-01T10:54:22Z"
+body = """
+### Description
+
+If an appservice send fails between startup and the lazy scheduler start, `ApplicationServiceScheduler.start()` can abort partway through its loop. Any remaining `down` appservices then get no recoverer for the life of the process. They stay `down` and their transactions queue indefinitely, even once the appservice is healthy, with no retries and nothing visible to users.
+
+`start()` loops over `down` services and calls `start_recoverer()` for each (`synapse/appservice/scheduler.py:118`). A service whose send has just failed may already have a recoverer via `_on_txn_fail`, so `assert service.id not in self.recoverers` (`scheduler.py:440`) raises. The exception ends the loop and is caught in `handlers/appservice.py:165`, which logs only `Application Services Failure` without a traceback. `started_scheduler` is already true, so `start()` never runs again. A later restart recovers the affected services.
+
+Two appservices were stuck this way for about 43 hours, until Synapse was restarted. All queued transactions then delivered successfully.
+
+Possible fix: skip services that already have a recoverer in `start()`, and handle exceptions per service so one failure can't block the rest.
+
+### Steps to reproduce
+
+Inferred from logs and code; not reproduced in isolation.
+
+1. Have at least two appservices marked `down` in `application_services_state`, with a third that is `up`.
+2. Restart Synapse while those appservices are unavailable, e.g. during a rolling restart.
+3. Before the scheduler starts, have a send to the `up` appservice fail, so it gets marked `down` and receives a recoverer.
+4. `start()` reaches that service, the assert raises, and services later in the list get no recoverer.
+5. Bring all appservices back. The skipped ones stay `down`, `application_services_txns` keeps growing, and no `Scheduling retries` lines appear for them.
+
+### Homeserver
+
+Self-hosted, private homeserver
+
+### Synapse Version
+
+1.161.0. The relevant code is unchanged in 1.164.1 and `develop`.
+
+### Installation Method
+
+Docker (official image)
+
+### Database
+
+PostgreSQL 18, one primary with one streaming replica. Synapse connects only to the primary.
+
+### Workers
+
+Single process
+
+### Platform
+
+Linux container on Kubernetes
+
+### Configuration
+
+Eight appservices registered, no relevant experimental features.
+
+### Relevant log output
+
+```shell
+synapse.appservice.scheduler - INFO - as-sender-18 - Starting recoverer for AS ID appservice-c
+synapse.appservice.scheduler - INFO - as-sender-18 - Scheduling retries on appservice-c in 2.000000s
+synapse.appservice.scheduler - INFO - as-sender-18 - Now 1 active recoverers
+synapse.appservice.scheduler - INFO - as_scheduler-0 - Starting appservice scheduler
+synapse.appservice.scheduler - INFO - as_scheduler-0 - Starting recoverer for AS ID appservice-b
+synapse.appservice.scheduler - INFO - as_scheduler-0 - Scheduling retries on appservice-b in 2.000000s
+synapse.appservice.scheduler - INFO - as_scheduler-0 - Now 2 active recoverers
+synapse.appservice.scheduler - INFO - as_scheduler-0 - Starting recoverer for AS ID appservice-c
+synapse.handlers.appservice - ERROR - as_scheduler-0 - Application Services Failure
+```
+
+### Anything else that would be useful to know?
+
+Related to #20342 in that both involve the lazy scheduler start, but the failure here is the assert aborting the loop.
+
+"""
+
+[mentions]

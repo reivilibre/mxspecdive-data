@@ -1,0 +1,99 @@
+repository = "element-hq/synapse"
+number = 20653
+title = "Complement tests failing due to revoked Redis signing key (key not rotated yet)"
+url = "https://github.com/element-hq/synapse/issues/20653"
+state = "closed"
+labels = [
+    "A-Docker",
+    "A-Testing",
+]
+author = "MadLittleMods"
+created_at = "2026-12-16T20:31:10Z"
+updated_at = "2026-12-17T10:58:47Z"
+body = '''
+Complement tests failing due to revoked Redis signing key (key not rotated yet)
+
+
+### Complement CI failure
+
+:x: https://github.com/element-hq/synapse/actions/runs/49856930125/job/153714243816?pr=20639
+
+https://packages.redis.io/deb doesn't contain the key that the package is signed with:
+
+`OpenPGP signature verification failed: https://packages.redis.io/deb trixie InRelease: Sub-process /usr/bin/sqv returned an error code (1), error message is: Missing key 7D18B3118601AE8E7164060C1DAFBC586C45B649, which is needed to verify signature.`
+
+```
+#12 ERROR: process "/bin/sh -c apt-get update -qq &&       DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends           nginx-light           redis-server=\"6:${REDIS_VERSION}.*\" redis-tools=\"6:${REDIS_VERSION}.*\"           libicu76" did not complete successfully: exit code: 100
+  ------
+   > [deps_base 4/7] RUN        --mount=type=cache,target=/var/cache/apt,sharing=locked        --mount=type=cache,target=/var/lib/apt,sharing=locked       apt-get update -qq &&       DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends           nginx-light           redis-server="6:7.2.*" redis-tools="6:7.2.*"           libicu76:
+  1.120 W: OpenPGP signature verification failed: https://packages.redis.io/deb trixie InRelease: Sub-process /usr/bin/sqv returned an error code (1), error message is: Missing key 7D18B3118601AE8E7164060C1DAFBC586C45B649, which is needed to verify signature.
+  1.120 E: The repository 'https://packages.redis.io/deb trixie InRelease' is not signed.
+  ------
+  Dockerfile-workers:27
+  --------------------
+    26 |     
+    27 | >>>     RUN \
+    28 | >>>        --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    29 | >>>        --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    30 | >>>       apt-get update -qq && \
+    31 | >>>       DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends \
+    32 | >>>           nginx-light \
+    33 | >>>           redis-server="6:${REDIS_VERSION}.*" redis-tools="6:${REDIS_VERSION}.*" \
+    34 | >>>           # libicu is required by postgres, see `docker/complement/Dockerfile`
+    35 | >>>           libicu76
+    36 |     
+  --------------------
+  ERROR: failed to build: failed to solve: process "/bin/sh -c apt-get update -qq &&       DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends           nginx-light           redis-server=\"6:${REDIS_VERSION}.*\" redis-tools=\"6:${REDIS_VERSION}.*\"           libicu76" did not complete successfully: exit code: 100
+```
+
+
+### Relevant Synapse code
+
+We install Redis from an apt repo in our Docker container image:
+
+https://github.com/element-hq/synapse/blob/0e45cba87fc05e087f2a0b2a1af94bb6258f8045/docker/Dockerfile-workers#L21-L35
+
+
+### Cause
+
+See https://redis.io/blog/security-incident-redis-development-systems-122026/
+
+> On December 14, an attacker used compromised GitHub tokens to add malicious workflows to public and internal Redis repositories.
+
+> Rotation of the Redis APT repository signing key is underway.
+
+It looks like the key instructions have changed: https://redis.io/docs/latest/operate/oss_and_stack/install/install-stack/apt/
+
+
+More docs from https://redis.io/docs/latest/operate/oss_and_stack/install/install-stack/apt/#signing-key-change:
+
+> ## Signing key change
+> 
+> The key that used to sign the packages on packages.redis.io has been **compromised and is revoked**:
+> 
+> | | |
+> |---|---|
+> | Fingerprint | `5431 8FA4 052D 1E61 A6B6  F7BB 5F43 49D6 BF53 AA0C` |
+> | Key ID | `5F4349D6BF53AA0C` |
+> | Downloaded from | `https://packages.redis.io/gpg` |
+> 
+> Since December 16, 2026, https://packages.redis.io/deb is signed with a new key, and all existing package
+> versions were re-signed with it. If you installed the old key, remove it. This does not remove or
+> stop any installed package.
+> 
+> Find every file that holds the old key:
+> 
+> ```sh
+> for f in /usr/share/keyrings/* /etc/apt/keyrings/* /etc/apt/trusted.gpg /etc/apt/trusted.gpg.d/*; do
+>   gpg --show-keys "$f" 2>/dev/null | grep -q 54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C && echo "$f"
+> done
+> ```
+> 
+> Remove each file it prints, except `/etc/apt/trusted.gpg`: for that one, run
+> `sudo apt-key del 5F4349D6BF53AA0C`.
+> 
+> Then proceed with the [installation](#redis-open-source---install-using-debian-advanced-package-tool-apt)
+> above. It installs the new key and replaces the old source file. In Dockerfiles and scripts,
+> replace `https://packages.redis.io/gpg` with `https://packages.redis.io/keys/deb`.'''
+
+[mentions]

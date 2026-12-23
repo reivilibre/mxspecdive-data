@@ -1,0 +1,58 @@
+repository = "element-hq/synapse"
+number = 20303
+title = "Cross-signing reset via MAS reports success but never sets updatable_without_uia_before_ms, leaving reset permanently stuck"
+url = "https://github.com/element-hq/synapse/issues/20303"
+state = "closed"
+labels = []
+author = "Carlsans"
+created_at = "2026-10-02T11:55:55Z"
+updated_at = "2026-10-02T13:24:38Z"
+body = """
+Cross-signing reset via MAS (`POST /_synapse/mas/allow_cross_signing_reset`) reports success but never sets `updatable_without_uia_before_ms`, leaving the reset permanently stuck
+
+**Environment:**
+- Synapse 1.162.0 (Docker `matrixdotorg/synapse:latest`)
+- Matrix Authentication Service 1.26.0 (Docker `ghcr.io/element-hq/matrix-authentication-service:latest`)
+- Stable `matrix_authentication_service` delegation config (not the deprecated `experimental_features.msc3861`)
+- Client: matrix-rust-sdk 0.18.0, calling `client.encryption().reset_cross_signing()`
+
+**Summary:**
+
+The self-service cross-signing reset flow (MSC4312, stabilized in Synapse 1.146.0) completes every step successfully — MAS's `AllowCrossSigningReset` GraphQL mutation returns 200, and MAS's subsequent callback to Synapse also returns 200 — but the database write that's supposed to actually authorize the key replacement never happens. The client is left polling `PUT /keys/device_signing/upload` forever until it hits its own 2-minute client-side timeout, even though every step upstream reported success.
+
+**Steps to reproduce:**
+
+1. Configure Synapse with `matrix_authentication_service.enabled: true` (stable delegation).
+2. From a client without existing cross-signing keys satisfying UIA, call `reset_cross_signing()`; receive an `OAuth` challenge with an `approval_url`.
+3. Open the URL, approve on MAS's account page (`GET /account/reset-cross-signing` → `POST /graphql` operation `AllowCrossSigningReset` → 200 OK).
+4. Client SDK begins retrying `POST /_matrix/client/v3/keys/device_signing/upload` every 500ms per spec.
+5. **Every single retry returns 401** for the full 2-minute window (152 consecutive 401s observed in one trial).
+
+**Evidence:**
+
+- MAS access log: `POST /graphql ... graphql.operation.name=AllowCrossSigningReset` → `200 OK`.
+- Synapse access log, ~430ms later: `POST /_synapse/mas/allow_cross_signing_reset` from `matrix-authentication-service/1.26.0` → `200 OK` (2-byte body, 2 DB queries logged).
+- Despite that, a direct query against Synapse's own SQLite DB immediately after:
+  ```sql
+  SELECT user_id, keytype, stream_id, updatable_without_uia_before_ms
+  FROM e2e_cross_signing_keys WHERE user_id = '@testvoip:matrix.moduloinfo.ca'
+  ORDER BY stream_id DESC LIMIT 1;
+  -- ('@testvoip:...', 'master', 125, None)   <-- NULL, never set
+  ```
+- Manually patching that column to a near-future timestamp immediately unblocks the flow: the very next `reset_cross_signing()` call detects no UIA challenge is even needed and uploads new cross-signing keys directly (new `master`/`self_signing`/`user_signing` rows appear at the next stream_id).
+
+**Root cause:**
+
+The handler behind `POST /_synapse/mas/allow_cross_signing_reset` returns success without actually persisting `updatable_without_uia_before_ms` for the target user's master cross-signing key row (see `synapse.handlers.e2e_keys.check_cross_signing_setup`, which reads exactly this column via `get_master_cross_signing_key_updatable_before`). The entire reset flow is non-functional end-to-end despite reporting success at every layer.
+
+**Suggested fix:**
+
+Whatever handler backs `_synapse/mas/allow_cross_signing_reset` should be checked for why its DB write isn't landing (wrong user_id? wrong keytype filter? transaction not committed?) — it clearly executes *some* query (access log shows `db=(...)/2` queries) but the effect isn't visible on read-back.
+"""
+
+[mentions]
+mscs = [
+    3861,
+    4312,
+]
+endpoints = ["client-server/uploadCrossSigningKeys"]

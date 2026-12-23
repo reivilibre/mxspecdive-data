@@ -1,0 +1,114 @@
+repository = "element-hq/synapse"
+number = 20265
+title = "Simplified sliding sync (MSC4186) returns 500 instead of 400 when an appservice-masqueraded request has no device_id"
+url = "https://github.com/element-hq/synapse/issues/20265"
+state = "open"
+labels = [
+    "A-Application-Service",
+    "A-Sync",
+]
+author = "andrimuhyidin"
+created_at = "2026-09-24T12:14:24Z"
+updated_at = "2026-11-25T18:18:26Z"
+body = """
+### Description
+
+When an application service masquerades as a user via `?user_id=` without also
+passing a device parameter, `requester.device_id` is `None`
+(`synapse/api/auth/base.py`, `get_appservice_user` — `effective_device_id` stays
+`None` when neither `device_id` nor `org.matrix.msc3202.device_id` is given).
+
+Classic `/_matrix/client/v3/sync` tolerates that: `synapse/rest/client/sync.py`
+passes `requester.device_id` through as-is, including `None`, and the request
+succeeds.
+
+Simplified sliding sync (MSC4186) does not. As soon as there is per-connection
+state to record — one joined room is enough —
+`SlidingSyncConnectionStore.record_new_state`
+(`synapse/handlers/sliding_sync/store.py`) runs:
+
+https://github.com/element-hq/synapse/blob/a61ce0cfd43f9447fcdec8c3bc9f344a8c63d5ca/synapse/handlers/sliding_sync/store.py#L117-L118
+
+Nothing along the call path catches the `AssertionError`, so it surfaces through
+the generic HTTP layer as **500 Internal Server Error** with
+`{"errcode":"M_UNKNOWN","error":"Internal server error"}`, instead of a 4xx that
+names the cause. `get_and_clear_connection_positions` in the same file has an
+identical assert on the path a subsequent request in the same connection takes.
+
+Sliding sync is of course free to *require* a `device_id`. The bug is the shape
+of the refusal: an unhandled assertion, reported as a server fault, for a request
+that is simply missing a parameter.
+
+### Steps to reproduce
+
+Against any Synapse with MSC4186 enabled (`org.matrix.simplified_msc3575: true`
+in `/_matrix/client/versions`) and a registered application service:
+
+1. Have a user inside that appservice's namespace joined to **at least one** room.
+2. With the appservice token, and **no** `device_id` or
+   `org.matrix.msc3202.device_id` in the query string:
+
+```
+POST /_matrix/client/unstable/org.matrix.simplified_msc3575/sync?timeout=0&user_id=@user:server
+Authorization: Bearer <as_token>
+Content-Type: application/json
+
+{"lists":{"all":{"ranges":[[0,20]],"required_state":[["m.room.name",""]],"timeline_limit":1}}}
+```
+
+3. For contrast, `GET /_matrix/client/v3/sync?user_id=@user:server` with the same
+   user and token (also without a device parameter) succeeds.
+
+The **first** request already fails; two sequential requests are not needed.
+
+### Expected
+
+`400 Bad Request` with an errcode and message naming the missing parameter — for
+example `M_MISSING_PARAM`, or `M_UNKNOWN` with text such as *"sliding sync
+requires a device_id; this requester has none"*.
+
+### Actual
+
+```
+HTTP/1.1 500 Internal Server Error
+{"errcode":"M_UNKNOWN","error":"Internal server error"}
+```
+
+Server log, trimmed to the traceback:
+
+```
+  File ".../synapse/rest/client/sync.py", line 880, in on_POST
+    ) = await self.sliding_sync_handler.wait_for_sync_for_user(
+  File ".../synapse/handlers/sliding_sync/__init__.py", line 192, in wait_for_sync_for_user
+    result = await self.current_sync_for_user(
+  File ".../synapse/handlers/sliding_sync/__init__.py", line 389, in current_sync_for_user
+    connection_position = await self.connection_store.record_new_state(
+  File ".../synapse/handlers/sliding_sync/store.py", line 118, in record_new_state
+    assert device_id is not None
+AssertionError
+```
+
+### Version information
+
+- **Homeserver:** self-hosted
+- **Version:** 1.160.0, confirmed via `/_matrix/federation/v1/version`
+- **Install method:** Docker image
+- **Platform:** Linux
+
+Reproduced 2026-09-24 against 1.160.0 with an appservice user in 125 rooms. First
+seen on an earlier 1.x release and re-confirmed on 1.160.0, so this is not an old
+version issue that has since been fixed.
+"""
+
+[mentions]
+mscs = [
+    3202,
+    3575,
+    4186,
+]
+endpoints = [
+    "client-server/getVersions",
+    "client-server/sync",
+    "server-server/getVersion",
+]
+events = ["m.room.name"]

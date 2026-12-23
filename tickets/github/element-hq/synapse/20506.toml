@@ -1,0 +1,98 @@
+repository = "element-hq/synapse"
+number = 20506
+title = "Admin API /statistics/database/rooms fails with TypeError when pg_stats has no most_common_vals for event_edges.room_id"
+url = "https://github.com/element-hq/synapse/issues/20506"
+state = "closed"
+labels = [
+    "A-Admin-API",
+    "A-Database",
+]
+author = "lflpinto"
+created_at = "2026-11-10T21:06:59Z"
+updated_at = "2026-11-12T18:29:38Z"
+body = """
+### Description
+
+
+`GET /_synapse/admin/v1/statistics/database/rooms` returns 500 on our homeserver. `StatsController.get_room_db_size_estimate` reads `most_common_vals` / `most_common_freqs` for the `room_id` column of several tables from `pg_stats`, then calls `zip(vals, freqs)`. For `event_edges`, both values are `NULL`, so the endpoint crashes with `TypeError: 'NoneType' object is not iterable`.
+
+Root cause: Synapse no longer populates `event_edges.room_id`. On a database that was created after that change, the column is entirely `NULL`. In that case PostgreSQL does not produce a most-common-values list for the column: the `pg_stats` row exists, but `most_common_vals` and `most_common_freqs` are `NULL`. The code only asserts that the row exists and does not handle the `NULL` arrays.
+
+In our database:
+
+```
+event_edges: 1643 rows, 0 with room_id NOT NULL
+pg_stats (tablename='event_edges', attname='room_id'): most_common_vals IS NULL, n_distinct = 0
+```
+
+All the other tables queried by the estimate (`event_json`, `events`, `event_search`, `event_push_actions`, `stream_ordering_to_exterm`, `state_groups_state`) have non-null MCV lists.
+
+### Steps to reproduce
+
+1. Use a PostgreSQL-backed homeserver where `event_edges.room_id` is fully `NULL`, as on a fresh install of a recent Synapse.
+2. Make sure the table has been analyzed (`ANALYZE event_edges;`, or let autovacuum run).
+3. Call `GET /_synapse/admin/v1/statistics/database/rooms` with an admin token.
+4. The response is HTTP 500, with the traceback below in the logs.
+
+The same happens whenever any of the queried tables has a `room_id` column without a most-common-values list, for example when its values are too evenly distributed.
+
+### Homeserver
+
+private deployment (not federating)
+
+### Synapse Version
+
+1.160.0 (Docker image matrixdotorg/synapse:v1.160.0)
+
+### Installation Method
+
+Docker (matrixdotorg/synapse)
+
+### Database
+
+PostgreSQL 16, single database, not ported from SQLite
+
+### Workers
+
+Single process
+
+### Platform
+
+OpenShift 4 (Kubernetes 1.35)
+
+### Configuration
+
+authentication delegated to MAS (matrix_authentication_service). Probably unrelated
+
+### Relevant log output
+
+```shell
+ERROR - GET-512 - Failed handle request via 'LargestRoomsStatistics': <XForwardedForRequest ... method='GET' uri='/_synapse/admin/v1/statistics/database/rooms' ...>
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.13/site-packages/synapse/http/server.py", line 336, in _async_render_wrapper
+  File "/usr/local/lib/python3.13/site-packages/synapse/rest/admin/statistics.py", line 125, in on_GET
+    room_sizes = await self.stats_controller.get_room_db_size_estimate()
+  File "/usr/local/lib/python3.13/site-packages/synapse/storage/controllers/stats.py", line 101, in get_room_db_size_estimate
+    await self.stores.main.db_pool.runInteraction(
+  ...
+TypeError: 'NoneType' object is not iterable
+```
+
+### Anything else that would be useful to know?
+
+```python
+txn.execute(column_sql, (table,))
+row = txn.fetchone()
+if row is None:
+    continue
+vals, freqs = row
+if vals is None or freqs is None:
+    # No most-common-values list for room_id (e.g. column entirely NULL,
+    # as for event_edges.room_id, which is no longer populated).
+    continue
+```
+
+It may also make sense to drop `event_edges` from the list of tables, since its `room_id` column is not populated anymore and contributes nothing to the estimate.
+"""
+
+[mentions]

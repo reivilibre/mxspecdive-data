@@ -1,0 +1,48 @@
+repository = "element-hq/synapse"
+number = 20497
+title = 'Server notices: stale room cache re-invites user to left room or fails with 403 "Unknown room" after room deletion'
+url = "https://github.com/element-hq/synapse/issues/20497"
+state = "closed"
+labels = ["A-Server-Notices"]
+author = "Anneress"
+created_at = "2026-11-10T12:58:09Z"
+updated_at = "2026-12-15T10:49:09Z"
+body = """
+`ServerNoticesManager.maybe_get_notice_room_for_user` and `get_or_create_notice_room_for_user` (`synapse/server_notices/server_notices_manager.py`) are both decorated with `@cached()`. Only `maybe_get_notice_room_for_user` is invalidated, and only after a room has been created. `get_or_create_notice_room_for_user` is never invalidated. Neither cache is invalidated when the user leaves the room or when the room is deleted/purged.
+
+### Steps to reproduce (A: room deleted)
+1. Enable server notices (`server_notices.system_mxid_localpart`).
+2. Send a notice to a local user via `POST /_synapse/admin/v1/send_server_notice`. A notice room is created.
+3. Delete the room via `DELETE /_synapse/admin/v2/rooms/<room_id>` with `purge: true`.
+4. Send another notice to the same user.
+
+**Actual:** `403 M_FORBIDDEN {"error": "Unknown room"}`.
+`send_notice` gets the stale `room_id` from the cache of `get_or_create_notice_room_for_user`, then `maybe_invite_user_to_room` calls `update_membership(invite)` on the nonexistent room.
+
+(Not tested with `purge: false`.)
+
+### Steps to reproduce (B: user left)
+1. Send a notice, so a room is created and the user is invited/joined.
+2. The user leaves the room.
+3. Send another notice.
+
+**Actual (inconsistent):**
+- Cache entry still present: the user is re-invited to the old room.
+- Cache entry evicted/expired, process restarted, or a different worker handles the request: `maybe_get_notice_room_for_user` queries the DB, finds no invite/join membership, and a new room is created.
+
+### Expected
+Deterministic behaviour that reflects the current DB state:
+- Room deleted: a new notice room is created and the user is invited.
+- User left: a new notice room is created (consistent with the DB lookup, which only accepts `invite`/`join`).
+
+### Root cause
+The `@cached()` decorators hold a per-process `room_id` that nothing invalidates on leave or room deletion. The underlying store calls (`get_rooms_for_local_user_where_membership_is`, `check_local_user_in_room`) are already cached in the store with proper invalidation, so the extra layer only adds staleness.
+
+### Proposed fix
+Remove `@cached()` from both methods and drop the `invalidate` call after room creation. Add regression tests in `tests/rest/admin/test_server_notice.py` for "room deleted" and "user left".
+
+### Version
+Synapse 1.133.0; `@cached()` is still present on current `develop`.
+"""
+
+[mentions]

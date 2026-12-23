@@ -1,0 +1,87 @@
+repository = "element-hq/synapse"
+number = 20419
+title = "1.164.0 breaks clearing MSC4426 user status / on-a-call in Element Web 1.12.33 (PUT null now rejected)"
+url = "https://github.com/element-hq/synapse/issues/20419"
+state = "closed"
+labels = ["A-Profiles"]
+author = "DenisBessa"
+created_at = "2026-10-27T21:17:16Z"
+updated_at = "2026-11-05T09:21:50Z"
+body = """
+### Description
+
+Since 1.164.0, Element Web 1.12.33 (with the `feature_user_status` lab enabled) can no longer clear a user's status or "on a call" indicator (MSC4426).
+
+Element clears both fields by sending a `null` value, not a `DELETE`:
+
+- `clearAllUserStatus()` sends `PUT /_matrix/client/v3/profile/{userId}/org.matrix.msc4426.status` with `{"org.matrix.msc4426.status": null}`.
+- `setUserOnCall(client, false)` sends `PUT .../org.matrix.msc4426.call` with `{"org.matrix.msc4426.call": null}` whenever the user leaves a call.
+
+Both live in `apps/web/src/utils/userStatus.ts`, and current `develop` still behaves the same way.
+
+#20153 made Synapse reject `null` custom profile field values. Both requests now fail with `400 M_INVALID_PARAM` (`'org.matrix.msc4426.status' cannot be `null`.`). As a result:
+
+- users cannot remove their status from the UI;
+- the "on a call" indicator stays set after users leave a call, and they cannot clear it either.
+
+The spec allows servers to reject `null`, so the fix may belong in Element (use `DELETE` / `deleteExtendedProfileProperty`). I'm filing it here because this release is what breaks the current Element client, and others upgrading are likely to hit it. Should it be mentioned in the upgrade notes, or should the client be fixed before the next release?
+
+As a local workaround, we patched `ProfileFieldRestServlet.on_PUT` so that a `null` custom field is handled like `DELETE` (`dispatch_delete_profile_field`). Sync then delivers the removal as `null` and Element clears the indicator.
+
+### Steps to reproduce
+
+- Run Synapse 1.164.0 with `msc4133_enabled: true` and `include_profile_updates_in_sync: true`
+- Use Element Web 1.12.33 with `feature_user_status` enabled
+- Set a custom status, then try to clear it → the request returns 400 and the status stays
+- Join an Element Call and leave it → the `m.call` field stays set (PUT null returns 400)
+
+### Homeserver
+
+private homeserver
+
+### Synapse Version
+
+1.164.0
+
+### Installation Method
+
+Docker (matrixdotorg/synapse)
+
+### Database
+
+PostgreSQL, single server
+
+### Workers
+
+Single process
+
+### Platform
+
+Docker on Ubuntu 24.04
+
+### Configuration
+
+`experimental_features: msc4133_enabled: true`, `include_profile_updates_in_sync: true`
+
+### Relevant log output
+
+```shell
+PUT /_matrix/client/v3/profile/@user:example.org/org.matrix.msc4426.call  {"org.matrix.msc4426.call": null}
+-> 400 {"errcode":"M_INVALID_PARAM","error":"'org.matrix.msc4426.call' cannot be `null`."}
+```
+
+### Anything else that would be useful to know?
+
+It worked on 1.163.2.
+"""
+
+[mentions]
+mscs = [
+    4133,
+    4426,
+]
+endpoints = [
+    "client-server/deleteProfileField",
+    "client-server/getProfileField",
+    "client-server/setProfileField",
+]

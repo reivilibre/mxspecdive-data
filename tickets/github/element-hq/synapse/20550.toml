@@ -1,0 +1,39 @@
+repository = "element-hq/synapse"
+number = 20550
+title = "OIDC back-channel logout answers 500 instead of 400 for a logout token with an unknown kid"
+url = "https://github.com/element-hq/synapse/issues/20550"
+state = "closed"
+labels = [
+    "A-Login",
+    "A-NextGen-Auth",
+]
+author = "kevinveenbirkenbach"
+created_at = "2026-11-22T11:20:58Z"
+updated_at = "2026-12-01T13:41:18Z"
+body = """
+### Description
+
+The OIDC back-channel logout endpoint (`/_synapse/client/oidc/backchannel_logout`) answers **HTTP 500** to a logout token whose `kid` is not in the provider's JWKS. OpenID Connect Back-Channel Logout 1.0, section 2.8, requires **400** for a logout token that fails validation.
+
+### Steps to reproduce
+
+1. Configure an OIDC provider with `backchannel_logout_enabled: true`.
+2. POST a form-encoded `logout_token` to `/_synapse/client/oidc/backchannel_logout`. Sign it with any RSA key, and give it a `kid` the provider's JWKS does not contain.
+3. Synapse answers 500 instead of 400.
+
+### Cause (v1.165.0, `synapse/handlers/oidc.py`)
+
+- `_verify_jwt` (line 958) calls `jwt.decode` inside `try`, catches `ValueError` (line 993), reloads the JWKS, and calls `jwt.decode` a second time **outside** any `try`. With an unknown `kid`, authlib raises `ValueError("Invalid JSON Web Key Set")` again, and nothing in `_verify_jwt` catches it.
+- `handle_backchannel_logout` (line 1424) wraps `_verify_jwt` in `except JoseError:` only (line 1485). The `ValueError` is not a `JoseError`, so it escapes as an unhandled exception and becomes a 500.
+
+### Suggested fix
+
+In `handle_backchannel_logout`, catch `ValueError` next to `JoseError`, so both map to `SynapseError(400, "Invalid logout_token")`. Alternatively, `_verify_jwt` could turn the second `ValueError` into a `JoseError`.
+
+### Version information
+
+- Synapse v1.165.0. The same code is on `develop`.
+- Seen in the Infinito.Nexus CI: its forged-token probe expects a status below 500.
+"""
+
+[mentions]

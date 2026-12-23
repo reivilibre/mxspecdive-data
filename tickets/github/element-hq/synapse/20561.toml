@@ -1,0 +1,64 @@
+repository = "element-hq/synapse"
+number = 20561
+title = "Initial /sync with a `rooms` filter still builds and loads every joined room (cost scales with total joined rooms, not filtered rooms)"
+url = "https://github.com/element-hq/synapse/issues/20561"
+state = "open"
+labels = ["A-Sync"]
+author = "caioquirino"
+created_at = "2026-11-25T18:18:25Z"
+updated_at = "2026-11-30T20:18:51Z"
+body = """
+### Description
+
+A client that wants one room's timeline can ask for it with the room filter, for example:
+
+```
+GET /_matrix/client/v3/sync?timeout=0&filter={"room":{"rooms":["!one:server"],"timeline":{"limit":10},"state":{"lazy_load_members":true}}}
+```
+
+I expected the cost of this initial sync to depend on that one room. It depends on how many rooms the user has joined: Synapse loads timeline and state for every joined room and only discards the events of the other rooms afterwards. For users in many rooms this makes a one-room initial sync take seconds to minutes.
+
+### Measurements (real client sessions, `rooms` filter naming ONE room, no `since`)
+
+Taken from the access log of a generic worker over a few days. Queries = the third number in `db=(.../.../N)`.
+
+| joined rooms | requests | median duration | median DB queries |
+|---|---|---|---|
+| 28 | 53 | 0.17 s | 140 |
+| 53 | 170 | 0.82 s | 336 |
+| 151 | 50 | 1.1 s | 778 |
+| 252 | 146 | 4.2 s (max 16 s) | 1,441 |
+| 1,741 | 2 | 79 s | 23,239 |
+| 23,428 | 3 | ~206 s | 43,169 |
+
+That is roughly 5-6 DB queries per joined room for 50-250 rooms, and the cost keeps growing with room count. The same filter with `"rooms": []` returns almost immediately.
+
+### Where it happens (v1.162.0)
+
+- `SyncHandler._get_room_changes_for_initial_sync` ([sync.py#L3036](https://github.com/element-hq/synapse/blob/v1.162.0/synapse/handlers/sync.py#L3036)) creates a `RoomSyncResultBuilder` with `full_state=True` for every joined room returned by `get_rooms_for_local_user_where_membership_is`. The filter is not consulted.
+- `_generate_sync_entry_for_rooms` then runs `_generate_room_entry` for all of them (`concurrently_execute(handle_room_entries, room_entries, 10)`, [sync.py#L2749](https://github.com/element-hq/synapse/blob/v1.162.0/synapse/handlers/sync.py#L2749)). With `full_state`/`always_include` there is no early exit, so each room goes through `_load_filtered_recents` and state loading.
+- The `rooms` / `not_rooms` filter is only applied per event, after that work: `Filter._check_fields` ([filtering.py#L455](https://github.com/element-hq/synapse/blob/v1.162.0/synapse/api/filtering.py#L455)). The only short-circuit is `blocks_all_rooms()` for `rooms == []` ([filtering.py#L386](https://github.com/element-hq/synapse/blob/v1.162.0/synapse/api/filtering.py#L386)).
+
+### Suggested change
+
+Apply the room filter (`rooms` / `not_rooms`) to the room list in `_get_room_changes_for_initial_sync` (and the incremental equivalent), so rooms the filter excludes are never loaded. The spec already says the filter limits which rooms are returned, so excluded rooms would not appear in the response either way.
+
+If you consider this working as intended, I would also like to know whether there is a supported way to fetch a single room's recent timeline with a classic sync without paying for all joined rooms (we currently use `/messages` and simplified sliding sync instead).
+
+### Steps to reproduce
+
+1. Create a local user and join it to N rooms (the effect is clear from N of about 100).
+2. `GET /_matrix/client/v3/sync?timeout=0&filter=<the one-room filter above>` with no `since`.
+3. Compare duration and DB query count for N = 10, 100, 1,000, and with `"rooms": []`.
+
+### Homeserver / version / install
+
+`matrixdotorg/synapse:v1.162.0` (Docker, Kubernetes). PostgreSQL (Amazon RDS). Main process plus generic workers with Redis; the sync requests above were served by a generic worker.
+
+### Notes
+
+- Simplified sliding sync with a single `room_subscriptions` entry returned in under a second for the same 23k-room user, so the cost is specific to the classic initial sync path.
+"""
+
+[mentions]
+endpoints = ["client-server/sync"]

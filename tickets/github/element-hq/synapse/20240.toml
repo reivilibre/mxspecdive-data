@@ -1,0 +1,148 @@
+repository = "element-hq/synapse"
+number = 20240
+title = "[Epic] Efficient Server Announcements"
+url = "https://github.com/element-hq/synapse/issues/20240"
+state = "open"
+labels = [
+    "A-Admin-API",
+    "A-Server-Announcements",
+    "T-Enhancement",
+]
+author = "anoadragon453"
+created_at = "2026-09-18T15:02:00Z"
+updated_at = "2026-10-19T13:48:44Z"
+body = """
+## Feature Overview
+
+A "Server Announcements" feature (separate, but related to "Server Notices") that allows any Synapse admin to send a message to every user on their own homeserver simultaneously. This message would appear in a new room that's added to every user's room list with the new, and any past, homeserver announcements in it. The new room should be visually distinguished in the client to have it appear "official".
+
+The room's attributes (name, avatar, topic) can be configured in `homeserver.yaml`:
+
+```yaml
+# Allow for multiple server announcements rooms to be defined.
+server_announcements:
+    # A unique identifier (in the scope of this list) for this room (NOT a Matrix Room ID).
+    # Allows Synapse to identify which room you mean when you change one of the below options.
+  - id: b76b3146-b0f8-401e-b97b-02c81a0b576c  # Required
+    room_name: "Server Announcements"
+    room_topic: "Room used by your server admin to notify you of important information"
+
+    # The users that may be part of the room and send announcements.
+    allowed_user_ids:
+      - "@server:example.org"
+
+    # Mutually exclusive options.
+    room_avatar_url: "mxc://example.com/oumMVlgDnLYFaPVkExemNVVZ"
+    room_avatar_path: "/home/user/media/server_notices_room_avatar.png"
+
+  # Another room, if desired.
+  - id: 5cd172b0-a01a-45e9-b106-34d2729d7c9e
+    ...
+```
+
+`*_path` variants are provided for the user and room avatar so that the room can be set up entirely via deterministic config. This makes deploying Synapse in k8s, like ESS, easier. As otherwise you'd need a separate script to run after the homeserver is up, upload some media, edit the `homeserver.yaml` with the new MXC URI, and then restart the homeserver.
+
+The justification for multiple server announcements rooms is that you may want to announce things to users in different contexts. Perhaps "product updates" is one, "server issues/maintenance/etc." is another, and so on.
+
+#### Sending a message
+
+The above configuration allows a server admin to create and configure a server announcements room. To actually send an announcement, one can simply send an event into the room using the existing [`PUT /_matrix/client/v3/rooms/{roomId}/send/{eventType}/{txnId}`](https://spec.matrix.org/v1.19/client-server-api/#put_matrixclientv3roomsroomidsendeventtypetxnid) CS API.
+
+```http
+PUT /_matrix/client/v3/rooms/{roomId}/send/{eventType}/{txnId}
+
+{
+    /* `content` of the new event */
+}
+```
+
+The new event will be sent into the room, and picked up by other users on their next `/sync`.
+
+Re-using the existing Client-Server API allows one to use existing clients to send events, as well as send any type of event (not just text messages). It may be useful to send a server-wide poll, for instance.
+
+The announcement user will be able to discover the room as they are joined to it automatically after room creation. So it should be visible just via `/sync`.
+
+### Existing "Server Notices" feature
+
+Synapse already has a [server notices feature](https://element-hq.github.io/synapse/latest/server_notices.html#server-notices) which allows a homeserver admin to send a message to a single user on the homeserver from a server account. This is good for sending targeted messages to individual users. But it fails when one wants to notify all users on the homeserver about something.
+
+Matrix.org paid plans ("Golden Eagle") has made use of this single-user feature to send targeted messages to users about their usage limits.
+
+### Previous work
+
+I took a stab at implementing a proof-of-concept for this feature in Synapse in Element's internal "how hard can it be?" hackathon in March 2026: https://github.com/element-hq/how-hard-can-it-be-Mar-26/issues/30.
+
+This resulted in a working PoC that had admins create an announcement room via the Admin API:
+
+```http
+GET /rooms/announcement_room
+
+{}
+
+{"room_id": "!announcement_room:example.org"}
+```
+
+```http
+POST /rooms/announcement_room
+
+{}
+
+// Creates a new announcement room with the appropriate power levels,
+// and sets it as the announcement room in the DB.
+{"room_id": "!announcement_room:example.org", "created": true}
+```
+
+The room would then appear in that user's room list. From there, sending messages was as simple as sending a message into the room in their matrix client.
+
+This is mostly what we have today, just done through the Admin API rather than configuration. As explained above, being able to create the room purely through configuration vs. the Admin API is beneficial to ESS deployments (although does require the tradeoff of restarting the homeserver to create a room).
+
+### Technical details
+
+#### Configuring the room
+
+On startup, Synapse should check whether the configured announcement rooms exist, and their configuration matches their room state. If not, it should adjust them (update room name/avatar) if necessary.
+
+Server announcement rooms must have:
+
+* `m.federate` set to `false`
+* Room permissions set such that only the named user in the config can send events
+* History visibility settings set to `world_readable`, so that anyone can call `/messages` on the room
+* Join rules set to `invite`, so that people can't actually join the room
+
+Attempts to change these settings should be rejected by the homeserver.
+
+#### Syncing events/messages
+
+Rather than a new stream or anything more complicated, we can take advantage of the existing `events` stream and simply create a real room that announcement messages are sent into.
+
+Then, when a user calls `/sync` (sliding and legacy), we inject this room ID into the list of rooms that the sync handler should pull messages from for this user. This ensures that only new messages are sent down sync.
+
+This method also has the advantage of only making users aware of the announcements room after the first message has been sent.
+
+Waking up every sync stream on the homeserver after sending an announcement is a performance concern. Perhaps we shouldn't have events in these rooms wake up the sync streams of users who aren't joined (events are only fetched if the stream is woken up by something else).
+
+This does have the potential to cause users who aren't in any other rooms/only in low traffic rooms to miss announcements. However, they will get a push notification at least.
+
+#### Fake join events
+
+For a client to actually show the room in the room list, it will need to receive a `m.room.member` join event for the user in that room. However, this event won't actually exist (we don't actually want to join users to the room).
+
+Every time an announcement message should be included in a user's `/sync` stream, we also inject a fake join event for that user. Doing it every time means we don't need to keep track of the first time a user received an event from the announcements room. And clients won't mind receiving multiple join events.
+
+The event ID is computed from a deterministic set of inputs (room ID and user ID), and thus is the same every time. Therefore clients should just ignore subsequent deliveries of the same event.
+
+#### Injecting room state events
+
+The room's name, avatar, topic etc. are stored as state events, and these need to be delivered to clients as well. These will also have to be injected every time an announcement event is due to be sync'd down to a client. Considering server notices are likely to only be sent very occasionally, this is an acceptable bandwidth trade-off.
+
+Since the event IDs will be static (they're real events), clients will also ignore duplicate deliveries.
+
+#### Initial sync optimisation?
+
+ To save ourselves from needing to inject these events *every* time a message is sent in the room, we can instead inject them during initial sync. This will preload clients with the state of the announcements room. Then, during incremental `/sync`, we need only have the new messages injected.
+
+However, this optimisation breaks down for sessions that exist before this feature was enabled. They won't initial sync after the announcements room is created, and …"""
+
+[mentions]
+endpoints = ["client-server/sendMessage"]
+events = ["m.room.member"]

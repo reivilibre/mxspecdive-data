@@ -1,0 +1,92 @@
+repository = "element-hq/synapse"
+number = 20403
+title = "matrix.org: `/keys/device_signing/upload` returns 200 for anything and persists nothing (cross-signing reset broken)"
+url = "https://github.com/element-hq/synapse/issues/20403"
+state = "closed"
+labels = [
+    "A-E2EE",
+    "A-NextGen-Auth",
+]
+author = "mycomputercrashsalot"
+created_at = "2026-10-26T01:20:24Z"
+updated_at = "2026-10-28T07:04:23Z"
+body = '''
+Since at least 2026-10-25, `POST /keys/device_signing/upload` on `matrix.org`
+accepts everything with 200 `{}` and does nothing. no UIA challenge, no payload
+validation, nothing persisted. as far as i can tell there's currently no way
+to set up or reset cross-signing on matrix.org at all — element's "verify
+this device" / "set up recovery" flows half-run and leave the account with
+empty secret storage events (m.secret_storage.default_key {},
+m.cross_signing.* {}), and you can't get out of that state because the
+identity upload itself is the no-op.
+
+i started out just trying to un-stick a session and ended up poking the api
+directly. everything below reproduces with nothing but a valid access token.
+
+reproduce like this:
+
+```
+curl -sS -X POST https://matrix-client.matrix.org/_matrix/client/v3/keys/device_signing/upload \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"master_keys":{"@you:matrix.org":{"user_id":"@you:matrix.org","usage":["master"],"keys":{"ed25519:AAAA":"AAAA"}}}}'
+```
+
+you get 200 `{}`.
+
+expected a 401 with UIA flows first (this endpoint should require UIA), and
+honestly a 400 for that payload since the keys are garbage. what actually
+happens: 200 {}, always.
+
+i also tried a real, correctly signed msk/ssk/usk set (ssk and usk signed by
+the msk over the canonical json) — same 200 {}, and /keys/query keeps
+returning the account's old cross-signing keys afterwards. waited well over
+15 seconds, retried from different sessions and tokens, same story. same via
+https://matrix.org/_matrix/... as via matrix-client.matrix.org. embedding a
+full m.login.password auth block (with and without a UIA session) changes
+nothing either.
+
+while i was in there, with a valid token these are all 404 `M_UNRECOGNIZED` on
+`matrix.org` right now:
+
+- `POST /_matrix/client/v3/delete_devices`
+- `DELETE /_matrix/client/v3/devices/{deviceId}`
+- `POST /_matrix/client/v3/account/password`
+
+(r0/v1 prefixes too.)
+
+so no cross-signing reset, no session deletion, no password change over the
+api. i assume element's own ui flows hit the same wall, which would explain
+the pile of "stuck on verify this device" reports lately.
+
+more info if it helps: for the dataset, worker, and config stuff. idk not
+mine. platform is on `matrix.org`. the version is this: `1.164.0rc2`
+(b=matrix-org-hotfixes-priv,f928dcc7a4), from `/_matrix/federation/v1/version`.
+
+relevant logs:
+
+```
+$ curl -sS -X POST https://matrix-client.matrix.org/_matrix/client/v3/keys/device_signing/upload \
+    -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -d '{"master_keys":{"@user:matrix.org":{"user_id":"@user:matrix.org","usage":["master"],"keys":{"ed25519:AAAA":"AAAA"}}}}'
+{}
+
+$ curl -sS -X POST https://matrix-client.matrix.org/_matrix/client/v3/delete_devices \
+    -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"devices":["XXXXXXXXXX"]}'
+{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}
+```
+
+(no auth challenge on the first one, no validation error, and nothing lands —
+/keys/query shows the same old keys before and after)
+'''
+
+[mentions]
+endpoints = [
+    "client-server/changePassword",
+    "client-server/deleteDevice",
+    "client-server/deleteDevices",
+    "client-server/getDevice",
+    "client-server/updateDevice",
+    "client-server/uploadCrossSigningKeys",
+    "server-server/getVersion",
+]

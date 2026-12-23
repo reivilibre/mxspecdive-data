@@ -1,0 +1,192 @@
+repository = "element-hq/synapse"
+number = 20486
+title = "Sliding sync and `/keys/changes` do not report a user in `device_lists.changed` when they go from invited to joined"
+url = "https://github.com/element-hq/synapse/issues/20486"
+state = "closed"
+labels = [
+    "A-Device-List-Tracking",
+    "A-Sync",
+]
+author = "Oele"
+created_at = "2026-11-06T04:50:45Z"
+updated_at = "2026-11-10T14:11:34Z"
+body = '''
+## Description
+
+When a user who was **invited** to an encrypted room **joins** it, the other members should
+see that user in `device_lists.changed`, so that they refresh their copy of the user's device
+list. Classic `/sync` does this. The sliding sync E2EE extension and `GET /keys/changes` do
+not.
+
+That matters because of #3504: while a user is only invited, changes to their device list
+are not announced to the room's members. Being listed in `changed` at the point of joining
+is what repairs the stale list afterwards. Over sliding sync nothing repairs it, and the
+result is messages that the new member can never decrypt:
+
+1. Alice invites Bob to an encrypted room. Her client looks up Bob's devices. Bob has none
+   yet (he has not signed in on this device), or has an older set.
+2. Bob signs in on a new device. Alice is not told (#3504, known).
+3. Bob joins. Alice is still not told (this issue).
+4. Alice sends messages. Her client encrypts for the devices it knows, so Bob's new device
+   gets no room key. Nothing corrects this by itself: later messages were unreadable too,
+   also after Bob had replied. Only a later change to Bob's device list would be announced.
+
+Seen with matrix-rust-sdk 0.19.1 and with Element X Android 26.10.1, including with
+Element X on both sides (first set of steps below): Element X shows the messages as sent
+and makes no `/keys/query`, `/keys/claim` or `/sendToDevice` request at all. In a control
+room in the same Element X session, where the invitee already had the device before being
+invited, the message is readable.
+
+## Steps to reproduce
+
+### With Element X on both sides
+
+Two copies of Element X Android 26.10.1 against Synapse 1.164.2. No other client and no
+script takes part.
+
+1. Bob has an account but is not signed in anywhere, so he has no devices.
+2. Alice starts a chat with Bob in Element X and writes a first message.
+3. Bob signs in on Element X and sees the invitation.
+4. Bob accepts.
+5. Alice writes more messages.
+
+Expected: Bob can read what Alice writes after he has joined. (The first message was sent
+before his device existed and is lost to it either way.)
+
+Actual: Bob's Element X shows every message from Alice as "Waiting for this message",
+including those sent minutes after he joined. The other direction works: Bob's reply is
+readable for Alice, with a warning mark on it. It repairs nothing; Alice's next message is
+unreadable for Bob again.
+
+What the two apps asked Synapse, from its log (UTC; user names replaced; sync, profile,
+backup and similar requests left out, as are Bob's own `/keys/query` requests):
+
+```
+08:45:28  alice  POST /keys/query                  # Bob has no devices
+08:45:28  alice  POST /createRoom
+08:45:28  alice  POST /keys/query
+08:45:58  alice  POST /keys/query                  # the last one Alice's app ever makes
+08:46:25  alice  PUT  /send/m.room.encrypted       # first message
+08:53:02         Logging in user @bob on device LJPFVBJCTD
+08:53:02  bob    POST /keys/upload                 # device keys, while only invited
+08:55:17  bob    POST /join
+08:56:42  alice  PUT  /send/m.room.encrypted       # second message
+08:57:59  alice  PUT  /send/m.room.encrypted       # third message
+08:58:45  bob    POST /keys/claim
+08:58:45  bob    PUT  /sendToDevice/m.room.encrypted
+08:58:45  alice  POST /keys/upload                 # new one-time keys, after Bob claimed one
+08:58:45  bob    PUT  /send/m.room.encrypted       # Bob's reply, readable for Alice
+08:59:44  alice  PUT  /send/m.room.encrypted       # fourth message
+```
+
+After 08:45:58 Alice's app makes no `/keys/query`, `/keys/claim` or `/sendToDevice` request
+at all, because it is never told that Bob's device list changed.
+
+### With plain HTTP
+
+No client involved. Script below; it needs a server with open registration.
+
+1. A registers, uploads device keys, creates an encrypted room and invites B.
+2. A opens a sliding sync connection with only the `e2ee` and `to_device` extensions
+   enabled (what the Rust SDK's encryption sync does) and long-polls.
+3. B logs in and uploads device keys while still only invited.
+4. B joins.
+
+Expected: B appears in `extensions.e2ee.device_lists.changed` for A once B has joined.
+
+Actual, Synapse 1.164.2, four runs (sliding or classic sync; invitation sent before or
+while A is syncing):
+
+```
+### synapse (sliding sync)
+A's sliding sync returned at t= 5.0s  device_lists.changed=[]
+A's sliding sync returned at t=10.0s  device_lists.changed=[]
+A's sliding sync returned at t=15.0s  device_lists.changed=[]
+t≈1s: B, only invited, uploads device keys
+t≈3s: B joins
+/keys/changes over the whole period lists B: NO
+A was never told about B.
+### synapse --classic
+A's classic sync returned at t= 3.2s  device_lists.changed=['B']
+A's classic sync returned at t= 8.2s  device_lists.changed=[]
+A's classic sync returned at t=13.2s  device_lists.changed=[]
+A's classic sync returned at t=18.3s  device_lists.changed=[]
+t≈1s: B, only invited, uploads device keys
+t≈3s: B joins
+/keys/changes over the whole period lists B: NO
+A was told about B at t=3.2s.
+### synapse --invite-late
+A's sliding sync returned at t= 1.0s  device_lists.changed=['B']
+A's sliding sync returned at t= 6.0s  device_lists.changed=[]
+A's sliding sync returned at t=11.0s  device_lists.changed=[]
+A's sliding sync returned at t=16.0s  device_lists.changed=[]
+t≈1s: A invites B
+t≈3s: B, only invited, uploads device keys
+t≈5s: B joins
+/keys/changes over the whole period lists B: yes
+A was told about B at t=1.0s.
+### synapse --classic --invite-late
+A's classic sync returned at t= 1.0s  device_lists.changed=['B']
+A's classic sync returned at t= 5.3s  device_lists.changed=['B']
+A's classic sync returned at t=10.3s  device_lists.changed=[]
+A's classic sync returned at t=15.3s  device_lists.changed=[]
+t≈1s: A invites B
+t≈3s: B, only invited, uploads device keys
+t≈5s: B joins
+/keys/changes over the whole period lists B: yes
+A was told about B at t=1.0s, t=5.3s.
+```
+
+- Sliding sync, invitation before A syncs: B is never reported.
+- Sliding sync, invitation while A syncs: B is reported once, at the invitation, when B has
+  no device yet, and not again after the device upload or the join.
+- Classic sync reports B at the join in both cases.
+- `/keys/changes` over the period only lists B if the invitation itself falls inside it.
+
+<details>
+<summary>probe-device-list-on-join.py</summary>
+
+```python
+#!/usr/bin/env python3
+"""Does a homeserver tell A about B's devices once B joins a room they share?
+
+usage: probe-device-list-on-join.py BASE_URL [--classic] [--invite-late]
+
+B gets a device with keys while only invited to A's encrypted room, then joins. A is
+long-polling: an e2ee-only sliding sync connection, as matrix-rust-sdk keeps, or classic
+/sync with --classic. The specification says B belongs in A's `device_lists.changed` from
+the moment they share the room. Needs a homeserver with open registration.
+
+By default the invitation is sent before A starts syncing. With --invite-late it is sent
+while A is already syncing, which shows whether the invitation itself is announced.
+Afterwards the script asks `/keys/changes` over the same period.
+
+"""
+import json, sys, threading, time, urllib.parse, urllib.request
+
+BASE = sys.argv[1].rstrip("/")
+CLASSIC = "--classic" in sys.argv[2:]
+INVITE_LATE = "--invite-late" in sys.argv[2:]
+
+
+def call(method, path, body=None, token=None):
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(BASE + path, data=data, method=method, headers=headers)
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return json.load(response)
+
+
+def register(name):
+    body = {"username": name, "password": "pw-" + name, "inhibit_login": True, "auth": {"type": "m.login.dummy"}}
+    return call("POST", "/_matrix/client/v3/register", body)["user_id"]
+
+
+def login(name):
+    body = {"type": "m.login.pa…'''
+
+[mentions]
+endpoints = ["client-server/register"]
+events = ["m.room.encrypted"]

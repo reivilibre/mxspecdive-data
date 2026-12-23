@@ -1,0 +1,123 @@
+repository = "element-hq/synapse"
+number = 20305
+title = "Stream positions end up ahead of Postgres sequences after a failover and fail-back (`IncorrectDatabaseSetup`, stuck sliding sync to-device)"
+url = "https://github.com/element-hq/synapse/issues/20305"
+state = "open"
+labels = [
+    "A-Database",
+    "A-Device-List-Tracking",
+    "T-Defect",
+]
+author = "perfectra1n"
+created_at = "2026-10-02T19:10:24Z"
+updated_at = "2026-12-16T15:19:18Z"
+body = '''
+### Description
+
+After a Postgres failover and then a fail-back, Synapse can end up with stream positions that are ahead of the sequences in the database. We hit two problems from this:
+
+1. Synapse fails to start with `IncorrectDatabaseSetup: Postgres sequence 'events_stream_seq' is inconsistent with associated stream position of 'events' in the 'stream_positions' table.` We had the same for `receipts_sequence`, `device_lists_sequence` and `pushers_sequence`.
+
+2. Clients using sliding sync got a to-device `since` token that was ahead of the server. The to-device extension returns an empty batch and gives the same token back, so the client stays stuck. Room keys sent in the meantime never arrive (Element X shows "Waiting for this message"). Once the stream passes the bad token, those messages get deleted as if they were delivered. The log shows this over and over:
+
+```
+Got to-device.since from the future. since token: 8821 is ahead of our current to_device stream position: 8790
+```
+
+No data was lost. The problem is the number Synapse uses as its position.
+
+### Cause
+
+In `MultiWriterIdGenerator._load_current_ids` in `synapse/storage/util/id_generators.py`, a writer on Postgres takes its own position from the sequence:
+
+```python
+cur.execute(f"SELECT last_value FROM {sequence_name}")
+self._current_positions[self._instance_name] = row[0]
+```
+
+`last_value` is not the same on every node. Postgres logs sequences to WAL 32 values ahead, so a standby reports up to 32 more than the primary has actually used. Postgres only promises that values are never reused, so this is expected behaviour.
+
+What happened to us:
+
+- The primary moved from A to B. On B, `last_value` was up to 32 higher.
+- Synapse started while B was primary and took those higher values as its positions.
+- The primary moved back to A. On A, `last_value` was the real, lower value.
+- Synapse was now ahead of the sequences. It gave those positions to clients in sync tokens and wrote them to `stream_positions` on the next write.
+- On the next restart, streams that had been written to failed the consistency check (problem 1). The to-device stream had no writes in that window, so it passed the check, but clients already had the bad token (problem 2).
+
+### Steps to reproduce
+
+The Postgres part, tested on Postgres 18 with plain streaming replication:
+
+```sh
+docker network create seqrepro
+docker run -d --name pgA --network seqrepro -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18 -c wal_level=replica
+docker exec pgA sh -c "echo 'host replication all all trust' >> \$PGDATA/pg_hba.conf"
+docker exec pgA psql -U postgres -c "select pg_reload_conf()"
+docker run -d --name pgB --network seqrepro --entrypoint bash postgres:18 -c \
+  'D=/tmp/pgdata; until pg_basebackup -h pgA -U postgres -D $D -R -X stream; do sleep 1; done; chown -R postgres $D; chmod 700 $D; exec gosu postgres postgres -D $D'
+
+docker exec pgA psql -U postgres -c "create sequence s; select nextval('s'); select nextval('s');"
+docker exec pgA psql -U postgres -Atc "select last_value from s"               # 2
+docker exec pgB psql -U postgres -h localhost -Atc "select last_value from s"  # 33
+docker exec pgB psql -U postgres -h localhost -c "select pg_promote()"
+docker exec pgB psql -U postgres -h localhost -Atc "select last_value from s"  # 33 on the new primary
+docker exec pgA psql -U postgres -Atc "select last_value from s"               # 2 on the old primary
+```
+
+The Synapse part. I have not scripted this, it is the order of events from our logs:
+
+1. Run Synapse against primary A. Low traffic streams make it easier to see (to_device, or events on a small server).
+2. Fail over to standby B.
+3. Start Synapse while B is primary.
+4. Fail back to A.
+5. Let clients sync and let at least one stream get a write.
+6. Restart Synapse. It fails the consistency check on the streams that were written to. Sliding sync clients are stuck on to_device until it passes the token they were given.
+
+For us, steps 2 to 4 came from a rolling reboot of our Kubernetes nodes. CloudNativePG moved the primary each time a node was drained, and Synapse was restarted by the first drain.
+
+### Possible fixes
+
+- Work out the writer position from rows that were actually written, for example `MAX(id)` over the stream tables like the `min_stream_id is None` branch already does, or from `stream_positions`. Only use the sequence to hand out new IDs.
+- The error message suggests `DELETE FROM stream_positions ...`. That makes Synapse reuse IDs that clients may already have in their tokens. `SELECT setval('<sequence>', <stream_positions value>)` would be safer.
+- The sliding sync to-device extension could clamp a `since` that is too high, like `/sync` does ("Bounding token from the future"), instead of returning it unchanged.
+
+Maybe related: #18544, which has the same error on a Kubernetes setup with no SQLite port involved.
+
+### What we did to fix it
+
+With Synapse stopped:
+
+```sql
+-- startup failure: move each sequence up to its stream position
+SELECT setval('events_stream_seq', (SELECT stream_id FROM stream_positions WHERE stream_name='events' AND instance_name='master'));
+-- same for receipts_sequence, device_lists_sequence, pushers_sequence
+
+-- stuck to-device: renumber the undelivered rows past the bad token (8821, real position was 8790)
+UPDATE device_inbox SET stream_id = stream_id + 31 WHERE stream_id > 8790;
+SELECT setval('device_inbox_sequence', (SELECT max(stream_id) FROM device_inbox));
+UPDATE stream_positions SET stream_id = (SELECT last_value FROM device_inbox_sequence) WHERE stream_name='to_device';
+```
+
+### Synapse Version
+
+1.162.0
+
+### Installation Method
+
+Docker (ghcr.io/element-hq/synapse) on Kubernetes, matrix-synapse Helm chart
+
+### Database
+
+PostgreSQL 18.6, CloudNativePG cluster with 3 instances and async streaming replication. Not ported from SQLite and not restored from a backup.
+
+### Workers
+
+Single process, no workers
+
+### Platform
+
+Talos Linux, Kubernetes
+'''
+
+[mentions]

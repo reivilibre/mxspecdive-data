@@ -1,0 +1,84 @@
+repository = "element-hq/synapse"
+number = 20551
+title = "Events are hidden from clients without applying `allowed_lifetime_min`/`allowed_lifetime_max`"
+url = "https://github.com/element-hq/synapse/issues/20551"
+state = "open"
+labels = [
+    "A-Config",
+    "A-Message-Retention-Policies",
+    "A-Retention",
+]
+author = "mxandreas"
+created_at = "2026-11-24T07:37:31Z"
+updated_at = "2026-12-02T19:39:55Z"
+body = """
+### Description
+
+With message retention enabled, Synapse uses two different `max_lifetime` values for the same room:
+
+- **Purge jobs** take the room's `max_lifetime` (or the default policy's) and clamp it between `allowed_lifetime_min` and `allowed_lifetime_max` ([`pagination.py` L254-L272](https://github.com/element-hq/synapse/blob/a20d6485064d680c34b8e082482e103d44c3e7d6/synapse/handlers/pagination.py#L254-L272)).
+- **Filtering events for clients** uses the room's `max_lifetime` (or the default policy's) as is ([`visibility.py` L625-L634](https://github.com/element-hq/synapse/blob/a20d6485064d680c34b8e082482e103d44c3e7d6/synapse/visibility.py#L625-L634)). The policy comes from [`get_retention_policy_for_room`](https://github.com/element-hq/synapse/blob/a20d6485064d680c34b8e082482e103d44c3e7d6/synapse/storage/databases/main/room.py#L1082), which never applies the `allowed_lifetime_*` limits.
+
+So when a room's policy is outside the configured limits, events are hidden from clients at a different time than the one the server admin configured:
+
+- **`max_lifetime` below `allowed_lifetime_min`**: events stop being served to clients after the room's `max_lifetime`, although the admin requires them to be kept for at least `allowed_lifetime_min`. The [message retention policies docs](https://element-hq.github.io/synapse/latest/message_retention_policies.html) describe this setting as making sure Synapse "never deletes events that are less than one day old"; the events aren't deleted, but users can no longer see them.
+- **`max_lifetime` above `allowed_lifetime_max`**: events stay visible after `allowed_lifetime_max` until the next purge job removes them.
+
+It also disagrees with clients that implement MSC1763. The js-sdk (Element Web's `feature_retention`) reads the limits from `GET /_matrix/client/unstable/org.matrix.msc1763/retention/configuration` and clamps the room's policy before hiding events. Element Web therefore keeps showing messages it has already loaded until the clamped lifetime, while a freshly logged-in device gets nothing from Synapse for the same messages.
+
+The expected behaviour is that the hiding check uses the same effective `max_lifetime` as the purge job, i.e. the room's (or default) `max_lifetime` clamped between `allowed_lifetime_min` and `allowed_lifetime_max`.
+
+### Steps to reproduce
+
+1. Configure:
+   ```yaml
+   retention:
+     enabled: true
+     allowed_lifetime_min: 1d
+   ```
+2. Create a room and send an `m.room.retention` state event with `{"max_lifetime": 3600000}` (1 hour).
+3. Send a message in the room.
+4. After more than 1 hour (but less than 1 day), fetch the room's history with `/messages` from a new device.
+5. The message isn't returned, although with `allowed_lifetime_min: 1d` it should be retained (and visible) for a day.
+
+### Homeserver
+
+N/A: found by reading the code on `develop` (a20d648506).
+
+### Synapse Version
+
+`develop` at a20d648506 (1.166.0rc1).
+
+### Installation Method
+
+Other (please mention below)
+
+### Database
+
+N/A (found by reading the code).
+
+### Workers
+
+I don't know
+
+### Platform
+
+N/A (found by reading the code).
+
+### Configuration
+
+Message retention, with `allowed_lifetime_min` and/or `allowed_lifetime_max` set.
+
+### Relevant log output
+
+```shell
+N/A
+```
+
+### Anything else that would be useful to know?
+
+Found while fixing the `allowed_lifetime_min` documentation in #20520.
+"""
+
+[mentions]
+mscs = [1763]

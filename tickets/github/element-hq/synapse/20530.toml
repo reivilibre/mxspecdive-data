@@ -1,0 +1,126 @@
+repository = "element-hq/synapse"
+number = 20530
+title = "Relations pagination breaks for redacted parent events due to incorrect filtering of replacement relations"
+url = "https://github.com/element-hq/synapse/issues/20530"
+state = "open"
+labels = [
+    "A-Redactions",
+    "A-Relations",
+    "T-Defect",
+]
+author = "ajbura"
+created_at = "2026-11-17T12:52:17Z"
+updated_at = "2026-11-23T22:40:51Z"
+body = """
+### Description
+
+When querying relations of a redacted event using the `/relations` endpoint, Synapse excludes all `m.replace` relations based on the redaction status of the parent event.
+
+However, the redaction status of the parent event does not necessarily mean that the events being edited are themselves redacted.
+
+This filtering can also break pagination because the next pagination token is calculated using the filtered result list rather than the original database results.
+
+As a result, the endpoint can return fewer events than the requested limit and omit `next_batch`, even when additional eligible relations exist.
+
+## Suspected root cause
+
+In `synapse/storage/databases/main/relations.py`, inside `get_relations_for_event()`, the redaction status of the queried parent event is used to filter replacement relations:
+
+```python
+is_redacted = event.internal_metadata.is_redacted()
+```
+
+The following condition is then applied:
+
+```python
+if not is_redacted or relation_type != RelationTypes.REPLACE:
+    events.append(_RelatedEvent(event_id, sender))
+    topo_orderings.append(topo_ordering)
+    stream_orderings.append(stream_ordering)
+```
+
+The problem is that `is_redacted` describes the event whose relations are being queried, not the individual related events.
+
+Therefore, when the queried parent event is redacted, all replacement relations are excluded, even when the events being edited are not redacted.
+
+There is also a pagination issue in the same function.
+
+The SQL query fetches `limit + 1` rows, but the next pagination token is generated only when:
+
+```python
+if len(events) > limit:
+```
+
+This check occurs after filtering.
+
+If replacement relations are filtered out, the resulting list can contain fewer than `limit + 1` events, causing Synapse to incorrectly conclude that there are no more results and omit `next_batch`.
+
+## Relevant implementation
+
+[`synapse/storage/databases/main/relations.py`](https://github.com/element-hq/synapse/blob/0c287237cbb96814282f1bc207e5f6c4407fb8a0/synapse/storage/databases/main/relations.py)
+
+## Event where the bug found
+
+https://matrix.to/#/!vzDE5GnhIhncy8gpyeK4WFPVyeWvIh8JYeM3iqR8RV8/$PLGKVrxyOijfyuEz2ReqU4aUkmtHYw1oyal1k7hxF8k?via=matrix.org&via=element.io&via=tchncs.de
+
+## Environment
+
+- Homeserver: matrix-client.matrix.org
+- Endpoint: `/_matrix/client/v1/rooms/{room_id}/relations/{root_event_id}`
+- Direction: `b` (backward)
+- Limit: `20`
+- Recurse: `true`
+
+
+### Steps to reproduce
+
+
+1. Create a thread containing approximately 30 replies.
+2. Redact the thread root event.
+3. Keep all thread replies unredacted.
+4. Make a backward pagination request:
+
+```http
+GET /_matrix/client/v1/rooms/{room_id}/relations/{root_event_id}?dir=b&limit=20&recurse=true
+```
+
+### Homeserver
+
+https://matrix.org
+
+### Synapse Version
+
+1.165.0rc1 (b=matrix-org-hotfixes-priv,89b176e69d)
+
+### Installation Method
+
+I don't know
+
+### Database
+
+PostgresSQL
+
+### Workers
+
+I don't know
+
+### Platform
+
+nil
+
+### Configuration
+
+_No response_
+
+### Relevant log output
+
+```shell
+nil
+```
+
+### Anything else that would be useful to know?
+
+_No response_"""
+
+[mentions]
+endpoints = ["client-server/getRelatingEvents"]

@@ -1,0 +1,144 @@
+repository = "element-hq/synapse"
+number = 20275
+title = "Sliding sync: `sliding_sync_connection_required_state` pruning races with a concurrent request, causing a `ForeignKeyViolation` (500)"
+url = "https://github.com/element-hq/synapse/issues/20275"
+state = "open"
+labels = [
+    "A-Database",
+    "A-Sync",
+]
+author = "MadLittleMods"
+created_at = "2026-09-25T23:22:45Z"
+updated_at = "2026-10-05T19:55:50Z"
+body = """
+*Found while investigating https://github.com/element-hq/synapse/issues/20234,*
+
+
+[`_get_and_clear_connection_positions_txn` deletes rows from `sliding_sync_connection_required_state`](https://github.com/element-hq/synapse/blob/a61ce0cfd43f9447fcdec8c3bc9f344a8c63d5ca/synapse/storage/databases/main/sliding_sync.py#L585-L593) that it thinks are unused but concurrent Sliding Sync requests using the same connection (same `conn_id`) can use one of those rows in the time in between. The delete then fails with a `ForeignKeyViolation` and the request returns a 500.
+
+As seen in Sentry, https://sentry.tools.element.io/organizations/element/issues/11225418/?project=2 which was first seen on 2026-01-22 (the same day that https://github.com/element-hq/synapse/pull/19306 was merged which introduced the prune and probably deployed to `matrix.org` to try it out). Still occurring (271 events total)
+
+```
+ForeignKeyViolation: update or delete on table "sliding_sync_connection_required_state" violates foreign key constraint "sliding_sync_connection_room_configs_required_state_id_fkey" on table "sliding_sync_connection_room_configs"
+DETAIL:  Key (required_state_id)=(773966196) is still referenced from table "sliding_sync_connection_room_configs".
+```
+
+<details>
+<summary><code>ForeignKeyViolation</code> full traceback</summary>
+
+```
+Traceback (most recent call last):
+  File "synapse/http/server.py", line 336, in _async_render_wrapper
+    callback_return = await self._async_render(request)
+  File "synapse/http/server.py", line 577, in _async_render
+    callback_return = await raw_callback_return
+  File "synapse/rest/client/sync.py", line 881, in on_POST
+    ) = await self.sliding_sync_handler.wait_for_sync_for_user(
+  File "synapse/handlers/sliding_sync/__init__.py", line 192, in wait_for_sync_for_user
+    result = await self.current_sync_for_user(
+  File "synapse/logging/opentracing.py", line 949, in _wrapper
+    return await func(*args, **kwargs)
+  File "synapse/handlers/sliding_sync/__init__.py", line 269, in current_sync_for_user
+    await self.connection_store.get_and_clear_connection_positions(
+  File "synapse/handlers/sliding_sync/store.py", line 83, in get_and_clear_connection_positions
+    return await self.store.get_and_clear_connection_positions(
+  File "twisted/internet/defer.py", line 1187, in __iter__
+    yield self
+  File "twisted/internet/defer.py", line 1853, in _inlineCallbacks
+    result = context.run(
+  File "twisted/python/failure.py", line 467, in throwExceptionIntoGenerator
+    return g.throw(self.value.with_traceback(self.tb))
+  File "synapse/storage/databases/main/sliding_sync.py", line 430, in get_and_clear_connection_positions
+    per_connection_state_db = await self.db_pool.runInteraction(
+  File "synapse/storage/database.py", line 1029, in runInteraction
+    return await delay_cancellation(_runInteraction())
+  File "twisted/internet/defer.py", line 1187, in __iter__
+    yield self
+  File "twisted/internet/defer.py", line 1853, in _inlineCallbacks
+    result = context.run(
+  File "twisted/python/failure.py", line 467, in throwExceptionIntoGenerator
+    return g.throw(self.value.with_traceback(self.tb))
+  File "synapse/storage/database.py", line 995, in _runInteraction
+    result: R = await self.runWithConnection(
+  File "synapse/storage/database.py", line 1131, in runWithConnection
+    return await make_deferred_yieldable(
+  File "twisted/internet/defer.py", line 1187, in __iter__
+    yield self
+  File "twisted/python/threadpool.py", line 269, in inContext
+    result = inContext.theWork()  # type: ignore[attr-defined]
+  File "twisted/python/threadpool.py", line 285, in <lambda>
+    inContext.theWork = lambda: context.call(  # type: ignore[attr-defined]
+  File "twisted/python/context.py", line 117, in callWithContext
+    return self.currentContext().callWithContext(ctx, func, *args, **kw)
+  File "twisted/python/context.py", line 82, in callWithContext
+    return func(*args, **kw)
+  File "twisted/enterprise/adbapi.py", line 282, in _runWithConnection
+    result = func(conn, *args, **kw)
+  File "synapse/storage/database.py", line 1124, in inner_func
+    return func(db_conn, *args, **kwargs)
+  File "synapse/storage/database.py", line 833, in new_transaction
+    r = func(cursor, *args, **kwargs)
+  File "synapse/storage/databases/main/sliding_sync.py", line 585, in _get_and_clear_connection_positions_txn
+    self.db_pool.simple_delete_many_batch_txn(
+  File "synapse/storage/database.py", line 2496, in simple_delete_many_batch_txn
+    txn.execute_values(sql, values, fetch=False)
+  File "synapse/storage/database.py", line 455, in execute_values
+    return self._do_execute(
+  File "synapse/storage/database.py", line 534, in _do_execute
+    return func(sql, *args, **kwargs)
+  File "synapse/storage/database.py", line 458, in <lambda>
+    lambda the_sql, the_values: execute_values(
+  File "psycopg2/extras.py", line 1299, in execute_values
+    cur.execute(b''.join(parts))
+ForeignKeyViolation: update or delete on table "sliding_sync_connection_required_state" violates foreign key constraint "sliding_sync_connection_room_configs_required_state_id_fkey" on table "sliding_sync_connection_room_configs"
+DETAIL:  Key (required_state_id)=(773966196) is still referenced from table "sliding_sync_connection_room_configs".
+```
+
+</details>
+
+
+To explain the concurrent request problem a bit better: Each Sliding Sync request does `_get_and_clear_connection_positions_txn` to initially load in the persisted state and prune what it thinks is now unused. Then at the end of the request, it does a `persist_per_connection_state_txn` to write all of the data for the new position.
+
+If we have two concurrent requests, they can interleave like this:
+ 
+ 1. Request 1 comes in and starts processing
+ 1. Request 2 comes in and does `_get_and_clear_connection_positions_txn` (prune), sees no one is using row X of `sliding_sync_connection_required_state`
+ 1. Request 1 does `persist_per_connection_state_txn` (save) and references row X from `sliding_sync_connection_required_state`
+ 1. Request 2 deletes row X and fails with `ForeignKeyViolation`
+
+Or the requests can interleave the other way where the prune deletes X and commits, then the save reuses X.
+
+
+### Why would we have concurrent requests for the same Sliding Sync connection?
+
+See https://github.com/element-hq/synapse/pull/19826#discussion_r3362981230
+
+
+### Related `DeadlockDetected`
+
+An LLM also thinks this may solve https://sentry.tools.element.io/organizations/element/issues/11220362/?project=2 (first seen on 2025-12-12, 2.1k events) since `_get_and_clear_connection_positions_txn` also updates [`sliding_sync_connection_lazy_members`](https://github.com/element-hq/synapse/blob/a61ce0cfd43f9447fcdec8c3bc9f344a8c63d5ca/synapse/storage/databases/main/sliding_sync.py#L498-L513)
+
+<details>
+<summary><code>DeadlockDetected</code> full traceback</summary>
+
+```
+Traceback (most recent call last):
+  File "synapse/http/server.py", line 336, in _async_render_wrapper
+    callback_return = await self._async_render(request)
+  File "synapse/http/server.py", line 577, in _async_render
+    callback_return = await raw_callback_return
+  File "synapse/rest/client/sync.py", line 881, in on_POST
+    ) = await self.sliding_sync_handler.wait_for_sync_for_user(
+  File "synapse/handlers/sliding_sync/__init__.py", line 192, in wait_for_sync_for_user
+    result = await self.current_sync_for_user(
+  File "synapse/logging/opentracing.py", line 949, in _wrapper
+    return await func(*args, **kwargs)
+  File "synapse/handlers/sliding_sync/__init__.py", line 389, in current_sync_for_user
+    connection_position = await self.connection_store.record_new_state(
+  File "synapse/logging/opentracing.py", line 949, in _wrapper
+    return await func(*args, **kwargs)
+  File "synapse/handlers/sliding_sync/store.py", line 120, in record_new_state
+    return await self.store.persist_per_connection_state(
+  File "synapse/storage/databases/main/sliding_sync.py", line 181, in persis…"""
+
+[mentions]
