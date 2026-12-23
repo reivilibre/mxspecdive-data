@@ -1,0 +1,203 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-23T01:50:36Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:b43d759e229a3b3314a6b993883d3381a2a993b9f1bdae2f29594b9b01d19c52"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "backward-receipts-rule-conflict"
+title = "Rule forbidding backward read receipts on /receipt conflicts with allowing backward fully-read marker on /receipt"
+category = "contradiction"
+severity = "high"
+description = "The MSC says requests to `/receipt` should only accept `allow_backward: true` when the receipt type is `m.fully_read`, and that any other receipt type must return `400` with `M_INVALID_PARAM`. Both endpoints listed as taking the parameter include `/receipt/{receiptType}/{eventId}`, whose whole purpose is sending read receipts; the MSC also states elsewhere that read receipts should still be checked for monotonicity even with `allow_backward` enabled. So a client that adds `allow_backward: true` to its generic receipt request (e.g. when manually acknowledging an event with `m.read`) gets a hard error from one endpoint while the other endpoint treats the same flag as a no-op that never rejects. An implementer must guess whether `allow_backward: true` on a receipt type other than `m.fully_read` should be rejected on `/read_markers` too (when `m.read` or `m.read.private` is supplied), and whether a server should instead accept and ignore it on `/receipt`. Clients written to the literal rule and servers written to the monotonicity rule will fail to interoperate."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4446/text.md"
+heading = "proposal"
+prefix = """
+nt
+calculation and federation.
+
+"""
+exact = "Similarly, requests to `/receipt` should only accept `true` for `allow_backward` when `receiptType` is set to"
+suffix = """
+
+`m.fully_read`.
+If a client cal"""
+start = 4306
+
+[[ambiguity]]
+id = "matching-value-side-effects"
+title = "Whether a matching value is a silent no-op or still emits account data is unclear"
+category = "unclear-wording"
+severity = "low"
+description = "The MSC says an update that 'matches the current state or points to an older event' is silently dropped while returning `200`, and with `allow_backward: true` matching values are also 'accepted' with `200`. Both cases return the same status and body, so a client cannot distinguish 'already at this marker' from 'stale value ignored'. More importantly, it is not said whether a matching value should still trigger the side effect of pushing the `m.fully_read` account data event through `/sync` or updating read-receipt metadata (`ts`), or whether 'silently drop' means no event is emitted at all. Clients that resend the same marker to refresh the timestamp, or that wait on `/sync` for a confirmation, may hang or diverge from servers that treat a match as a real write."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4446/text.md"
+heading = "proposal"
+prefix = """
+ew value, as done previously.
+- """
+exact = "If it matches the current state or points to an older event, silently drop the update (but still respond with code"
+suffix = """
+
+  `200` to indicate the request"""
+start = 3114
+
+[[ambiguity]]
+id = "missing-marker-fallback"
+title = "Moving the fully-read marker backwards when no receipt or marker exists"
+category = "undefined-behaviour"
+severity = "low"
+description = "The current specification says that if no `m.fully_read` account data exists, the fully read marker defaults to the user's read receipt location. The MSC only defines comparison against 'previously stored values for the respective receipt type'. When the marker does not exist or the user has no read receipt, it is unstated whether a backward or forward value is accepted, what the previous value is compared against, and whether the absence counts as an older or newer position. Servers that treat absence as no constraint will accept any value; servers that fall back to the receipt will compare against the receipt."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4446/text.md"
+heading = "proposal"
+prefix = """
+omitted, then servers should:
+- """
+exact = "Check that the provided event IDs are more recent than previously stored values for the respective receipt type."
+suffix = """
+
+- If it is more recent, continu"""
+start = 2920
+
+[[ambiguity]]
+id = "missing-schema-for-allow-backward"
+title = "No schema for the new request parameter"
+category = "missing-schema"
+severity = "low"
+description = "The proposal adds `allow_backward` as an optional boolean to the request bodies of `/read_markers` and `/receipt/{receiptType}/{eventId}` but does not describe the schema change (OpenAPI files `read_markers.yaml` and `receipts.yaml`, or the unstable `com.beeper.allow_backward` variant). It is unstated whether the parameter is accepted on `/read_markers` when only `m.fully_read` is provided, whether it is allowed in the JSON body of `/receipt` alongside `thread_id`, if it can appear in the query string, and what the error response for other receipt types should look like in the schema (the example gives `M_INVALID_PARAM` and `error`, but no `400` response entry). Without this, code generators and validation middleware will reject or ignore the parameter, and the response shape for the error is only in a free-text example."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4446/text.md"
+heading = "proposal"
+prefix = """
+n the provided
+  request body.
+
+"""
+exact = "By means of this proposal, we add a new optional boolean parameter `allow_backward` to the request body for both"
+suffix = """
+
+endpoints.
+
+If this flag is set"""
+start = 2729
+
+[[ambiguity]]
+id = "order-comparison-undefined"
+title = "No defined order for deciding whether an event is more recent"
+category = "undefined-behaviour"
+severity = "medium"
+description = "Whether a stored marker is more recent than another is left entirely to the implementation, merely 'expected to follow similar rules as other endpoints which imply a certain message order, such as the `/messages` endpoint'. The specification only says `/messages` ordering is server-defined and that it may follow arrival order enough to conflict with event-graph order; there is no canonical order. Two homeservers can order the same two events differently, and even one server's `/messages` order is only stable for unfederated views. An implementer cannot know whether to compare stream positions, origin timestamps, auth-chain/depth, or the order returned by `/messages`, and the choice affects whether a legitimate forward advance is dropped. It becomes worse with delayed events (the event ID may not yet correspond to a stream position) and with backfilled history, where arrival order differs from the order a user sees. The MSC should name the comparison (e.g. same as the server's timeline ordering for `/messages` with `dir=b`), or explicitly define per-server equality is all that is required."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4446/text.md"
+heading = "proposal"
+prefix = """
+ly observed server behavior).
+- """
+exact = "The logic to decide whether an event is more recent than another one is up to the implementation, but is expected to"
+suffix = """
+
+  follow similar rules as other"""
+start = 3340
+
+[[ambiguity]]
+id = "partial-update-semantics"
+title = "What happens to other fields when one field is dropped or rejected is unclear"
+category = "undefined-behaviour"
+severity = "medium"
+description = "A `/read_markers` request can contain `m.fully_read` together with `m.read` and `m.read.private`. The MSC says read receipts are still checked for monotonicity while the fully-read marker may move backwards, but does not specify what a server does when one of the three values is rejected or dropped: still apply the others and return `200`, or reject the whole request. Similarly, on `/receipt` with `allow_backward: true` and an invalid receipt type, it is unclear whether the error aborts the request before any change. For example a request setting `m.fully_read` backwards and an older `m.read` receipt could leave only the marker moved, or leave both unchanged; clients cannot tell from the `200` which fields took effect. The MSC should state transactional versus per-field behaviour and whether the response indicates partial fulfilment."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4446/text.md"
+heading = "proposal"
+prefix = """
+` flag is `false` or omitted).
+
+"""
+exact = "When using the `/read_markers` endpoint, read receipts should still be checked for monotonicity even with"
+suffix = """
+
+`allow_backward` enabled, such """
+start = 3948
+
+[[ambiguity]]
+id = "read-markers-flag-applies-to-which-fields"
+title = "Scope of `allow_backward` on `/read_markers` is ambiguous"
+category = "unclear-wording"
+severity = "low"
+description = "The MSC introduces `allow_backward` for 'both endpoints' and then says that on `/read_markers` read receipts are still checked for monotonicity even with `allow_backward` enabled, 'such that only the fully read marker is allowed to move backwards'. That is consistent, but leaves it unstated what `allow_backward: false` or omission means when `m.read` is the only field sent: is the server's behaviour unchanged from today, or does the new flag now also force a monotonicity check on receipts set via this endpoint that some existing servers do not perform? Also unclear is whether `allow_backward: true` with only `m.read`/`m.read.private` present and no `m.fully_read` is an error or a silent no-op. Implementers could read the flag as scoped to the whole request or only to the fully-read marker field."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4446/text.md"
+heading = "proposal"
+prefix = """
+ with
+`allow_backward` enabled, """
+exact = "such that only the fully read marker is allowed to move backwards."
+suffix = """
+ The goal of this
+restriction is"""
+start = 4080
+
+[[ambiguity]]
+id = "unknown-or-non-room-event-ids"
+title = "Behaviour for unknown or out-of-room event IDs is unspecified"
+category = "missing-error"
+severity = "medium"
+description = "The MSC adds ordering checks but does not say what a server should do when the event ID is not an event of the room, does not exist, is malformed, or is an event the user cannot see. With the flag omitted or `false`, a value that cannot be ordered might be silently dropped with `200` (as an 'older' event) or rejected with an error. With `allow_backward: true`, the MSC only says the server should 'accept' such event IDs, so some implementations will persist arbitrary unknown IDs into the `m.fully_read` account data, corrupting clients' unread-line rendering, while others will reject them. The OpenAPI description of `/read_markers` says the event MUST belong to the room but the MSC does not define the response (`M_INVALID_PARAM`, `M_NOT_FOUND`, or silent drop), nor whether `m.fully_read` is stored verbatim. Implementations following the MSC will diverge visibly and may allow clients to point the marker at an event outside the room."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4446/text.md"
+heading = "proposal"
+prefix = """
+roomsroomidmessages) endpoint.
+
+"""
+exact = "If `allow_backward` is set to `true`, servers should also accept event IDs that move the fully read marker back in time."
+suffix = """
+
+Event IDs that match the curren"""
+start = 3663
+
+[[ambiguity]]
+id = "unstable-prefix-precedence-and-unknown-field"
+title = "Unstable prefix precedence and handling of an unknown body field are unspecified"
+category = "unclear-wording"
+severity = "low"
+description = "The MSC says unstable implementations 'should use `com.beeper.allow_backward` in place of `allow_backward` in the request body' and that clients should prefer the unstable prefix until the homeserver advertises `com.beeper.msc4446` in `/versions`. It does not state what a server does when a request carries both `allow_backward` and `com.beeper.allow_backward` (which one wins), what it does with the unknown property on a server not advertising the flag (ignore the request body field, return `M_INVALID_PARAM`/`M_BAD_JSON`, or return `400`), and whether the flag applies to both endpoints or only `/read_markers` during the unstable period. A client and server can disagree on whether the flag is honoured, silently changing whether a backward move is applied or dropped."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4446/text.md"
+heading = "unstable-prefix"
+prefix = """
+ parties.
+
+
+## Unstable prefix
+
+"""
+exact = "Unstable implementations should use `com.beeper.allow_backward` in place of `allow_backward` in the request body."
+suffix = """
+
+
+Servers can promote support fo"""
+start = 8884
