@@ -1,0 +1,412 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-23T11:16:28Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:f28d9953e95d6bb2f19abae1aad91828def9edbac459bcdd8c137b83ce9905bb"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "attestation-renewal-and-multiple-attestations"
+title = "Renewal and multiple attestations overlap awkwardly"
+category = "unclear-wording"
+severity = "medium"
+description = "The authorisation rules say the referred-to membership event 'will now contain one or more attestations', the membership example has a single object under `attestation`, and the renewal section says the previous membership event must appear in `auth_events` of the new membership event. It is not stated how the two are combined when there are several attestations (array or map?), whether the previous membership event may be a soft-failed or redacted event, whether a renewal is accepted when the previous attestation has already expired (the soft-fail rule requires a valid attestation in current state), and whether more than one server may hold an active UDK for the same user and room. The Background lists the multiple-servers case as open; the text does not say how a client distinguishes the two membership state events when a user has two UDKs in the room."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2787/text.md"
+heading = "validity"
+prefix = """
+til the `"expires"` timestamp.
+
+"""
+exact = """
+Since there may be multiple membership state events with renewals over time, event
+validity is based on the attestation in the room state at (before) the event."""
+suffix = " If the attestation has expired "
+start = 5055
+
+[[ambiguity]]
+id = "attestation-revocation-and-replacement"
+title = "Removing an attestation leaves the membership event and UDK semantics undefined"
+category = "undefined-behaviour"
+severity = "medium"
+description = "Removing an attestation is done by replacing the membership event with one that has no `attestation`. The spec does not say what the `state_key`/`sender` are in that event (a UDK would be unauthenticated without an attestation, an MXID was removed from events). It also does not say whether events already accepted from that UDK become invalid in state (the previous membership event is still an auth_event of older events) or whether remote servers that have not yet seen the replacement continue to accept UDK-signed events. The redaction section says the UDK signature remains, 'but without the attestation, it will not be possible to link it to a UPK', which is only true if the UDK key is never re-used or published; the MSC does not say whether a redacted membership event is still a valid auth event (the auth rule requires a valid attestation, which redaction has just removed), nor whether backfilled events after a redaction can still be authorised."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2787/text.md"
+heading = "removing-an-attestation"
+prefix = """
+
+
+#### Removing an attestation
+
+"""
+exact = """
+To remove an attestation, the membership event should be replaced with a new
+membership event that no longer includes an attestation."""
+suffix = """
+
+
+Assuming there is no need to r"""
+start = 9385
+
+[[ambiguity]]
+id = "attestation-signed-object-and-canonicalisation"
+title = "Which object is signed and how signatures are encoded is unspecified"
+category = "missing-schema"
+severity = "high"
+description = "The prose says the attestation `content` key is canonicalised and signed first by the UPK and then by the homeserver, but the example puts the UPK signature under the `~upk_that_is_attesting` key and the UDK signature under `^udk_that_is_being_attested` inside a `signatures` object whose other key is the full `~upk`/`^udk` string without the leading sigil. Whether the signature covers only the `content` map or the whole attestation including `identity`, `delegate` and `server_name` is not stated, nor what the `ed25519` key name convention is (in Matrix it is normally the versioned key ID prefix, `ed25519:<version>:<key>`). The field types and required fields of the attestation are not given as a schema at all; `expires` is an integer timestamp in the example but its units and whether it is server-supplied or client-supplied are not stated (the UDK section says the client signs the attestation, the example shows `expires` chosen by the client). Two implementations will not be able to verify each other's attestations."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2787/text.md"
+heading = "membership-udk-attestation"
+prefix = """
+o route messages for this UDK.
+
+"""
+exact = """
+The attestation `"content"` key will then be canonicalised and signed, once by the UPK
+and then once by the homeserver that issued the UDK."""
+suffix = """
+
+
+#### Validity
+
+The attestation"""
+start = 4748
+
+[[ambiguity]]
+id = "attestation-validity-auth-events-order"
+title = "Auth rules ignore validity windows the MSC says apply"
+category = "contradiction"
+severity = "high"
+description = "The Authorisation rules say an event is accepted for a UDK only if it falls within the `origin_server_ts` and `expires` of the attestation; the Validity section adds that validity is judged by the attestation in the room state *before* the event and that newer attestations must not be considered. The two are incompatible: the first checks the attestation's timestamp range against the event, the second freezes validity to the state at the event and makes renewals that land after an event unable to validate it retroactively. Which one is normative is unclear, as is whether an expired attestation causes rejection (permanent) or soft failure (per MSC's soft-fail clause) when the event arrives over federation. Also, no maximum lifetime for `expires` is given (a server holding the UDK could renew for years), and since the server owns the UDK key, a server that never renews lets its UDK stop working for the user."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2787/text.md"
+heading = "validity"
+prefix = """
+issued the UDK.
+
+#### Validity
+
+"""
+exact = """
+The attestation will be valid from the point that it is sent (in effect, from the
+`"origin_server_ts"` timestamp) up until the `"expires"` timestamp."""
+suffix = """
+
+
+Since there may be multiple me"""
+start = 4904
+
+[[ambiguity]]
+id = "create-event-signing"
+title = "The MSC does not say how senderless events are signed or authorised"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The timeline event format says 'the event format remains unchanged' apart from the `signatures` containing the UDK. Events that have no UDK — `m.room.create` (sent before the creator has joined), `m.room.third_party_invite`, and events from other users' servers — still need a signature and, in the current spec, an `auth_events` entry for the sender's membership. The MSC only says events refer to 'the membership event' as an auth event; it does not say what happens when no membership event exists yet, nor what `sender` is on the create event (an MXID was removed from events, but the create event names the creator). No room version or capability flag is defined to distinguish rooms using this scheme, so a server cannot know which auth rules to apply to a room."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2787/text.md"
+heading = "timeline-event-format"
+prefix = """
+rs.
+
+### Timeline event format
+
+"""
+exact = """
+Otherwise, the event format remains unchanged, with only one exception: that the
+`"signatures"` contains the signature from the UDK, rather than from the server
+itself as today:"""
+suffix = """
+
+
+```
+{
+    "auth_events": [ ..."""
+start = 8311
+
+[[ambiguity]]
+id = "membership-state-key-and-sender-format"
+title = "Membership events use a UDK as both sender and state_key, conflicting with existing auth rules"
+category = "contradiction"
+severity = "high"
+description = "In the membership example `sender` and `state_key` are both the `^udk` string, and the text says there is no MXID in either. In the current specification the `state_key` of `m.room.member` is the user's Matrix ID, `sender` is a user ID whose domain must match the state_key's domain, the `users` map of `m.room.power_levels` is keyed by MXID, and redaction/preserved fields assume an MXID. The MSC does not state whether the `state_key` is the UDK, the UPK, or an MXID, which identifier power levels and bans use, how a client maps a UDK in an event to a display name, or what the `invite`/`knock` membership events look like (no UDK exists before joining, per the Background). The note that the `signatures` field references the UPK contradicts the example, which keys it by the UDK."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2787/text.md"
+heading = "membership-event-format"
+prefix = """
+    "room_id": "!roomid"
+}
+```
+
+"""
+exact = """
+Note that there is no MXID in the `"sender"` and `"state_key"` fields, nor in the
+`"signatures"` field of the event itself - these are now referencing the UPKs."""
+suffix = """
+
+
+Multiple servers wanting to jo"""
+start = 7905
+
+[[ambiguity]]
+id = "multiple-servers-same-user-disambiguation"
+title = "Multiple UDKs per user in one room have no client-visible resolution"
+category = "unclear-wording"
+severity = "medium"
+description = "The MSC acknowledges that several servers may join on behalf of the same user, each sending its own membership event with its own UDK, and that 'there may be a need for clients to disambiguate users'. Which membership event represents the user (all? a fixed state key? one chosen by power level?), how a client should display a user with two UDKs, and whether events from both UDKs are authorised are all left unstated. An implementer following the text literally ends up with a room where the same human appears as two users with two different power levels and display names."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2787/text.md"
+heading = "membership-event-format"
+prefix = """
+ are now referencing the UPKs.
+
+"""
+exact = """
+Multiple servers wanting to join on behalf of the same user should send their own
+membership events, each with an attestation as created and signed by the user."""
+suffix = """
+
+There may be a need for clients"""
+start = 8067
+
+[[ambiguity]]
+id = "mxid-to-upk-mapping-undefined"
+title = "MXID to UPK mapping has no endpoint, format or trust rule"
+category = "undefined-behaviour"
+severity = "high"
+description = "The 'Matrix ID to UPK mapping' section says users may maintain MXID mappings and that a homeserver returning a UPK for an MXID 'should ideally' imply the user is resident, but defines no client-server or federation endpoint, no well-known entry, no identifier format, no signature on the mapping, and no rule about which server is authoritative for an MXID. Since MXIDs are mapped to a server by their domain, the natural authority is the MXID's server, but the MSC does not say whether other servers may answer, how a client discovers the mapping endpoint, or how the reply is authenticated. Two implementations cannot interoperate on the mapping, and clients cannot tell a genuine mapping from a fabricated one."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2787/text.md"
+heading = "matrix-id-to-upk-mapping"
+prefix = """
+pings much as they have today.
+
+"""
+exact = """
+However, a homeserver returning a UPK for an MXID should ideally imply that the server
+actually has some kind of association with the user and that the user is resident,"""
+suffix = """
+
+rather than third-party servers"""
+start = 10922
+
+[[ambiguity]]
+id = "redaction-preserves-attestation"
+title = "Redaction algorithm keeps the attestation and redaction cannot remove it"
+category = "contradiction"
+severity = "medium"
+description = "The redaction section says it should be possible to redact membership events to remove the `attestation` section, and that the existing redaction algorithm already preserves `membership` so this works. In fact the redaction algorithm strips every content key of `m.room.member` except `membership`, `join_authorised_via_users_server` and `third_party_invite.signed`; there is no way for a redaction to keep only `membership` and remove `attestation` selectively, and the MSC does not change the algorithm. More importantly, redaction is specified as a content-level algorithm, not a per-event choice: any redaction of a membership event would also strip `displayname`/`avatar_url` (which the MSC says is acceptable), but the MSC does not say whether `attestation` must be added to the preserved list for new room versions so that otherwise-unredacted attestations still validate, nor what happens to authorisation of historical events once the auth_events' attestations have been stripped — the TODO at the end of the section admits this question is open."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2787/text.md"
+heading = "redacting-an-attestation"
+prefix = """
+vents were allowed to be sent?
+
+"""
+exact = """
+As the redaction algorithms already have rules for `m.room.member` events which will
+preserve the `"membership"` key, it should be possible to redact any other personally
+identifiable information such as the `"attestation"`, the `"display_name"` or the
+`"avatar_url"` without issue."""
+suffix = """
+
+
+The UDK signature will remain """
+start = 10250
+
+[[ambiguity]]
+id = "redaction-recursion-undefined"
+title = "Recursive redaction has no defined authority or propagation"
+category = "undefined-behaviour"
+severity = "medium"
+description = "It is suggested that redaction 'may need to be done recursively, following the `auth_events`'. No mechanism is defined: who may redact other people's membership events, how many events must be redacted (the whole room DAG reaches them), how federated servers not controlled by the requester are made to redact their copies, or how a server tells that a membership event has been redacted for this reason rather than by a normal redaction. A normal redaction event needs `redact` power level and is itself an event in the room; the MSC does not say whether recursive redaction is an ordinary redaction event sent by the user or an out-of-band operation. A server implementing this would have to invent a mechanism, and different servers would diverge in a way that is visible in room state and history."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2787/text.md"
+heading = "redacting-an-attestation"
+prefix = """
+testation"` section from them.
+
+"""
+exact = """
+This may need to be done recursively, following the `"auth_events"`, to remove all
+historical attestations too."""
+suffix = """
+
+
+TODO: Doing this may mean that"""
+start = 10003
+
+[[ambiguity]]
+id = "server-signature-removed"
+title = "Server signatures on events are removed without replacement"
+category = "contradiction"
+severity = "high"
+description = "Today the `signatures` object on an event holds the signature of the server that sent it (keyed by server name), and receiving servers verify it against the sender's published signing key. The timeline event format says the `signatures` contains 'the signature from the UDK, rather than from the server itself as today', and the membership event example has only a `^udk` key. This contradicts the federation rules as they stand: the sending server's identity is no longer cryptographically proven, unsigned events (for example `m.room.create`, where no membership exists yet, and therefore no attestation or UDK) cannot be signed at all, and the `server_name` in the attestation becomes an unverified claim. The MSC does not say whether servers still add their own signature alongside the UDK one, nor how a receiver decides which server to fetch the UDK public key from (the attestation's `server_name` is written by the client)."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2787/text.md"
+heading = "timeline-event-format"
+prefix = """
+th only one exception: that the
+"""
+exact = """
+`"signatures"` contains the signature from the UDK, rather than from the server
+itself as today:"""
+suffix = """
+
+
+```
+{
+    "auth_events": [ ..."""
+start = 8392
+
+[[ambiguity]]
+id = "soft-fail-re-evaluation-undefined"
+title = "Interaction of attestation expiry with soft-fail and state resolution is undefined"
+category = "undefined-behaviour"
+severity = "high"
+description = "The soft-fail clause says events received as new events are soft-failed unless there is a valid attestation in the current room state and the event falls before `expires`. But the current spec says once accepted an event cannot become soft-failed retrospectively, and soft-failed events still take part in state resolution, and state events that are soft-failed still appear in a client's state. So an expired-attestation membership event that enters via state resolution would become the current state, and whether clients are told about it (and whether new servers joining the room then accept events signed by that UDK) is not stated. It is also not stated what happens to events sent just before expiry during propagation: the sender's `origin_server_ts` is untrusted, so a malicious server can backdate `origin_server_ts` to any time before `expires` indefinitely. Nothing in the soft-fail rule ties the check to the receiving server's clock."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2787/text.md"
+heading = "authorisation-rules"
+prefix = """
+n a signature
+   from the UPK.
+
+"""
+exact = """
+To cover the possibility of an attestation not being renewed, soft-fail rules will
+be updated to include extra clauses, that events should be soft-failed when received as
+new events unless there is:"""
+suffix = """
+
+
+1. A valid attestation for the"""
+start = 6031
+
+[[ambiguity]]
+id = "udk-server-key-registration"
+title = "How UDK public keys are distributed to other servers is undefined"
+category = "undefined-behaviour"
+severity = "high"
+description = "A UDK is an ed25519 key generated per user per room and stored only by the issuing server. Other servers in the room must verify UDK signatures on events, and the attestation is only inside an `m.room.member` event that may arrive much later than other events (or never, for backfill). The attestation carries `delegate` (the UDK public key), so a receiver could in principle trust the UPK signature inside the same event, but the MSC does not say whether a UDK key must be published somewhere (a keys endpoint, a server key API, per-room state), whether a UDK minted for one room may be used in another, or what a receiver does when it sees an event signed by a `^udk` it has never seen an attestation for. The Background lists this under open questions but the Authorisation rules are written as if it were solved."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2787/text.md"
+heading = "authorisation-rules"
+prefix = """
+iod.
+
+#### Authorisation rules
+
+"""
+exact = """
+Events will continue to refer to the membership event as an auth event, with the
+main difference being that the referred-to membership event will now contain one or
+more attestations."""
+suffix = """
+
+
+Authorisation rules will be up"""
+start = 5435
+
+[[ambiguity]]
+id = "upk-ban-undefined"
+title = "No mechanism exists for banning a UPK"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC notes that 'some thought needs to be given' on how to ban a UPK so a server cannot simply mint a new UDK. Since UDKs are per room and a banned user can always have their server mint a new one, a ban of the UDK or MXID does not stop the user, and the MSC does not specify any ban list, power-level entry, or state keyed by UPK. This means the security property the model claims (a server cannot evade bans by making new UDKs) is not achieved by any rule in the MSC; an implementer has no defined behaviour to follow."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2787/text.md"
+heading = "authorisation-rules"
+prefix = """
+and maintains the UDK
+keypair.
+
+"""
+exact = """
+Some thought needs to be given on how to ban a UPK so that generating new UDKs is not
+an effective measure for evading bans."""
+suffix = """
+
+
+### Membership event format
+
+A"""
+start = 6541
+
+[[ambiguity]]
+id = "upk-format-names-udk"
+title = "UPK format paragraph refers to the UDK"
+category = "unclear-wording"
+severity = "medium"
+description = "The 'UPK Format' section says 'The UDK is prefixed with a version byte' and describes the `~` sigil. Taken literally, a UPK and a UDK would share the `~` prefix (the UDK format later says `^`), and a reader following the text as written would encode UPKs wrongly. An implementer has to guess that this is a typo and that UPKs use `~` while UDKs use `^`. The format is also underspecified in other ways that matter for validation: the base64 alphabet has padding removed or kept and whether the decoded value must be exactly 32 bytes, and whether servers must reject keys that do not decode to a valid ed25519 point. Two implementations could reject each other's keys."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2787/text.md"
+heading = "upk-format"
+prefix = """
+d serverside.
+
+#### UPK Format
+
+"""
+exact = """
+The UDK is prefixed with a version byte, then URL-safe base64-encoded, and then
+prefixed with the `~` sigil."""
+suffix = " The version byte for ed25519 is"
+start = 2671
+
+[[ambiguity]]
+id = "user-signalling-undefined"
+title = "User signalling, invites and send-to-device are left undefined"
+category = "undefined-behaviour"
+severity = "high"
+description = "The User signalling section says endpoints for invites, direct messages etc. 'should be updated' to accept either a UPK plus a known resident server name or an MXID, but does not name a single endpoint, HTTP method, parameter, request or response body, error code or status. Invites, device list syncing and send-to-device are marked TODO. For events, a server must look up the UPK of a target user, but the clause 'from which a response will contain the UPK and a resident server name' has no defined API to call. An implementer cannot build invites, DM invites or key sharing from this text, so the feature cannot function."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2787/text.md"
+heading = "user-signalling"
+prefix = """
+aware of.
+
+### User signalling
+
+"""
+exact = """
+For things like invites, direct messages etc, it is not possible to know what the UDK
+will be before a homeserver generates one to join the room."""
+suffix = """
+ Therefore these endpoints
+shoul"""
+start = 11234
