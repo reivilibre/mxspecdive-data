@@ -1,0 +1,135 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-23T10:49:44Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:7fc2f250dfc26b5fde098d4e911c3701e0249c9eba17d2cb8dd237638f48aea2"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "acknowledgement-semantics-and-errors"
+title = "What counts as acknowledgement, and the error and retry path when a message is not accepted, are not defined"
+category = "missing-error"
+severity = "high"
+description = """The motivation describes messages being "acknowledged by the destination", but the endpoint has no defined response: no status code for success, no error codes for a malformed PDU, a rejected or soft-failed event, an ACL denial, an unknown room, or a failed signature check, and no statement (equivalent to the spec's rule for transactions) that processing failures are reported per message rather than by failing the whole request. The spec currently makes a transaction request succeed even when one PDU is rejected, which the v2 endpoint need not inherit. Nor is there any retry/backoff or rate-limit rule. Without a response contract, a sender cannot know whether to retry or drop a message, and a PDU rejected by one receiver may be endlessly retried."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4371/text.md"
+heading = "msc4371-on-the-elimination-of-federation-transactions"
+prefix = """
+by
+an origin for a destination, """
+exact = "then transmitted, acknowledged by the destination, and then this process"
+suffix = """
+
+is repeated with new messages q"""
+start = 389
+
+[[ambiguity]]
+id = "delivery-ordering-and-in-flight-limit"
+title = "Delivery ordering, the one-in-flight rule, and the supersession of in-flight transactions are not stated"
+category = "undefined-behaviour"
+severity = "high"
+description = """The MSC eliminates the spec's rule that "only one transaction can be in flight at a time" (it treats it as the defect being fixed), but never says what replaces it. It does not say whether messages to a given destination (or room) may now be sent concurrently, or whether per-room ordering must still be preserved by the sender by waiting for 200 OK on one event before sending the next. Implementations that read the discussion as an unqualified release could send a device-list update around an earlier event, or send an event before its `prev_events` have been delivered, and receivers that rely on the transaction queue's ordering will diverge. Conversely, absent any in-flight rule, a sender may retry indefinitely while the old transaction is still in flight; the MSC does not say whether a `send` for an event supersedes or is superseded by the legacy `/send/{txnId}`."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4371/text.md"
+heading = "msc4371-on-the-elimination-of-federation-transactions"
+prefix = """
+ Matrix protocol
+specifies that """
+exact = "only one transaction can be in flight at a time."
+suffix = " The round-trip time for success"
+start = 1235
+
+[[ambiguity]]
+id = "edu-id-format-unconstrained"
+title = "EDU identifiers are unconstrained, collide with event IDs, and overlap the space of transaction IDs"
+category = "missing-limit"
+severity = "medium"
+description = """`EduId` is "an arbitrary string which MUST NOT be prefixed by `$`", with no maximum length, no character set, no uniqueness scope and no guidance on who generates it. Implementations must guess: whether it is an opaque identifier in the sense of the spec's Opaque Identifier Grammar (which would bound it to the unreserved URL characters and 255 characters), whether it may contain `/` or non-ASCII characters needing percent-encoding in the path, and whether "arbitrary string" means clients of the endpoint should accept any string. A sender that builds `EduId` from something server-derived or from an existing `txnId` (both are legal strings) would let receipts for a v1 transaction be matched as an EDU, or let an EDU acknowledge the wrong payload. The minimum length is also unstated: is `""` a valid EDU ID?"""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4371/text.md"
+heading = "proposal"
+prefix = """
+ents are sent
+indiscriminately. """
+exact = "An `EduId` is an arbitrary string which MUST NOT be prefixed by `$`."
+suffix = """
+
+
+##### Unstable Prefix
+
+ `PUT /"""
+start = 2886
+
+[[ambiguity]]
+id = "edu-sequencing-and-ordering"
+title = "Ordering and sequencing of EDUs sent outside transactions is left open"
+category = "undefined-behaviour"
+severity = "medium"
+description = 'The Potential Issues section notes that "some additional sequencing will likely be necessary in their payloads" for EDUs, but the Proposal does not require it. It is left unclear whether the sender must keep sequencing EDUs (typing, receipt, `m.device_list_update` `prev_id`/`stream_id`) within a room or per origin user, whether the EDU URL ordering itself carries any guarantee to the receiver, and whether receivers may reject or reorder them. The spec requires `m.device_list_update` to be sent as a DAG whose `prev_id` refers to earlier EDUs; if implementations send them concurrently over HTTP/2 and the receiver processes out of order, it will repeatedly resynchronise through `/user/keys/query` or drop updates. The MSC says the question remains open rather than answering it.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4371/text.md"
+heading = "potential-issues"
+prefix = """
+evertheless a wider analysis of
+"""
+exact = "transmitting EDU's indescriminately will have to be considered"
+suffix = " and some additional sequencing "
+start = 3927
+
+[[ambiguity]]
+id = "endpoint-request-and-response-schema"
+title = "Request and response shapes, and how PDUs and EDUs are distinguished, are unspecified"
+category = "missing-schema"
+severity = "high"
+description = 'The MSC names a single endpoint whose path parameter is `{ EventId | EduId }` and says "events are sent indiscriminately", but defines no JSON body and no response. A transaction carries a `pdus` array and an `edus` array, and a PDU has no identifier in its body while EDUs are identified by `edu_type` plus `content`; the MSC does not say whether the body is a single PDU (as the event ID in the path suggests), a single EDU (as the `m.direct_to_device` EDU, which the spec says has no PDUs, requires), or a mixed object that omits the envelope. Nor does it say whether the existing per-PDU results object (`{"pdus": {"$event": {"error": ...}}}`) is returned. Two implementations cannot interoperate on this endpoint without guessing the wire format, and the "idempotent" claim in the discussion depends on a request having a stable identity that this body version never defines.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4371/text.md"
+heading = "proposal"
+prefix = """
+ctions entirely.
+
+### Proposal
+
+"""
+exact = "We specify `PUT /_matrix/federation/v2/send/{ EventId | EduId }` where events are sent"
+suffix = """
+
+indiscriminately. An `EduId` is"""
+start = 2781
+
+[[ambiguity]]
+id = "idempotency-and-txnid-semantics"
+title = "The idempotency the pipelining argument relies on is never specified"
+category = "undefined-behaviour"
+severity = "medium"
+description = 'The Discussion justifies pipelining "considering the idempotency of named PUT requests", but the Proposal defines no idempotency: not which key the idempotency is scoped to (the per-event URL, origin plus event ID, or something else), not whether the receiver must persist it beyond the response, and not what a duplicate request returns (the original result, a 200 with no effect, or an error). Also unstated: whether a duplicate must be ignored if the event is already known through another path, and whether one event ID per request removes the old transaction-level replay deduplication. Without this, a sender retrying after a lost 200 OK cannot tell whether the event was accepted, and a receiver cannot know whether to re-apply EDUs, whose processing is not idempotent in general (a second `m.direct_to_device` delivery could surface as duplicate messages).'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4371/text.md"
+heading = "discussion"
+prefix = """
+lize pipelining considering the
+"""
+exact = "idempotency of named PUT requests"
+suffix = """
+.
+
+
+### Alternatives
+
+A possible"""
+start = 3259
