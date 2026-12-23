@@ -1,0 +1,247 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-23T10:58:57Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:2a2f29a03a1a45f3483322e53a8afe481e12ffd2df26d1c8391dec545625c179"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "max-redaction-targets"
+title = "No maximum number of redaction targets"
+category = "missing-limit"
+severity = "medium"
+description = 'The MSC notes redaction events can carry "approximately 1500 targets" but never sets a hard maximum, nor says whether a server may impose one. A server must download up to 65 KiB for every target it does not know before it can validate and apply the redaction, so an unbounded `redacts` array is a cheap amplification/DoS vector and an implementer cannot tell whether to accept a redaction event with thousands of targets. If a server rejects an oversized redaction event, it also needs a defined error status/code; none is given.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4084/text.md"
+heading = "potential-issues"
+prefix = """
+nload that spam then
+redact it. """
+exact = "With each event being maximum 65kb in size, this could be significant network traffic."
+suffix = """
+ The
+alternative is a malicious """
+start = 10475
+
+[[ambiguity]]
+id = "redaction-event-schema-single-target"
+title = "Redaction event schema and redaction algorithm still describe a single redaction target"
+category = "missing-schema"
+severity = "high"
+description = "The MSC replaces MSC2244's redaction handling but never states what the `m.room.redaction` event looks like in a mass-redaction room version, nor how the redaction algorithm changes. The published `m.room.redaction` event schema types `content.redacts` as a single event ID string (`format: mx-event-id`), whereas the MSC's example sends `redacts` as an array. The room version 11-derived redaction algorithm keeps only `redacts` in the `content` of a redacted redaction event, but nothing says whether an array-valued `redacts` is preserved in full, per element, or dropped. Servers, clients and redaction implementations cannot validate, sign, hash or serve these events consistently without the schema and algorithm being defined."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4084/text.md"
+heading = "proposal"
+prefix = """
+tion/json
+
+{
+  "content": {
+    """
+exact = '"redacts": [/* ... */]'
+suffix = """
+
+  }
+}
+
+< HTTP/1.1 401 Unauthori"""
+start = 6823
+
+[[ambiguity]]
+id = "redaction-send-contradicts-current-spec"
+title = "Banning m.room.redaction on /send contradicts the current specification"
+category = "contradiction"
+severity = "medium"
+description = 'The MSC requires the v3 `/send` endpoint to reject `m.room.redaction` with 400 `M_BAD_STATE` in room versions supporting mass redactions. The current specification (changed in v1.18) says the opposite for every room version: "Homeservers MUST allow clients to send `m.room.redaction` events with this endpoint for all room versions." It does not say this rule is superseded, or scope the ban to the unstable `org.matrix.msc2244` room version. A server implementing the MSC and a server following the current spec disagree on whether the same request succeeds, and a future stable room version would need this rule written into the base spec. The deprecated v3 endpoint is also only "MUST NOT accept" redactions in mass-redaction rooms, so clients using it cannot tell whether a 400 `M_BAD_STATE` means an unsupported room version or a forbidden event type.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4084/text.md"
+heading = "proposal"
+prefix = """
+3roomsroomidsendeventtypetxnid)
+"""
+exact = "endpoint MUST NOT accept `m.room.redaction` events in room versions supporting mass redactions."
+suffix = """
+ The
+server MUST respond with a """
+start = 5513
+
+[[ambiguity]]
+id = "redaction-sender-own-event-rule"
+title = "Own-event redaction rule unclear for mass redaction targets"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC aligns redaction handling with room version 3, whose handling-redactions rules let the sender redact an event when their power level meets the redact level or when the target's sender domain matches the redaction sender's domain. For a mass redaction this is ambiguous: does a user need to be the author of every target event, does a single matching domain suffice for all targets, or does the sender need the redact power level for the first target and domain match for the rest? The MSC also does not say whether the 25-event UIA threshold counts targets the user may redact by domain match rather than power level, so servers could disagree on whether a session's own events trigger UIA."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4084/text.md"
+heading = "proposal"
+prefix = """
+equest is otherwise
+unchanged.
+
+"""
+exact = "MSC2244's authorization rules and redaction handling are additionally replaced to be in line with"
+suffix = """
+
+[room version 3](https://spec.m"""
+start = 8561
+
+[[ambiguity]]
+id = "redaction-target-validation-rules"
+title = "Which redaction targets are 'valid', and per-target or all-or-nothing"
+category = "undefined-behaviour"
+severity = "high"
+description = """The MSC says a redaction is withheld until "all target events are known by the server, and are valid targets", but never defines what makes a target valid for a mass redaction. The v3 handling-redactions rules are per-target (sender domain match, or sender power level at or above the redact level); a mass redaction bundles several decisions. It is unclear whether a single invalid target prevents the whole event from being issued (all-or-nothing), whether invalid targets are silently dropped while valid ones are applied, and whether the sender's own power level is checked once or per target. Two servers enforcing different readings would apply different subsets of the same redaction, and clients would see different redacted event sets from different homeservers."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4084/text.md"
+heading = "proposal"
+prefix = "daction event down to a client, "
+exact = "the redaction event is withheld until *all*"
+suffix = """
+
+target events are known by the """
+start = 8813
+
+[[ambiguity]]
+id = "stable-room-version-identifier"
+title = "No stable room version identifier or capability discovery"
+category = "missing-schema"
+severity = "low"
+description = "The unstable prefix section only says implementations should use `org.matrix.msc2244` as the room version identifier, using v11 as a base. It does not say what the room version will be called once stable, how clients discover that a room supports mass redactions, or what the server advertises in `m.room_versions`. Clients wanting to send a mass redaction have no defined way to know whether to use v4 `/send` or `/redact`."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4084/text.md"
+heading = "unstable-prefix"
+prefix = "C2244 is not considered stable, "
+exact = "implementations should use `org.matrix.msc2244` as the room"
+suffix = """
+
+version identifier, using [v11]"""
+start = 11362
+
+[[ambiguity]]
+id = "uia-session-binding"
+title = "How UIA applies to repeated v4 send requests with the same transaction ID"
+category = "undefined-behaviour"
+severity = "medium"
+description = 'The MSC says clients SHOULD NOT provide `auth` on the first request "(per event type and transaction ID pair)", but does not say whether a server that requires UIA must bind the UIA `session` to the event type/transaction ID, whether a session completed for one request can satisfy another, or how the transaction ID behaves across the unauthenticated 401 and the authenticated repeat. A client that retries the same transaction ID after 401, or reuses a UIA session for a new redaction, may be treated inconsistently by different servers, and an attacker who obtained an access token might be able to reuse a previously completed session.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4084/text.md"
+heading = "proposal"
+prefix = """
+e
+required `auth` key from UIA. """
+exact = "Clients SHOULD NOT provide `auth` on the first request (per event type"
+suffix = """
+
+and transaction ID pair), as th"""
+start = 6275
+
+[[ambiguity]]
+id = "unknown-target-timeout"
+title = "How long to wait for unknown targets and then what to do"
+category = "undefined-behaviour"
+severity = "medium"
+description = 'Servers SHOULD try to fetch unknown target events from other servers and "should give up trying to locate missing target events after a reasonable period of time. Specifics are left as an implementation detail." No timeout, backoff schedule, retry count or fallback status is given, and the MSC does not say what happens once the server gives up: is the redaction event rejected, left unapplied, applied to the known targets, or dropped from the federation stream? Different timeouts and fallback choices mean the same redaction event becomes visible and takes effect at different times on different servers, or not at all.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4084/text.md"
+heading = "proposal"
+prefix = """
+em down. Servers should give up
+"""
+exact = "trying to locate missing target events after a reasonable period of time."
+suffix = """
+ Specifics are left as an
+implem"""
+start = 9766
+
+[[ambiguity]]
+id = "unsupported-room-version-v4-send"
+title = "v4 send behaviour in rooms without mass redaction support"
+category = "undefined-behaviour"
+severity = "low"
+description = 'The MSC introduces the v4 endpoint for rooms "supporting mass redactions" but does not define what the v4 endpoint should do when called on a room of an older room version, or whether a server must reject the request with a specific error code/status. Servers could accept it normally (as a plain send), reject with `M_UNRECOGNIZED`, or reject with `M_INCOMPATIBLE_ROOM_VERSION`; clients would have to guess.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4084/text.md"
+heading = "proposal"
+prefix = "o actually use mass redactions, "
+exact = "a copy of `/send` is introduced with"
+suffix = """
+
+[User-Interactive Authenticatio"""
+start = 5879
+
+[[ambiguity]]
+id = "v4-endpoint-rate-limiting"
+title = "No rate limits or error handling specified for repeated redactions"
+category = "missing-limit"
+severity = "low"
+description = "The MSC treats mass redaction as equivalent to account deactivation and notes servers can already disable per-event rate limits, but gives no limits for the v4 endpoint: number of redactions per room or per user per time window, whether UIA sessions expire, or the expected rate-limit error format. Servers will impose different limits and clients cannot predict when to back off."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4084/text.md"
+heading = "problem"
+prefix = """
+mits
+   for servers. Therefore, """
+exact = "this action should be treated as a form of [deactivation](https://spec.matrix.org/v1.9/client-server-api/#post_matrixclientv3accountdeactivate)"
+suffix = """
+
+   and require confirmation of """
+start = 4232
+
+[[ambiguity]]
+id = "v4-send-endpoint-scope"
+title = "Which event types and rooms the v4 send endpoint covers"
+category = "undefined-behaviour"
+severity = "medium"
+description = 'The new v4 `/send` endpoint is described as "a copy of `/send`" with the body wrapped in `content` and UIA, but the MSC does not say whether it accepts all event types or only `m.room.redaction`, nor whether it works in room versions without mass redactions. It is also unclear whether the v4 endpoint is required for non-redaction events, optional, or an implementation detail, and whether clients should prefer it over v3 for ordinary events. Implementers cannot tell whether v4 requests for `m.room.message` should succeed, and clients cannot tell which endpoint to use for ordinary messages.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4084/text.md"
+heading = "proposal"
+prefix = "o actually use mass redactions, "
+exact = "a copy of `/send` is introduced with"
+suffix = """
+
+[User-Interactive Authenticatio"""
+start = 5879
+
+[[ambiguity]]
+id = "withholding-redaction-from-federation"
+title = "Which servers withhold, and when, a redaction event targeting unknown events"
+category = "undefined-behaviour"
+severity = "medium"
+description = 'The MSC says the redaction event is withheld "until *all* target events are known by the server, and are valid targets" and that unknown targets SHOULD be fetched from other servers. It is unclear whether the creating server withholds the event itself from federation until it has all targets (and what happens if it cannot obtain them), or whether only receiving servers withhold it from clients. It also does not say whether a server may forward the redaction event to remaining servers while waiting, or whether existing redacted events remain visible. Without this, two servers can publish or hide the same redaction event at different points in the room doc.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4084/text.md"
+heading = "proposal"
+prefix = "daction event down to a client, "
+exact = "the redaction event is withheld until *all*"
+suffix = """
+
+target events are known by the """
+start = 8813
