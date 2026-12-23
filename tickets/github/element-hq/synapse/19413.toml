@@ -1,0 +1,127 @@
+repository = "element-hq/synapse"
+number = 19413
+title = "`enable_local_media_storage: false` does not work properly"
+url = "https://github.com/element-hq/synapse/issues/19413"
+state = "open"
+labels = ["A-Media-Repository"]
+author = "NickCao"
+created_at = "2026-01-28T01:13:35Z"
+updated_at = "2026-05-20T11:21:21Z"
+body = """
+### Description
+
+When `enable_local_media_storage` is set to `false`, `synapse-s3-storage-provider` and likely other storage providers are unable to `store_file` properly.
+
+Storage provider's `store_file` method is only called with the `path` and `file_info` arguments. `path` is a relative path for the media relative to storage root, and `file_info` contains no information about where the file is stored, despite the comment saying otherwise.
+
+https://github.com/element-hq/synapse/blob/53e8a3c14abd30a4499e7d4c0014e7233186ec65/synapse/media/storage_provider.py#L47-L54
+
+In `synapse-s3-storage-provider`, the local media store path is used to construct the full file path from the relative path:
+
+https://github.com/matrix-org/synapse-s3-storage-provider/blob/2dbba1020fe6fb84d79f1a23c925e508d9ba15e1/s3_storage_provider.py#L60
+
+But this no longer works with the temporary files used when `enable_local_media_storage` is set to `false`
+
+### Steps to reproduce
+
+- configure synapse with synapse-s3-storage-provider
+- set `enable_local_media_storage` to false
+- try to send some media
+
+### Homeserver
+
+nichi.co
+
+### Synapse Version
+
+1.146.0
+
+### Installation Method
+
+Other (please mention below)
+
+### Database
+
+Single PostgreSQL server, not restored from backup
+
+### Workers
+
+Single process
+
+### Platform
+
+NixOS using the matrix-synapse module.
+
+### Configuration
+
+_No response_
+
+### Relevant log output
+
+```shell
+Jan 27 19:49:13 hio0 synapse[402679]: synapse.http.server: [POST-12959] Failed handle request via 'UploadServlet': <XForwardedForRequest at 0x7f822ebf56e0 method='POST' uri='/_matrix/media/v3/upload?user_id=@telegram_957694341:nichi.co' clientproto='HTTP/1.1' site='8196'>
+                                      Traceback (most recent call last):
+                                        File "/nix/store/kwiwps7k704bdjx17pb3b5b8vlwl04ky-matrix-synapse-1.146.0/lib/python3.13/site-packages/synapse/http/server.py", line 335, in _async_render_wrapper
+                                          callback_return = await self._async_render(request)
+                                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                        File "/nix/store/kwiwps7k704bdjx17pb3b5b8vlwl04ky-matrix-synapse-1.146.0/lib/python3.13/site-packages/synapse/http/server.py", line 576, in _async_render
+                                          callback_return = await raw_callback_return
+                                                            ^^^^^^^^^^^^^^^^^^^^^^^^^
+                                        File "/nix/store/kwiwps7k704bdjx17pb3b5b8vlwl04ky-matrix-synapse-1.146.0/lib/python3.13/site-packages/synapse/rest/media/upload_resource.py", line 123, in on_POST
+                                          content_uri = await self.media_repo.create_or_update_content(
+                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                              media_type, upload_name, content, content_length, requester.user
+                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                          )
+                                          ^
+                                        File "/nix/store/kwiwps7k704bdjx17pb3b5b8vlwl04ky-matrix-synapse-1.146.0/lib/python3.13/site-packages/synapse/media/media_repository.py", line 346, in create_or_update_content
+                                          fname = await self.media_storage.store_file(sha256reader.wrap(), file_info)
+                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+--
+                                          ...<6 lines>...
+                                          )
+                                          ^
+                                        File "/nix/store/kwiwps7k704bdjx17pb3b5b8vlwl04ky-matrix-synapse-1.146.0/lib/python3.13/site-packages/synapse/module_api/__init__.py", line 1737, in defer_to_threadpool
+                                          return await defer_to_threadpool(
+                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                              self._hs.get_reactor(), threadpool, f, *args, **kwargs
+                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                          )
+                                          ^
+                                        File "/nix/store/kdph64a34ldach4l3nqp7knjwiknnj78-python3-3.13.11-env/lib/python3.13/site-packages/twisted/internet/defer.py", line 1187, in __iter__
+                                          yield self
+                                        File "/nix/store/kdph64a34ldach4l3nqp7knjwiknnj78-python3-3.13.11-env/lib/python3.13/site-packages/twisted/python/threadpool.py", line 269, in inContext
+                                          result = inContext.theWork()  # type: ignore[attr-defined]
+                                        File "/nix/store/kdph64a34ldach4l3nqp7knjwiknnj78-python3-3.13.11-env/lib/python3.13/site-packages/twisted/python/threadpool.py", line 285, in <lambda>
+                                          inContext.theWork = lambda: context.call(  # type: ignore[attr-defined]
+                                                                      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                              ctx, func, *args, **kw
+                                              ^^^^^^^^^^^^^^^^^^^^^^
+                                          )
+                                          ^
+                                        File "/nix/store/kdph64a34ldach4l3nqp7knjwiknnj78-python3-3.13.11-env/lib/python3.13/site-packages/twisted/python/context.py", line 117, in callWithContext
+                                          return self.currentContext().callWithContext(ctx, func, *args, **kw)
+                                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+                                        File "/nix/store/kdph64a34ldach4l3nqp7knjwiknnj78-python3-3.13.11-env/lib/python3.13/site-packages/twisted/python/context.py", line 82, in callWithContext
+                                          return func(*args, **kw)
+                                        File "/nix/store/kwiwps7k704bdjx17pb3b5b8vlwl04ky-matrix-synapse-1.146.0/lib/python3.13/site-packages/synapse/logging/context.py", line 1207, in g
+                                          return f(*args, **kwargs)
+                                        File "/nix/store/kdph64a34ldach4l3nqp7knjwiknnj78-python3-3.13.11-env/lib/python3.13/site-packages/botocore/context.py", line 123, in wrapper
+                                          return func(*args, **kwargs)
+                                        File "/nix/store/kdph64a34ldach4l3nqp7knjwiknnj78-python3-3.13.11-env/lib/python3.13/site-packages/boto3/s3/inject.py", line 175, in upload_file
+                                          return transfer.upload_file(
+                                                 ~~~~~~~~~~~~~~~~~~~~^
+                                              filename=Filename,
+                                              ^^^^^^^^^^^^^^^^^^
+                                          ...<3 lines>...
+                                              callback=Callback,
+                                              ^^^^^^^^^^^^^^^^^^
+                                          )
+                                          ^
+                                        File "/nix/store/kdph64a34ldach4l3nqp7knjwiknnj78-python3-3.13.11-env/lib/python3.13/site-packages/boto3/s3/transfer.py", line 372, in upload_file
+                                          future.result()
+                                          ~~~~~~~~~~~~~^^
+                                        File "/nix/store/kdph64a34ldach4l3nqp7knjwiknnj78-python3-3.13.…"""
+
+[mentions]
+endpoints = ["client-server/uploadContent"]

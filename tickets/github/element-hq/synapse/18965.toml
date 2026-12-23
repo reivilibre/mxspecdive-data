@@ -1,0 +1,75 @@
+repository = "element-hq/synapse"
+number = 18965
+title = "Rust module refuses to rebuild - `Rust module outdated`, unknown `synapse.synapse_rust`"
+url = "https://github.com/element-hq/synapse/issues/18965"
+state = "closed"
+labels = ["A-Packaging"]
+author = "MadLittleMods"
+created_at = "2025-09-23T21:12:51Z"
+updated_at = "2025-09-23T21:45:10Z"
+body = """
+### Problem
+
+
+I was initially running into a normal Rust module outdated error but `poetry install` didn't solve it (supposed to rebuild the Rust module):
+
+```shell
+$ poetry install --extras all
+
+$ SYNAPSE_TEST_LOG_LEVEL=DEBUG poetry run trial tests.util.test_logcontext.LoggingContextTestCase
+...
+Rust module outdated. Please rebuild using `poetry install`
+```
+
+So I started going around deleting all of the `*.so` (`find . -name '*.so'`) and `matrix_synapse.egg-info/` directories. Which landed me at the following error:
+
+```shell
+$ poetry install --extras all
+
+$ SYNAPSE_TEST_LOG_LEVEL=DEBUG poetry run trial tests.util.test_logcontext.LoggingContextTestCase
+...
+builtins.ImportError: cannot import name 'get_rust_file_digest' from 'synapse.synapse_rust' (unknown location)
+```
+
+Even clearing my `poetry env` didn't help:
+
+```shell
+$ poetry env list
+$ poetry env remove xxx
+$ poetry install --extras all
+
+$ SYNAPSE_TEST_LOG_LEVEL=DEBUG poetry run trial tests.util.test_logcontext.LoggingContextTestCase
+...
+builtins.ImportError: cannot import name 'get_rust_file_digest' from 'synapse.synapse_rust' (unknown location)
+```
+
+### Solution
+
+Luckily, after some searching in the backend rooms, @ara4n had run into this [problem before](https://matrix.to/#/!SGNQGPGUwtcPBUotTL:matrix.org/$uPOip5wS-3K3hXgVXpkdHn6K9klhzV_hSAt9R_XjCsI?via=jki.re&via=matrix.org&via=element.io) (internal room from 2023-01-06). It turns out there can be a stray `setup.py` in the root of the synapse project for some reason which then throws everything off (delete it).
+
+```shell
+$ ls -la
+...
+-rw-r--r--  1 matrix matrix          0 Jan  6 04:50 setup.py
+```
+
+@ara4n found this by stracing, and finding the thing which was trying to create `/tmp/pip-pip-egg-info-...`
+
+Excruciating packaging problems 💀 
+
+This is just with my local development checkout of Synapse and I don't know how `setup.py` was created. Everything started working once I deleted the stray empty `setup.py`.
+
+```
+$ ls -la
+...
+-rw-r--r--  1 eric eric       0 Sep 17 11:29 setup.py
+```
+
+
+### What's causing this?
+
+It looks like the stray empty `setup.py` appears during the `poetry install --extras all` process so it makes sense that it can stick around if it's interrupted.
+
+I'm able to reproduce `setup.py` sticking around simply with this one-liner: `timeout 1s poetry install --extras all` """
+
+[mentions]

@@ -1,0 +1,107 @@
+repository = "element-hq/synapse"
+number = 18783
+title = "Changing user admin status doesn't apply until server restart"
+url = "https://github.com/element-hq/synapse/issues/18783"
+state = "closed"
+labels = [
+    "A-Admin-API",
+    "T-Defect",
+]
+author = "AndrewFerr"
+created_at = "2025-08-05T19:49:59Z"
+updated_at = "2025-08-07T15:09:56Z"
+body = """
+### Description
+
+When using the Synapse API to set/unset a particular user as an administrator [1], the change does not apply until after restarting the server.
+
+[1] https://element-hq.github.io/synapse/latest/admin_api/user_admin_api.html#create-or-modify-account
+
+### Steps to reproduce
+
+- Create an admin user with `register_new_matrix_user -c <path-to-config-file> -u admin -p <some-password> -a <homeserver-url>`
+- Create a non-admin user with `register_new_matrix_user -c <path-to-config-file> -u user -p <some-password> --no-admin <homeserver-url>`
+- Get an access token for each user
+- As the non-admin user, verify that `GET /_synapse/admin/v2/users` responds with 403
+- As the admin user, mark the other user as an admin with `PUT /_synapse/admin/v2/users/<other-user-mxid>` & a body of `{"admin": true}`
+- As the non-admin user, hit `GET /_synapse/admin/v2/users` again
+  - **Actual results:** the response is 403
+  - **Expected results:** the response should be 200 because the user is now an admin
+- Restart the server
+- As the non-admin user, verify that `GET /_synapse/admin/v2/users` responds with 200, as should have been the case before the server restart
+
+### Homeserver
+
+Local test server
+
+### Synapse Version
+
+1.135.0
+
+### Installation Method
+
+Other (please mention below)
+
+### Database
+
+Using a single, freshly-created PostgreSQL server
+
+### Workers
+
+Single process
+
+### Platform
+
+- Fedora Linux 42 (Workstation Edition), 64-bit
+- running via Poetry from source
+- not running in a container
+
+### Configuration
+
+_No response_
+
+### Relevant log output
+
+```shell
+2025-08-05 15:47:17,621 - synapse.access.http.38008 - 463 - DEBUG - GET-0 - 127.0.0.1 - 38008 - Received request: GET /_synapse/admin/v2/users
+2025-08-05 15:47:17,623 - synapse.storage.txn - 761 - DEBUG - GET-0 - [TXN START] {get_user_by_access_token-14}
+2025-08-05 15:47:17,623 - synapse.storage.SQL - 469 - DEBUG - GET-0 - [SQL] {get_user_by_access_token-14} SELECT users.name as user_id, users.is_guest, users.shadow_banned, access_tokens.id as token_id, access_tokens.device_id, access_tokens.valid_until_ms, access_tokens.user_id as token_owner, access_tokens.used as token_used FROM users INNER JOIN access_tokens on users.name = COALESCE(puppets_user_id, access_tokens.user_id) WHERE token = ?
+2025-08-05 15:47:17,623 - synapse.storage.SQL - 474 - DEBUG - GET-0 - [SQL values] {get_user_by_access_token-14} ('syt_Ym9i_YHXZyWnNkZLVWjIjCmVL_0UuYGK',)
+2025-08-05 15:47:17,625 - synapse.storage.SQL - 495 - DEBUG - GET-0 - [SQL time] {get_user_by_access_token-14} 0.001965 sec
+2025-08-05 15:47:17,626 - synapse.storage.txn - 865 - DEBUG - GET-0 - [TXN END] {get_user_by_access_token-14} 0.003007 sec
+2025-08-05 15:47:17,627 - synapse.storage.txn - 761 - DEBUG - GET-0 - [TXN START] {mark_access_token_as_used-15}
+2025-08-05 15:47:17,627 - synapse.storage.SQL - 469 - DEBUG - GET-0 - [SQL] {mark_access_token_as_used-15} UPDATE access_tokens SET used = ? WHERE id = ?
+2025-08-05 15:47:17,628 - synapse.storage.SQL - 474 - DEBUG - GET-0 - [SQL values] {mark_access_token_as_used-15} [True, 5]
+2025-08-05 15:47:17,631 - synapse.storage.SQL - 495 - DEBUG - GET-0 - [SQL time] {mark_access_token_as_used-15} 0.002753 sec
+2025-08-05 15:47:17,631 - synapse.storage.txn - 865 - DEBUG - GET-0 - [TXN END] {mark_access_token_as_used-15} 0.004169 sec
+2025-08-05 15:47:17,632 - synapse.storage.txn - 761 - DEBUG - GET-0 - [TXN START] {get_user_locked_status-16}
+2025-08-05 15:47:17,633 - synapse.storage.SQL - 469 - DEBUG - GET-0 - [SQL] {get_user_locked_status-16} SELECT locked FROM users WHERE name = ?
+2025-08-05 15:47:17,633 - synapse.storage.SQL - 474 - DEBUG - GET-0 - [SQL values] {get_user_locked_status-16} ['@bob:synapse-locked.w.localhost']
+2025-08-05 15:47:17,633 - synapse.storage.SQL - 495 - DEBUG - GET-0 - [SQL time] {get_user_locked_status-16} 0.000718 sec
+2025-08-05 15:47:17,634 - synapse.storage.txn - 865 - DEBUG - GET-0 - [TXN END] {get_user_locked_status-16} 0.001183 sec
+2025-08-05 15:47:17,634 - synapse.storage.txn - 761 - DEBUG - GET-0 - [TXN START] {is_server_admin-17}
+2025-08-05 15:47:17,635 - synapse.storage.SQL - 469 - DEBUG - GET-0 - [SQL] {is_server_admin-17} SELECT admin FROM users WHERE name = ?
+2025-08-05 15:47:17,635 - synapse.storage.SQL - 474 - DEBUG - GET-0 - [SQL values] {is_server_admin-17} ['@bob:synapse-locked.w.localhost']
+2025-08-05 15:47:17,636 - synapse.storage.SQL - 495 - DEBUG - GET-0 - [SQL time] {is_server_admin-17} 0.000582 sec
+2025-08-05 15:47:17,636 - synapse.storage.txn - 865 - DEBUG - GET-0 - [TXN END] {is_server_admin-17} 0.001195 sec
+2025-08-05 15:47:17,636 - synapse.http.server - 133 - INFO - GET-0 - <SynapseRequest at 0x7fd4abe5a690 method='GET' uri='/_synapse/admin/v2/users' clientproto='HTTP/1.1' site='38008'> SynapseError: 403 - You are not a server admin
+2025-08-05 15:47:17,637 - synapse.access.http.38008 - 508 - INFO - GET-0 - 127.0.0.1 - 38008 - {@bob:synapse-locked.w.localhost} Processed request: 0.015sec/0.000sec (0.006sec, 0.001sec) (0.001sec/0.010sec/4) 62B 403 "GET /_synapse/admin/v2/users HTTP/1.1" "curl/8.11.1" [0 dbevts]
+2025-08-05 15:47:17,729 - synapse.metrics._gc - 125 - DEBUG - sentinel - Collecting gc 0
+2025-08-05 15:47:20,098 - synapse.storage.txn - 761 - DEBUG - prune_old_user_ips-0 - [TXN START] {_prune_old_user_ips-18}
+2025-08-05 15:47:20,098 - synapse.storage.SQL - 469 - DEBUG - prune_old_user_ips-0 - [SQL] {_prune_old_user_ips-18} DELETE FROM user_ips WHERE last_seen IN ( SELECT last_seen FROM user_ips WHERE last_seen <= ? ORDER BY last_seen ASC LIMIT 5000 )
+2025-08-05 15:47:20,098 - synapse.storage.SQL - 474 - DEBUG - prune_old_user_ips-0 - [SQL values] {_prune_old_user_ips-18} (1752004040097,)
+2025-08-05 15:47:20,098 - synapse.storage.txn - 761 - DEBUG - update_client_ips-0 - [TXN START] {_update_client_ips_batch-19}
+2025-08-05 15:47:20,099 - synapse.storage.SQL - 469 - DEBUG - update_client_ips-0 - [SQL] {_update_client_ips_batch-19} INSERT INTO user_ips (user_id, access_token, ip, user_agent, device_id, last_seen) VALUES ? ON CONFLICT (user_id, access_token, ip) DO UPDATE SET user_agent=EXCLUDED.user_agent, device_id=EXCLUDED.device_id, last_seen=EXCLUDED.last_seen
+2025-08-05 15:47:20,099 - synapse.storage.SQL - 474 - DEBUG - update_client_ips-0 - [SQL values] {_update_client_ips_batch-19} [('@bob:synapse-locked.w.localhost', 'syt_Ym9i_YHXZyWnNkZLVWjIjCmVL_0UuYGK', '127.0.0.1', 'curl/8.11.1', 'PZQCIHWYWG', 1754423237634)]
+2025-08-05 15:47:20,100 - synapse.storage.SQL - 495 - DEBUG - prune_old_user_ips-0 - [SQL time] {_prune_old_user_ips-18} 0.001703 sec
+2025-08-05 15:47:20,100 - synapse.storage.txn - 865 - DEBUG - prune_old_user_ips-0 - [TXN END] {_prune_old_user_ips-18} 0.002400 sec
+2025-08-05 15:47:20,101 - synapse.storage.SQL - 495 - DEBUG - update_client_ips-0 - [SQL time] {_update_client_ips_batch-19} 0.001201 sec
+2025-08-05 15:47:20,101 - synapse.storage.SQL - 469 - DEBUG - update_client_ips-0 - [SQL] {_update_client_ips_batch-19} UPDATE devices SET user_agent = ?, last_seen = ?, ip = ? WHERE user_id = ? AND device_id = ?
+2025-08-05 15:47:20,101 - synapse.storage.SQL - 495 - DEBUG - update_client_ips-0 - [SQL time] {_update_client_ips_batch-19} 0.000524 sec
+2025-08-05 15:47:20,111 - synapse.storage.txn - 865 - DEBUG - update_client_ips-0 - [TXN END] {_update_client_ips_batch-19} 0.012588 sec
+2025-08-05 15:47:20,126 - synapse.handlers.typing - 126 - DEBUG - typing._handle_timeouts-0 - Checking for typing timeouts
+2025-08-05 15:47:24,549 - synapse.access.http.38008 - 463 - DEBUG - PUT-1 - 127.0.0.1 - 38008 - Received request: PUT /_synapse/admin/v2/users/@bob:synapse-locked.w.localhost
+2025-08-05 15:47:24,550 - synapse.storage.txn - 761 - DEBUG - PUT-1 - [TXN START] {get_user_by_access_token-1a}
+2025-08-05 15:47:24,550 - synapse.storage.SQL - 469 - DEBUG - PUT-1 - [SQL] {get_user_by_access_token-1a} SELECT users.name as user_id, users.is_guest, users.shadow_banned, access_tokens.id as token_id, access_tokens.device_id, access_tokens.valid_until_ms, access_…"""
+
+[mentions]

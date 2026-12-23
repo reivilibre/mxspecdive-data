@@ -1,0 +1,132 @@
+repository = "element-hq/synapse"
+number = 18492
+title = "Large quantities of redaction events will cause lots of limited timelines, and breaks messages pagination"
+url = "https://github.com/element-hq/synapse/issues/18492"
+state = "open"
+labels = [
+    "A-Messages-Endpoint",
+    "A-Redactions",
+    "A-Sync",
+]
+author = "timedoutuk"
+created_at = "2025-06-01T22:09:28Z"
+updated_at = "2025-08-06T17:44:13Z"
+body = """
+### Description
+
+When hundreds, possibly thousands or more redaction events are sent, Synapse starts to send limited syncs (`GET /_matrix/client/v3/sync`), causing clients to reset their timeline. Then, clients will attempt to paginate the timeline history for previous events, but will fail to paginate /messages **with a low limit** (see below).
+
+This is disruptive, as historically, moderation bots such as Mjolnir, Draupnir, and Meowlnir have dispatched redactions for events that failed protections, or from banned members post-ban. This could already result in a thousand or more redactions being sent in a short period with no regular timeline events inbetween.
+However, now with the introduction of policy servers, redactions are also now being issued for soft-failed events. Even though this may be only temporary, until all servers support soft failing based on policy servers, it still has the potential to damage rooms for most users. I noticed this was particularly bad when one of my own rooms with a policy server got attacked - the redactions ended up doing more long-term damage than the spam it was redacting.
+
+### Steps to reproduce
+
+* Create 2,000 messages (to be able to reliably repo, can theoretically be done with ~100 events)
+* Redact half of them *without sending any non-hidden events in the meantime*. Ensure that "show hidden events" is turned off, for maximum effect.
+* Observe as Synapse starts sending limited timelines down /sync, resetting your client. (this does not happen on simplified sliding sync)
+* Wait for the redactions to finish
+* (optional) refresh your client
+* Open network devtools
+* Watch as the client fruitlessly calls `/messages` maybe 10 times, before giving up
+* The penultimate /message call returns less than `?limit=` events, and then the final call returns no events with no next batch token.
+
+Using [this script](https://gist.github.com/nexy7574/cf2662c7912177650ebe7c74f3c68129) to call /messages with a variable limit size, I managed to determine the following:
+
+* Limit of 100 or greater suffered no problems
+* Limit of 60 or less was very hit or miss whether it would work, leaning miss (keep in mind 50 is what a lot of clients seem to use)
+* Limit of 10 or less never worked
+
+<details>
+<summary>Sample output of script displaying findings</summary>
+
+```
+Homeserver C2S url: https://synapse.nexy7574.co.uk
+Access token: ...
+room ID: !awKFHIspK56hnXegsM:nexy7574.co.uk
+Max history (inf): 
+batch size [100]: 10
+Requesting 'https://synapse.nexy7574.co.uk/_matrix/client/v3/rooms/%21awKFHIspK56hnXegsM%3Anexy7574.co.uk/messages' with query args {'dir': 'b', 'limit': 10}
+Getting messages None 200 end: t6214-1584619_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6214-1584619_0_0_0_0_0_0_0_0_0 200 end: t6204-1584608_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6204-1584608_0_0_0_0_0_0_0_0_0 200 end: t6194-1584596_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6194-1584596_0_0_0_0_0_0_0_0_0 200 end: t6184-1584586_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6184-1584586_0_0_0_0_0_0_0_0_0 200 end: t6174-1584576_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6174-1584576_0_0_0_0_0_0_0_0_0 200 end: t6164-1584565_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6164-1584565_0_0_0_0_0_0_0_0_0 200 end: t6154-1584552_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6154-1584552_0_0_0_0_0_0_0_0_0 200 end: t6144-1584542_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6144-1584542_0_0_0_0_0_0_0_0_0 200 end: t6134-1584532_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6134-1584532_0_0_0_0_0_0_0_0_0 200 end: t6124-1584521_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6124-1584521_0_0_0_0_0_0_0_0_0 200 end: t6114-1584511_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6114-1584511_0_0_0_0_0_0_0_0_0 200 end: t6104-1584501_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6104-1584501_0_0_0_0_0_0_0_0_0 200 end: t6094-1584491_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6094-1584491_0_0_0_0_0_0_0_0_0 200 end: t6084-1584481_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6084-1584481_0_0_0_0_0_0_0_0_0 200 end: t6074-1584471_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6074-1584471_0_0_0_0_0_0_0_0_0 200 end: t6064-1584461_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6064-1584461_0_0_0_0_0_0_0_0_0 200 end: t6054--1980524_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6054--1980524_0_0_0_0_0_0_0_0_0 200 end: t6044--1980514_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6044--1980514_0_0_0_0_0_0_0_0_0 200 end: t6034--1980504_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6034--1980504_0_0_0_0_0_0_0_0_0 200 end: t6024--1980494_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6024--1980494_0_0_0_0_0_0_0_0_0 200 end: t6014--1980484_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6014--1980484_0_0_0_0_0_0_0_0_0 200 end: t6004--1980474_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t6004--1980474_0_0_0_0_0_0_0_0_0 200 end: t5994--1980464_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t5994--1980464_0_0_0_0_0_0_0_0_0 200 end: t5984--1980454_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t5984--1980454_0_0_0_0_0_0_0_0_0 200 end: t5974--1980444_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t5974--1980444_0_0_0_0_0_0_0_0_0 200 end: t5964--1980434_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t5964--1980434_0_0_0_0_0_0_0_0_0 200 end: t5954-1584440_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t5954-1584440_0_0_0_0_0_0_0_0_0 200 end: t5944-1584429_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t5944-1584429_0_0_0_0_0_0_0_0_0 200 end: t5934-1584419_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t5934-1584419_0_0_0_0_0_0_0_0_0 200 end: t5924-1584408_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t5924-1584408_0_0_0_0_0_0_0_0_0 200 end: t5914-1584398_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t5914-1584398_0_0_0_0_0_0_0_0_0 200 end: t5904-1584387_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t5904-1584387_0_0_0_0_0_0_0_0_0 200 end: t5894-1584374_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t5894-1584374_0_0_0_0_0_0_0_0_0 200 end: t5884-1584364_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t5884-1584364_0_0_0_0_0_0_0_0_0 200 end: t5874-1584354_0_0_0_0_0_0_0_0_0 (m.room.redaction:10 count:10)
+Getting messages t5874-1584354_0_0_0_0_0_0_0_0_0 200 end: t5864-1584344_0_0_0_0_0_0_0_0_0 (m.room.redaction:9 count:9)
+Getting messages t5864-1584344_0_0_0_0_0_0_0_0_0 200 end: None (no events)
+
+End token is None, server says there's no more events to paginate.
+[ Done ]
+```
+</details>
+
+After a while, it seems to heal itself - I'm able to lower the batch size over time, and it starts being more successful. This is still resulting in Element Web being unable to display a timeline whatsoever, mind you.
+
+### Homeserver
+
+matrix.org, envs.net, synapse.nexy7574.co.uk
+
+### Synapse Version
+
+1.131.0rc1, 1.130.0, 1.129.0
+
+### Installation Method
+
+Docker (matrixdotorg/synapse)
+
+### Database
+
+postgres
+
+### Workers
+
+Multiple workers
+
+### Platform
+
+two out of three servers aren't mine. My synapse is running in Docker on an LXC connecting to postgres that is in another LXC one hop away over an internal virtual network.
+
+### Configuration
+
+_No response_
+
+### Relevant log output
+
+```shell
+synapse_main | 2025-06-01 22:06:01,343 - synapse.access.http.unix - 508 - INFO - GET-3519517 - 10.10.10.102 - unix - {@nex:synapse.nexy7574.co.uk} Processe…"""
+
+[mentions]
+endpoints = [
+    "client-server/getRoomEvents",
+    "client-server/sync",
+]
+events = ["m.room.redaction"]

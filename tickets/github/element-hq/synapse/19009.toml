@@ -1,0 +1,203 @@
+repository = "element-hq/synapse"
+number = 19009
+title = "Permission denied"
+url = "https://github.com/element-hq/synapse/issues/19009"
+state = "closed"
+labels = []
+author = "ChunkyPanda03"
+created_at = "2025-10-02T07:16:44Z"
+updated_at = "2025-10-08T04:42:50Z"
+body = """
+### Description
+
+synapse docker container refuses to create necessary files in mounted volumes
+
+### Steps to reproduce
+
+copy example [docker-compose.yaml](https://github.com/element-hq/synapse/blob/develop/contrib/docker/docker-compose.yml) provided. 
+
+Add homeserver.yaml to docker compose. 
+
+docker compose up
+
+
+I don't care about secret keys I will just regen them later.
+
+is docker user not root?????????
+
+### Homeserver
+
+home server
+
+### Synapse Version
+
+https://hub.docker.com/layers/matrixdotorg/synapse/latest/images/sha256-84a3113c2eebf6377b4ecef9a89e882bd9c96708ff37cc344dd3d619dffd3f56
+
+### Installation Method
+
+Docker (matrixdotorg/synapse)
+
+### Database
+
+new server docker container
+
+### Workers
+
+I don't know
+
+### Platform
+
+linux docker compose
+
+### Configuration
+
+compse:
+```yaml
+version: '3'
+
+services:
+
+  synapse:
+    build:
+      context: ../..
+      dockerfile: docker/Dockerfile
+    image: docker.io/matrixdotorg/synapse:latest
+    # Since synapse does not retry to connect to the database, restart upon
+    # failure
+    restart: unless-stopped
+    # See the readme for a full documentation of the environment settings
+    # NOTE: You must edit homeserver.yaml to use postgres, it defaults to sqlite
+    environment:
+      - SYNAPSE_CONFIG_PATH=/data/homeserver.yaml
+    volumes:
+      # You may either store all the files in a local folder
+      - ./files:/data
+      - ./homeserver.yaml:/data/homeserver.yaml
+      # .. or you may split this between different storage points
+      # - ./files:/data
+      # - /path/to/ssd:/data/uploads
+      # - /path/to/large_hdd:/data/media
+    depends_on:
+      - db
+    # In order to expose Synapse, remove one of the following, you might for
+    # instance expose the TLS port directly:
+    ports:
+      - 8448:8448/tcp
+    # ... or use a reverse proxy, here is an example for traefik:
+    labels:
+      # The following lines are valid for Traefik version 1.x:
+      - traefik.enable=true
+      - traefik.frontend.rule=Host:my.matrix.Host
+      - traefik.port=8008
+      # Alternatively, for Traefik version 2.0:
+      - traefik.enable=true
+      - traefik.http.routers.http-synapse.entryPoints=http
+      - traefik.http.routers.http-synapse.rule=Host(`my.matrix.host`)
+      - traefik.http.middlewares.https_redirect.redirectscheme.scheme=https
+      - traefik.http.middlewares.https_redirect.redirectscheme.permanent=true
+      - traefik.http.routers.http-synapse.middlewares=https_redirect
+      - traefik.http.routers.https-synapse.entryPoints=https
+      - traefik.http.routers.https-synapse.rule=Host(`my.matrix.host`)
+      - traefik.http.routers.https-synapse.service=synapse
+      - traefik.http.routers.https-synapse.tls=true
+      - traefik.http.services.synapse.loadbalancer.server.port=8008
+      - traefik.http.routers.https-synapse.tls.certResolver=le-ssl
+
+  db:
+    image: docker.io/postgres:15-alpine
+    # Change that password, of course!
+    environment:
+      - POSTGRES_USER=synapse
+      - POSTGRES_PASSWORD=Q35uRYbrJ65kh6hNXm6E
+      # ensure the database gets created correctly
+      # https://element-hq.github.io/synapse/latest/postgres.html#set-up-database
+      - POSTGRES_INITDB_ARGS=--encoding=UTF-8 --lc-collate=C --lc-ctype=C
+    volumes:
+      # You may store the database tables in a local folder..
+      - ./schemas:/var/lib/postgresql/data
+      # .. or store them on some high performance storage for better results
+      # - /path/to/ssd/storage:/var/lib/postgresql/data
+```
+homeserver.yaml
+
+```
+server_name: "matrix.physiclab.org"
+pid_file: /data/homeserver.pid
+listeners:
+  - port: 8008
+    tls: false
+    type: http
+    x_forwarded: true
+    resources:
+      - names: [client, federation]
+        compress: false
+database:
+  name: psycopg2
+  txn_limit: 10000
+  args:
+    user: synapse
+    password: Q35uRYbrJ65kh6hNXm6E
+    database: synapse
+    host: infra-synapse_db-1
+    port: 5432
+    cp_min: 5
+    cp_max: 10
+log_config: "/data/matrix.physiclab.org.log.config"
+media_store_path: /data/media_store
+registration_shared_secret: "2SBzpp5m_IlaXswTX_i_nBndqvYiR35Tpwq9BwWmpPdqwxZCQX"
+report_stats: true
+macaroon_secret_key: "xB8C7:0+ic21Lah60i0yoi8#bYXmOya3+kR:BRFlJ~y3r&VZcY"
+form_secret: "K8+8W5uArly_8gWjCA22lvq4O~Jac,iTYua+mnphO+vyMHreh2"
+signing_key_path: "/data/matrix.physiclab.org.signing.key"
+trusted_key_servers:
+  - server_name: "matrix.org"
+```
+
+### Relevant log output
+
+```shell
+synapse-1  | Starting synapse with args -m synapse.app.homeserver --config-path /data/homeserver.yaml
+synapse-1  | Traceback (most recent call last):
+synapse-1  |   File "<frozen runpy>", line 198, in _run_module_as_main
+synapse-1  |   File "<frozen runpy>", line 88, in _run_code
+synapse-1  |   File "/usr/local/lib/python3.12/site-packages/synapse/app/homeserver.py", line 441, in <module>
+synapse-1  |     main()
+synapse-1  |   File "/usr/local/lib/python3.12/site-packages/synapse/app/homeserver.py", line 426, in main
+synapse-1  |     homeserver_config = load_or_generate_config(sys.argv[1:])
+synapse-1  |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+synapse-1  |   File "/usr/local/lib/python3.12/site-packages/synapse/app/homeserver.py", line 324, in load_or_generate_config
+synapse-1  |     config = HomeServerConfig.load_or_generate_config(
+synapse-1  |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+synapse-1  |   File "/usr/local/lib/python3.12/site-packages/synapse/config/_base.py", line 837, in load_or_generate_config
+synapse-1  |     obj.generate_missing_files(config_dict, config_dir_path)
+synapse-1  |   File "/usr/local/lib/python3.12/site-packages/synapse/config/_base.py", line 884, in generate_missing_files
+synapse-1  |     self.invoke_all("generate_files", config_dict, config_dir_path)
+synapse-1  |   File "/usr/local/lib/python3.12/site-packages/synapse/config/_base.py", line 443, in invoke_all
+synapse-1  |     res[config_class.section] = getattr(config, func_name)(*args, **kwargs)
+synapse-1  |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+synapse-1  |   File "/usr/local/lib/python3.12/site-packages/synapse/config/logger.py", line 198, in generate_files
+synapse-1  |     with open(log_config, "w") as log_config_file:
+synapse-1  |          ^^^^^^^^^^^^^^^^^^^^^
+synapse-1  | PermissionError: [Errno 13] Permission denied: '/data/matrix.physiclab.org.log.config'
+synapse-1  | Generating log config file /data/matrix.physiclab.org.log.config which will log to /homeserver.log
+synapse-1 exited with code 1 (restarting)
+synapse-1  | Starting synapse with args -m synapse.app.homeserver --config-path /data/homeserver.yaml
+synapse-1  | Traceback (most recent call last):
+synapse-1  |   File "<frozen runpy>", line 198, in _run_module_as_main
+synapse-1  |   File "<frozen runpy>", line 88, in _run_code
+synapse-1  |   File "/usr/local/lib/python3.12/site-packages/synapse/app/homeserver.py", line 441, in <module>
+synapse-1  |     main()
+synapse-1  |   File "/usr/local/lib/python3.12/site-packages/synapse/app/homeserver.py", line 426, in main
+synapse-1  |     homeserver_config = load_or_generate_config(sys.argv[1:])
+synapse-1  |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+synapse-1  |   File "/usr/local/lib/python3.12/site-packages/synapse/app/homeserver.py", line 324, in load_or_generate_config
+synapse-1  |     config = HomeServerConfig.load_or_generate_config(
+synapse-1  |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+synapse-1  |   File "/usr/local/lib/python3.12/site-packages/synapse/config/_base.py", line 837, in load_or_generate_config
+synapse-1  |     obj.generate_missing_files(config_dict, config_dir_path)
+synapse-1  |   File "/usr/local/lib/python3.12/site-packages/synapse/config/_base.py", line 884, in generate_missing_files
+synapse-1  |     self.invoke_all("generate_files", config_dict, config_dir_path)
+synapse-1  |   File "/usr/local/lib/python3.12/site-packages/synapse/config/_base.py", line 443, in invoke_all
+synapse-1  |     res[config_class.section] = getattr(…"""
+
+[mentions]

@@ -1,0 +1,336 @@
+repository = "element-hq/synapse"
+number = 17895
+title = "Server-side key backups are not available (Postgres is missing new data in the e2e_room_keys and e2e_room_keys_versions tables)"
+url = "https://github.com/element-hq/synapse/issues/17895"
+state = "closed"
+labels = ["A-E2EE"]
+author = "ponfertato"
+created_at = "2024-11-02T09:58:49Z"
+updated_at = "2026-07-10T23:03:32Z"
+body = """
+### Description
+
+Good afternoon, I encountered a problem when it is impossible to reserve keys between client and server, and the ability to create a backup copy of encryption keys does not work, but the ability to export and transfer them between devices works. Probably something is broken in my configuration, but I can't figure out what it is.... Having tried different third-party clients (ShildiChat, Cinny, Element Web Dev) the error is the same, but nothing abnormal is found in the logs (p.s. exactly the address /_matrix/client/v3/room_keys/version works, but, for some reason, when trying to access it gives error 404). Probably the problem with the OIDC authorization system is also because of this, because after the problem with keys it stopped allowing to manually reset sessions. I have attached the Synapse server log, no anomalies were encountered in the database logs.
+
+It also constantly swears at the GET method /_matrix/client/unstable/org.matrix.msc2965/auth_issuer, but probably these problems are somehow interrelated...
+
+### Steps to reproduce
+
+- Attempting to backup encryption keys
+- Attempting to restore them
+- Logging into Synapse instance
+
+### Homeserver
+
+https://potatoenergy.ru
+
+### Synapse Version
+
+{"server_version":"1.118.0"}
+
+### Installation Method
+
+Other (Docker Compose)
+
+```yaml
+---
+networks:
+  prometheus:
+    driver: bridge
+    external: true
+    name: prometheus
+  synapse:
+    attachable: true
+    name: synapse
+  traefik:
+    driver: bridge
+    external: true
+    name: traefik
+services:
+  element:
+    container_name: element
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      synapse:
+        condition: service_healthy
+    image: vectorim/element-web:latest
+    labels:
+      diun.enable: true
+    networks:
+      - traefik
+    restart: unless-stopped
+    volumes:
+      - /home/ponfertato/Docker/element/config.json:/app/config.chat.potatoenergy.ru.json
+  postgres:
+    container_name: synapse-postgres
+    env_file:
+      - stack.env
+    healthcheck:
+      interval: 5s
+      retries: 5
+      test:
+        - CMD-SHELL
+        - pg_isready -U synapse
+      timeout: 5s
+    image: postgres:15-alpine
+    labels:
+      diun.enable: true
+    networks:
+      - synapse
+    restart: unless-stopped
+    volumes:
+      - database:/var/lib/postgresql/data
+  redis:
+    command:
+      - /bin/sh
+      - '-c'
+      - |
+        redis-server --requirepass "$${REDIS_PASSWORD}"
+    container_name: synapse-redis
+    env_file:
+      - stack.env
+    healthcheck:
+      interval: 10s
+      retries: 5
+      start_period: 10s
+      test:
+        - CMD
+        - redis-cli
+        - ping
+      timeout: 10s
+    image: redis:alpine
+    labels:
+      diun.enable: true
+    networks:
+      - synapse
+    restart: unless-stopped
+    volumes:
+      - cache:/data
+  synapse:
+    container_name: synapse
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - stack.env
+    healthcheck:
+      interval: 15s
+      retries: 3
+      start_period: 5s
+      test:
+        - CMD
+        - curl
+        - "-fSs"
+        - http://localhost:8008/health
+      timeout: 5s
+    image: ghcr.io/element-hq/synapse:latest
+    labels:
+      diun.enable: true
+    networks:
+      - traefik
+      - prometheus
+      - synapse
+    ports:
+      - "8008:8008"
+    restart: unless-stopped
+    volumes:
+      - /home/ponfertato/Docker/synapse:/data
+      - uploads:/data/uploads
+      - media:/data/media_store
+volumes:
+  cache:
+    driver: local
+  database:
+    driver: local
+  media:
+    driver: local
+  uploads:
+    driver: local
+
+```
+
+### Database
+
+PostgreSQL (single, not ported, not restored)
+
+### Workers
+
+Single process
+
+### Platform
+
+distro: Armbian Bookworm (aarch64)
+hardware: Rockchip RK3566 OPi 3B (ARM Cortex-A55)
+container (docker): ghcr.io/element-hq/synapse:latest (sha256:713a1525d4d35892a9ebd82f0ffdbf9c82bfcd01add13b4cdc3d2fcac474d564)
+
+### Configuration
+
+### Synapse Config:
+```yaml
+---
+admin_contact: mailto:mail@potatoenergy.ru
+admin_users:
+  - '@ponfertato:potatoenergy.ru'
+  - '@ponfertato:matrix.org'
+alias_creation_rules:
+  - action: allow
+allow_device_name_lookup_over_federation: false
+allow_profile_lookup_over_federation: false
+allow_public_rooms_over_federation: true
+allow_public_rooms_without_auth: true
+allowed_avatar_mimetypes: ["image/png", "image/jpeg", "image/gif"]
+auto_join_mxid_localpart: system
+auto_join_rooms:
+  - '#channel:potatoenergy.ru'
+  - '#general:potatoenergy.ru'
+  - '#local:potatoenergy.ru'
+  - '#potatoenergy:matrix.org'
+  - '#room:potatoenergy.ru'
+autocreate_auto_join_room_preset: trusted_private_chat
+autocreate_auto_join_rooms: true
+autocreate_auto_join_rooms_federated: false
+caches:
+  cache_autotuning:
+    max_cache_memory_usage: 1024M
+    min_cache_ttl: 5m
+    target_cache_memory_usage: 758M
+  global_factor: 1
+  per_cache_factors:
+    get_users_who_share_room_with_user: 2
+  sync_response_cache_duration: 2m
+database:
+  args:
+    cp_max: 10
+    cp_min: 5
+    database: synapse
+    host: postgres
+    password: <EDIT>
+    user: synapse
+  name: psycopg2
+  txn_limit: 10000
+# default_identity_server: https://matrix.org
+delete_stale_devices_after: 30d
+dynamic_thumbnails: true
+enable_3pid_lookup: false
+enable_authenticated_media: true
+enable_media_repo: true
+enable_metrics: true
+encryption_enabled_by_default_for_room_type: invite
+federation:
+  client_timeout: 180s
+  destination_max_retry_interval: 12h
+  destination_min_retry_interval: 1m
+  destination_retry_multiplier: 5
+  max_long_retries: 20
+  max_long_retry_delay: 100s
+  max_short_retries: 5
+  max_short_retry_delay: 7s
+federation_client_minimum_tls_version: '1.2'
+forget_rooms_on_leave: true
+forgotten_room_retention_period: 1d
+form_secret: <EDIT>
+gc_thresholds: [700, 10, 10]
+ip_range_blacklist:
+  - 127.0.0.0/8
+  - 10.0.0.0/8
+  - 172.16.0.0/12
+  - 192.168.0.0/16
+  - 100.64.0.0/10
+  - 192.0.0.0/24
+  - 169.254.0.0/16
+  - 192.88.99.0/24
+  - 198.18.0.0/15
+  - 192.0.2.0/24
+  - 198.51.100.0/24
+  - 203.0.113.0/24
+  - 224.0.0.0/4
+  - '::1/128'
+  - fe80::/10
+  - fc00::/7
+  - 2001:db8::/32
+  - ff00::/8
+  - fec0::/10
+limit_remote_rooms:
+  admins_can_join: true
+  complexity: 0.5
+  enabled: true
+listeners:
+  - bind_addresses: ['::']
+    port: 8008
+    resources:
+      - compress: false
+        names: [client, federation, media, static, keys, openid]
+    tls: false
+    type: http
+    x_forwarded: true
+  - port: 9000
+    type: metrics
+log_config: /data/potatoenergy.ru.log.config
+macaroon_secret_key: <EDIT>
+max_upload_size: 120M
+media_retention:
+  local_media_lifetime: 30d
+  remote_media_lifetime: 7d
+media_store_path: /data/media_store
+oidc_providers:
+  - allow_existing_users: true
+    client_id: matrix
+    client_secret: <EDIT>
+    idp_icon: mxc://authelia.com/cKlrTPsGvlpKxAYeHWJsdVHI
+    idp_id: authelia
+    idp_name: Authelia
+    skip_verification: true
+    discover: true
+    issuer: https://auth.potatoenergy.ru
+    scopes: ["openid", "profile", "email"]
+    user_mapping_provider:
+      config:
+        display_name_template: "{{ user.name }}"
+        email_template: "{{ user.email }}"
+        localpart_template: "{{ user.preferred_username }}"
+        subject_template: "{{ user.sub }}"
+password_config:
+  enabled: true
+  localdb_enabled: true
+pid_file: /data/homeserver.pid
+presence:
+  enabled: untracked
+  include_offline_users_on_sync: false
+public_baseurl: https://potatoenergy.ru
+push:
+  jitter_delay: 10s
+redis:
+  enabled: true
+  host: redis
+  password: <EDIT>
+remote_media_download_burst_count: 200M
+remote_media_download_per_second: 40K
+report_stats: false
+retention:
+  allowed_lifetime_max: 1y
+  allowed_lifetime_min: 1d
+  default_policy:
+    max_lifetime: 1y
+    min_lifetime: 1d
+  enabled: true
+  purge_jobs:
+    - interval: 12h
+      longest_max_lifetime: 3d
+    - interval: 1d
+      shortest_max_lifetime: 3d
+room_list_publication_rules:
+  - action: allow
+serve_server_wellknown: true
+server_n…"""
+
+[mentions]
+mscs = [2965]
+endpoints = [
+    "client-server/getRoomKeysVersionCurrent",
+    "client-server/postRoomKeysVersion",
+]

@@ -1,0 +1,262 @@
+repository = "element-hq/synapse"
+number = 19620
+title = '"Waiting for media" in element X'
+url = "https://github.com/element-hq/synapse/issues/19620"
+state = "closed"
+labels = []
+author = "rmtjokar"
+created_at = "2026-03-28T01:15:14Z"
+updated_at = "2026-04-16T16:06:44Z"
+body = """
+I configured Matrix synapse with Coturn(Audio&Video calls) support using this script(without federation):
+[`JustUnknownDude/matrix-synapse` -> `setup.sh`](https://github.com/JustUnknownDude/matrix-synapse/blob/67898ee3be065059d4dbc733fbc1e21e74854f0c/setup.sh)
+
+
+<details>
+<summary>Synapse homeserver config</summary>
+
+```yaml
+pid_file: "/var/run/matrix-synapse.pid"
+listeners:
+  - port: 8008
+    tls: false
+    type: http
+    x_forwarded: true
+    bind_addresses: ['127.0.0.1']
+    resources:
+      - names: [client]
+        compress: false
+database:
+  name: psycopg2
+  txn_limit: 10000
+  args:
+    user: matrix
+    password: MYDBPASS
+    database: matrix
+    host: localhost
+    port: 5432
+    cp_min: 5
+    cp_max: 10
+log_config: "/etc/matrix-synapse/log.yaml"
+experimental_features:
+  msc3266_enabled: true
+  msc4143_enabled: true
+push:
+  include_content: true
+push_gateway:
+  url: http://127.0.0.1:5000
+enable_push: true
+push_group_unread_count_by_room: true
+
+media_store_path: /var/lib/matrix-synapse/media
+signing_key_path: "/etc/matrix-synapse/homeserver.signing.key"
+trusted_key_servers:
+  - server_name: "r.myserver.com"
+suppress_key_server_warning: true
+max_upload_size: 1024M
+enable_registration: true
+enable_registration_without_verification: true
+matrix_synapse_federation_enabled: false
+matrix_synapse_federation_port_enabled: false
+registration_shared_secret: "MYSHAREDSECRET"
+search_all_users: true
+prefer_local_users: true
+turn_uris: ["turn:r.myserver.com?transport=udp","turn:r.myserver.com?transport=tcp"]
+turn_shared_secret: "MYSHAREDSECRET"
+turn_user_lifetime: 86400000
+admin_users:
+  - "@admin:r.myserver.com"
+```
+
+</details>
+
+
+<details>
+<summary>Nginx sites-enabled settings x.conf file:</summary>
+
+```
+server {
+    listen 80;
+    server_name r.myserver.com;
+    client_max_body_size 2048M;
+    if ($host = r.myserver.com) {
+        return 301 https://$host$request_uri;
+    }
+
+    return 404; # fallback if no match
+}
+
+# Main HTTPS server block for r.myserver.com (root domain)
+server {
+    listen 443 ssl http2;
+    server_name r.myserver.com;
+    client_max_body_size 2048M;
+
+    # Certbot SSL settings (keep these lines exactly as-is)
+    ssl_certificate /etc/letsencrypt/live/r.myserver.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/r.myserver.com/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+
+    # Proxy ALL Matrix traffic (/_matrix, /_synapse/client etc.) to Synapse on port 8008
+    location / {
+        proxy_pass http://localhost:8008;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Host $host;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        client_max_body_size 2048M;  # good for file uploads
+    }
+
+    # Serve .well-known/matrix/client (critical for Element clients + RTC discovery)
+    location = /.well-known/matrix/client {
+        default_type application/json;
+        add_header Access-Control-Allow-Origin * always;
+        add_header Access-Control-Allow-Methods 'GET, OPTIONS';
+        add_header Cache-Control no-cache always;
+
+        return 200 '{
+          "m.homeserver": {
+            "base_url": "https://r.myserver.com"
+          },
+          "m.identity_server": null,
+          "org.matrix.msc4143.rtc_foci": [
+            {
+              "type": "livekit",
+              "livekit_service_url": "https://livekit.myserver.com"
+            }
+          ]
+        }';
+    }
+
+    # Serve .well-known/matrix/server (recommended for federation)
+    location = /.well-known/matrix/server {
+        default_type application/json;
+        add_header Access-Control-Allow-Origin * always;
+        add_header Cache-Control no-cache always;
+        return 200 '{
+          "m.server": "r.myserver.com:443"
+        }';
+    }
+}
+
+# JWT service subdomain (serves the authorization endpoint for LiveKit tokens)
+server {
+    listen 443 ssl http2;
+    server_name jwt.myserver.com;
+    # These lines will be filled by Certbot after you run the command below
+    # ssl_certificate /etc/letsencrypt/live/jwt.myserver.com/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/jwt.myserver.com/privkey.pem;
+    # include /etc/letsencrypt/options-ssl-nginx.conf;
+    # ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+
+    # Specific handling for the JWT endpoint (most common path used by lk-jwt-service)
+    location ^~ /livekit/jwt {
+        proxy_pass http://127.0.0.1:8080/livekit/jwt;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Catch-all for other possible endpoints (health checks, etc.)
+    location / {
+        proxy_pass http://127.0.0.1:8080/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+
+# LiveKit SFU subdomain (handles WebSocket connections for media)
+server {
+    listen 443 ssl http2;
+    server_name livekit.myserver.com;
+
+    # These lines will be filled by Certbot after you run the command below
+    # ssl_certificate /etc/letsencrypt/live/livekit.myserver.com/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/livekit.myserver.com/privkey.pem;
+    # include /etc/letsencrypt/options-ssl-nginx.conf;
+    # ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+
+    location / {
+        # Remove any CORS headers coming from element-call-jwt
+        proxy_hide_header Access-Control-Allow-Origin;
+        proxy_hide_header Access-Control-Allow-Methods;
+        proxy_hide_header Access-Control-Allow-Headers;
+        proxy_hide_header Access-Control-Expose-Headers;
+
+        # Single consistent CORS header set
+        add_header Access-Control-Allow-Origin * always;
+        add_header Access-Control-Allow-Methods "POST, OPTIONS" always;
+        add_header Access-Control-Allow-Headers "Authorization, Content-Type, Accept, Content-Length, Accept-Encoding, X-CSRF-Token" always;
+        add_header Access-Control-Expose-Headers "Authorization, Content-Type, Content-Length" always;
+        add_header Access-Control-Allow-Credentials "true" always;
+        add_header Access-Control-Max-Age 86400 always;
+
+        if ($request_method = OPTIONS) {
+
+            add_header Access-Control-Allow-Origin "*" always;
+            add_header Access-Control-Allow-Methods "POST, OPTIONS" always;
+            add_header Access-Control-Allow-Headers "Authorization, Content-Type, Accept, Content-Length, Accept-Encoding, X-CSRF-Token" always;
+            add_header Access-Control-Max-Age 86400 always;
+            add_header Content-Length 0 always;
+            add_header Content-Type text/plain always;
+            return 204;
+        }
+        proxy_pass http://127.0.0.1:7881/;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+</details>
+
+
+<details>
+<summary>Nginx sites-available settings default file:</summary>
+
+```
+
+server {
+\tlisten 80 default_server;
+\tlisten [::]:80 default_server;
+
+\troot /var/www/html;
+
+\tindex index.html index.htm index.nginx-debian.html;
+
+\tserver_name _;
+        client_max_body_size 2048M;
+\tlocation / {
+\t\ttry_files $uri $uri/ =404;
+\t}
+}
+
+server {
+
+\troot /var/www/html;
+        client_max_body_size 2048M;
+\tindex index.html index.htm index.nginx-debian.html;
+    server_name jwt.myserver.com livekit.myserver.com; # managed by Certbot
+
+
+\tlocation / {
+\t\t# First attempt to serve request as file, then
+\t\t…"""
+
+[mentions]
+mscs = [
+    3266,
+    4143,
+]
+events = ["m.identity_server"]

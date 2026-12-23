@@ -1,0 +1,121 @@
+repository = "element-hq/synapse"
+number = 13356
+title = "Investigate why `/messages` is slow"
+url = "https://github.com/element-hq/synapse/issues/13356"
+state = "open"
+labels = [
+    "A-Messages-Endpoint",
+    "A-Performance",
+    "T-Other",
+]
+author = "matrixbot"
+created_at = "2023-12-20T11:09:34Z"
+updated_at = "2025-11-04T18:47:01Z"
+body = """
+This issue has been migrated from [#13356](https://github.com/matrix-org/synapse/issues/13356).
+
+---
+
+## Background
+
+> For [Matrix Public Archive](https://github.com/matrix-org/matrix-public-archive), we're getting a lot of 504 timeouts waiting for Matrix API requests to finish. Specifically `/messages` seems to be the slow culprit and I haven't really heard anything about optimizing it like `/join`. From a clean Synapse cache, `/messages` often takes 80s - 120s to respond and many times timing out itself from Synapse.
+> 
+> Here is the average data for `#matrix:matrix.org` from the `gitter.ems.host` homeserver which is sampled every 61 minutes to be outside of the state cache expiry, `/_matrix/client/r0/rooms/${roomId}/messages?dir=b&from=t466554-18118302_0_0_0_0_0_0_0_0&limit=500&filter={"lazy_load_members":true}`
+> 
+> - `?limit=500`: 111.81s (492 events / 129 state events)
+> - `?limit=100`:  119.504s (92 events / 50 state events)
+> - `?limit=20`:  112.541s (20 events / 11 state events)
+> 
+> After Synapse has a warm cache (I am guessing), these requests take about 5s - 10s
+> 
+> What can we do to make the `/messages` requests faster? Has any thought already been put in this? For existing issues, I see that we might be backfilling when we shouldn't which aligns with the request being slow regardless how big the `limit` is, https://github.com/matrix-org/synapse/issues/10742
+> 
+> Caching the response on our end in the archive doesn't make the request fast in the first place.
+> 
+> From the `matrix.org` Grafana, I looked into the [`RoomMessageListRestServlet` timing](https://grafana.matrix.org/d/dYoRgTgVz/messages-timing?orgId=1&var-datasource=default&var-bucket_size=$__auto_interval_bucket_size&var-instance=matrix.org&var-job=synapse_client_reader&var-index=All) and it all appears very fast (5ms - 500ms) and not what I experience. I am guessing it's not good at catching the outliers since the metric seems to just to total time divided by samples. But I would expect a lot more 1 second to 3 second timings even after a warm cache.
+>
+> *-- @MadLittleMods, https://matrix.to/#/!vcyiEtMVHIhWXcJAfl:sw1v.org/$7ctkqN00-4HiYP5TT7bnfROfGXP5Lyt7yyWjrg8bGu4?via=matrix.org&via=element.io&via=beeper.com*
+
+
+## Traces for reference
+
+These include a bunch of the `/messages` instrumentation added:
+
+ - 144.93s `/messages` (`RoomMessageListRestServlet`) on `matrix.org` Synapse trace - Jaeger trace, https://gist.github.com/MadLittleMods/dfa0dad8a32255b366461c76b55c8ecb
+ - 135.3s `/messages` (`RoomMessageListRestServlet`) on `matrix.org` Synapse trace - Jaeger trace, https://gist.github.com/MadLittleMods/5b945a1733a414c61be6e393397c3f9d
+ - 154.72s `/messages` (`RoomMessageListRestServlet`) on `matrix.org` Synapse trace - Jaeger trace, https://gist.github.com/MadLittleMods/d3f9c621707081755ff629000c60b3f3
+ - 185.9s `/messages` (`RoomMessageListRestServlet`) on `matrix.org` Synapse trace - Jaeger trace, https://gist.github.com/MadLittleMods/4b12d0d0afe88c2f65ffcc907306b761
+
+
+
+## Why is it slow?
+
+**Update:** We now have a milestone tracking various known slow pieces to improve: https://github.com/matrix-org/synapse/milestone/11
+
+
+This part is WIP. Just documenting some of the log diving I've done for `/messages` being slow. Still want to do this on some more requests and hopefully get access to Jaeger to also compare and investigate that way too.
+
+
+
+### 1. Backfill linearizer lock takes forever
+
+ - Room: `#matrix:matrix.org`
+ - API URL: `https://gitter.ems.host/_matrix/client/r0/rooms/!OGEhHVWSdvArJzumhm:matrix.org/messages?dir=b&from=t466554-18118302_0_0_0_0_0_0_0_0&limit=500&filter=%7B%22lazy_load_members%22:true%7D&foo=12345678`
+ - Request -> response duration: `117.808s`
+ - [Logs in Kibana](https://modular-euwest2-kibana.proxy.matrix.org/app/kibana#/discover?_g=(refreshInterval:(pause:!t,value:0),time:(from:'2022-07-22T03:42:00.171Z',to:'2022-07-22T03:44:00.171Z'))&_a=(columns:!(message),index:'67745970-aa2d-11ea-96a7-efc84863d0ea',interval:auto,query:(language:kuery,query:'kubernetes.pod.labels.hostname:%22gitter.ems.host%22%20and%20message:%22GET-6890%22%20and%20not%20message:%22synapse.util.metrics%22'),sort:!(!('@timestamp',desc)))): `GET-6890`
+    - For reference on adjusting the logging config for `gitter.ems.host` (set `DEBUG`), see [this comment](https://github.com/matrix-org/internal-config/issues/1230#issuecomment-1124399478).
+
+**Notes:**
+
+ - Why does linearizer lock take ~45s to aquire lock?
+ - It doesn't seem to take a lot of time but we don't need to fetch 4.6k backfill points out of the database
+ - For me on the outside, the request took `117.808s`. Where did the rest of the time go?
+    - Delay in connecting to the server?
+    - Delay in serializing the response?
+    - Need to time the requests more precisely when the started and ended to compare against the Synapse logs
+
+**Timing summary from looking at the logs:**
+
+1. `03:42:43.129` (`t+0s `):\tReceived request
+1. `03:42:43.712` (`t+0s `)\tWaiting to acquire linearizer lock 'room_backfill'
+1. `03:43:26.806` (`t+43s`)\tAcquired linearizer lock 'room_backfill'
+1. `03:43:26.825` (`t+43s`)\t_maybe_backfill_inner and pulled 4.6k events out of the database as potential backfill points 
+   - `get_oldest_event_ids_with_depth_in_room` only took .12s to get the 4.6k events
+1. `03:43:28.716` (`t+45s`)\tAsking t2bot.io for backill
+1. `03:43:28.985` (`t+45s`)\tt2bot.io responded with 100 events
+1. `03:43:29.009` (`t+46s`)\tStarting to verify content hashes
+1. `03:43:29.105` (`t+46s`)\tDone verifying content hashes
+1. `03:43:29.106` (`t+46s`)\tProcessing the pulled events
+1. `03:43:29.147` (`t+46s`)\tDone processing 100 backfilled except for `$0hu5zprqu6nLC24ISIZL2tL7rpfALh7eOI9MI6CV_1E`
+1. `03:43:29.348` (`t+46s`)\tDone trying to de-outlier `$0hu5zprqu6nLC24ISIZL2tL7rpfALh7eOI9MI6CV_1E` (404 `/state_ids` from t2bot.io)
+1. `03:43:34.026` (`t+51s`)\t`_get_state_groups_from_groups` start
+1. `03:43:38.470` (`t+55s`)\t`_get_state_groups_from_groups` end
+1. `03:43:41.112` (`t+58s`)\tResponse sent
+
+This isn't a fluke, here is another request I went through the [logs](https://modular-euwest2-kibana.proxy.matrix.org/app/kibana#/discover?_g=(refreshInterval:(pause:!t,value:0),time:(from:'2022-07-21T20:32:50.331Z',to:'2022-07-21T20:47:47.737Z'))&_a=(columns:!(message),index:'67745970-aa2d-11ea-96a7-efc84863d0ea',interval:auto,query:(language:kuery,query:'kubernetes.pod.labels.hostname:%22gitter.ems.host%22%20and%20message:%22GET-196%22%20and%20not%20message:%22synapse.util.metrics%22'),sort:!(!('@timestamp',desc)))) on (`GET-196`). This time the duration matched the Synapse logs pretty well:
+
+1. `20:38:38.049` (`t+0s `)\tReceived request
+1. `20:38:38.062` (`t+0s `)\tWaiting to acquire linearizer lock 'room_backfill'
+1. `20:39:23.622` (`t+45s`)\tAcquired linearizer lock 'room_backfill'
+1. `20:39:23.640` (`t+45s`)\t`_maybe_backfill_inner` and pulled 4.6k events out of the database as potential backfill points
+1. `20:39:25.625` (`t+47s`)\tAsking t2bot.io for backill
+1. `20:39:35.262` (`t+57s`)\tt2bot.io responded with 100 events
+1. `20:39:35.283` (`t+...`)\tStarting to verify content hashes
+1. `20:39:35.382` (`t+...`)\tDone verifying content hashes
+1. `20:39:35.383` (`t+...`)\tProcessing the pulled events 
+1. `20:39:35.424` (`t+...`)\tDone processing 100 backfilled events except for `$0hu5zprqu6nLC24ISIZL2tL7rpfALh7eOI9MI6CV_1E`
+1. `20:39:35.651` (`t+...`)\tDone trying to de-outlier `$0hu5zprqu6nLC24ISIZL2tL7rpfALh7eOI9MI6CV_1E` (404 `/state_ids` from t2bot.io)
+1. `20:39:43.668` (`t+65s`)\tResponse sent
+
+
+### 2. Loading tons of events
+
+
+ - Room: `#matrix:matrix.org`
+ - API URL: `https://gitter.ems.host/_matrix/client/r0/rooms/!OGEhHVWSdvArJzumhm:matrix.org/messages?dir=b&from=t466554-18118302_0_0_0_0_0_0_0_0&limit=500&filter=%7B%22lazy_load_members%22:true%7D&foo=12345678`
+ - Request -> response duration: ~60s
+ - Logs in Kibana: `GET-5541`
+    - [1](https://modular-euwest2-kibana.proxy.matrix.org/app/kibana#/discover?_g=(refreshInterval:(pause:!t,value:0),tim…"""
+
+[mentions]
+endpoints = ["client-server/getRoomEvents"]

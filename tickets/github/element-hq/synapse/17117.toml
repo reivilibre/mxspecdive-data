@@ -1,0 +1,97 @@
+repository = "element-hq/synapse"
+number = 17117
+title = "Synapse drops received federated to-device messages if it cannot talk to worker processes"
+url = "https://github.com/element-hq/synapse/issues/17117"
+state = "closed"
+labels = [
+    "A-E2EE",
+    "A-Workers",
+    "A-to-device-messages",
+    "O-Uncommon",
+    "S-Critical",
+    "T-Defect",
+]
+author = "kegsay"
+created_at = "2024-04-24T09:15:11Z"
+updated_at = "2026-07-10T23:04:04Z"
+body = """
+### Description
+
+Context: Matrix.org had a bit of a meltdown a few days ago. This led to a series of unable-to-decrypts (UTDs) appearing for various users. As part of https://github.com/element-hq/element-meta/issues/245 I have been looking into UTDs, so I looked at some rageshakes submitted by @ara4n .
+
+In his case, he sent a to-device message from element.io to matrix.org users, which appears to have been delivered to matrix.org. However, the logs on matrix.org:
+```
+2024-04-22 08:55:59,186 - synapse.federation.transport.server.federation - 112 - INFO - PUT-878465e2ae4a2c6b-FRA- - Received txn 1713706060091 from element.io. (PDUs: 0, EDUs: 1)
+2024-04-22 08:55:59,491 - synapse.http.client - 945 - INFO - PUT-878465e2ae4a2c6b-FRA---- - Error sending request to  POST synapse-replication://encryption-1/_synapse/replication/fed_send_edu/m.direct_to_device/UVKnlAjoju: ConnectionRefusedError Connection refused
+2024-04-22 08:55:59,491 - synapse.replication.http._base - 318 - WARNING - PUT-878465e2ae4a2c6b-FRA--- - fed_send_edu request connection failed; retrying in 1s: ConnectionRefusedError('Connection refused')
+2024-04-22 08:56:00,794 - synapse.http.client - 945 - INFO - PUT-878465e2ae4a2c6b-FRA---- - Error sending request to  POST synapse-replication://encryption-1/_synapse/replication/fed_send_edu/m.direct_to_device/UVKnlAjoju: ConnectionRefusedError Connection refused
+2024-04-22 08:56:00,795 - synapse.replication.http._base - 318 - WARNING - PUT-878465e2ae4a2c6b-FRA--- - fed_send_edu request connection failed; retrying in 2s: ConnectionRefusedError('Connection refused')
+2024-04-22 08:56:03,101 - synapse.http.client - 945 - INFO - PUT-878465e2ae4a2c6b-FRA---- - Error sending request to  POST synapse-replication://encryption-1/_synapse/replication/fed_send_edu/m.direct_to_device/UVKnlAjoju: ConnectionRefusedError Connection refused
+2024-04-22 08:56:03,101 - synapse.replication.http._base - 318 - WARNING - PUT-878465e2ae4a2c6b-FRA--- - fed_send_edu request connection failed; retrying in 4s: ConnectionRefusedError('Connection refused')
+2024-04-22 08:56:07,405 - synapse.http.client - 945 - INFO - PUT-878465e2ae4a2c6b-FRA---- - Error sending request to  POST synapse-replication://encryption-1/_synapse/replication/fed_send_edu/m.direct_to_device/UVKnlAjoju: ConnectionRefusedError Connection refused
+2024-04-22 08:56:07,405 - synapse.replication.http._base - 318 - WARNING - PUT-878465e2ae4a2c6b-FRA--- - fed_send_edu request connection failed; retrying in 8s: ConnectionRefusedError('Connection refused')
+2024-04-22 08:56:15,709 - synapse.http.client - 945 - INFO - PUT-878465e2ae4a2c6b-FRA---- - Error sending request to  POST synapse-replication://encryption-1/_synapse/replication/fed_send_edu/m.direct_to_device/UVKnlAjoju: ConnectionRefusedError Connection refused
+2024-04-22 08:56:15,709 - synapse.replication.http._base - 318 - WARNING - PUT-878465e2ae4a2c6b-FRA--- - fed_send_edu request connection failed; retrying in 16s: ConnectionRefusedError('Connection refused')
+2024-04-22 08:56:32,015 - synapse.http.client - 945 - INFO - PUT-878465e2ae4a2c6b-FRA---- - Error sending request to  POST synapse-replication://encryption-1/_synapse/replication/fed_send_edu/m.direct_to_device/UVKnlAjoju: ConnectionRefusedError Connection refused
+2024-04-22 08:56:32,015 - synapse.replication.http._base - 318 - WARNING - PUT-878465e2ae4a2c6b-FRA--- - fed_send_edu request connection failed; retrying in 32s: ConnectionRefusedError('Connection refused')
+2024-04-22 08:57:04,396 - synapse.http.client - 945 - INFO - PUT-878465e2ae4a2c6b-FRA---- - Error sending request to  POST synapse-replication://encryption-1/_synapse/replication/fed_send_edu/m.direct_to_device/UVKnlAjoju: ConnectionRefusedError Connection refused
+2024-04-22 08:57:04,396 - synapse.federation.federation_server - 1439 - INFO - PUT-878465e2ae4a2c6b-FRA-- - Failed to handle edu 'm.direct_to_device': SynapseError('502: Failed to talk to encryption-1 process')
+2024-04-22 08:57:04,422 - synapse.access.http.15108 - 473 - INFO - PUT-878465e2ae4a2c6b-FRA - 3.74.23.23 - 15108 - {element.io} Processed request: 65.231sec/0.008sec (0.008sec, 0.003sec) (0.008sec/0.003sec/2) 11B 200 "PUT /_matrix/federation/v1/send/1713706060091 HTTP/1.1" "Synapse/1.105.0" [0 dbevts]
+```
+
+To ensure that to-device messages get delivered reliably, matrix.org must ensure it persists the EDU to disk prior to returning the 200 OK from element.io. Looking at these logs, the 200 OK is sent at 08:57:04,422, over a minute from receiving the request. 
+
+Looking around the [Failed to handle edu](https://github.com/element-hq/synapse/blob/0fe9e1f7dafa80f3e02762f7ae75cefee5b3316c/synapse/federation/federation_server.py#L1420) line, `on_edu` does not appear to persist anything. Checking [what calls it](https://github.com/element-hq/synapse/blob/0fe9e1f7dafa80f3e02762f7ae75cefee5b3316c/synapse/federation/federation_server.py#L537), it also does no persistence. This seems to be the case the [entire](https://github.com/element-hq/synapse/blob/0fe9e1f7dafa80f3e02762f7ae75cefee5b3316c/synapse/federation/federation_server.py#L364) [way](https://github.com/element-hq/synapse/blob/0fe9e1f7dafa80f3e02762f7ae75cefee5b3316c/synapse/federation/federation_server.py#L348) up the [call](https://github.com/element-hq/synapse/blob/0fe9e1f7dafa80f3e02762f7ae75cefee5b3316c/synapse/federation/federation_server.py#L277) [stack](https://github.com/element-hq/synapse/blob/0fe9e1f7dafa80f3e02762f7ae75cefee5b3316c/synapse/federation/transport/server/federation.py#L141).
+
+Conclusion: Synapse will drop received to-device messages if it cannot talk to a worker process in time. This is disastrous as it means we have dropped room keys.
+
+### Steps to reproduce
+
+Presumably:
+ - use worker mode synapse
+ - artificially block traffic between federation-inbound and encryption workers.
+ - send a to-device message to the server over federation
+ - watch as it times out trying to talk to the encryption worker, finally sending a 200 OK to `/send`.
+ - the to-device message won't be retried by the sender (why would it, as it 200 OK'd), and Synapse has no record of it anywhere to retry sending later.
+
+### Homeserver
+
+matrix.org and element.io
+
+### Synapse Version
+
+1.105
+
+### Installation Method
+
+I don't know
+
+### Database
+
+PostgreSQL
+
+### Workers
+
+Multiple workers
+
+### Platform
+
+?
+
+### Configuration
+
+_No response_
+
+### Relevant log output
+
+```shell
+Already attached.
+```
+
+
+### Anything else that would be useful to know?
+
+This is potentially a major cause of UTDs, particularly during meltdowns."""
+
+[mentions]
+endpoints = ["server-server/sendTransaction"]

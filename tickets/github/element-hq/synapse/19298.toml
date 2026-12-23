@@ -1,0 +1,157 @@
+repository = "element-hq/synapse"
+number = 19298
+title = "`synapse_port_db` can't run because of background tasks in SQLite"
+url = "https://github.com/element-hq/synapse/issues/19298"
+state = "open"
+labels = [
+    "A-Database",
+    "A-Portdb",
+    "A-Sync",
+    "T-Defect",
+]
+author = "AllardKrings"
+created_at = "2025-12-11T08:53:17Z"
+updated_at = "2026-01-12T22:37:08Z"
+body = """
+### Description
+
+I have Synapse running in a docker-container on Kubernetes with the data-directory mounted in the container. I am trying to migrate from sqlite3 to postgres. When I run the synapse script inside the container with postgres enabled in the `homeserver.yaml` I get:
+
+```shell
+$ synapse_port_db --curses --sqlite-database /data/homeserver.db --postgres-config /data/homeserver.yaml
+Pending background updates exist in the SQLite3 database. Please start Synapse again and wait until every update has finished before running this script.
+```
+
+So I stop the Synapse container, look in `homeserver.db` using sqlite3 command line utility and I see:
+
+```sql
+sqlite> SELECT * FROM background_updates;
+sliding_sync_joined_rooms_bg_update|{}||0
+sqlite>
+```
+
+So I remove the background_update:
+
+```sql
+sqlite> DELETE FROM background_updates;
+sqlite> SELECT * FROM background_updates;
+sqlite>
+```
+
+The I restart the matrix container. Running the script again i get the same error. So I stop the container again and look in the `homeserver.db`. To my surprise the background task  
+
+```sql
+sqlite> SELECT * FROM background_updates;
+sliding_sync_joined_rooms_bg_update|{}||0
+sqlite>
+```
+
+The "normal" Synapse running in the container does not use `homeserver.db` so it must be the script.
+How is it possible that the script inserts a background task to prevent itself from running?
+
+And how can I fix this?
+
+
+### Steps to reproduce
+
+...
+
+
+### Homeserver
+
+Homeserver running on private cluster on Kubernetes
+
+### Synapse Version
+
+server_version: 1.144.0
+
+### Installation Method
+
+Docker (matrixdotorg/synapse)
+
+### Database
+
+Migrating from sqlite to postgres15
+
+### Workers
+
+Single process
+
+### Platform
+
+ubuntu 24.4 on raspberry-pi 4 with microk8s 1.32.9
+
+### Configuration
+
+_No response_
+
+### Relevant log output
+
+Inside the container:
+```shell
+$ synapse_port_db --curses --sqlite-database /data/homeserver.db --postgres-config /data/homeserver.yaml
+Pending background updates exist in the SQLite3 database. Please start Synapse again and wait until every update has finished before running this script.
+```
+
+Normal logs:
+
+```shell
+$ kubectl logs matrix-69474c458b-nmrnz -n matrix
+Starting synapse with args -m synapse.app.homeserver --config-path /data/homeserver.yaml
+This server is configured to use 'matrix.org' as its trusted key server via the
+'trusted_key_servers' config option. 'matrix.org' is a good choice for a key
+server since it is long-lived, stable and trusted. However, some admins may
+wish to use another server for this purpose.
+
+To suppress this warning and continue using 'matrix.org', admins should set
+'suppress_key_server_warning' to 'true' in homeserver.yaml.
+--------------------------------------------------------------------------------
+2025-12-11 08:40:56,490 - synapse.config.logger - 377 - WARNING - main - ***** STARTING SERVER *****
+2025-12-11 08:40:56,490 - synapse.config.logger - 378 - WARNING - main - Server /usr/local/lib/python3.13/site-packages/synapse/app/homeserver.py version 1.144.0
+2025-12-11 08:40:56,490 - synapse.config.logger - 383 - WARNING - main - Copyright (c) 2023 New Vector, Inc
+2025-12-11 08:40:56,490 - synapse.config.logger - 384 - WARNING - main - Licensed under the AGPL 3.0 license. Website: https://github.com/element-hq/synapse
+2025-12-11 08:40:56,490 - synapse.config.logger - 387 - INFO - main - Server hostname: matrix-lp.allarddcs.nl
+2025-12-11 08:40:56,490 - synapse.config.logger - 388 - INFO - main - Public Base URL: https://matrix-lp.allarddcs.nl/
+2025-12-11 08:40:56,490 - synapse.config.logger - 389 - INFO - main - Instance name: master
+2025-12-11 08:40:56,491 - synapse.config.logger - 390 - INFO - main - Twisted reactor: EPollReactor
+2025-12-11 08:40:56,491 - synapse.app.homeserver - 417 - INFO - main - Setting up server
+2025-12-11 08:40:56,491 - synapse.server - 609 - INFO - main - Setting up.
+2025-12-11 08:40:56,510 - synapse.storage.databases - 92 - INFO - main - [database config 'master']: Checking database server
+2025-12-11 08:40:56,513 - synapse.storage.databases - 95 - INFO - main - [database config 'master']: Preparing for databases ['main', 'state']
+2025-12-11 08:40:56,513 - synapse.storage.prepare_database - 132 - INFO - main - ['main', 'state']: Checking existing schema version
+2025-12-11 08:40:56,517 - synapse.storage.prepare_database - 136 - INFO - main - ['main', 'state']: Existing schema is 93 (+2 deltas)
+2025-12-11 08:40:56,517 - synapse.storage.databases.main - 399 - INFO - main - Checking database for consistency with configuration...
+2025-12-11 08:40:56,519 - synapse.storage.prepare_database - 430 - INFO - main - Applying schema deltas for v93
+2025-12-11 08:40:56,522 - synapse.storage.prepare_database - 565 - INFO - main - Schema now up to date
+2025-12-11 08:40:56,524 - synapse.storage.databases - 110 - INFO - main - [database config 'master']: Starting 'main' database
+2025-12-11 08:40:56,579 - synapse.storage.util.id_generators - 91 - INFO - main - Initialising stream generator for push_rules(id): 1
+2025-12-11 08:40:56,580 - synapse.storage.util.id_generators - 91 - INFO - main - Initialising stream generator for push_rules_enable(id): 1
+2025-12-11 08:40:56,593 - synapse.storage.databases.main.event_push_actions - 1238 - INFO - main - Searching for stream ordering 1 month ago
+2025-12-11 08:40:56,597 - synapse.storage.databases.main.event_push_actions - 1242 - INFO - main - Found stream ordering 1 month ago: it's 2
+2025-12-11 08:40:56,597 - synapse.storage.databases.main.event_push_actions - 1245 - INFO - main - Searching for stream ordering 1 day ago
+2025-12-11 08:40:56,600 - synapse.storage.databases.main.event_push_actions - 1249 - INFO - main - Found stream ordering 1 day ago: it's 56
+2025-12-11 08:40:56,607 - synapse.storage.util.id_generators - 91 - INFO - main - Initialising stream generator for access_tokens(id): 16
+2025-12-11 08:40:56,609 - synapse.storage.util.id_generators - 91 - INFO - main - Initialising stream generator for refresh_tokens(id): 1
+2025-12-11 08:40:56,613 - synapse.storage.util.id_generators - 91 - INFO - main - Initialising stream generator for event_reports(id): 1
+2025-12-11 08:40:56,614 - synapse.storage.util.id_generators - 91 - INFO - main - Initialising stream generator for room_reports(id): 1
+2025-12-11 08:40:56,615 - synapse.storage.util.id_generators - 91 - INFO - main - Initialising stream generator for user_reports(id): 1
+2025-12-11 08:40:56,635 - synapse.storage.databases - 127 - INFO - main - [database config 'master']: Starting 'state' database
+2025-12-11 08:40:56,639 - synapse.storage.databases - 143 - INFO - main - [database config 'master']: prepared
+2025-12-11 08:40:56,639 - synapse.server - 612 - INFO - main - Finished setting up.
+2025-12-11 08:40:56,639 - twisted - 273 - INFO - main - Redirected stdout/stderr to logs
+2025-12-11 08:40:56,640 - synapse.app.homeserver - 207 - INFO - main - Running
+2025-12-11 08:40:56,650 - synapse.app.homeserver - 36 - INFO - main - Set file limit to: 65536
+2025-12-11 08:40:56,691 - synapse.push.pusher - 45 - INFO - call_when_running - email enable notifs: False
+2025-12-11 08:40:56,713 - synapse.federation.federation_server - 1449 - INFO - call_when_running - Registering federation query handler for 'profile'
+2025-12-11 08:40:56,717 - synapse.federation.federation_server - 1429 - INFO - call_when_running - Registering federation EDU handler for 'm.device_list_update'
+2025-12-11 08:40:56,718 - synapse.util.caches.lrucache - 241 - INFO - call_when_running - Expiring LRU caches after 1800 seconds
+2025-12-11 08:40:56,729 - synapse.federation.federation_server - 1429 - INFO - call_when_running - Registering federation EDU handler for 'm.presence'
+2025-12-11 08:40:56,730 - synapse.federation.federation_server - 1429 - INFO - call_when_running - Registering federation EDU handler for 'm.typing'
+2025-12-11 08:40:56,735 - synapse.federation.federation_server - 1449 - INFO - call_when_running - Registering federation query handler for 'directory'
+2…"""
+
+[mentions]
+events = [
+    "m.presence",
+    "m.typing",
+]
