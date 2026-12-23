@@ -1,0 +1,224 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-23T01:43:19Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:21c4b66ee3624bec1ae6036512f346ee9aac10e8411529e293b4d4380902005c"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "accumulator-multiplicity-limit"
+title = "The accumulator's set semantics relies on an unenforced multiplicity limit"
+category = "undefined-behaviour"
+severity = "low"
+description = "The MSC notes that $2^{16}$ copies of one element cancel in the lattice and argues this is unattainable for a resolved state map because each `(type, state_key)` has one event. It does not state what an implementation must do if the same element is ever admitted twice (for example by a bug, a malformed state map, or state resolution producing duplicate entries), nor how a receiver detects or rejects such input. A strict implementation could keep a multiset and silently produce digests that no other server can reproduce. The security analysis depends on this invariant without making it a checkable requirement."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4500/text.md"
+heading = "algorithm-specification"
+prefix = """
+pping
+math of the 16-bit lanes, """
+exact = """
+adding the exact same element $2^{16}$ ($65,536$)
+times will roll the accumulator's lanes back to zero, returning to the starting
+digest."""
+suffix = " This degenerate state is materi"
+start = 5036
+
+[[ambiguity]]
+id = "etag-and-if-none-match-encoding"
+title = "`ETag` and `If-None-Match` value format is not specified"
+category = "missing-schema"
+severity = "medium"
+description = "Servers SHOULD return the digest as an `ETag` and requesters SHOULD send it in `If-None-Match`, but the MSC does not say whether the header contains the 64-character hex digest or the raw digest, quoted or unquoted under the HTTP entity-tag syntax, and gives no `Vary` or caching rules. It also does not say which event the `ETag` refers to on the state endpoints and how the endpoint can know it without materialising state. Different encodings will make the first conditional request a guaranteed miss, defeating the stated optimisation, and caches may treat the digest value inconsistently."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4500/text.md"
+heading = "other-affected-endpoints"
+prefix = "le via standard HTTP semantics. "
+exact = """
+Servers SHOULD include the digest as an
+  `ETag` header on `200 OK` responses so standard conditional-request semantics
+  hold end-to-end."""
+suffix = " Requesters SHOULD include the 3"
+start = 12426
+
+[[ambiguity]]
+id = "mismatch-deduplication-scope-and-cooldown"
+title = "Mismatch cooldown period and its scope are unspecified"
+category = "missing-limit"
+severity = "low"
+description = "The MSC says mismatch handling SHOULD be deduplicated per room with a 'reasonable cooldown period', but gives no value or range. It also does not say whether the cooldown is per sender, per room, or global, nor what happens to mismatches detected during the cooldown (dropped, logged, still returned in the response). Implementations will choose different rates of `get_missing_events` and bisection, and a sender will receive `state_hash_mismatch` data on some calls but not others."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4500/text.md"
+heading = "receiver-contract"
+prefix = "triggers logging/bisection, but "
+exact = """
+subsequent mismatching transactions within a
+reasonable cooldown period are deprioritized to limit logger output and network
+activity"""
+suffix = "). Note that if a receiving serv"
+start = 9509
+
+[[ambiguity]]
+id = "partial-state-deferral-and-cache-miss-no-sender-signal"
+title = "Receivers that defer validation leave senders unable to distinguish deferral from success"
+category = "unclear-wording"
+severity = "medium"
+description = "Receivers under Partial State (MSC3706) MUST silently defer hash validation, and validation 'SHOULD' be deferred when the receiver cannot compute the digest from cache or a point lookup. There is no response field or status that tells the sender the check was deferred. The sender has no way to tell whether its warning was accepted, ignored, or unsupported, and a mismatch may never be reported. A sender trying to drive bisection will either wait forever or assume success; implementations will diverge on retry and reporting behaviour."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4500/text.md"
+heading = "receiver-contract"
+prefix = """
+-brain
+authorization failures.
+
+"""
+exact = """
+Homeservers operating under Partial State (MSC3706) MUST silently defer hash
+validation for that room."""
+suffix = " They cannot compare state to em"
+start = 9900
+
+[[ambiguity]]
+id = "send-response-state-hash-mismatch-shape"
+title = "`state_hash_mismatch` response can only report the `after` digest and lacks `before` and exact location"
+category = "missing-schema"
+severity = "medium"
+description = """The receiver contract says a mismatched digest is returned in a `state_hash_mismatch` dictionary in the PDU result and gives only `expected_after`/`received_after`. It does not say whether `before` and the `n_*` counts are reported, how the `expected_*` value is defined when the receiver authorises the PDU differently (the example inverts the sender's `after`), or what is returned when the mismatch is only on `before`. It also never states how the legacy top-level `pdus` map (which uses `error` strings) combines with the `200 OK` `{"pdus": {event_id: {...}}}` map shown. The example response omits the `state_hashes` context the sender needs to locate the divergence."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4500/text.md"
+heading = "receiver-contract"
+prefix = """
+iliation-bisecting-forks)) with
+"""
+exact = """
+authoritative servers, while replying to the sender with the mismatched digest
+embedded in a `state_hash_mismatch` dictionary as part of the PDU's processing
+result and the `200 OK` response."""
+suffix = " Unknown keys in per-PDU result "
+start = 8761
+
+[[ambiguity]]
+id = "send-state-hashes-for-unknown-prev-events"
+title = "Incomplete `state_hashes` when the sender lacks `prev_events` or room state"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The transaction section says a server shall omit a PDU 'entirely from the dictionary' if it does not know about a PDU in the given `prev_events`. It does not say what to do when the server knows the `prev_events` but has no resolved state at them, which happens for out-of-order PDUs, soft-failed events, or events fetched before the state is available. It also does not say whether omitted PDUs are allowed at all, or whether a receiver should reject a transaction whose `state_hashes` is missing entries for included PDUs. Because every sender is required to embed the dictionary, implementations will disagree on whether a partial dictionary is valid."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4500/text.md"
+heading = "transaction-payload"
+prefix = "erwise `after` equals `before`. "
+exact = """
+If a server does not know about a PDU in the
+given `prev_events`, they shall omit it entirely from the dictionary."""
+suffix = """
+
+
+- `before`: The 32-byte digest"""
+start = 6426
+
+[[ambiguity]]
+id = "state-accumulator-dag-point"
+title = "Which DAG point `state_accumulator` hashes is undefined for forks and non-state PDUs"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The endpoint returns 'the raw lattice for the room state immediately after `eventId` is applied', but a state group is defined over a set of events (prev_events, state resolution), not over one event. If `eventId` is a power-level event that another branch later overrides, or is a non-state event whose state group is the state at `prev_events`, the response does not say whether it is the lattice of `eventId`'s own state group or of the room state resolved at that point. This matters because `event_id` is part of each element, so two resolutions of the same state map can differ in digest. Implementers could therefore publish different lattices for the same lookup."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4500/text.md"
+heading = "endpoint-definition"
+prefix = """
+r/{roomId}?event_id={eventId}`
+
+"""
+exact = """
+Returns the raw lattice for the room state immediately **after** `eventId` is
+applied (the `after` accumulator of that PDU)."""
+suffix = """
+
+
+**Response (200):**
+
+```json
+{"""
+start = 10675
+
+[[ambiguity]]
+id = "state-accumulator-query-request-identity"
+title = "`state_accumulator` request does not state how `event_id` is authorised"
+category = "missing-error"
+severity = "low"
+description = "The endpoint takes `event_id` as a query parameter and can expose the room state of that event to any server that can reach the endpoint. The error section mentions `M_FORBIDDEN` for a requesting server that is not a participant or that is denied by `m.room.server_acl`, but does not say whether the requester must have been in the room at the time of `event_id`, whether a server that joined later may query historical events, or how a server name is supplied in the request (it is only in the `X-Matrix` header). Implementers will disagree on which historical requests are allowed."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4500/text.md"
+heading = "endpoint-definition"
+prefix = """
+tail.
+
+### Endpoint definition
+
+"""
+exact = "`GET /_matrix/federation/v1/state_accumulator/{roomId}?event_id={eventId}`"
+suffix = """
+
+
+Returns the raw lattice for th"""
+start = 10599
+
+[[ambiguity]]
+id = "state-accumulator-response-and-request-schema"
+title = "`state_accumulator` response and request have incomplete schemas"
+category = "missing-schema"
+severity = "medium"
+description = "The `lattice` field is described only as 'base64url, unpadded, 2048 raw bytes'; the other fields have no type statements beyond the example. `n_state_events` is not defined and differs from `n_before`/`n_after` used elsewhere. The example shows `digest` as hex even though the algorithm and `lattice` say nothing about its encoding, and the endpoint is given only as a query-string form, with no statement of whether the path parameter form is also valid or how unknown query parameters are treated. The response's error cases do not cover a malformed or non-existent `eventId` format."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4500/text.md"
+heading = "endpoint-definition"
+prefix = """
+",
+  "algorithm": "lthash16",
+  """
+exact = '"lattice": "<base64url, unpadded, 2048 raw bytes>",'
+suffix = """
+
+  "n_state_events": 2,
+  "diges"""
+start = 10905
+
+[[ambiguity]]
+id = "state-hashes-wire-format-digest-encoding"
+title = "Digest encoding (base64url vs hex) and per-PDU object shape are inconsistent"
+category = "contradiction"
+severity = "high"
+description = "The algorithm and test vectors define the digest as a 64-character hex string, and the `/send` example uses hex. The endpoint definition says the digest is the 32 bytes that the requester puts in `If-None-Match` and that it is compared against a peer's `digest`, while `digest` is shown as hex and `before`/`after` are never said to be decoded. Nothing says whether `before`/`after`/`digest`/`state_hash_mismatch` values are hex or the unpadded base64url used for `lattice`, or whether `If-None-Match` carries hex or raw bytes. The `state_hashes` dictionary shape is also underspecified: it says it 'maps the IDs of the PDUs ... to their respective `before` and `after` digests', while the example and mismatch object group them in a nested object with `n_before`/`n_after`. Implementations will encode and parse these fields differently and fail to interoperate."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4500/text.md"
+heading = "transaction-payload"
+prefix = "/v1/send/{txnId}` request body. "
+exact = """
+It maps the IDs
+of the PDUs included in the transaction to their respective `before` and `after`
+digests."""
+suffix = " The `state_hashes` values alway"
+start = 5649
