@@ -1,0 +1,241 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-23T11:20:22Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:637b8c670803117800dd5d0d20158c4256209fbb9c04a4e5f8eefbf86c437dbe"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "async-processing-failure-semantics"
+title = "How failures after an early 200 are handled is unclear"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC allows a receiving server to return 200 without waiting for processing, but does not say what happens if processing then fails (for example the database goes down mid-transaction, or events cannot be written after the response was sent). With no response body and no retry, the sender considers the transaction delivered and will not resend it; whether the receiver must durably store the transaction first, retry failed events internally, or fetch them later with `/get_missing_events` is left open. Implementations will diverge in whether events can be silently lost."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3618/text.md"
+heading = "benefits"
+prefix = "s this MSC does away with them. "
+exact = """
+Receiving servers that do not want to durably persist transactions
+before processing them"""
+suffix = " can continue to perform all wor"
+start = 2256
+
+[[ambiguity]]
+id = "blocking-or-early-200-mixed-version"
+title = "Mixed-version compatibility when the receiver still returns `pdus` or the sender expects it"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC notes Synapse logs the `pdus` key and Conduit treats a missing one as an empty list, but says nothing about the transition. A new sender talking to an old receiver will still receive and may need to parse `pdus`; an old sender talking to a new receiver will receive `{}` and needs to tolerate the missing `pdus` key. The MSC does not state whether receivers must or should omit `pdus` immediately, whether a server must still accept `pdus` in responses during a migration period, or whether a sender must treat the absence of `pdus` as success. Servers that implement the MSC literally may break older counterparts."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3618/text.md"
+heading = "potential-issues"
+prefix = """
+/transaction_manager.py#L160)).
+"""
+exact = """
+Conduit does the same and treats the response as an empty list if it is not present. Dendrite
+ignores the response body altogether."""
+suffix = """
+
+"""
+start = 3175
+
+[[ambiguity]]
+id = "edus-and-response-body"
+title = "Effect on EDUs and on the success body is unstated"
+category = "undefined-behaviour"
+severity = "low"
+description = "Transactions contain EDUs as well as PDUs. The `pdus` key never carried EDU results, so the MSC's statement that the response becomes `{}` does not say whether EDU processing failures should now make the whole transaction a 200 or 500, nor whether the 200 body might be omitted entirely (some servers send an empty body). The receiving server's obligation for EDUs after the response (e.g. guaranteeing no EDU is processed twice when a transaction is retried) is also left open."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3618/text.md"
+heading = "proposal"
+prefix = """
+ only one of two conditions:
+
+* """
+exact = "A HTTP 200 with a `{}` body to signal that the transaction was accepted;"
+suffix = """
+
+* A HTTP 500 to signal that the"""
+start = 1247
+
+[[ambiguity]]
+id = "error-body-and-status-code-format"
+title = "No error response schema or status references for the 500 response"
+category = "missing-schema"
+severity = "medium"
+description = "The current OpenAPI document (`data/api/server-server/transactions.yaml`) defines only the 200 response; the MSC says to remove `pdus` from that body and add a 500, but does not say what the 500 body is. Server-server API standards require every destination server to return a JSON object with a JSON `Content-Type`, and other federation endpoints use the standard `{errcode, error}` error object. It is not stated whether the 500 body must be a standard error response, whether an `errcode` is required or must be `M_UNKNOWN`, or whether the 200 body must be exactly `{}` (required keys listed) so that schema validators on either side agree."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3618/text.md"
+heading = "proposal"
+prefix = """
+t the transaction was accepted;
+"""
+exact = """
+* A HTTP 500 to signal that there was a problem with the transaction and to retry
+  sending later."""
+suffix = """
+
+
+## Benefits
+
+A significant ben"""
+start = 1320
+
+[[ambiguity]]
+id = "in-memory-processing-and-blocking"
+title = "Contradiction between removing the blocking wait and allowing in-memory blocking"
+category = "contradiction"
+severity = "low"
+description = "The Benefits section claims a receiving server 'no longer needs to block the `/send` request', while the same paragraph says servers that do not durably persist transactions can 'continue to perform all work in-memory by continuing to block the `/send` request until all processing is completed'. The wording is about a benefit, but it leaves unclear whether blocking until processing completes is still acceptable behaviour for a server that implements the MSC, which matters for whether senders can rely on a 200 meaning 'accepted' or 'processed'."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3618/text.md"
+heading = "benefits"
+prefix = """
+ions
+before processing them can """
+exact = """
+continue to perform all work in-memory by continuing to block the `/send`
+request until all processing is completed"""
+suffix = ", as may be done today. Addition"
+start = 2350
+
+[[ambiguity]]
+id = "non-200-failure-responses-undefined"
+title = "Behaviour for failure responses other than 500 is undefined"
+category = "undefined-behaviour"
+severity = "high"
+description = "The MSC replaces the response with a single 200/500 distinction, but the federation endpoint can also fail with 400 M_BAD_JSON, 401 (bad signature), 403 M_FORBIDDEN (ACL), 413 or 429. Neither the MSC nor the endpoint says whether a retryable error is always 500, whether servers may use 429/503 with `Retry-After`, or what a sender should do when it receives a 400 or 401 for a transaction (retrying the whole transaction forever is plainly wrong, but dropping the transaction is not stated either). An implementer has to guess which statuses mean 'retry later', which mean 'this transaction is invalid', and whether a permanent error is allowed to fail the whole `/send` request at all."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3618/text.md"
+heading = "proposal"
+prefix = """
+r to retry later.
+
+## Proposal
+
+"""
+exact = """
+This MSC proposes that we remove the `pdus` section from the response body, so
+that we return only one of two conditions:"""
+suffix = """
+
+
+* A HTTP 200 with a `{}` body """
+start = 1122
+
+[[ambiguity]]
+id = "rate-limiting-response-code"
+title = "Rate-limiting via blocking versus HTTP status is ambiguous"
+category = "unclear-wording"
+severity = "medium"
+description = "The MSC says a receiving server 'may wish to block for an arbitrary period of time for rate-limiting purposes', which is backwards-compatible with the current spec only if a blocked request is held open, not answered. It is not clear whether a rate-limited server should hold the request open indefinitely (risking client/proxy timeouts that look like failures and trigger retries), return 429 with `Retry-After` (not mentioned for federation), or return 500. Implementations that choose differently will cause senders to back off or retry in incompatible ways, and an arbitrary, unbounded block has no maximum duration."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3618/text.md"
+heading = "benefits"
+prefix = "ctions from a remote homeserver "
+exact = """
+may wish to block for
+an arbitrary period of time for rate-limiting purposes"""
+suffix = ", but this is an implementation "
+start = 2587
+
+[[ambiguity]]
+id = "rejection-inside-successful-transaction"
+title = "Whether per-PDU rejection or ACL failure makes the transaction a 500"
+category = "contradiction"
+severity = "high"
+description = "The server-server specification still says that an ACL-denied PDU 'MUST be ignored with an appropriate error included in the response for the respective event ID', and that if an event in an incoming transaction is rejected 'this should not cause the transaction request to be responded to with an error response'. With per-PDU results removed, neither statement can be satisfied literally, and the MSC does not state the replacement: a receiver could return 200 after dropping the ACL'd or rejected PDU, or return 500 to signal the problem. The former silently accepts a transaction the sender thinks fully delivered, the latter causes the sender to retry the same (still rejected) PDU forever."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3618/text.md"
+heading = "benefits"
+prefix = """
+it for `PDU Processing Result`s
+"""
+exact = "as this MSC does away with them."
+suffix = " Receiving servers that do not w"
+start = 2223
+
+[[ambiguity]]
+id = "retry-and-backoff-behaviour"
+title = "Sender retry behaviour after a 500 is undefined"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC says 500 'signals to the sender to retry later' but adds no rules: no maximum or exponential backoff, no timeout for how long the retried transaction may stay queued, no statement about whether the sender may send a transaction with a different `txnId` to the same destination after a 500, and no guidance on what to do when the failure persists. The current specification only says the sender 'must wait and retry for a 200 OK response before sending a transaction with a different txnId', which the MSC quotes but does not clarify. A sender that waits indefinitely holds up all later traffic for the destination; one that skips the transaction silently loses events."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3618/text.md"
+heading = "proposal"
+prefix = """
+t the transaction was accepted;
+"""
+exact = """
+* A HTTP 500 to signal that there was a problem with the transaction and to retry
+  sending later."""
+suffix = """
+
+
+## Benefits
+
+A significant ben"""
+start = 1320
+
+[[ambiguity]]
+id = "success-before-processing-and-idempotency"
+title = "When a 200 may be returned, and what idempotency requires, is unspecified"
+category = "undefined-behaviour"
+severity = "high"
+description = "The MSC removes the need to wait for processing but never says whether a 200 must only be returned after the transaction has been durably stored, or may be returned as soon as it has been accepted into an in-memory queue. Nor does it state what the receiving server must do when a retried `txnId` arrives: does it have to remember the earlier acceptance and answer 200 again without reprocessing, and for how long? Implementations that acknowledge early can lose PDUs on a crash while the sender believes delivery succeeded; implementations that do not deduplicate may process a retried transaction twice (EDUs twice, duplicate side effects). The `txnId` idempotency is only mentioned in the motivation, not as a requirement."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3618/text.md"
+heading = "overview"
+prefix = "Id` in the request implies that "
+exact = """
+we should consider a transaction to be
+idempotent for a given `txnId`"""
+suffix = ", we should therefore either acc"
+start = 616
+
+[[ambiguity]]
+id = "unspecified-pdu-outcome-logging"
+title = "What replaces per-PDU results for logging and debugging is unstated"
+category = "other"
+severity = "low"
+description = "The MSC identifies implementations that use the `pdus` key for logging but only says those servers use it; it does not specify an alternative (logging the transaction outcome, a structured error field, or an event-by-event result in an informational side channel) or state that per-event outcome information is no longer available to the sender at all. Implementers who relied on `pdus` for operational visibility are left without guidance, and behaviour across servers will differ."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3618/text.md"
+heading = "potential-issues"
+prefix = """
+tus code.
+
+## Potential issues
+
+"""
+exact = 'Synapse appears to use the `"pdus"` key for logging'
+suffix = " (see [here](https://github.com/"
+start = 2970
