@@ -4,4 +4,4 @@ tags:
 - msc_review
 - search
 ---
-MSC ambiguity review: output /work/out/ambiguities.toml, one [[ambiguity]] per gap (id,title,category,severity,description,quote,resolved). Validate with python3 tomllib and check each quote is an exact substring of a singleton line of /work/msc.md (single-line quotes only; multiline TOML quotes are fragile). Categories: missing-limit, undefined-behaviour, missing-error, contradiction, unclear-wording, missing-schema, other. Spec is at /spec (read-only). Notes in memory are hints only.
+Write ambiguities.toml entry-by-entry with all 7 fields (id,title,category,severity,description,quote,resolved). Quote must be an exact substring of a single line of msc.md (whitespace/indentation matters; wrapped lines break). Validate with python3: tomllib.loads(open(p).read()) (open in text mode) and `any(quote in line for line in msc.md split lines)`. Renaming IDs is fine when no earlier review exists for the MSC (out/ was empty here).
