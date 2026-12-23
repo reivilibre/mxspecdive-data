@@ -12,25 +12,26 @@ Whispers can be utilized by bots to share command responses, and even by users f
 The `m.whisper` event type encapsulates a standard room event, which is then sent as a [to-device event][TDM] (TDM).
 
 The contained event SHOULD be a `m.room.message`. Other event types are not forbidden, so clients should be cautious and
-only render whispers that lack side effects (for example, a whispered `m.reaction` MAY be ignored). Clients should
-ensure whispered events are visually distinct.
-
-In end-to-end encrypted rooms, `m.whisper` SHOULD be encrypted as an [`m.room.encrypted`] event using [Olm] before being
-sent. For encrypted whispers, the `room_id` is removed from the contents and instead moved to the top level in
-plaintext. This is required so servers can [authorize](#authorizing-whispers) whispers.
-
-When referencing rooms with encryption disabled, whispers SHOULD NOT be encrypted.
+only render whispers that lack side effects (for example, a whispered `m.reaction` MAY be ignored). Clients SHOULD
+ensure whispered events are visually distinct when rendering them in the timeline.
 
 For messages contained within whispers, clients MAY honor `m.mentions`.
 
+#### End-to-end Encryption
+
+In end-to-end encrypted rooms, the encapsulated event SHOULD be encrypted as an [`m.room.encrypted`] event using [Olm].
+The remainder of the top level fields are preserved.
+
+When referencing rooms with encryption disabled, whispers SHOULD NOT be encrypted.
+
 #### Properties
 
-| Name               | Type         | Description                                                                                |
-| ------------------ | ------------ | ------------------------------------------------------------------------------------------ |
-| `origin_client_ts` | `integer`    | **Required:** Timestamp (in milliseconds) on originating client when this event was sent.  |
-| `room_id`          | `Room ID`    | The ID of the room this whisper is intended to be displayed in. Required when unencrypted. |
-| `type`             | `string`     | **Required:** The type of the encapsulated event.                                          |
-| `content`          | `object`     | **Required:** The body of the encapsulated event.                                          |
+| Name               | Type         | Description                                                                               |
+| ------------------ | ------------ | ----------------------------------------------------------------------------------------- |
+| `origin_client_ts` | `integer`    | **Required:** Timestamp (in milliseconds) on originating client when this event was sent. |
+| `room_id`          | `Room ID`    | **Required:** The ID of the room this whisper is intended to be displayed in.             |
+| `type`             | `string`     | **Required:** The type of the encapsulated event.                                         |
+| `content`          | `object`     | **Required:** The body of the encapsulated event.                                         |
 
 #### Example
 
@@ -60,15 +61,19 @@ Encrypted whisper:
     "sender": "@logn:zirco.dev",
     "type": "m.whisper",
     "content": {
-        "algorithm": "m.olm.v1.curve25519-aes-sha2",
-        "sender_key": "<sender_curve25519_key>",
-        "ciphertext": {
-            "<device_curve25519_key>": {
-                "type": 0,
-                "body": "<base64_encoded_olm_message>"
+        "origin_client_ts": 1797903802495,
+        "room_id": "!nexy-EHE-ZDufJbaJZwNc4OpwMkjIR3Jcwp90ylObV4",
+        "type": "m.room.encrypted",
+        "content": {
+            "algorithm": "m.olm.v1.curve25519-aes-sha2",
+            "sender_key": "<sender_curve25519_key>",
+            "ciphertext": {
+                "<device_curve25519_key>": {
+                    "type": 0,
+                    "body": "<base64_encoded_olm_message>"
+                }
             }
-        },
-        "room_id": "!nexy-EHE-ZDufJbaJZwNc4OpwMkjIR3Jcwp90ylObV4" // added to whispers only
+        }
     }
 }
 ```
@@ -97,11 +102,6 @@ replied-to event.
 To prevent users from receiving abusive content in whispers, sending them is restricted to the `events["m.whisper"]`
 power level.
 
-> [!WARNING]
-> When handling encrypted whispers, clients must be sure to use the top-level `room_id` and not any room ID specified
-> within the ciphertext, which was inaccessible to the server during this check. Whispers MUST NOT be displayed in any
-> other room.
-
 When the sender calls [`/sendToDevice`] with the `m.whisper` event type, the server SHOULD evaluate the following.
 - The sending user is a member of the listed `room_id`, and
 - The sending user would have sufficient power to send `m.whisper` events, given the current state of the room
@@ -110,6 +110,11 @@ If one of the above conditions is false, the sending server SHOULD reject the re
 
 When a client receives a whisper, the client MUST perform the same checks at the time of receipt, dropping the whisper
 if either of the above conditions are false.
+
+### Ignored users
+
+Servers SHOULD NOT sync to clients whispers received from users that the target has [ignored][ignores]. Clients SHOULD
+additionally hide whispers from ignored users if any are received.
 
 ## Potential issues
 
@@ -179,6 +184,11 @@ The `m.room.power_levels` schema could be updated to have a top level key for `w
 version breaking change. For this reason, this proposal restricts the required authorization changes inside the already
 existing `events`.
 
+### Encrypt the entire EDU
+
+An earlier version of this proposal encrypted the entire `m.whisper` EDU, including metadata. This was changed to wrap
+an encrypted event to provide required metadata so the server can authorize EDUs.
+
 ### Custom EDU type
 
 A custom EDU type could be created, and clients could be allowed to send it directly in a manner similar to [MSC2477].
@@ -228,4 +238,5 @@ None.
 [`GET /_matrix/client/versions`]: https://spec.matrix.org/v1.18/client-server-api/#get_matrixclientversions
 [MSC2477]: https://github.com/matrix-org/matrix-spec-proposals/pull/2477
 [MSC3673]: https://github.com/matrix-org/matrix-spec-proposals/pull/3673
+[ignores]: https://spec.matrix.org/v1.20/client-server-api/#ignoring-users
 
