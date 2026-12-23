@@ -1,5 +1,7 @@
 ---
 tags:
+- workflow
+- msc_review
 - search
 ---
-MSC ambiguity review task: input /work/msc.md, spec context read-only at /spec (createRoom OpenAPI in data/api/client-server/create_room.yaml; m.room.member schema data/event-schemas/schema/m.room.member.yaml; invite blocking content/client-server-api/modules/invite_permission.md; federation invites data/api/server-server/invites-v*.yaml). Output /work/out/ambiguities.toml, schema [[ambiguity]] with fields id,title,category,severity,description,quote,resolved. Valid categories: missing-limit, undefined-behaviour, missing-error, contradiction, unclear-wording, missing-schema, other. severity: low, medium, high. Quote must be an exact substring of msc.md — pick a single source line (quotes that wrap across lines fail exact matching). Validate with python tomllib and `quote in msc.md`. Keep IDs lowercase-hyphenated stable across runs; mark resolved=true only for gaps the MSC now answers.
+MSC ambiguity review: output /work/out/ambiguities.toml, one [[ambiguity]] per gap (id,title,category,severity,description,quote,resolved). Validate with python3 tomllib and check each quote is an exact substring of a singleton line of /work/msc.md (single-line quotes only; multiline TOML quotes are fragile). Categories: missing-limit, undefined-behaviour, missing-error, contradiction, unclear-wording, missing-schema, other. Spec is at /spec (read-only). Notes in memory are hints only.
