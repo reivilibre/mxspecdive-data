@@ -1,0 +1,49 @@
+repository = "element-hq/element-x-ios"
+number = 6710
+title = 'Answering an incoming call from the CallKit ring screen intermittently hangs on "Waiting for media" (widget never requests its JWT after OpenID reply; "Reached limits of pending requests for toWidget requests")'
+url = "https://github.com/element-hq/element-x-ios/issues/6710"
+state = "open"
+labels = []
+author = "MajidZanjani"
+created_at = "2026-12-23T09:12:47Z"
+updated_at = "2026-12-23T09:12:47Z"
+body = """
+## Summary
+On Element X iOS 26.12.3, accepting a ringing call from the lock-screen/CallKit UI hangs about 1 time in 3 on "Waiting for media". The call connects if the user instead opens the chat and taps Join. The server side is healthy: the widget never asks for a LiveKit JWT in the failing runs.
+
+## Environment
+- Element X iOS 26.12.3 (261), iOS 27.4, iPhone 12 Pro Max. Caller: Element X iOS 26.12.3 on iPadOS 27.4.
+- Matrix Rust SDK 26.12.17, Element Call 0.30.2 (per the 26.12.3 release notes), embedded webView call.
+- Self-hosted: Synapse 1.159.0 + MAS 1.23.0, lk-jwt-service 0.8.0, LiveKit 1.13.9. Encrypted 1:1 room. Push through matrix.org's gateway.
+
+## Steps
+1. User A calls user B from another device. B's iPhone is locked, Element X not running.
+2. B's iPhone rings (push + CallKit). B taps Accept.
+3. Element X opens the call screen. It stays on "Waiting for media". Caller never sees B join.
+4. Workaround: leave the screen, open the chat, tap Join -> connects within ~1 s.
+
+## Frequency
+3 hangs in 9 Accept-from-CallKit attempts on one device over ~35 minutes. 0 hangs in 5 manual Joins. Element Desktop open or closed made no difference. Delay before tapping Accept made no difference.
+
+## What the logs show
+Failing runs (all 3) vs working runs (all others). Times relative to "Setting up a call session":
+- The call-screen route opens (`answeredFromCallKit: true`), the widget loads, Element Call finds the LiveKit transport, then the SDK serves the widget's OpenID request (HTTP 200 from the homeserver).
+- **Failing runs:** `WARN matrix_sdk::widget::machine: Reached limits of pending requests for toWidget requests` is logged **twice, 0.3–3 ms after the OpenID reply arrives**. The widget never logs `Trying to get JWT with legacy endpoint`. About 20 s of log silence follows. No request reaches the JWT service. The JWT request only happens when the user later taps Join (+36 s, +56 s in two of the runs).
+- **Working runs:** the same warning sometimes appears, but 12 ms to 1.5 s *after* the OpenID reply (after the widget has already requested its JWT, +0.7 s). Runs with no warning also work.
+- Matched server logs: push sent <1 s; OpenID `request_token` 200 in every run; JWT service and LiveKit healthy; nothing was requested from them in the failing runs.
+
+Counts: warning within 5 ms of the OpenID reply = 3 of 3 hangs, 0 of 11 successful starts.
+
+## Hypothesis (unverified)
+`crates/matrix-sdk/src/widget/machine/mod.rs` creates `RequestLimits { max_pending_requests: 15, ... }`. At widget start the widget also logs receiving 15 `org.matrix.msc3401.call.member` events in the same few milliseconds. If those 15 toWidget requests are still unacknowledged when the OpenID credentials notification is queued, the insert at line ~730 fails and the OpenID update is dropped. The widget then waits for credentials that never arrive. This would make it a startup race depending on how fast the WebView acks the earlier requests. Not verified; I have no widget-side trace.
+
+## Expected
+Accept from CallKit joins within a couple of seconds every time. At minimum, a dropped toWidget request should be retried or surfaced instead of leaving the call stuck.
+
+## Notes
+- A related-looking but different issue: widget driver processed Matrix requests serially (a fork's fix "run Matrix driver requests concurrently"). Unknown whether it applies.
+- Happy to provide a redacted excerpt of the console log if useful. Private IDs, domains and tokens removed from this report.
+"""
+
+[mentions]
+mscs = [3401]
