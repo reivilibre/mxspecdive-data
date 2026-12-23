@@ -1,0 +1,209 @@
+repository = "element-hq/element-web"
+number = 24117
+title = "element-web client DDoSing my localhost matrix homeserver"
+url = "https://github.com/element-hq/element-web/issues/24117"
+state = "closed"
+labels = ["T-Defect"]
+author = "pedro-nonfree"
+created_at = "2022-12-29T00:27:27Z"
+updated_at = "2023-01-17T13:13:05Z"
+body = '''
+General note: I think the bug could come from https://github.com/matrix-org/matrix-js-sdk ; but for me is easier to report it from element-web (I don't have that much logs from the matrix-js-sdk, but I see also a lot of requests from the synapse point of view)
+
+### Steps to reproduce
+
+#### docker-compose deployment looks like this way
+
+<details>
+<summary>Show</summary>
+
+```yaml
+version: '3.7'
+
+services:
+  # src https://matrix.org/docs/guides/understanding-synapse-hosting#setting-up-a-database
+  matrix-db:
+    container_name: matrix-db
+    # src https://hub.docker.com/r/matrixdotorg/synapse/tags
+    image: docker.io/postgres:14-alpine
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=${MATRIX_DB_USER}
+      - POSTGRES_PASSWORD=${MATRIX_DB_PASSWD}
+      - POSTGRES_INITDB_ARGS=--encoding=UTF-8 --lc-collate=C --lc-ctype=C
+    volumes:
+      - matrix_db_data:/var/lib/postgresql/data
+
+  # src https://matrix.org/docs/guides/understanding-synapse-hosting#setting-up-a-database
+  matrix:
+    container_name: matrix
+    # src https://hub.docker.com/r/matrixdotorg/synapse/tags
+    image: docker.io/matrixdotorg/synapse:v1.74.0
+    restart: unless-stopped
+    #entrypoint: sleep infinity
+    volumes:
+      - matrix_data:/data
+        # src https://hub.docker.com/r/matrixdotorg/synapse
+    environment:
+      - SYNAPSE_CONFIG_PATH=/data/homeserver.yaml
+    # src https://github.com/matrix-org/synapse/issues/8304#issuecomment-989218044
+    depends_on:
+      - matrix-db
+    ports:
+      - 8008:8008
+volumes:
+  matrix_data:
+  matrix_db_data:
+```
+
+</details>
+
+#### .env file
+
+```sh
+MATRIX_DB_USER='synapse'
+MATRIX_DB_PASSWD='synapse'
+```
+
+#### configured postgres this way
+
+<details>
+<summary>Show</summary>
+
+```sh
+gen_config() {
+	docker_path='/var/lib/docker'
+	prefix="$(basename $(pwd))"
+	volname="${prefix}_matrix_data"
+	# generate config
+	docker run -it --rm --mount type=volume,src=${volname},dst=/data -e SYNAPSE_SERVER_NAME=localhost -e SYNAPSE_REPORT_STATS=no matrixdotorg/synapse:v1.74.0 generate
+}
+
+use_psql_config() {
+	# substitute sqlite block (all database:) with postgresql suggested config
+	start_block='database:'
+	end_block='log_config:'
+	block_raw="$(cat <<END
+	${start_block}
+  name: psycopg2
+  txn_limit: 10000
+  args:
+    user: synapse
+    password: synapse
+    database: synapse
+    host: matrix-db
+    port: 5432
+    cp_min: 5
+    cp_max: 10
+${end_block}
+END
+  )"
+	# substitute sqlite with psql block
+	block="$(printf "${block_raw}" | awk '{printf "%s\\n", $0 }')"
+	sudo sed -i ":a;N;\$!ba;s/${start_block}.*${end_block}/${block%??}/g" "${docker_path}/volumes/${volname}/_data/homeserver.yaml"
+}
+
+main() {
+	generate_matrix_config
+	use_psql_config
+}
+
+main "${@}"
+```
+</details>
+
+#### run admin user
+
+```sh
+register_new_matrix_user -u admin -p admin -c /data/homeserver.yaml -a
+```
+
+#### then avoid rate limiting the admin user
+
+<details>
+<summary>Show</summary>
+
+```sh
+homeserver='http://localhost:8008'
+user='@admin:localhost'
+user_name='admin'
+user_passwd='admin'
+
+get_access_token() {
+	curl -s -XPOST -d "${login_data}" "${login_query}" | jq -r '.access_token'
+}
+
+access_token="$(get_access_token)"
+
+avoid_rate_limiting() {
+	login_data='{"type":"m.login.password", "user":"'"${user_name}"'", "password":"'"${user_passwd}"'"}'
+	login_query="${homeserver}/_matrix/client/r0/login"
+	override_data='{ "messages_per_second": 0, "burst_count": 0}'
+	override_query="${homeserver}/_synapse/admin/v1/users/${user}/override_ratelimit"
+	# the post already does a get somehow
+	#curl -H "authorization: Bearer ${access_token}" "${override_query}"
+	curl -XPOST -H "authorization: Bearer ${access_token}" -d "${override_data}" "${override_query}"
+}
+
+avoid_rate_limiting
+```
+
+</details>
+
+#### loaded app.element.io client for localhost
+
+![image](https://user-images.githubusercontent.com/39959198/209887760-0a611a0e-7dcc-4d56-9c86-92a709535781.png)
+
+### Outcome
+
+#### What did you expect?
+
+system idle and ready to wait for requests
+
+#### What happened instead?
+
+Occurs a DDoS (the client sends too much requests to the homeserver on an API that according to the spec it should be rate limited but it's not), hence, the system performance degrades quickly when that users adds more and more devices joining matrix and sending fake data. Because some bug is triggered; the system becomes inoperable at ~30 MB of data with ~20 devices of user admin and ~30 rooms (this is the size of the postgresql volume)
+
+after some point after a page refresh, this triggers A LOT of requests and makes my machine very slow
+
+I have a screen recording of 5.7 MiB that I can share to you, I cannot upload here to github, but here is an screen captured image:
+
+![image](https://user-images.githubusercontent.com/39959198/209887915-dca81bd7-f27f-4e8b-92a8-a0cbd26febf3.png)
+
+the version in red refers to this query (this query is tried a lot)
+
+```
+Request URL: http://localhost:8008/_matrix/client/v3/room_keys/version
+Request Method: GET
+Status Code: 404 Not Found
+Remote Address: [::1]:8008
+Referrer Policy: no-referrer
+```
+
+related `GET /_matrix/client/v3/room_keys/version` in the matrix spec https://spec.matrix.org/latest/client-server-api/#get_matrixclientv3room_keysversion says that this api entrypoint is rate limited; and I configured this matrix instance to be non rate limited (see how I did it above, in the steps to reproduce); because this account is for a bot, so I don't want to have rate limit on posting messages
+
+and the response, as shown by the screen captured image
+
+```json
+{"errcode":"M_NOT_FOUND","error":"No backup found"}
+```
+
+
+and here, in the `docker-compose` output for synapse, you can see the requests, it is putting my machine at 100% of use; the machine running this experiment is old; but it processes a lot queries per second; this is insane!
+ 
+```
+matrix     | 2022-12-29 00:24:13,087 - synapse.access.http.8008 - 460 - INFO - GET-7481 - ::ffff:172.24.0.1 - 8008 - {@admin:localhost} Processed request: 0.021sec/0.001sec (0.003sec, 0.001sec) (0.002sec/0.009sec/6) 279B 200 "GET /_matrix/client/r0/sync?filter=0&timeout=30000&since=s6721_2122_0_1_100_1_1_29_0 HTTP/1.1" "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.0.0 Safari/537.36" [0 dbevts]
+matrix     | 2022-12-29 00:24:13,102 - synapse.access.http.8008 - 460 - INFO - GET-7482 - ::ffff:172.24.0.1 - 8008 - {@admin:localhost} Processed request: 0.019sec/0.001sec (0.004sec, 0.000sec) (0.004sec/0.008sec/6) 240B 200 "GET /_matrix/client/r0/sync?filter=1&timeout=30000&since=s6721_2122_0_1_100_1_1_29_0 HTTP/1.1" "node-fetch/1.0 (+https://github.com/bitinn/node-fetch)" [0 dbevts]
+matrix     | 2022-12-29 00:24:13,132 - synapse.access.http.8008 - 460 - INFO - GET-7484 - ::ffff:172.24.0.1 - 8008 - {@admin:localhost} Processed request: 0.022sec/0.001sec (0.008sec, 0.000sec) (0.002sec/0.012sec/6) 240B 200 "GET /_matrix/client/r0/sync?filter=1&timeout=30000&since=s6721_2122_0_1_100_1_1_29_0 HTTP/1.1" "node-fetch/1.0 (+https://github.com/bitinn/node-fetch)" [0 dbevts]
+matrix     | 2022-12-29 00:24:13,135 - synapse.access.http.8008 - 460 - INFO - GET-7485 - ::ffff:172.24.0.1 - 8008 - {@admin:localhost} Processed request: 0.018sec/0.001sec (0.007sec, 0.000sec) (0.002sec/0.008sec/6) 279B 200 "GET /_matrix/client/r0/sync?filter=0&timeout=30000&since=s6721_2122_0_1_100_1_1_29_0 HTTP/1.1" "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.0.0 Safari/537.36" [0 dbevts]
+matrix     | 2022-12-29 00:24:13,160 - synapse.access.http.8008 - 460 - INFO - GET-7486 - ::ffff:172.24.0.1 - 8008 - {@admin:localhost} Processed request: 0.022sec/0.001sec (0.007sec, 0.000sec) (0.002sec/0.013sec/6) 240B 200 "GET /_matrix/client/r0/sync?filter=1&timeout=30000&since=s6721_2122_0_1_100_1_1_29_0 HTTP/1.1" "node-fetch/1.0 (+https://github.com/bitinn/node-fetch)" [0 dbevts]
+matrix     | 2022-12-29 00:24:13,186 - synapse.access.http.8008 - 460 - INFO - GET-7487 - ::ffff:172.24.0.1 - 8008 - {@admin:localhost} Processed request: 0.021sec/0.…'''
+
+[mentions]
+endpoints = [
+    "client-server/getLoginFlows",
+    "client-server/getRoomKeysVersionCurrent",
+    "client-server/login",
+    "client-server/postRoomKeysVersion",
+    "client-server/sync",
+]

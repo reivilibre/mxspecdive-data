@@ -1,0 +1,91 @@
+repository = "element-hq/element-web"
+number = 24138
+title = "We abandon claiming OTKs from remote servers after 10s, and never retry, permenantly breaking E2EE to users on those servers."
+url = "https://github.com/element-hq/element-web/issues/24138"
+state = "closed"
+labels = [
+    "A-E2EE",
+    "O-Frequent",
+    "S-Critical",
+    "T-Defect",
+    "Team: Crypto",
+    "Z-Chronic",
+]
+author = "ara4n"
+created_at = "2023-01-02T19:01:39Z"
+updated_at = "2023-03-13T14:02:00Z"
+body = '''
+### Steps to reproduce
+
+1. @pmaier1 joins the company and gets an account on the element.io HS
+2. he sends "hello world" into the main internal room
+3. his client tries to claim 1204 OTKs with the devices in the room.
+4. 720 of these keys are on matrix.org, but the server happens to take more than 10s to respond to the /keys/claim req over federation:
+
+```
+2023-01-02 13:37:20,154 - synapse.http.matrixfederationclient - 672 - INFO - POST-380412- {POST-O-2364518} [matrix.org] Request failed: POST matrix://matrix.org/_matrix/federation/v1/user/keys/claim: ResponseNeverReceived:[CancelledError()]
+2023-01-02 13:37:20,192 - synapse.access.http.8008 - 460 - INFO - POST-380412- x.x.x.x - 8008 - {@pmaier:element.io} Processed request: 11.724sec/0.024sec (0.408sec, 0.084sec) (0.230sec/0.922sec/534) 59473B 200 "POST /_matrix/client/r0/keys/claim HTTP/1.1" "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/107.0.0.0 Safari/537.36" [0 dbevts]
+```
+
+1. As a result, his client thinks all users on matrix.org have run out of OTKs, and fails to establish Olm with them:
+
+```
+2023-01-02T13:37:08.300Z I [!kxwQeJPhRigXSZrHqf:matrix.org] Making new Olm session for KkN6tLocYJnNksFwsoxhmNWWBQhMPpw0VtEaoELoACs (@matthew:matrix.org:SDLQVFUQYD)
+...
+2023-01-02T13:37:08.396Z I [!kxwQeJPhRigXSZrHqf:matrix.org] Claiming one-time keys for 1204 devices
+2023-01-02T13:37:20.202Z I [!kxwQeJPhRigXSZrHqf:matrix.org] Claimed one-time keys for 1204 devices
+...
+2023-01-02T13:37:20.254Z W [!kxwQeJPhRigXSZrHqf:matrix.org] No one-time keys (alg=signed_curve25519) for device @matthew:matrix.org:SDLQVFUQYD"
+...
+2023-01-02T13:37:22.089Z I Notifying 720 devices we failed to create Olm sessions in !kxw...:matrix.org
+```
+
+1. The client never retries; all the users on matrix.org see UTDs.
+
+### Outcome
+
+#### What did you expect?
+
+* \[x\] We should distinguish between running out of OTKs, versus a remote OTK claim timing out.
+* apparently we do in the `failures` field. but we're not using it to retry.
+* \[ \] The client should retry claiming the OTKs with a longer timeout and retry setting up Olm and sending the megolm keys in the bg if the remote OTK claim times out.
+* \[ \] at the least we should try setting up Olm when the user next sends a message, but in practice that isn't happening either.
+* \[ \] We could also split up the key claim request into smaller batches, as trying to claim 720 keys could easily take more than 10s on a busy server.
+* \[ \] The `m.room_key.withheld` to-device messages informing the target devices that the reason for the UTD was "no OTKS" got discarded by the receiving clients, otherwise debugging would have been way easier.
+
+I suspect the same misbehaviour could be happening with /keys/query?
+
+#### What happened instead?
+
+A really nasty avoidable class of UISI, and yet another instance where we don't retry reqs atomically.
+
+### Operating system
+
+Linux
+
+### Browser information
+
+Chrome 107.0
+
+### URL for webapp
+
+*No response*
+
+### Application version
+
+1.11.17
+
+### Homeserver
+
+element.io
+
+### Will you send logs?
+
+Yes'''
+
+[mentions]
+endpoints = [
+    "client-server/claimKeys",
+    "server-server/claimUserEncryptionKeys",
+]
+events = ["m.room_key.withheld"]
