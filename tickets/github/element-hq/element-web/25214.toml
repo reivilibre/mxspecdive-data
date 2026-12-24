@@ -1,0 +1,43 @@
+repository = "element-hq/element-web"
+number = 25214
+title = "Element-R: one-time-keys processing is racy"
+url = "https://github.com/element-hq/element-web/issues/25214"
+state = "closed"
+labels = [
+    "A-Element-R",
+    "T-Defect",
+]
+author = "richvdh"
+created_at = "2023-04-26T18:39:55Z"
+updated_at = "2023-04-27T10:40:09Z"
+body = """
+I sometimes see the following being logged:
+
+```
+19:35:03.528 OutgoingRequestProcessor.ts:109 rust-crypto: successfully made HTTP request: POST /_matrix/client/v3/keys/upload
+19:35:03.532 matrix_sdk_crypto_js.js:6371 DEBUG crates/matrix-sdk-crypto/src/olm/account.rs:614 Updated uploaded one-time key count 0 -> 50.
+19:35:03.578 matrix_sdk_crypto_js.js:6371 DEBUG crates/matrix-sdk-crypto/src/olm/account.rs:614 Updated uploaded one-time key count 50 -> 0.
+19:35:03.751 OutgoingRequestProcessor.ts:109 rust-crypto: successfully made HTTP request: POST /_matrix/client/v3/keys/signatures/upload
+19:35:03.816 matrix_sdk_crypto_js.js:6371 DEBUG crates/matrix-sdk-crypto/src/olm/account.rs:614 Updated uploaded one-time key count 0 -> 50.
+19:35:03.853 OutgoingRequestProcessor.ts:109 rust-crypto: successfully made HTTP request: POST /_matrix/client/v3/keys/upload
+19:35:03.854 matrix_sdk_crypto_js.js:6371 DEBUG crates/matrix-sdk-crypto/src/olm/account.rs:614 Updated uploaded one-time key count 50 -> 100.
+19:35:03.894 matrix_sdk_crypto_js.js:6371 DEBUG crates/matrix-sdk-crypto/src/olm/account.rs:614 Updated uploaded one-time key count 100 -> 50.
+19:35:34.057 matrix_sdk_crypto_js.js:6371 DEBUG crates/matrix-sdk-crypto/src/olm/account.rs:614 Updated uploaded one-time key count 50 -> 100.
+```
+
+Note the flapping of the one-time-key-count (and the fact we end up at 100).
+
+I think what's happening is that the `/upload` request is being made *in parallel* with a sync request:
+
+ * We start a /sync request
+ * We do an /upload request, which completes, and sets the count to 50
+ * We process the response to the /sync request, which has a count of 0
+ * That resets the count, and we do another /upload request
+
+... I think all that is needed is to make `processSyncResponse` `await` when it calls `processKeyCounts`."""
+
+[mentions]
+endpoints = [
+    "client-server/uploadCrossSigningSignatures",
+    "client-server/uploadKeys",
+]
