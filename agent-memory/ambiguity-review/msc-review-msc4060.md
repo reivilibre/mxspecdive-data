@@ -1,0 +1,10 @@
+---
+tags:
+- msc_review
+- msc4060
+- spec_dive
+- msd
+---
+- MSC4060 (Accept room rules before speaking) reviewed 2026-12-24: /work/out/ambiguities.toml has 16 entries, all resolved=false (out/ was empty, no previous.toml). High: acceptance mechanism is a TODO with 3 options; where/if acceptance is stored (state vs timeline vs client-local) undefined, blocking bots/servers from reading it; server enforcement mechanism and federation behaviour undefined; editing the rules invalidates acceptances ambiguously. Medium: unstable prefix for acceptance missing; no event schema and no `m.text` content type in spec v1.20; no error code/status for unaccepted send; exceptions list wording; redacted/malformed rules event handling. Low: unstable type naming, bot redaction, stripped state (invites/knocks), future role-based bypass, no size/count limits, room version/auth powers, rate limits/client capability.
+- Spec v1.20 facts used: `m.text` exists only as a property of the `m.topic` content block (`data/event-schemas/schema/components/m_text_content_block.yaml`; no MSC1767/Extensible Events types); `m.room.topic.yaml` nests `m.text` under `m.topic`; redaction v11 keep-list has no `m.room.rules` entry, so redaction clears all content; stripped-state list (_index.md ~L3333) lacks m.room.rules; auth rules have no m.room.rules case so it falls to state_default (50); room versions up to v12; no widget API module in spec.
+- Pitfall: `tomllib.load(open(p,"rb"))`; validate `any(q in l for l in open('/work/msc.md').read().splitlines())`. Editing quote lines via python heredoc with nested quotes repeatedly broke the file; final safe approach: build TOML with json.dumps per value and pick quotes as a single physical msc.md line (strip indentation for JSON example lines). Lines only wrap at ~80 chars, so long prose sentences fail whole; use a single wrapped line fragment.
