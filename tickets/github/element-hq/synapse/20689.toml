@@ -1,0 +1,48 @@
+repository = "element-hq/synapse"
+number = 20689
+title = "Workers can silently skip replication rows when a writer's outbound Redis connection drops"
+url = "https://github.com/element-hq/synapse/issues/20689"
+state = "open"
+labels = []
+author = "suirindo"
+created_at = "2026-12-24T05:52:22Z"
+updated_at = "2026-12-24T05:58:40Z"
+body = """
+I found this by reading the code (develop at 5c580eb4, txredisapi 1.4.12). I have not run Synapse and have not seen this on a live server.
+
+A worker reads replication on one Redis connection and publishes on another. If only the publishing connection breaks, the rows that were in flight are lost, and nothing notices:
+
+1. `Stream.get_updates` moves `last_token` forward before the rows are published (`replication/tcp/streams/_base.py:213-216`).
+2. `RedisSubscriber.send_command` publishes in a background process on the outbound connection (`replication/tcp/redis.py:241-281`). When that connection is lost, txredisapi fails every PUBLISH still waiting for a reply ("Lost connection", or a timeout after 30s). The failure is only logged.
+3. Positions are announced again when a *subscriber* connects (`redis.py:173`) or when someone sends `REPLICATE`. Reconnecting the outbound connection does neither.
+4. The next RDATA goes out on the new connection. `_process_rdata` accepts any token above the current one (`handler.py:617-626`). RDATA has no previous token, so the receiver cannot see the gap. It moves past the lost row and never fetches it.
+
+Example with `to_device`, all workers at 10:
+
+| step | writer | sync worker |
+|---|---|---|
+| 1 | commits 11 for Alice, publishes RDATA 11 | |
+| 2 | outbound connection drops, PUBLISH fails, one log line | still at 10 |
+| 3 | commits 12 for Bob, publishes RDATA 12 | moves to 12 |
+| 4 | | `has_entity_changed(alice, 10)` is false, so /sync returns nothing and a token at 12 |
+
+Alice's message is in `device_inbox` but is never sent to her device. If it carried a room key, she cannot decrypt. The same applies to the other streams, for example a lost row on `caches` leaves a stale cache on every other worker.
+
+If the subscriber connections drop too (a Redis restart, for example), the current code recovers, because the next POSITION shows the gap.
+
+This is not the same as #19795: that report shows an empty POSITION, which this path would not produce. The effect for the user is the same.
+
+**How to spot it in logs:** `Background process 'send-cmd' threw an exception` on a writer, with no `Lost connection to redis` at the same time on that writer.
+
+**Possible fixes.** I checked these in a small model that tries every pattern of lost messages for four rows:
+
+- Send POSITION again after a failed publish: not enough. A later RDATA can get there first.
+- Send a POSITION before each RDATA as a separate message: not enough. Both can be lost together.
+- Put the previous token in RDATA: works, but changes the wire format, so it matters for rolling upgrades.
+- Hold back later rows of that stream until the publish has been answered, and send POSITION first if it failed: works without a format change, costs a round trip per batch.
+
+I can share the model (about 60 lines of plain Python) or try a test for `tests/replication/tcp` if one of these directions suits you.
+
+Prepared with AI assistance."""
+
+[mentions]
