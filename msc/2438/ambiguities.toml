@@ -1,0 +1,271 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-24T11:04:22Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:38457350b31ad52ee95002a834a54a2ec90da99050bf2c94a9749620099f588e"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "appservice-erase-failure-codes"
+title = "Application-service erase endpoint defines no errors or authentication"
+category = "missing-error"
+severity = "medium"
+description = "`POST /_matrix/app/v1/users/erase` defines only the 200 response. The MSC does not say what an application service returns if it cannot erase the data (500? 404? 403?), what happens when `user_id` is malformed (a 400 with `M_INVALID_PARAM` or `M_BAD_JSON`), or how the endpoint is authenticated — other application-service endpoints use the `hs_token` query parameter or `Authorization: Bearer`, but this endpoint is specified without the access-token requirement that applies to the rest of `/_matrix/app/v1`. A homeserver that treats any non-200 as a fatal deactivation error, and an application service that returns `204 No Content` for an empty body, will not interoperate. The error contract and authentication requirement should be stated."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2438/text.md"
+heading = "proposal"
+prefix = "on about this user as possible. "
+exact = """
+Upon successfully
+acknowledging the request, the application service should return a `200 OK`
+with an empty JSON body."""
+suffix = """
+
+
+Example response:
+
+```
+{}
+```
+"""
+start = 3383
+
+[[ambiguity]]
+id = "erased-response-field-ambiguity"
+title = "`erased` response field is undefined"
+category = "unclear-wording"
+severity = "medium"
+description = "The response adds an `erased` boolean, but the MSC explicitly leaves open whether it reports success on the local homeserver or across all of federation, and whether a local failure should fail the whole request instead. It is also unclear what value is returned when `erase` is `false` (is the field omitted, always present, or `false`?), and which value is used when the deactivation itself succeeded but erasure did not. Clients cannot implement a meaningful error message or retry, and two homeservers will return different values for the same user. The MSC should fix the field's meaning (for example 'true once local erasure has completed; false otherwise') and whether it is required."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2438/text.md"
+heading = "proposal"
+prefix = """
+ccess",
+  "erased": true
+}
+```
+
+"""
+exact = """
+The `erased` field in the response is to allow the client to know whether the
+erasure was successful in relation to the deactivation."""
+suffix = """
+ At this time the
+author is unsu"""
+start = 1599
+
+[[ambiguity]]
+id = "eraser-idempotency-and-replay"
+title = "No idempotency or replay rules for repeated erase requests"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The federation endpoint accepts the same `user_id` repeatedly — for example because the user retries deactivation, or because the homeserver retries the request to a remote server it believes was offline ('ideally retrying for a while'). The MSC does not say whether a remote server must accept a repeat request, return an error, or ignore it; whether repeated erasure is observable (e.g. a second 200 versus a 404-style response); or whether the requesting server is expected to remember which servers it already contacted. Two homeservers may differ, leaving the sender unable to tell success from failure and unable to decide whether to retry. The MSC should make the operation idempotent (a repeated valid request returns success) and say so."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2438/text.md"
+heading = "alternatives"
+prefix = """
+ request to another homeserver
+("""
+exact = "ideally retrying for a while if the other homeserver is currently offline"
+suffix = """
+),
+which could potentially fail """
+start = 4151
+
+[[ambiguity]]
+id = "federation-erase-auth-and-origin"
+title = "Federation erase request has no authentication or origin information"
+category = "undefined-behaviour"
+severity = "high"
+description = "The proposal requires federation requests to `/_matrix/federation/v1/user/erase` to be authenticated as coming from the user's own homeserver ('erasure requests for a given user should only be allowed from the homeserver the user belongs to. If this isn't the case, the other homeserver should respond with a `403 M_FORBIDDEN`'), but the request schema has only `user_id`. An implementer following the MSC cannot tell whether: (a) the receiving server should extract the sender from the existing federation request signing / `Authorization: X-Matrix` handshake and compare its server name with the domain part of `user_id`; (b) the origin should be a new explicit field; or (c) the request should be sent as the user via a client-authenticated flow. Nor does the MSC say how to answer when the request is unsigned (currently the receiving server has no origin to compare, so returning 403 is a guess) or when the sending server's domain does not match the `user_id` domain. Without a defined rule, two conforming implementations will disagree on whether a valid-looking request is authorised, and a server could accept forged erasure requests from any other homeserver, forcing deletion of data belonging to users it does not host."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2438/text.md"
+heading = "proposal"
+prefix = """
+
+Example response:
+
+```
+{}
+```
+
+"""
+exact = """
+It should be noted here that erasure requests for a given user should only be
+allowed from the homeserver the user belongs to. If this isn't the case, the
+other homeserver should respond with a `403 M_FORBIDDEN`."""
+suffix = """
+
+
+For all application services, """
+start = 2755
+
+[[ambiguity]]
+id = "federation-erase-body-validation"
+title = "No validation rules or error codes for `user_id` on federated erase"
+category = "missing-error"
+severity = "low"
+description = "The federation endpoint takes `user_id` as a free-form string but the MSC gives no rules for invalid values: whether a syntactically invalid user ID is `400 M_INVALID_PARAM`, `M_BAD_JSON` or `403 M_FORBIDDEN`; whether `user_id` that is valid but belongs to a server other than the sender gets the same 403 as a mismatched domain; and whether a missing body or field has a specific error. Implementers have to invent codes, and a sender retrying on one code but not another will behave differently against different servers."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2438/text.md"
+heading = "proposal"
+prefix = """
+x/federation/v1/user/erase
+
+{
+  """
+exact = '"user_id": "@bob:example.com"'
+suffix = """
+
+}
+```
+
+Example response:
+
+```
+{"""
+start = 2687
+
+[[ambiguity]]
+id = "federation-erase-response-semantics"
+title = "Federated erase response does not define partial failure"
+category = "undefined-behaviour"
+severity = "medium"
+description = "For the application-service endpoint the MSC requires `200 OK` with an empty JSON body only 'upon successfully acknowledging the request', but for the federation endpoint it merely shows `{}` as the example response and never defines the status codes or the meaning of a 200. It does not say whether a receiving homeserver that could not erase some data should return `200` (and let the sender treat it as done), `500 M_UNKNOWN`, or a structured partial-success object, nor whether the sending homeserver should include the result in its `erased` field. Two servers will therefore disagree on whether a response means 'erased everything' or merely 'request received'. The MSC should define the success and failure responses for the federation endpoint."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2438/text.md"
+heading = "proposal"
+prefix = """
+_id": "@bob:example.com"
+}
+```
+
+"""
+exact = """
+Example response:
+
+```
+{}
+```"""
+suffix = """
+
+
+It should be noted here that e"""
+start = 2724
+
+[[ambiguity]]
+id = "federation-recipient-selection"
+title = "Which servers receive a federated erase request is undefined"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The homeserver should 'forward it to every homeserver it believes could also contain that user's data', but the MSC gives no criteria for 'believes'. A server could use the user's room membership, the servers it has ever received events from, all known servers in the room's `m.room.member` history, or only currently joined servers; each list produces different recipients. It is also unclear whether the request goes to servers of users who have left or were only ever invited, whether it is sent to application services registered on remote servers via their own endpoint, and whether the sending homeserver must report to the requester which servers failed or did not respond. Because the endpoint's behaviour is deliberately left as an implementation detail here, implementations will diverge in coverage of the 'best effort' and leave users with inconsistent erasure."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2438/text.md"
+heading = "proposal"
+prefix = """
+ages) pertaining to this user.
+
+"""
+exact = """
+Upon receiving this request, the homeserver should forward it to every
+homeserver it believes could also contain that user's data. How it does so is
+left as an implementation detail."""
+suffix = " Once it's decided, the request "
+start = 2321
+
+[[ambiguity]]
+id = "identity-server-erasure-undecided"
+title = "Identity-server erasure requirement is left as an open question"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The only mention of identity servers is an unanswered question: '(is reusing unbind enough, or do we need a separate endpoint to delete the db rows?)'. As written, the MSC requires nothing of implementations for identity servers, even though the introduction lists Identity Servers among the services with user data and the `erase` flag promises to erase 'as much of the rest of the federation as it can'. A homeserver cannot know whether deactivation should call the existing unbind endpoints (which only remove 3PID associations and not hashes or other data) or wait for a new endpoint that is never specified. The MSC should decide and specify the expectation for identity servers, or explicitly state that identity-server erasure is out of scope."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2438/text.md"
+heading = "proposal"
+prefix = """
+
+Example response:
+
+```
+{}
+```
+
+"""
+exact = """
+For identity servers... (is reusing unbind enough, or do we need a separate
+endpoint to delete the db rows?)."""
+suffix = """
+
+
+## Potential issues
+
+As we liv"""
+start = 3534
+
+[[ambiguity]]
+id = "local-erasure-failure-handling"
+title = "Behaviour when local erasure fails is undecided"
+category = "missing-error"
+severity = "medium"
+description = "The MSC asks whether the request should 'just fail the request entirely if local user erase was unsuccessful' but does not answer. As a result there is no defined HTTP error for a failed local erasure (e.g. `500 M_UNKNOWN` versus a 200 with `erased: false`), no ordering rule for whether federation requests go out before or after local erasure, and no statement on whether a failed erasure prevents the deactivation itself from succeeding. Implementations will choose different failure semantics and clients cannot decide whether deactivation actually happened. The MSC should say what error is returned when erasure cannot be performed locally."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2438/text.md"
+heading = "proposal"
+prefix = """
+ across the global federation
+* """
+exact = """
+Whether we should just fail the request entirely if local user erase was
+  unsuccessful"""
+suffix = """
+
+
+A call to this endpoint from t"""
+start = 1925
+
+[[ambiguity]]
+id = "request-body-required-false"
+title = "Federated erase request body marked `required: true`"
+category = "missing-schema"
+severity = "high"
+description = """The example shows `{ "user_id": "@bob:example.com" }` as the request body of `/_matrix/federation/v1/user/erase`, yet the sentence describing it — 'It contains a single, required field `user_id`' — literally says the body itself is required. The same problem exists for `POST /_matrix/app/v1/users/erase`: the text says 'It contains a single, required field `user_id`' rather than 'The body must contain `user_id`'. An implementer cannot tell whether an empty body is a malformed request (`400 M_NOT_JSON`/`M_BAD_JSON`) or simply a missing field; clients and servers that read 'required' as applying to the body will reject requests the other side considers valid, or validate the field as optional. The MSC should make clear that the JSON body is required and that only its `user_id` property is required, and state the error for a missing or malformed body."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2438/text.md"
+heading = "proposal"
+prefix = "T /_matrix/app/v1/users/erase`. "
+exact = """
+It contains a
+single, required field `user_id`, which is the user ID to erase identifying
+data of."""
+suffix = """
+
+
+Example request:
+
+```
+{
+  "use"""
+start = 3096
