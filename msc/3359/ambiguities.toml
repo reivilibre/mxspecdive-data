@@ -1,0 +1,210 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-24T11:02:39Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:c2e3c85b759faf062b3ec1c293d5de793b5f232114ad378ad2bf33c95b78b45f"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "jitter-absent-from-pusher-data"
+title = "Jitter is added to the pusher data object the spec says must be forwarded to the push gateway"
+category = "contradiction"
+severity = "medium"
+description = """The MSC places `jitter` inside the existing `data` (PusherData) object on `POST /_matrix/client/v3/pushers/set` and says it "is not to be added to the actual push payload being sent to push gateways". However, the current spec requires servers to forward "the entire content including `format` and any custom keys but excluding `url`" of `data` to `/_matrix/push/v1/notify` (and `GET /pushers` returns `data`). A server implementing the spec verbatim would forward `jitter` to the push gateway, which the MSC says must not happen; a server following the MSC's intent must make an exception to the forwarding rule. Either way the MSC does not say whether `jitter` is a custom key that is omitted or stripped, nor whether it should appear in the `GET /pushers` response. The two readings differ in the bytes sent to the push gateway, so gateways cannot rely on either."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3359/text.md"
+heading = "proposal"
+prefix = """
+ced for pushers of kind `http`.
+"""
+exact = "This field is not to be added to the actual push payload being sent to push gateways."
+suffix = """
+
+It is an integer and denotes th"""
+start = 1086
+
+[[ambiguity]]
+id = "jitter-interaction-with-retry"
+title = "Jitter interaction with retries and existing retry/backoff behaviour is not addressed"
+category = "undefined-behaviour"
+severity = "low"
+description = "The MSC does not say whether the random delay is applied once per push or re-drawn on each retry of a failed push gateway request, nor whether it is added on top of any existing delay/backoff. If re-drawn on retry, a failing gateway sees a different timing pattern; if applied only once, repeated delivery attempts for a busy pusher cluster in time. The push gateway spec already specifies retry behaviour (e.g. on 400/413 responses), and the MSC leaves the combination undefined."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3359/text.md"
+heading = "proposal"
+prefix = """
+ and the provided `jitter`, and
+"""
+exact = "delay the push message by that many milliseconds."
+suffix = """
+
+
+### What this MSC does and doe"""
+start = 2179
+
+[[ambiguity]]
+id = "jitter-only-http-pushers"
+title = "Behaviour of jitter on non-http pushers, and missing schema update"
+category = "missing-schema"
+severity = "low"
+description = "The MSC introduces `jitter` only for pushers of kind `http`, but does not say what happens if a client supplies `jitter` in `data` for an `email` pusher (reject, ignore, store), nor does it update the `PusherData` schema in the OpenAPI document (`/data/api/client-server/pusher.yaml`): the schema still documents only `url` and `format`, so a client generating code from it would not know `jitter` exists. The `GET /pushers` response schema likewise does not include `jitter`, even though the homeserver now stores it per pusher."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3359/text.md"
+heading = "proposal"
+prefix = """
+nd less accurate.
+
+## Proposal
+
+"""
+exact = "A new pusher data field, `jitter`, is introduced for pushers of kind `http`."
+suffix = """
+
+This field is not to be added t"""
+start = 1009
+
+[[ambiguity]]
+id = "jitter-queueing-ordering"
+title = "Ordering and queueing of delayed pushes is not specified"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC introduces a per-push delay (up to `jitter` milliseconds) but says nothing about how a homeserver should schedule delayed pushes. Implementations could delay in a per-pusher FIFO queue (preserving order, but each push waits behind the previous one), delay each push independently on a timer (allowing later pushes to overtake earlier ones), or delay inside the request handler (tying up a worker). The MSC also gives no guidance on what happens to already-delayed pushes when the pusher is modified or deleted. These choices affect user-visible ordering and server load, and are observable by push gateways."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3359/text.md"
+heading = "proposal"
+prefix = """
+0
+  },
+  "append": false
+}
+```
+
+"""
+exact = """
+Before sending out a push notification to the provided http endpoint the server
+must then create a random integer between 0 and the provided `jitter`, and
+delay the push message by that many milliseconds."""
+suffix = """
+
+
+### What this MSC does and doe"""
+start = 2024
+
+[[ambiguity]]
+id = "jitter-range-validation"
+title = "No upper bound, minimum, or validation behaviour for jitter"
+category = "missing-limit"
+severity = "medium"
+description = 'The MSC defines `jitter` only as "an integer" denoting a maximum delay in milliseconds, with no maximum value and no statement of what a server does with a negative value, a non-integer (e.g. `1500.5`), a non-numeric value, or an unreasonably large value (e.g. days, which would make push notifications effectively never delivered). The endpoint returns 400 with `M_INVALID_PARAM`/`M_BAD_JSON` for invalid pusher values, but the MSC does not say which error is expected for an invalid `jitter` or whether the server should clamp rather than reject. A server that rejects a value another server accepts, or clamps differently, gives clients different observable behaviour, and there is no basis for capping the delay at all.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3359/text.md"
+heading = "proposal"
+prefix = """
+ad being sent to push gateways.
+"""
+exact = """
+It is an integer and denotes the maximum random delay of each push frame being
+pushed out, in milliseconds."""
+suffix = " A value of `0` or absence of th"
+start = 1172
+
+[[ambiguity]]
+id = "jitter-selection-distribution"
+title = "Inclusive bounds and distribution of the random jitter are not specified"
+category = "unclear-wording"
+severity = "low"
+description = 'The MSC says the server must "create a random integer between 0 and the provided `jitter`" without saying whether the upper bound is inclusive, whether the distribution should be uniform over `[0, jitter]` (the appendix assumes a uniform `d_x ∈ [0, t_jitter]`), or whether each push gets a fresh independent value. A server choosing a non-uniform distribution, reusing one value, or excluding `jitter` itself would still satisfy the sentence but would not provide the denial-of-profiling property the appendix derives. This mostly matters for the privacy goal, not interoperability.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3359/text.md"
+heading = "proposal"
+prefix = """
+ovided http endpoint the server
+"""
+exact = """
+must then create a random integer between 0 and the provided `jitter`, and
+delay the push message by that many milliseconds."""
+suffix = """
+
+
+### What this MSC does and doe"""
+start = 2104
+
+[[ambiguity]]
+id = "jitter-update-semantics"
+title = "Unclear whether a pushers/set without jitter resets the stored delay"
+category = "undefined-behaviour"
+severity = "medium"
+description = 'A pusher is identified by `app_id` and `pushkey`, and setting it again with the same pair updates the existing pusher; the MSC does not say whether `jitter` is replaced wholesale on each set (like the rest of `data`) or is a sticky property retained when the field is absent from a later `pushers/set`. Since "absence of the field disables this delay", a client that re-registers a pusher with the same `app_id`/`pushkey` (e.g. to update `lang` or `url`) but omits `jitter` would, under one reading, silently turn off delayed push, and under the other keep the old delay. It is also unclear whether a deletion (`kind: null`) or a set with no `data` is affected. Servers and clients can reasonably implement either.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3359/text.md"
+heading = "proposal"
+prefix = """
+ng
+pushed out, in milliseconds. """
+exact = "A value of `0` or absence of the field disables this"
+suffix = """
+
+delay. As such, setting a pushe"""
+start = 1280
+
+[[ambiguity]]
+id = "push-frame-versus-notification-wording"
+title = "Terminology 'push frame' is undefined and the delay scope is ambiguous"
+category = "unclear-wording"
+severity = "low"
+description = 'The MSC says the delay applies to each "push frame being pushed out". The current specification and push gateway describe push notifications sent as one HTTP request per `/_matrix/push/v1/notify` call, with the payload possibly containing many notifications; "frame" is not a defined term. An implementer could read the delay as applying once per HTTP request or once per notification/event inside a batch, which for a push gateway that coalesces notifications yields different timing patterns.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3359/text.md"
+heading = "proposal"
+prefix = """
+ad being sent to push gateways.
+"""
+exact = """
+It is an integer and denotes the maximum random delay of each push frame being
+pushed out, in milliseconds."""
+suffix = " A value of `0` or absence of th"
+start = 1172
+
+[[ambiguity]]
+id = "unstable-feature-flag-naming"
+title = "Unstable feature flag does not match current naming conventions"
+category = "unclear-wording"
+severity = "low"
+description = "The MSC advertises the feature as `com.famedly.msc3359` as a bare boolean key in `unstable_features`, but the current specification's `proposals.md` says an unstable flag MUST also be vendor prefixed and gives `com.example.mscxxxx.new_login` as the example format (with a feature-name suffix). Implementers could reasonably use either the bare key or a suffixed key, so a client checking `GET /_matrix/client/versions` may not find the flag a server advertises. The MSC also does not say whether servers MUST advertise the flag at all, or only when the capability is enabled."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3359/text.md"
+heading = "unstable-prefix"
+prefix = """
+lications.
+
+## Unstable prefix
+
+"""
+exact = """
+This feature is to be advertised as an experimental feature in the `GET /_matrix/client/versions`
+response, with the key `com.famedly.msc3359` set to `true`."""
+suffix = """
+ So, the response could
+look the"""
+start = 4976
