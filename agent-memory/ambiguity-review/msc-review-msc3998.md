@@ -1,0 +1,10 @@
+---
+tags:
+- msc_review
+- msc3998
+- spec_dive
+- msd
+---
+- MSC3998 (appservice `ts` timestamp massaging on `/join` and `/knock`) reviewed 2026-12-24: /work/out/ambiguities.toml has 9 entries, all resolved=false (out/ was empty). High: no schema/type/range/errcode for `ts` (existing timestamp massaging prose in application-service-api.md L392-426 only says values not accepted by `origin_server_ts` are rejected "as a bad request"). Medium: appservice-only restriction has no defined enforcement/error; vague phrase "the event" (one call may create several events, e.g. join->knock accept, or federation template); federated `/make_join`/`/send_join`/`/make_knock`/`/send_knock` timestamp propagation unmentioned; no lower/upper bound on timestamp; security note ("timestamps are untrusted over federation") ignores that `origin_server_ts` drives state-res tie-break, signature key validity vs `valid_until_ts`, sticky expiry `min(received_ts, origin_server_ts)`, event replacement ordering. Low: `org.matrix.msc3998` / `org.matrix.msc3998.stable` flag and `org.matrix.msc3998.ts` don't follow spec vendor-prefix convention (`com.example.mscxxxx.new_login`); stable vs unstable prefix transition wording; no limits/rate-limit guidance.
+- Spec state v1.20: timestamp massaging section `content/application-service-api.md` L392-426 lists only PUT /send, /state, /delayed_event; `joining.yaml` (two paths `/rooms/{roomId}/join` and `/join/{roomIdOrAlias}`) and `knocking.yaml` list no `ts` param or schema changes; `joining.yaml` request body has `reason` and `third_party_signed`; `/join/{roomIdOrAlias}` and `/knock/{roomIdOrAlias}` `via` param added v1.12 (MSC4156). Server-server docs: joining server adds/replaces `origin_server_ts` on template before `/send_join`; `/make_join` and `/make_knock` templates include `origin_server_ts`; spec `proposals.md` L459-525 requires vendor-prefixed unstable flags/params.
+- TOML quoting: quote values must be exact single-line substrings; description strings contain `\"`; validate with tomllib.load(open(p,'rb')) and any(quote in line for line in open('/work/msc.md').read().splitlines()).
