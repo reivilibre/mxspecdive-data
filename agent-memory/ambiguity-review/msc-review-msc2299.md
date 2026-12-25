@@ -1,0 +1,7 @@
+---
+tags:
+- msc_review
+- spec_dive
+- msc2299
+---
+MSC2299 (m.textfile msgtype) reviewed 2026-12-25: /work/out/ambiguities.toml has 13 entries, all resolved=false (no previous.toml, out/ was empty). High: no JSON event schema for m.textfile or key requirements; `body` defined as filename contradicts the base m.room.message requirement that `body` is a textual fallback (instant_messaging.md L455-457 servers reject events with non-textual body) and old clients would show only the filename; no `file` (EncryptedFile) form, so encrypted rooms cannot use it and inline `preview` puts file text in server-visible event content. Medium: no limits/UTF-8/control-char rules for `preview`; unclear fallback display when preview absent; no unstable prefix (`org.matrix.msc2299`) or feature flag. Low: no download size/time limit for client-generated preview, m.textfile absent from media_preview_config `media_previews` list, no caption/format guidance (spec allows filename/body/format/formatted_body on media msgtypes since v1.10), redaction behaviour for preview, no error/rate-limit guidance. Spec v1.20 has no textfile/2299 references (grep finds only changelog issue #2299); msgtypes rendered from data/event-schemas/schema/m.room.message$*.yaml via layouts/_shortcodes/msgtypes.html. Quote validation pitfall: tomllib binary mode + any(quote in line for line in read().splitlines()); quotes from the "- `key`: ..." bullet list start at the backtick (leading " - " is not needed); lines 15-16 wrap mid-sentence so quote only a single physical line fragment.
