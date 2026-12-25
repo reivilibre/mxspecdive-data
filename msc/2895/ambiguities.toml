@@ -1,0 +1,233 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-25T10:50:37Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:9df7186d0b341dc233ae6c168a281193218143dd5479db363a58aa91e8e6fdba"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "as-and-old-endpoints-permissions"
+title = "Application Service access and permission model for the replacement endpoints"
+category = "undefined-behaviour"
+severity = "low"
+description = "Current `/joined_members` explicitly permits Application Services whose users are in the room, and `/members` has 403 semantics. The MSC replaces `/joined_members` with `/members?membership=join` and adds `/rooms`, but does not state whether the AS exception and the 'previously a member' semantics of `/members` still apply to `/rooms`, whether `/rooms` requires no room membership (it lists rooms the user is in), or what `/rooms` returns for another user's rooms/impersonation. Without this, AS implementations could lose access or get different results."
+
+[[ambiguity]]
+id = "endpoint-path-rooms-vs-joined-rooms"
+title = "New /rooms path is undefined: overloading the existing /rooms directory endpoint"
+category = "contradiction"
+severity = "medium"
+description = "Option 1 proposes a new endpoint `GET /_matrix/client/r0/rooms?membership=...` returning the user's rooms by membership. The client-server API path `/rooms` is not available as a base (rooms live at `/rooms/{roomId}/...`), while `GET /_matrix/client/v3/rooms` today is the room directory `getPublicRooms` endpoint with different query parameters and response shape. The MSC never names the new path (e.g. `/joined_rooms` replacements such as `/memberships` or `/rooms?` under a distinct prefix) nor what happens to the existing room directory endpoint, so an implementer cannot tell whether to alter the directory endpoint, add a sibling path, or how to route the two. The example `GET /_matrix/client/r0/rooms` in the third example is therefore impossible to implement as written without a routing conflict."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2895/text.md"
+heading = "option-1-query-string"
+prefix = """
+egardless of membership state.
+
+"""
+exact = "To compliment the `/members` endpoint, a new endpoint should be added to query the rooms for the"
+suffix = """
+
+user. This uses the same style """
+start = 2243
+
+[[ambiguity]]
+id = "error-codes-status-for-invalid-membership"
+title = "No error responses defined for invalid membership values or filters"
+category = "missing-error"
+severity = "low"
+description = "Neither Option 1 nor 2 specifies the HTTP status or `errcode` for an unknown membership value (e.g. `membership=foo`), a malformed filter JSON, an unsupported filter field, or a limit of zero/negative. Existing `/members` simply documents its enum with no error. Without a defined error, servers may return 400 `M_INVALID_PARAM`, 400 `M_BAD_JSON`, or silently ignore and return all members, leaving clients unable to tell a rejected filter from an unfiltered response."
+
+[[ambiguity]]
+id = "filter-limit-no-maximum"
+title = "Filter limit has 'no limit' default with no maximum or pagination"
+category = "missing-limit"
+severity = "medium"
+description = """Option 2's filter example specifies `"limit": 5, // The maximum number of items to return. Defaults to no limit.` There is no maximum, no pagination token (`next_batch`/`start`) in any response example, and no ordering defined for the returned members/rooms when truncation occurs. A large room or an account with many rooms would produce unbounded responses and clients could not tell which results were dropped, nor request the rest. This differs from `/members` today, which also has no pagination but at least returns all; the MSC's `limit` introduces silent truncation without a cursor."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2895/text.md"
+heading = "option-2-filter"
+prefix = """
+:
+
+```json5
+{
+   "limit": 5, // """
+exact = "The maximum number of items to return. Defaults to no limit."
+suffix = """
+
+
+   // These only apply when fe"""
+start = 4069
+
+[[ambiguity]]
+id = "filter-object-not-a-room-event-filter"
+title = "Reusing RoomEventFilter for non-event data is ill-defined"
+category = "unclear-wording"
+severity = "medium"
+description = "Option 2 says the filter would be 'a `RoomEventFilter`' and copies fields like `types`, `not_types`, `contains_url` that 'are ignored'. But `RoomEventFilter` is defined for `/messages`/`/sync` event filtering and is usually supplied to `POST /user/{userId}/filter` and referenced by a `filter_id`. The MSC does not say how the filter is passed to the GET endpoints (as a JSON query parameter? URL-encoded? a `filter` parameter? a filter ID?), how large it may be, nor whether `/members` and `/rooms` share a filter ID namespace with `/sync` filters. Since the new `membership` field is not part of the existing `RoomEventFilter` schema, clients using filter IDs would not know whether servers accept it."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2895/text.md"
+heading = "option-2-filter"
+prefix = "es` works, this filter would be "
+exact = "a `RoomEventFilter` instead of having all the available options"
+suffix = ". Additionally, the filter would"
+start = 3793
+
+[[ambiguity]]
+id = "filter-rooms-senders-applicability"
+title = "Filter fields applied to the wrong endpoint"
+category = "unclear-wording"
+severity = "low"
+description = "The Option 2 filter mixes fields that 'only apply when fetching members in a room' (`senders`, `not_senders`) and fields that 'only apply when fetching rooms' (`rooms`, `not_rooms`) in one schema. The MSC does not say whether sending a members-only field to `/rooms` (or rooms-only field to `/members`) is an error, is ignored, or changes semantics; nor whether `senders` matches the member's user ID (the field name suggests event sender) or whether `rooms` in a `/members` request filters by room ID as a no-op. Servers could return 400 or silently ignore, breaking clients."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2895/text.md"
+heading = "option-2-filter"
+prefix = """
+n. Defaults to no limit.
+
+   // """
+exact = "These only apply when fetching members in a room"
+suffix = """
+
+   "senders": ["*"],
+   "not_se"""
+start = 4137
+
+[[ambiguity]]
+id = "membership-on-joined-members"
+title = "Deprecated /joined_members gets no replacement semantics or deprecation detail"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The proposal says `/joined_members` and `/joined_rooms` are to be deprecated and `/joined_members` is replaced by filtering `/members` on joined membership. It does not say whether the deprecated endpoints must keep working, gain the filter parameters, emit deprecation warnings (as other deprecated endpoints do via `M_UNRECOGNIZED`/`M_*` notes), or how a client transitions. It also does not reconcile that `/joined_members` returns a map of MXIDs to member info objects in a different shape from `/members`'s event list, so clients cannot map the response. `joined_members` is documented as the efficient Application Service endpoint; the MSC gives no equivalent efficient path for an AS that filters `/members`, nor whether `/joined_members` can be removed."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2895/text.md"
+heading = "proposal"
+prefix = """
+erver doing more.
+
+## Proposal
+
+"""
+exact = "This proposal calls for both `/joined_members` and `/joined_rooms` to be deprecated."
+suffix = """
+ The
+deprecation is to be couple"""
+start = 1291
+
+[[ambiguity]]
+id = "memberships-and-not-memberships-conflict"
+title = "Membership filter semantics versus existing membership/not_membership parameters"
+category = "undefined-behaviour"
+severity = "medium"
+description = "`/members` already has a single `membership` query parameter and a `not_membership` parameter (see /spec rooms.yaml). Option 1 adds a repeatable `membership` parameter without saying what happens to `not_membership`, how the new repeatable `membership` interacts with it, or whether the existing `membership` value set (join, invite, knock, leave, ban) is reused (knock is not in the MSC's examples). It also does not state whether a room's membership in the new `/rooms` endpoint means the caller's own membership, and what happens to rooms the caller has never been in (leave is listed in the no-parameter example, implying rooms the user left are returned; but `/joined_rooms` only returns joined rooms, so the deprecation changes semantics)."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2895/text.md"
+heading = "option-1-query-string"
+prefix = """
+embers` endpoint. The parameter
+"""
+exact = "filters the membership list of the room such that only members with a matching `membership` are"
+suffix = """
+
+returned. The parameter can be """
+start = 1795
+
+[[ambiguity]]
+id = "multiple-options-not-chosen"
+title = "Three mutually exclusive options are presented without a decision"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The proposal lists Option 1 (query string), Option 2 (RoomEventFilter-style JSON filter) and Option 3 (filter on `/state` and `/context`) as alternatives but does not state which is adopted. They differ in wire format, parameter names, defaults, and which endpoints change. Option 2 proposes a `limit` defaulting to 'no limit' with a filter object passed how (query `filter=...` JSON, or `filter_id` from `/sync`?) — the MSC does not say. Option 3's `/context` filter for historical members is also left open. An implementer cannot build interoperable clients/servers until one option is picked, since the request/response formats are incompatible. If this is intentional as a discussion document it still leaves the specification change undefined."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2895/text.md"
+heading = "proposal"
+prefix = """
+s` endpoint. Both endpoints
+are """
+exact = "proposed to get some way to filter based upon membership, as outlined in the options below"
+suffix = """
+.
+
+### Option 1: Query string
+
+A"""
+start = 1579
+
+[[ambiguity]]
+id = "repeated-membership-param-encoding"
+title = "Repeated query parameter semantics and encoding left to RFC 3986 ambiguity"
+category = "unclear-wording"
+severity = "low"
+description = "The MSC rejects comma-separated and JSON-encoded values and instead specifies repeated `membership=join&membership=invite` keys, but explicitly notes that this relies on undefined behaviour in RFC 3986 and is not yet used in the Matrix spec. It does not define the precedence between repeated keys and the filter-object form in Option 2, nor the server behaviour when a repeated parameter is combined with a single one, nor what an invalid membership value (e.g. `membership=foo`) should return (400 `M_INVALID_PARAM` vs ignore). Implementers using strict query parsers (which may keep only the first or last value) would silently return wrong subsets."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2895/text.md"
+heading = "option-1-query-string"
+prefix = """
+hing `membership` are
+returned. """
+exact = "The parameter can be supplied multiple times to filter on multiple membership states."
+suffix = """
+ For
+example, the request could """
+start = 1901
+
+[[ambiguity]]
+id = "rooms-response-membership-history"
+title = "What 'membership' means for rooms with multiple/left states and invites"
+category = "undefined-behaviour"
+severity = "low"
+description = "The `/rooms` example returns a single `membership` per room ID. A room can have a current membership plus a pending invite, a previous leave or ban, or an invited-then-left sequence; it is not stated whether the returned value is the current `m.room.member` state of the caller, the last event, or whether a room appears with multiple entries. Nor is the behaviour for knocked rooms (knock state) defined, although the existing `/joined_rooms` and membership enum include knock. Clients displaying the list could diverge on whether a user who was invited and then banned shows once as 'ban' or twice."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2895/text.md"
+heading = "option-1-query-string"
+prefix = " using this endpoint are below. "
+exact = "The `rooms` field is an object where the key is a"
+suffix = """
+
+room ID and the value is inform"""
+start = 2479
+
+[[ambiguity]]
+id = "state-and-context-historical-filter-undefined"
+title = "Option 3's historical filtering of /members, /state and /context is left unspecified"
+category = "undefined-behaviour"
+severity = "low"
+description = "Option 3 proposes adding a filter to `/state` and `/context` so clients can get members at a given point in history. The MSC does not state whether the existing `at` parameter on `/members` is used, whether the new `/rooms` endpoint accepts `at`, what a historical membership response looks like when rooms were joined/left later, or how the filter interacts with `/context`'s `before_limit`/`after_limit`/`include_profile` parameters. As Option 3 is left as an idea, implementers cannot build against it; if adopted the semantics need spelling out (which membership state at `at` counts for a user who joined later)."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/2895/text.md"
+heading = "option-3-even-more-filters"
+prefix = """
+ with this approach.
+
+Likewise, """
+exact = "`/context` should take a similar filter so clients can get members at a given point in"
+suffix = """
+
+history.
+
+## Alternative soluti"""
+start = 4811
