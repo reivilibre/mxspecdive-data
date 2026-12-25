@@ -1,0 +1,141 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-25T10:59:34Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:053f4ecf66eff19b66a846612040c6ac365cd77e7b7cd48456802e6d88f7470c"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "callee-must-know-caller-support"
+title = "MSC is not version-gated, so a pranswer-sending callee cannot tell if the caller supports it"
+category = "undefined-behaviour"
+severity = "low"
+description = "The proposal adds a new meaning to existing `m.call.negotiate` events rather than a new event type or a `version` bump, and explicitly says callee clients must not assume caller support. Nothing signals capability: the caller advertises nothing in `m.call.invite`, and the callee can only discover support after sending a pranswer and observing ICE state. The MSC also does not say whether the callee should gate early media behind a config flag or whether the caller's `version` field should be bumped; implementations that send pranswers unconditionally to non-supporting callers will leave dangling PeerConnections and candidates at the caller. A capability signal or explicit instruction (e.g. only attempt when the invite's `version` or configuration permits) would avoid that divergence."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3635/text.md"
+heading = "proposal"
+prefix = """
+eway model above. We do this
+by """
+exact = "allowing an `m.call.negotiate` event to be sent by the callee before `m.call.answer`"
+suffix = """
+. The `type`
+field MUST be set t"""
+start = 2407
+
+[[ambiguity]]
+id = "callee-timeout-and-retry-before-answer"
+title = "Callee behaviour when no ICE connection is established with the pranswer is undefined"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC notes that a callee cannot assume the caller supports this MSC, and that a `connected` ICE state is the only signal that the pranswer was processed. It does not say what the callee should do if ICE does not reach `connected` within some interval (e.g. because the caller ignores negotiate events per the MSC, or supports them without the pranswer extension), whether it should retry with another `m.call.negotiate` event, send candidates or an `m.call.candidates` event for the pranswer, or hang up. There is also no stance on the `lifetime` field of a pranswer negotiate event: the specification says the recipient should ignore a negotiate after its `lifetime`, so a caller may discard a pranswer event that sat in sync for too long without the callee knowing. Implementations will differ on how long to wait and whether to re-send, affecting whether early media works with slow syncs."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3635/text.md"
+heading = "proposal"
+prefix = """
+first) and ignores the others.
+
+"""
+exact = """
+Callee clients cannot assume that caller clients support this MSC and therefore must not assume
+that the `pranswer` SDP has been processed (however if they see the ICE connection state change to
+`connected`, they will know that it has)."""
+suffix = """
+
+
+It is suggested that the `pran"""
+start = 3722
+
+[[ambiguity]]
+id = "early-media-teardown-and-candidates"
+title = "Unspecified cleanup of early-media state on reject, hangup, timeout or after the answer"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC says only that, if the call is not successfully set up, the caller destroys the early media stream. It does not define the interaction with the existing call events. A callee that sent a `pranswer` should presumably stop sending early media and tear down the PeerConnection when it receives an `m.call.reject` or `m.call.hangup` from the caller, when it itself rejects or hangs up before the answer, or when the invite's `lifetime` expires; the MSC does not require this, so early-media media (and the revealed online state) could persist at the callee. Whether the caller sends `m.call.hangup` with reason `invite_timeout` when an invite expires after a pranswer was received is also unstated. Likewise, after the call is answered, it is unclear whether the callee should reuse the PeerConnection negotiated by the pranswer (sending an `m.call.answer` with an unchanged SDP) or recreate it, and which side sends ICE candidates on the early-media PeerConnection."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3635/text.md"
+heading = "proposal"
+prefix = """
+doc/html/rfc8829#section-5.6).
+
+"""
+exact = """
+If the call is not successfully set up, the caller destroys the early media stream. The process of
+tearing down the PeerConnection will do this anyway."""
+suffix = """
+
+
+If a different device answers,"""
+start = 3158
+
+[[ambiguity]]
+id = "multiple-pranswer-selection"
+title = "No deterministic rule for choosing between multiple pranswer events, unlike answers"
+category = "undefined-behaviour"
+severity = "medium"
+description = "For `m.call.answer` events from several of the callee's devices the specification defines `m.call.select_answer`, which lets all of the callee's devices converge on the one the caller chose. For `pranswer` negotiate events the MSC says the caller selects one arbitrarily (likely the first) and ignores the others, without any event informing the callee which one was accepted. Different callers may pick different pranswers (e.g. whichever sync arrives first), so the selected callee device's ICE connection may succeed while the others merely time out, and the callee cannot tell whether its early media is being played. Because the MSC also advises against `pranswer` from multi-device users, it is unclear whether a callee with several devices may send pranswers at all. At minimum the ordering rule (e.g. by event origin_server_ts) and the callee's expected behaviour on receiving no acknowledgement should be specified."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3635/text.md"
+heading = "proposal"
+prefix = """
+restarted with the new device.
+
+"""
+exact = """
+If the caller's client receives `pranswer` negotiate events from multiple callee devices, it selects
+one arbitrarily (ie. most likely the first) and ignores the others."""
+suffix = """
+
+
+Callee clients cannot assume t"""
+start = 3552
+
+[[ambiguity]]
+id = "negotiate-schema-disallows-pranswer"
+title = "The m.call.negotiate schema forbids the `pranswer` description type the MSC requires"
+category = "contradiction"
+severity = "high"
+description = "The MSC requires the callee to send an `m.call.negotiate` event whose `description.type` is `pranswer`. The current `m.call.negotiate` event schema in the specification restricts `content.description.type` to the enum `offer` or `answer`, and its prose states that a client must respond to a negotiate with a description of type `answer` rather than `offer`. No schema change is proposed. A callee following the MSC produces a schema-invalid event, and a strict implementation that validates events against the schema rejects the early-media event; clients also have no defined `description.type` value for the caller's reply. The MSC needs to extend the schema's enum (and the accompanying prose) to include `pranswer`, and should state what `type` (or which kind of event) the caller sends in response."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3635/text.md"
+heading = "proposal"
+prefix = """
+ore `m.call.answer`. The `type`
+"""
+exact = "field MUST be set to `pranswer`."
+suffix = " The caller should ignore `m.cal"
+start = 2504
+
+[[ambiguity]]
+id = "sdp-mismatch-between-pranswer-and-answer"
+title = "Behaviour when the answer SDP differs from the earlier pranswer SDP is undefined"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC suggests the `pranswer` SDP be 'essentially the same as the `answer` SDP' and that the caller passes the answer SDP to the WebRTC API 'as before', but it does not require the callee to use the same SDP (same DTLS fingerprint, ICE ufrag/pwd, m-lines, codecs) in both. If the callee's answer differs, the caller rolling back a `pranswer` and applying a fresh `answer` offer/answer can fail in WebRTC, and the MSC does not say whether that is allowed, whether the caller should fall back to accepting the answer as a new negotiation, or whether the callee must re-send the identical description. Relatedly, any `pranswer` with `m=application`/DTLS or other non-audio/video rejections could behave differently, but the core issue is that 'essentially the same' is non-normative and not testable. The requirement that the descriptions match, or how the caller handles a mismatch, should be stated."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/3635/text.md"
+heading = "proposal"
+prefix = """
+, they will know that it has).
+
+"""
+exact = "It is suggested that the `pranswer` SDP be essentially the same as the `answer` SDP"
+suffix = """
+, therefore
+for a normal, bidire"""
+start = 3960
