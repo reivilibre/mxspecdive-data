@@ -1,0 +1,92 @@
+implementation = "matrix-js-sdk"
+commit = "2675f8248baa189c245cf624463ac98398856a5d"
+version = "v45.4.0-26-g2675f8248"
+status = "none"
+summary = """Matrix JS SDK does not implement MSC4033 at all: it neither types nor reads the `order` field in receipts or in an event's `unsigned` data, always sends receipts without an order, and continues to determine whether an event is read by comparing timeline positions or timestamps. Comments in `compare-event-ordering.ts`, `room.ts` and `event.ts` explicitly state that the current ordering is a workaround "until we have MSC4033"."""
+divergences = [
+    "msc4033-equal-order-not-read",
+    "msc4033-ignores-event-unsigned-order",
+    "msc4033-negative-order-events-not-always-read",
+    "msc4033-no-receipt-order",
+    "msc4033-order-comparison-uses-timeline-and-timestamps",
+    "msc4033-receipt-order-not-sent-by-client",
+    "msc4033-receipts-without-order-not-handled",
+    "msc4033-synthetic-receipts-omit-order",
+]
+
+[provenance]
+profile = "divergence-audit"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-26T11:43:00Z"
+
+[provenance.inputs]
+code = "2675f8248baa189c245cf624463ac98398856a5d"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:72a214c00b43100a890e33ff66ed0596aa869f818409019088500f6685504aaf"
+overlay = "sha256:3287ad5e01e11769a3a960e4d433c1fcf00943fc5c92a80b1111ca61d2d309b2"
+prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
+
+[[evidence]]
+path = "src/@types/read_receipts.ts"
+line = 25
+note = "The Receipt interface declares only `ts` and `thread_id`; it has no `order` property, so the type system has no model of the MSC's receipt order."
+
+[[evidence]]
+path = "src/client.ts"
+line = 4039
+note = "sendReceipt() POSTs to /rooms/{roomId}/receipt/{receiptType}/{eventId} with an optional caller-supplied body plus thread_id (lines 4053-4057); the SDK never includes an `order` in outgoing receipts. (Servers insert order, so this is only a minor point.)"
+
+[[evidence]]
+path = "src/models/compare-event-ordering.ts"
+line = 42
+note = "compareEventOrdering() orders events by their position in the unfiltered timeline set, and falls back to origin_server_ts (line 129) when events are in different timelines. Its doc comment (lines 24-33) says this is because MSC4033 is not yet implemented and points to tracking issue #3325."
+
+[[evidence]]
+path = "src/models/event.ts"
+line = 66
+note = "IUnsigned lists the known unsigned fields (age, prev_content, redacted_because, ...) and has no `order` property or accessor; the MSC's `unsigned.order` on events is not modelled or read anywhere in src/."
+
+[[evidence]]
+path = "src/models/event.ts"
+line = 1300
+note = """moveToMainTimeline() inserts events in timestamp order with the comment "we don't know where it should go (until we have MSC4033)", confirming ordered insertion is not implemented."""
+
+[[evidence]]
+path = "src/models/read-receipt.ts"
+line = 40
+note = "synthesizeReceipt() builds a synthetic m.receipt event whose per-user entry contains only `ts` and `thread_id` (lines 51-53); no `order` is included."
+
+[[evidence]]
+path = "src/models/read-receipt.ts"
+line = 104
+note = "compareReceipts() compares receipts by timeline-set position and then by `a.data.ts - b.data.ts` rather than by the receipts' `order` values."
+
+[[evidence]]
+path = "src/models/room-receipts.ts"
+line = 82
+note = "RoomReceipts.add() stores only receipt.ts (and thread_id) via this.threadedReceipts.set(...); the receipt's `order` field is never extracted or retained, so the cache of the referred event's order is dropped."
+
+[[evidence]]
+path = "src/models/room-receipts.ts"
+line = 132
+note = "hasUserReadEvent() decides whether an event is read by comparing the event ID of the user's receipt with the event ID via isAfterOrSame() (line 468), which calls room.compareEventOrdering(). No receipt `order` or event `unsigned.order` is consulted."
+
+[[evidence]]
+path = "src/models/room.ts"
+line = 3380
+note = "Room.addReceipt() tracks each user's unthreaded receipt and the oldest threaded receipt using receipt.ts (lines 3373, 3385); receipt `order` values are ignored throughout."
+
+[[evidence]]
+path = "src/models/room.ts"
+line = 4108
+note = "Room.compareEventOrdering() wraps the timeline-based comparator; the doc comment above (lines 4093-4096) again cites MSC4033 as the reason the order is not the server's."
+
+[[evidence]]
+path = "src/models/thread.ts"
+line = 302
+note = "shouldSendLocalEchoReceipt() compares event timestamps to decide whether a local echo receipt is allowed; ordered comparison via an MSC4033 order is not used."
+
+[[evidence]]
+path = "src/models/thread.ts"
+line = 942
+note = "Thread.hasUserReadEvent() falls back to comparing lastReply().getTs() with receipt timestamps for the current user, again ignoring any order information."
