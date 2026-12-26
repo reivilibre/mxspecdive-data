@@ -1,0 +1,63 @@
+implementation = "synapse"
+commit = "5c580eb4f447a6f6f6c3d6eb3f71777a8f0e21d1"
+version = "v1.167.1-44-g5c580eb4f4"
+status = "partial"
+unstable_only = true
+summary = 'Synapse implements MSC4293 redact-on-kick/ban behind the experimental `msc4293_enabled` flag and only via the unstable `org.matrix.msc4293.redact_events` field, on both the /kick and /ban request bodies and on persisted m.room.member events. The ban/kick power-level check, the "up to the previous membership event" boundary, ignoring the flag on other membership states, and late/soft-failed delivery redaction are all present.'
+divergences = [
+    "msc4293-cached-events-stay-unredacted",
+    "msc4293-feature-flag-gated",
+    "msc4293-unstable-field-only",
+]
+
+[provenance]
+profile = "divergence-audit"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-26T10:59:38Z"
+
+[provenance.inputs]
+code = "5c580eb4f447a6f6f6c3d6eb3f71777a8f0e21d1"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:b59e60fba5f351464af0763a5b2301ce0b7d24e941f5ab38a6f20d96c485c879"
+overlay = "sha256:f9530944afe67838d358fa25ca2616fec27ea56ef463bd203b12676c74fdde1c"
+prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
+
+[[evidence]]
+path = "rust/src/events/serialize.rs"
+line = 277
+note = "The client event serialiser looks up `redacted_by` in the redaction map and inserts `unsigned.redacted_because` from the referenced event."
+
+[[evidence]]
+path = "synapse/config/experimental.py"
+line = 413
+note = "Feature flag `msc4293_enabled` (default false) gates all MSC4293 behaviour."
+
+[[evidence]]
+path = "synapse/rest/client/room.py"
+line = 1396
+note = "The existing /rooms/{roomId}/{join|invite|leave|ban|unban|kick} servlet proxies the unstable `org.matrix.msc4293.redact_events` field from the /kick and /ban request bodies into the membership event content (when the flag is enabled)."
+
+[[evidence]]
+path = "synapse/storage/databases/main/events.py"
+line = 496
+note = "On persisting a kick/ban m.room.member event with `org.matrix.msc4293.redact_events: true`, records a `room_ban_redactions` row for the target user, provided the sender is allowed to redact."
+
+[[evidence]]
+path = "synapse/storage/databases/main/events.py"
+line = 544
+note = """`_can_sender_redact` enforces the sender's power level against both `redact` and `events["m.room.redaction"]`; the surrounding hook skips invite/join/knock and self-leaves."""
+
+[[evidence]]
+path = "synapse/storage/databases/main/events_worker.py"
+line = 1745
+note = "On read, an event sent by a redacted user is given the ban/kick membership event ID as an unconfirmed redaction, so serialisation populates `unsigned.redacted_because` with the membership event, as the MSC shows."
+
+[[evidence]]
+path = "synapse/storage/databases/main/events_worker.py"
+line = 1771
+note = "`redact_end_ordering` stops redaction at the membership event that ended the ban/kick (unban/kick-then-rejoin), so later events are not redacted."
+
+[[evidence]]
+path = "tests/rest/client/test_rooms.py"
+line = 5190
+note = "`MSC4293RedactOnBanKickTestCase` covers bans, kicks, power-level refusal, flag ignored on join/invite/leave, unban/rejoin stopping redaction, and soft-failed events being redacted; all use the unstable field with `msc4293_enabled = True`."
