@@ -1,0 +1,91 @@
+repository = "element-hq/element-web"
+number = 2498
+title = "bundle.js is way too big and should progressively load to speed up initial launch"
+url = "https://github.com/element-hq/element-web/issues/2498"
+state = "closed"
+labels = [
+    "A-Performance",
+    "P2",
+    "T-Defect",
+]
+author = "nolanlawson"
+created_at = "2016-10-23T01:31:24Z"
+updated_at = "2024-11-27T14:22:14Z"
+body = """
+Based on [a tweetstorm from Alex Russell](https://twitter.com/slightlylate/status/789401097337122816) about the perf of Riot, I thought I'd look into your JS bundle and provide some guidance. Unfortunately I don't have any PRs to contribute because it's a _lot_ of code and I think you may need some significant refactoring to remove/defer the bigger dependencies, but there are also some small wins that seem easy enough to make.
+
+Also, because y'all have been kind enough to make the code open-source, I figure that doing a public perf analysis could be instructive. :smiley:
+### High-level view
+
+As Alex notes, there's far too much JavaScript on first load. Building the production version of Riot, I end up with two bundles: `olm.js` which is 438kB (128kB gzipped) and `bundle.js` which is 2.22MB (621kB gzipped).
+
+The total bundle size (almost 3MB) is extremely large (although not the largest I've seen in a modern webapp, sad to say). Our first goal should be to isolate large dependencies so that we can trigger-load them using [Webpack code splitting](https://webpack.github.io/docs/code-splitting.html). Barring that, large dependencies should be removed entirely where applicable.
+
+`olm.js` appears to be [a cryptographic library](https://matrix.org/git/olm/about) which probably isn't needed on first load of the page. Seems like a good candidate to defer until later.
+
+`bundle.js` is more complex, so let's analyze it using [Webpack Visualizer](https://chrisbateman.github.io/webpack-visualizer/). You'll need a `stats.json` file which you then upload to the Visualizer; you can generate it using [stats-webpack-plugin](https://www.npmjs.com/package/stats-webpack-plugin) (see [branch](https://github.com/nolanlawson/vector-web/commit/7f1d159958b1756137c19de9bc93a2b3851c4a63)).
+
+The visualizer reports ungzipped/unminified sizes but it's a pretty good yardstick. Let's dive in.
+### bundle.js analysis
+
+95% of the bundle size comes from dependencies:
+
+![screenshot 2016-10-22 17 17 51](https://cloud.githubusercontent.com/assets/283842/19623361/a8fac9fa-987b-11e6-8d13-521c09f71b20.png)
+
+The largest dependency by far is `matrix-react-sdk`:
+
+![screenshot 2016-10-22 17 19 39](https://cloud.githubusercontent.com/assets/283842/19623365/c41de5a0-987b-11e6-853d-ecc911cb0c1d.png)
+
+`matrix-react-sdk` contains a lot of code, but the biggest offender is `highlight.js`. It seems we are pulling in all of `highlight.js` including all plugins for all languages.
+
+![screenshot 2016-10-22 17 59 39](https://cloud.githubusercontent.com/assets/283842/19623517/5e57be84-9881-11e6-942d-dcd4d6945260.png)
+
+The syntax highlighting for an obscure language called [AutoIt](https://en.wikipedia.org/wiki/AutoIt) takes up 1.9% of the total bundle size (!), Mathematica is 1.2%, SQF is 0.59%, and so on. I imagine most of these are languages that users will never need syntax highlighting for, so it's a shame that they're included on first load.
+
+Looking inside of `matrix-react-sdk`, we can see where `highlight.js` is included (`HtmlUtils.js`):
+
+![screenshot 2016-10-22 17 23 01](https://cloud.githubusercontent.com/assets/283842/19623381/382f7544-987c-11e6-8410-50384d753a7b.png)
+
+This file also contains a reference to `emojione`, which is another 4.2% of the bundle size:
+
+![screenshot 2016-10-22 17 23 48](https://cloud.githubusercontent.com/assets/283842/19623386/557e88ce-987c-11e6-9ca7-1482914fcf58.png)
+
+Using `require.ensure()` in this file to trigger-load just `emojione` (4.2%) and `highlight-js` (12%) would already trim 16.2% from the bundle size.
+
+Also inside of `matrix-react-sdk` is a very large `lib` folder which contains components, views, dialogs, etc.:
+
+![screenshot 2016-10-22 17 26 36](https://cloud.githubusercontent.com/assets/283842/19623401/cfb054ba-987c-11e6-8d0c-8ebce89d54d1.png)
+
+This seems to be a case of lots of little files adding up. Unfortunately there's no easy fix, but here are a few strategies you could try:
+1. Use [Rollup](http://rollupjs.org/) to bundle all the tiny files into one big file, which in my experience should save around 5% of the total size (assuming no dead code, which Rollup would further eliminate).
+2. Trigger-load all of `matrix-react-sdk`. Unfortunately it seems to be used in a lot of places, so I don't know how practical that is, but since it's about 1/3rd of the total bundle size, this is potentially a huge win.
+3. Better yet, trigger-load all the views only when those views are shown. This is more work than the Rollup solution or the "trigger-load the whole SDK solution", but would result in the biggest wins since each view would only require the code it needed.
+### React and other deps
+
+React takes up about 11% of the bundle size. Unfortunately without server-rendering, I'm not sure how you could remove this because it seems pretty integral to the app:
+
+![screenshot 2016-10-22 17 29 57](https://cloud.githubusercontent.com/assets/283842/19623421/8ca32cfa-987d-11e6-82b1-25a0fbde89e8.png)
+
+`matrix-js-sdk` takes up another 11% of the size; seems to contain a lot of crypto logic that could possibly be deferred. This also seems to be including its own crypto library (different from core Node `crypto`); maybe [WebCrypto](https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto) could be leveraged here?
+
+![screenshot 2016-10-22 17 38 18](https://cloud.githubusercontent.com/assets/283842/19623453/5797ba2a-987e-11e6-9d50-5d1f2e050ba4.png)
+
+Other deps that may be worth cutting/deferring:
+- `draft-js` – 5.1% of total bundle size, could be trigger-loaded until we're in edit mode
+- `velocity.js` – 4.5% – maybe use CSS animations or vanilla [FLIP animations](https://aerotwist.com/blog/flip-your-animations/) instead?
+- `core-js` – 3.6% – you might not be using all of these polyfills; maybe consider refactoring so that each ES6 dependency is a separate dependency so you can manage them separately? e.g. Promise/Symbol/Array.includes/etc. can all be used via separate polyfills instead of needing to include one big Babel polyfill. Unfortunately this would require grepping your codebase to see where you may be using ES6 features. Even more easily, you could just cut support for older browsers.
+- `immutable` – 2.5% – this library provides a lot of convenience and some runtime perf wins for React, but it's a lot of code.
+- `lodash` – 2.2% – consider [lodash-webpack-plugin](https://github.com/lodash/lodash-webpack-plugin) or e.g. `require('lodash/methodName')` to avoid pulling in all of Lodash. Unfortunately lodash is a transitive dependency of a lot of other dependencies, so it's hard to tell which one is pulling in the most Lodash code.
+- `fbjs` – 1.7%  – this is a utility library pulled in by `draft-js`, so another good reason to drop/defer it.
+- `q` – 1.1% – consider native Promises; this library seems to only be used in a couple places, and you're already including an `es6-promise` polyfill anyway via the above-mentioned `core-js`.
+- `buffer` – 0.87% and 0.77% – somehow two different copies seem to have been included; may I recommend [Blobs](https://developer.mozilla.org/en-US/docs/Web/API/Blob) and possibly [blob-util](https://github.com/nolanlawson/blob-util) instead? Also this seems to be only used in one place in your own codebase – `VectorConferenceHandler.js` uses it to convert to base64 when you could use `btoa()` instead.
+### Core app code itself
+
+The core code for `vector-web`, inside of the `lib/` folder, is 4.6% of the total bundle size. This seems to be mostly views and components, so again it could be slightly optimized by using Rollup or optimized in a more targeted way by trigger-loading each view based on the page it corresponds to.
+### Conclusion
+
+I haven't had a lot of time to deeply analyze the codebase, but a few high-level observations stick out to me.
+
+First off, the codebase seems to have been written in a style that would be familiar to Node veterans, but unfortunately Node conventions do not always work well when applied to the browser. In particular…"""
+
+[mentions]

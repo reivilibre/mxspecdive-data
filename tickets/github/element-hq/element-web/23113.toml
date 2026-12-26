@@ -1,0 +1,105 @@
+repository = "element-hq/element-web"
+number = 23113
+title = "If you restart (e.g. upgrade) Element while it's waiting to process a m.room_key, it'll drop it and you'll get UISIs"
+url = "https://github.com/element-hq/element-web/issues/23113"
+state = "closed"
+labels = [
+    "A-E2EE",
+    "O-Uncommon",
+    "S-Major",
+    "T-Defect",
+    "Z-UISI",
+]
+author = "ara4n"
+created_at = "2022-08-19T13:13:52Z"
+updated_at = "2024-04-10T17:40:41Z"
+body = """
+### Steps to reproduce
+
+I sent Rick some messages in an E2EE room for the first time in over a week, so it created a new megolm session.  He couldn't decrypt them.  It looks like it correctly sent it to him on vector.modular.im via to-device (although tracing to-device messages client->server->server->client is still incredibly hard; [filed here](https://github.com/vector-im/element-meta/issues/558)).
+
+Rick then turned on Element Desktop in the morning, which received a huge batch of 1515 to-device messages queued up overnight: https://rageshakes.element.io/api/listing/2022-08-19/081925-YR54YZWK/logs-0001.log.gz.  The vast majority were keyshare requests from himself (presumably his Element Android trying to fix UISIs?)
+
+```
+matthew@shadowfax rick uisis % less logs-0001.log.gz.txt | egrep -o 'received to_device (.*?) ' | sort | uniq -c | sort -rn
+1291 received to_device m.room_key_request 
+ 204 received to_device m.room.encrypted 
+  19 received to_device m.room_key 
+   1 received to_device im.vector.auto_rs_request 
+```
+
+Amongst these, there are a bunch of to-device messages from me:
+
+```
+% cat logs-0001.log.gz.txt | grep 'received to_device .* from: @matthew:matrix.org'    
+2022-08-19T08:11:27.271Z I received to_device m.room.encrypted from: @matthew:matrix.org id: undefined
+2022-08-19T08:11:34.840Z I received to_device m.room_key from: @matthew:matrix.org id: undefined
+2022-08-19T08:11:35.777Z I received to_device m.room_key_request from: @matthew:matrix.org id: undefined
+2022-08-19T08:11:35.778Z I received to_device im.vector.auto_rs_request from: @matthew:matrix.org id: undefined
+2022-08-19T08:11:35.979Z I received to_device m.room_key_request from: @matthew:matrix.org id: undefined
+2022-08-19T08:11:36.581Z I received to_device m.room.encrypted from: @matthew:matrix.org id: undefined
+2022-08-19T08:11:36.581Z I received to_device m.room.encrypted from: @matthew:matrix.org id: undefined
+2022-08-19T08:11:36.581Z I received to_device m.room.encrypted from: @matthew:matrix.org id: undefined
+2022-08-19T08:11:36.581Z I received to_device m.room.encrypted from: @matthew:matrix.org id: undefined
+2022-08-19T08:11:36.582Z I received to_device m.room.encrypted from: @matthew:matrix.org id: undefined
+2022-08-19T08:11:36.583Z I received to_device m.room.encrypted from: @matthew:matrix.org id: undefined
+```
+
+of which only one `m.room.encrypted` is actually decrypted into an `m.room_key` before Rick (quite reasonably) clicked 'upgrade' on Nightly at `2022-08-19T08:11:41.387Z`, thus knifing it in the middle of working through the to-device backlog.
+
+The m.room_key which got decrypted looked like this, and was from a different session to the one with the UISIs:
+
+```
+2022-08-19T08:11:34.840Z I Decrypted Olm message from Nhu0+B3JJNHr3abToRm0rYjXne20De67kH1RaNZBEAM with session T//5eGDj9bH7ATYfSiG+Odj70yCNI1nWBXjqe9qZtgk
+2022-08-19T08:11:34.840Z I received to_device m.room_key from: @matthew:matrix.org id: undefined
+```
+
+Meanwhile, on next launch, there were neither m.room.encrypted or m.room_keys from me - i.e. the to-device messages with the keys got lost forever:
+
+```
+% cat logs-0000.log.gz.txt | grep 'received to_device .* from: @matthew:matrix.org' 
+<nothing>
+```
+
+Looking at the code, `onToDeviceEvent()` calls `event.attemptDecryption()` which then asynchronously calls `decryptionLoop()` to work through decrypting the message... but at no point does the todevice message actually get persisted *anywhere*.
+
+To fix this, we should transactionally persist to-device messages before we consider that /sync request processed, and then reliably process them, much like Hydrogen does: it's classic 'what goes wrong' reliable transactions.  Switching to matrix-rust-sdk-crypto would presumably **not** fix this failure mode, given it's a matter of reliably processing to-device messages in general, rather than anything crypto specific.
+
+Therefore, we need to switch js-sdk to a more hydrogen or rust-sdk style approach of persisting stuff received in /sync locally in order to reliably receive it from the server, and then process based on that local store, so that if the client explodes we don't drop data on the floor.
+
+### Outcome
+
+#### What did you expect?
+
+No UISIs
+
+#### What happened instead?
+
+UISIs when the recipient restarts while their app is decrypting messages.
+
+### Operating system
+
+_No response_
+
+### Application version
+
+Nightly
+
+### How did you install the app?
+
+Nightly
+
+### Homeserver
+
+matrix.org
+
+### Will you send logs?
+
+Yes"""
+
+[mentions]
+events = [
+    "m.room.encrypted",
+    "m.room_key",
+    "m.room_key_request",
+]
