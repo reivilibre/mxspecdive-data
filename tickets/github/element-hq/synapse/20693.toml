@@ -1,0 +1,83 @@
+repository = "element-hq/synapse"
+number = 20693
+title = "MatrixRTC get_token returns 403 while a remotely joined room is still partial-state (faster joins)"
+url = "https://github.com/element-hq/synapse/issues/20693"
+state = "open"
+labels = []
+author = "Contiousness"
+created_at = "2026-12-26T09:13:53Z"
+updated_at = "2026-12-26T09:13:53Z"
+body = """
+### Description
+
+When a user on homeserver A joins a room that lives on homeserver B for the first time (A is not yet in the room), Synapse uses a faster remote join (`partial_state=True`, `omit_members=true`). If the user then immediately asks A for a LiveKit token for B's SFU via `POST /_matrix/client/v1/rtc/livekit/get_token`, Synapse's built-in implementation on A (not proxied to an appservice) answers `403 M_FORBIDDEN` until the partial-state resync has finished.
+
+The cause is the membership check in `synapse/handlers/matrixrtc_livekit.py` (v1.167.1, unchanged on `develop` as of 2026-12-26):
+
+- line 131: `check_local_user_in_room(user_id, room_id)` passes (the join is stored),
+- line 135: `is_host_joined(room_id, server_name)` fails, because `current_state_events` on A does not yet contain any `m.room.member` event of B. With `omit_members`, B only sends the joining user's membership (and the heroes if the room has neither name nor alias, see `_get_event_ids_for_partial_state_join` in `federation/federation_server.py`). For a named room no member of B is in A's current state until the resync completes.
+
+Element Call (0.30.2) requests the token about 0.5 s after `/join` and does not retry on 4xx (only on 5xx, network errors and 429), so the user ends up on an error page. It is a race: with a quick resync the request usually wins; under load, or with a client that asks right after `/join`, it fails every time. It happens again whenever all users of A have left the room and the next one joins.
+
+### Steps to reproduce
+
+1. Two Synapse 1.167.1 homeservers A and B federating with each other; MatrixRTC with a LiveKit SFU behind B; A uses Synapse's built-in `get_token` implementation.
+2. A user on B creates a room with a name; no user of A is in it.
+3. A user on A joins the room (A has never been in it, so the join is partial-state).
+4. Directly after `/join` returns, the A user calls `POST /_matrix/client/v1/rtc/livekit/get_token` on A for B's SFU.
+
+Expected: a token (the user is joined and B is in the room).
+Actual: `403 M_FORBIDDEN` ("Access to this room is not permitted") until "State resync complete" is logged.
+
+### Homeserver
+
+Self-hosted test setup with two homeservers
+
+### Synapse Version
+
+1.167.1 (ghcr.io/element-hq/synapse:v1.167.1)
+
+### Installation Method
+
+Docker (matrixdotorg/synapse)
+
+### Database
+
+SQLite (both homeservers)
+
+### Workers
+
+Single process
+
+### Platform
+
+Docker containers of the official image, local two-homeserver test setup.
+
+### Configuration
+
+On B the `get_token` endpoint is proxied to lk-jwt-service registered as an application service; A uses the built-in implementation and forwards the request over federation to B. Federation is restricted to the two servers (`federation_domain_whitelist`).
+
+### Relevant log output
+
+```shell
+Local reproduction, three attempts on A (logger format shortened to time, module:line, message; server name of B and room ID replaced):
+
+01:45:16,611 handlers.federation:2537 Syncing state for room <room_id> via b.localhost
+01:45:16,629 handlers.matrixrtc_livekit:136 b.localhost is not joined to <room_id>
+01:45:16,704 handlers.federation:2563 State resync complete for <room_id>
+01:45:19,749 handlers.federation:2537 Syncing state for room <room_id> via b.localhost
+01:45:19,812 handlers.matrixrtc_livekit:136 b.localhost is not joined to <room_id>
+01:45:20,102 handlers.federation:2563 State resync complete for <room_id>
+01:45:22,906 handlers.federation:2537 Syncing state for room <room_id> via b.localhost
+01:45:22,919 handlers.matrixrtc_livekit:136 b.localhost is not joined to <room_id>
+01:45:22,967 handlers.federation:2563 State resync complete for <room_id>
+```
+
+### Anything else that would be useful to know?
+
+Possible fix: use `get_current_hosts_in_room_or_partial_state_approximation` (`storage/controllers/state.py:764`) for the host check while the room is partial-state, or wait for full state (`PartialCurrentStateTracker.await_full_state`, `storage/util/partial_state_events_tracker.py:167`) before checking, or answer with a retryable status (e.g. 503, or 429 with `Retry-After`) instead of 403 in that window.
+
+Workaround we use: a reverse proxy in front of A turns this 403 into a 503, so Element Call retries after 2/4/8/16 s. That only helps if the resync finishes within about 30 s."""
+
+[mentions]
+events = ["m.room.member"]
