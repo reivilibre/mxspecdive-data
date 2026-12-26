@@ -1,0 +1,76 @@
+implementation = "matrix-rust-sdk"
+commit = "760b18645c2f97d95d2c878ecf7e2cdea8ce04bc"
+version = "matrix-sdk-crypto-ffi-0.21.0-47-g760b18645"
+status = "partial"
+unstable_only = true
+summary = "The SDK implements live location sharing through ruma's MSC3489 types (gated behind the ruma `unstable-msc3489` feature, so events only exist with the unstable `org.matrix.msc3672.beacon_info`/`beacon` and `org.matrix.msc3488.*` names) and exposes send/stop APIs, a live-shares observer and timeline aggregation. It supports only the sender's own-MXID state_key, doesn't expire observer shares by timeout, and enforces neither the 2-second send interval nor any session redaction helper."
+divergences = [
+    "msc3489-no-message-rate-limit",
+    "msc3489-no-session-redaction",
+    "msc3489-observer-timeout-not-retroactive",
+    "msc3489-only-own-state-key",
+    "msc3489-state-key-ownership-not-validated",
+    "msc3489-unstable-event-prefixes",
+]
+
+[provenance]
+profile = "divergence-audit"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-26T11:36:29Z"
+
+[provenance.inputs]
+code = "760b18645c2f97d95d2c878ecf7e2cdea8ce04bc"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:7c9c5ecaa06ea94f6f1ab8584504779819b6a6894a7e5dac9f3bbd5feaa8cfea"
+overlay = "sha256:1826b2c73bd0d9a51290694de33cd601a22c5a7f94721ced6c0dc0bcffa371f1"
+prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
+
+[[evidence]]
+path = "Cargo.toml"
+line = 85
+note = "`unstable-msc3489` is enabled in the workspace ruma dependency; there is no `unstable-msc3489` matrix-sdk feature, so the beacon event types and content fields only exist as the unstable ruma types (`org.matrix.msc3672.*`, `org.matrix.msc3488.*`)."
+
+[[evidence]]
+path = "bindings/matrix-sdk-ffi/src/timeline/content.rs"
+line = 360
+note = "The FFI surface exposes `start_live_location_share`, `stop_live_location_share` and `send_live_location` (`bindings/matrix-sdk-ffi/src/room/mod.rs` lines 1311-1328) plus `LiveLocationContent`/`BeaconInfo` records (lines 348-388)."
+
+[[evidence]]
+path = "crates/matrix-sdk-ui/src/timeline/event_handler.rs"
+line = 343
+note = "`AnySyncStateEvent::BeaconInfo` creates a `MsgLikeKind::LiveLocation` timeline item when `ev.content.live` is true, derives a stop aggregation from `prev_content` when a new live session replaces an old one (lines 343-395), and routes `AnyMessageLikeEventContent::Beacon` to a `BeaconUpdate` aggregation (line 511). `handle_beacon_stop` (line 839) and `handle_beacon_update` (line 877) apply them."
+
+[[evidence]]
+path = "crates/matrix-sdk-ui/src/timeline/event_item/content/live_location.rs"
+line = 18
+note = "Module doc names the unstable `org.matrix.msc3672.beacon_info` and `org.matrix.msc3672.beacon` event types, matching the unstable prefix the MSC defines (shared with MSC3672)."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/client/mod.rs"
+line = 1353
+note = "`observe_own_beacon_info_updates` streams current own `beacon_info` updates across rooms, filtering out replayed older events by comparing against stored room state."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/latest_events/latest_event/builder.rs"
+line = 852
+note = "Both live and non-live `BeaconInfo` state events are candidates for a room's latest event; the comment refers to the unstable `org.matrix.msc3672.beacon_info`."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/live_locations_observer.rs"
+line = 92
+note = "`LiveLocationsObserver::new` loads live shares from room state (lines 127-158) and keeps them updated via `OriginalSyncBeaconEvent` (line 214) and `OriginalSyncBeaconInfoEvent` (line 241) handlers. Beacon events are matched to shares by `m.relates_to.event_id` (line 220)."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/room/mod.rs"
+line = 4073
+note = "`start_live_location_share` sends `BeaconInfoEventContent` with the own user ID as state_key (the single-beacon mode the MSC recommends). `stop_live_location_share` (line 4099) sends the same content with `live` false via `content.stop()`; `send_location_beacon` (line 4125) sends a `BeaconEventContent::new(beacon_info.event_id, geo_uri, None)` referencing the beacon_info event after checking `is_live()`."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/room/power_levels.rs"
+line = 60
+note = "`RoomPowerLevelChanges` has `beacon` (message level) and `beacon_info` (state level) fields backed by ruma's `MessageLikeEventType::Beacon` and `StateEventType::BeaconInfo`, reading and writing the power levels the MSC discusses."
+
+[[evidence]]
+path = "crates/matrix-sdk/tests/integration/room/beacon_info/mod.rs"
+line = 24
+note = "Integration test asserts the start/stop request body contains `description`, `live`, `timeout` and the unstable `org.matrix.msc3488.asset` field; `crates/matrix-sdk/tests/integration/room/beacon/mod.rs` line 31 asserts `org.matrix.msc3488.location` with the `m.reference` relation."
