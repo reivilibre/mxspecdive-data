@@ -1,0 +1,95 @@
+implementation = "synapse"
+commit = "5c580eb4f447a6f6f6c3d6eb3f71777a8f0e21d1"
+version = "v1.167.1-44-g5c580eb4f4"
+status = "partial"
+unstable_only = true
+summary = "Synapse proxies one-time-key claims to the appservice that exclusively owns the user, using only the unstable endpoint `/_matrix/app/unstable/org.matrix.msc3983/keys/claim` and only behind the `msc3983_appservice_otk_claims` experimental feature flag. Request and response formats match the MSC, but the appservice is only consulted once local one-time keys are exhausted, its fallback key is not used to fill claims satisfied locally, and claims are silently capped at five keys per device and algorithm."
+divergences = [
+    "msc3983-claims-capped-at-five",
+    "msc3983-exclusive-namespace-includes-sender",
+    "msc3983-ignores-appservice-fallback-key",
+    "msc3983-no-ratelimit-backoff",
+    "msc3983-unstable-prefix-only",
+]
+
+[provenance]
+profile = "divergence-audit"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-26T11:29:11Z"
+
+[provenance.inputs]
+code = "5c580eb4f447a6f6f6c3d6eb3f71777a8f0e21d1"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:b6482726216cf0870e0758a6827e0895d06f1937f2cefd2d0126c112cf73e4e5"
+overlay = "sha256:a5224ccb3cda25df37c1e095d82d6b34f994c5a8f2b1afeeb34453081ab071b2"
+prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
+
+[[evidence]]
+path = "synapse/appservice/api.py"
+line = 470
+note = "Request body is a map of user ID -> device ID -> list of algorithm names, repeated `count` times, matching the MSC's request format."
+
+[[evidence]]
+path = "synapse/appservice/api.py"
+line = 476
+note = "The appservice is always called at the unstable prefix `/_matrix/app/unstable/org.matrix.msc3983/keys/claim`; there is no stable `/_matrix/app/v1/keys/claim` path."
+
+[[evidence]]
+path = "synapse/appservice/api.py"
+line = 483
+note = "Any error from the appservice (unknown endpoint, HTTP error, timeout) is swallowed and the query is returned unfulfilled, so the caller falls back to stored fallback keys."
+
+[[evidence]]
+path = "synapse/appservice/api.py"
+line = 498
+note = "The response is treated as a success if at least `count` keys whose ID starts with `<algorithm>:` are returned, and missing ones are counted for fallback filling."
+
+[[evidence]]
+path = "synapse/config/experimental.py"
+line = 97
+note = "`msc3983_appservice_otk_claims` defaults to False; there is no stable-config way to enable this support."
+
+[[evidence]]
+path = "synapse/federation/transport/server/federation.py"
+line = 614
+note = "Unstable federation `/_matrix/federation/unstable/org.matrix.msc3983/user/keys/claim` servlet accepting lists of algorithm names, registered only with the flag on (transport/server/__init__.py:321)."
+
+[[evidence]]
+path = "synapse/handlers/appservice.py"
+line = 948
+note = "Only users matched by `service.is_exclusive_user()` (exclusive namespace or the appservice's own sender user) are proxied; implicit namespaces are excluded, as the MSC requires (but the sender user is included, unlike the MSC)."
+
+[[evidence]]
+path = "synapse/handlers/e2e_keys.py"
+line = 132
+note = "When `msc3983_appservice_otk_claims` is enabled, locally-claimed OTKs that the homeserver could not fulfil are passed to the appservice handler before the local fallback-key lookup."
+
+[[evidence]]
+path = "synapse/handlers/e2e_keys.py"
+line = 679
+note = """OTKs are taken from the local database first; only the `not_found` remainder is offered to appservices, matching the MSC's "no unused OTKs on the homeserver" trigger."""
+
+[[evidence]]
+path = "synapse/handlers/e2e_keys.py"
+line = 689
+note = "Calls `ApplicationServicesHandler.claim_e2e_one_time_keys` with the remainder of the query."
+
+[[evidence]]
+path = "synapse/rest/client/keys.py"
+line = 474
+note = "Client-side unstable endpoint `/_matrix/client/unstable/org.matrix.msc3983/keys/claim` accepts a list of algorithm names and always includes fallback keys; only registered when the flag is on (line 641)."
+
+[[evidence]]
+path = "synapse/rest/client/keys.py"
+line = 641
+note = "The unstable client claim endpoint is registered only when `experimental_features.msc3983_appservice_otk_claims` is true."
+
+[[evidence]]
+path = "synapse/storage/databases/main/end_to_end_keys.py"
+line = 1381
+note = "Local fallback keys are marked `used = used OR mark_as_used` when returned; the `mark_as_used` flag comes from the claim logic in e2e_keys.py."
+
+[[evidence]]
+path = "tests/handlers/test_e2e_keys.py"
+line = 1571
+note = "Tests cover the appservice claim path and fallback handling (`test_query_appservice`, `test_query_appservice_with_fallback`)."
