@@ -1,0 +1,64 @@
+implementation = "synapse"
+commit = "5c580eb4f447a6f6f6c3d6eb3f71777a8f0e21d1"
+version = "v1.167.1-44-g5c580eb4f4"
+status = "partial"
+unstable_only = true
+summary = "Synapse only implements the server-side device removal requirement of MSC3890: deleting the unstable `org.matrix.msc3890.local_notification_settings.<device-id>` account data event when a device is removed, behind the experimental `msc3890_enabled` flag (which also requires `msc3391_enabled`). The account data event itself is an ordinary client-controlled global account data type, so storing and retrieving it needs no dedicated server support, and there is no stable `m.local_notification_settings.<device-id>` handling."
+divergences = [
+    "msc3890-feature-flag-only",
+    "msc3890-no-is-silenced-validation",
+    "msc3890-no-stable-event-type",
+    "msc3890-no-versions-advert",
+]
+
+[provenance]
+profile = "divergence-audit"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-27T11:33:27Z"
+
+[provenance.inputs]
+code = "5c580eb4f447a6f6f6c3d6eb3f71777a8f0e21d1"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:1bbd6a64696b15d4172b5fea4457625fd3f7b69ae3ca74d000f220d724574037"
+overlay = "sha256:3bf583b85008ddc9f1445269e4c12f0983c383e2c5aaaa8b87fe9b4f69e76b94"
+prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
+
+[[evidence]]
+path = "rust/src/handlers/versions.rs"
+line = 228
+note = "`/versions` advertises `org.matrix.msc3391` only; there is no `org.matrix.msc3890` unstable feature (and no stable MSC3890 feature)."
+
+[[evidence]]
+path = "scripts-dev/complement.sh"
+line = 279
+note = "Complement MSC3890 tests are run by CI when the flag is enabled (alongside msc3391), and docker/complement/conf/workers-shared-extra.yaml.j2:125 sets `msc3890_enabled: true`."
+
+[[evidence]]
+path = "synapse/config/experimental.py"
+line = 148
+note = "Experimental `msc3890_enabled` flag, default off; enabling it requires `msc3391_enabled` (lines 149-154)."
+
+[[evidence]]
+path = "synapse/handlers/account_data.py"
+line = 218
+note = "`AccountDataHandler.remove_account_data_for_user` marks the account data deleted and notifies the account data stream (lines 231-244), so the deletion is communicated to clients through MSC3391 when that is enabled."
+
+[[evidence]]
+path = "synapse/handlers/device.py"
+line = 331
+note = "In `DeviceHandler.delete_devices`, when `msc3890_enabled` is set, removes the `org.matrix.msc3890.local_notification_settings.{device_id}` global account data event for each deleted device via `AccountDataHandler.remove_account_data_for_user` (lines 335-338)."
+
+[[evidence]]
+path = "synapse/handlers/sync.py"
+line = 2686
+note = "Global account data (including local notification settings events) is returned in `/sync` via `get_global_account_data_for_user`, with no MSC3890-specific handling."
+
+[[evidence]]
+path = "synapse/rest/client/account_data.py"
+line = 63
+note = "Ordinary `PUT/GET /user/{user_id}/account_data/{account_data_type}` endpoints accept any account data type except `m.fully_read`/`m.push_rules` (lines 40-54), so clients can set/read `org.matrix.msc3890.local_notification_settings.<device-id>` (and `m.local_notification_settings.<device-id>`) without field validation of `is_silenced`."
+
+[[evidence]]
+path = "synapse/storage/databases/main/account_data.py"
+line = 849
+note = "`remove_account_data_for_user` sets the row content to `{}` (line 886) and bumps stream_id; clients with `msc3391_enabled` ignore empty-content rows and GET returns 404 (rest/client/account_data.py:124)."
