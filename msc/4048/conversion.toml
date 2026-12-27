@@ -1,23 +1,295 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:f4a535d7c2dca81646433d4d8da9574fb76a79ae25105bf6accdf527a95d8c52"
+patch_hash = "sha256:0bcc4fd81b74b042a4eb83d51058fdb2823391bb61d84dda794b9c15715c88be"
 alias = []
 notes = [
-    "MSC4048 introduces the `m.backup.v2.curve25519-aes-sha2` key backup algorithm, the `m.megolm_backup.v1.mac` Secret Storage / Secret Sharing name for the derived backup MAC key, and the `SessionDataV2` format with the optional `unauthenticated` property and the `unsigned.backup_mac` MAC.",
-    "The new `SessionDataV2` schema is a new definition file (`data/api/client-server/definitions/key_backup_session_data_v2.yaml`, rendered via `{{% definition %}}` in the key backup section). It captures the algorithm-independent properties only; the algorithm-dependent `m.megolm.v1.aes-sha2` properties are described in prose and reuse the `m.megolm_backup.v1.curve25519-aes-sha2` property definitions.",
-    "The `m.backup.v2.curve25519-aes-sha2` algorithm name was added to the `algorithm` enums of the key backup endpoints in `data/api/client-server/key_backup.yaml`.",
-    "The MSC contains two unresolved FIXMEs (whether the server should compare `unsigned.backup_mac` when choosing between an existing and an uploaded key; whether the source of a key forward should be encoded) and a reference to MSC3879 for trusted key forwards. Following the instruction not to invent detail, the server-comparison FIXME is recorded as a note in the prose, the forward-source question is left unstated, and the dependency on MSC3879 is not treated as a blocking dependency (the MSC states none).",
-    "The `m.megolm.v1.aes-sha2` algorithm-dependent properties for `SessionDataV2` are not spelled out as schema fields in the MSC itself; they are described in prose as being those defined for `m.megolm_backup.v1.curve25519-aes-sha2`.",
-    "The unstable names in the MSC's Unstable prefix section (`org.matrix.msc4048.curve25519-aes-sha2`, `org.matrix.msc4048.unauthenticated`, `org.matrix.msc4048.backup_mac`, `org.matrix.msc4048.mac`) are not reflected in the spec, since the spec records stable names only; the MSC's migration-to-stable-names text adds no further stable specification changes.",
-    "No new endpoints or HTTP paths are proposed by this MSC, so there are no endpoint aliases.",
+    "The `m.backup.v2.curve25519-aes-sha2` algorithm is added to the `algorithm` enums of the key backup endpoints, and the `SessionDataV2` type and the `unsigned.backup_mac` property are modelled in `data/api/client-server/definitions/key_backup_session_data_v2.yaml` and `key_backup_data.yaml`. The prose in `content/client-server-api/modules/end_to_end_encryption.md` is not edited: the algorithm, the backup MAC key derivation, the `m.megolm_backup.v1.mac` secret name and the key migration rules are supplied as [[block]] entries.",
+    "`SessionDataV2` is not included in the prose by a `{{% definition %}}` shortcode (content/ is off-limits), so it is defined but not rendered by the site.",
+    "`key_backup_data.yaml` gains an `unsigned.backup_mac` property on `session_data` for the cleartext structure used by the new algorithm; the other algorithm-dependent properties are left unconstrained by the schema.",
+    "The MSC leaves open whether the server should compare `unsigned.backup_mac` when deciding whether to keep or replace an existing key; no rule is added.",
+    "No new endpoints or events are added, so there are no [[alias]] or [[event_kind]] entries.",
+    "The unstable algorithm name is listed in [[unstable]] on the four key backup `algorithm` properties. The unstable `SessionDataV2` property names `org.matrix.msc4048.unauthenticated` and `org.matrix.msc4048.backup_mac`, and the unstable cleartext `session_data` `unsigned.backup_mac` name, cannot be pointed at by an event pointer (they live in an algorithm definition and in a `session_data` object, not an event schema), so they are not in [[unstable]]; they are given in the backup algorithm block. The unstable SSSS identifier `org.matrix.msc4048.mac` is likewise given in the backup MAC key block.",
+    "The MSC's migration to stable names is covered by the note in the algorithm-name blocks; no separate block is added.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T05:24:27Z"
+generated_at = "2026-12-27T11:32:55Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:5a065e6086eb56532f352fbf4afec100183c3f3a224e5bc8d40ee04bfe390251"
-prompt = "sha256:8fdfb71a264f0ee2a73b2190b491d6d80733307c314ea2188b6f9b56d121c3d4"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[unstable]]
+unstable = "org.matrix.msc4048.curve25519-aes-sha2"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "getRoomKeysVersion"
+pointer = "/responses/200/content/application~1json/schema/properties/algorithm/enum/1"
+
+[[unstable]]
+unstable = "org.matrix.msc4048.curve25519-aes-sha2"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "getRoomKeysVersionCurrent"
+pointer = "/responses/200/content/application~1json/schema/properties/algorithm/enum/1"
+
+[[unstable]]
+unstable = "org.matrix.msc4048.curve25519-aes-sha2"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "postRoomKeysVersion"
+pointer = "/requestBody/content/application~1json/schema/properties/algorithm/enum/1"
+
+[[unstable]]
+unstable = "org.matrix.msc4048.curve25519-aes-sha2"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "putRoomKeysVersion"
+pointer = "/requestBody/content/application~1json/schema/properties/algorithm/enum/1"
+
+[[block]]
+text = """
+A user who has a key backup derives a new backup MAC key by performing HKDF on
+the backup decryption key (as raw unencoded bytes) with no salt and an info
+parameter of `"MATRIX_BACKUP_MAC_KEY"` and generating 32 bytes (256 bits):
+
+    backup_mac_key = HKDF("", decryption_key, "MATRIX_BACKUP_MAC_KEY", 32)
+
+The backup MAC key can be shared using the [Secrets module](#secrets) using the
+name `m.megolm_backup.v1.mac`. If the backup decryption key (the secret using the
+name `m.megolm_backup.v1`) is shared, then the backup MAC key does not need to be
+shared as it can be derived from the backup decryption key. Since the backup
+decryption key is usually stored in Secret Storage, the backup MAC key does not
+need to be stored."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
+heading = "decryption-key"
+prefix = """
+ncoded before being encrypted.
+
+"""
+exact = """
+If the backup decryption key is given directly to the user, the key should be
+presented as a string using the common [cryptographic key
+representation](/appendices/#cryptographic-key-representation)."""
+suffix = """
+
+
+{{% boxes/note %}}
+The backup """
+start = 72777
+
+[[block]]
+text = """
+Megolm keys may be uploaded to a `m.megolm_backup.v1.curve25519-aes-sha2` backup
+using the `m.backup.v2.curve25519-aes-sha2` format, provided the `session_data`
+also contains the `mac` property as required for the
+`m.megolm_backup.v1.curve25519-aes-sha2` algorithm. The construction of the
+`session_data` property thus becomes:
+
+5.  Pass the raw encrypted data (prior to base64 encoding) through HMAC-SHA-256
+    using the MAC key generated above. The first 8 bytes of the resulting MAC
+    are base64-encoded, and become the `mac` property of the `session_data`.
+
+6.  Encode the `session_data` as canonical JSON, as would be done when [signing
+    JSON](/appendices/#signing-details), and calculate the HMAC-SHA-256 MAC
+    using the backup MAC key. The MAC is base64-encoded (unpadded), and becomes
+    the `backup_mac` property of the `unsigned` property of `session_data`.
+
+Clients may treat `m.backup.v2.curve25519-aes-sha2`-format keys with the same
+semantics as `m.megolm_backup.v1.curve25519-aes-sha2` keys when they are in a
+`m.megolm_backup.v1.curve25519-aes-sha2` backup. That is, clients may treat all
+keys in a `m.megolm_backup.v1.curve25519-aes-sha2` backup as being
+unauthenticated, regardless of the presence or absence of the
+`unsigned`.`backup_mac` property in the cleartext `session_data` property.
+
+When migrating keys from a `m.megolm_backup.v1.curve25519-aes-sha2` backup to a
+`m.backup.v2.curve25519-aes-sha2` backup, keys without an
+`unsigned`.`backup_mac` property in the cleartext `session_data` property, or
+with an invalid MAC, must have the `unauthenticated` property set to
+`m.legacy-v1` in the encrypted `SessionDataV2`, regardless of whether the key
+originally had an `unauthenticated` property, and an `unsigned`.`backup_mac`
+property added to the cleartext `session_data`. If the same backup decryption
+key is used for the old and new backups, keys that have an existing
+`unsigned`.`backup_mac` property with a valid MAC may be uploaded to the new
+backup unchanged, as they will be valid
+`m.backup.v2.curve25519-aes-sha2`-format keys."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
+heading = "backup-algorithm-mmegolm_backupv1curve25519-aes-sha2"
+prefix = """
+roperty of the `session_data`.
+
+"""
+exact = """
+5.  Pass an empty string through HMAC-SHA-256 using the MAC key generated above.
+    The first 8 bytes of the resulting MAC are base64-encoded, and become the
+    `mac` property of the `session_data`."""
+suffix = """
+
+
+{{% boxes/warning %}}
+Step 5 w"""
+start = 74614
+
+[[block]]
+text = "The `m.backup.v2.curve25519-aes-sha2` algorithm below fixes this issue."
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
+heading = "backup-algorithm-mmegolm_backupv1curve25519-aes-sha2"
+prefix = """
+assed an empty string instead.
+
+"""
+exact = """
+Future versions of the spec will fix this problem. See
+[MSC4048](https://github.com/matrix-org/matrix-spec-proposals/pull/4048) for a
+potential new key backup algorithm version that would fix this issue."""
+suffix = """
+
+{{% /boxes/warning %}}
+
+{{% def"""
+start = 74982
+
+[[block]]
+text = '''
+{{% definition path="api/client-server/definitions/key_backup_session_data_v2" %}}
+
+###### Backup algorithm: `m.backup.v2.curve25519-aes-sha2`
+
+A new backup algorithm is defined, identified by the name
+`m.backup.v2.curve25519-aes-sha2`. In addition to incrementing the version
+number, this name drops the `megolm`, as it is expected that other types of keys
+may be stored in it, for example MLS groups.
+
+The intention of creating a new backup algorithm is to prevent an attacker from
+uploading additional keys that cannot be authenticated.
+
+The `auth_data` is the same as with `m.megolm_backup.v1.curve25519-aes-sha2`.
+
+The `session_data` is constructed as follows:
+
+1.  Encode the session key to be backed up as a JSON object using the
+    `SessionDataV2` format defined above.
+
+2.  Generate an ephemeral curve25519 key, and perform an ECDH with the ephemeral
+    key and the backup's public key to generate a shared secret. The public half
+    of the ephemeral key, encoded using unpadded base64, becomes the `ephemeral`
+    property of the `session_data`.
+
+3.  Using the shared secret, generate 80 bytes by performing an HKDF using
+    SHA-256 as the hash, with a salt of 32 bytes of 0, and with the empty string
+    as the info. The first 32 bytes are used as the AES key, the next 32 bytes
+    are discarded, and the last 16 bytes are used as the AES initialization
+    vector. (This is the same as the key generation for
+    `m.megolm_backup.v1.curve25519-aes-sha2`, except that the generated MAC key
+    is discarded since it is unused.)
+
+4.  Stringify the JSON object, and encrypt it using AES-CBC-256 with PKCS\#7
+    padding. This encrypted data, encoded using unpadded base64, becomes the
+    `ciphertext` property of the `session_data`.
+
+5.  Encode the `session_data` as canonical JSON, as would be done when [signing
+    JSON](/appendices/#signing-details), and calculate the HMAC-SHA-256 MAC
+    using the backup MAC key. The MAC is base64-encoded (unpadded), and becomes
+    the `backup_mac` property of the `unsigned` property of `session_data`.
+
+Thus the `session_data` property has `ephemeral`, `ciphertext`, and `unsigned`
+properties, with the `unsigned` property having a `backup_mac` property. Keys
+without an `unsigned`.`backup_mac` property, or with an incorrect MAC, must be
+ignored. Until this proposal is accepted, the unstable names
+`org.matrix.msc4048.backup_mac` and `org.matrix.msc4048.unauthenticated` are used
+in place of `backup_mac` and `unauthenticated` respectively. After this proposal
+is accepted, keys that use the unstable property names should be re-uploaded
+using the stable names.
+
+When verifying the MAC, the `session_data` is encoded as canonical JSON,
+following the procedure as when signing JSON. That is, any additional
+properties, other than `signatures` and `unsigned`, are included. By putting
+the MAC in `unsigned` this allows clients to reuse existing code used for
+serializing JSON for signing.
+
+The `SessionDataV2` has algorithm-dependent and algorithm-independent
+properties. The algorithm-independent properties are listed in the
+`SessionDataV2` definition above; for the `m.megolm.v1.aes-sha2` algorithm, the
+algorithm-dependent properties are the `forwarding_curve25519_key_chain`,
+`sender_claimed_keys`, `sender_key`, and `session_key` properties defined for
+`m.megolm_backup.v1.curve25519-aes-sha2`.'''
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
+heading = "backup-algorithm-mmegolm_backupv1curve25519-aes-sha2"
+prefix = """
+ issue.
+{{% /boxes/warning %}}
+
+"""
+exact = '{{% definition path="api/client-server/definitions/key_backup_session_data" %}}'
+suffix = """
+
+
+{{% http-api spec="client-serv"""
+start = 75210
+
+[[block]]
+text = """
+The unstable name `org.matrix.msc4048.curve25519-aes-sha2` should be used in
+place of `m.backup.v2.curve25519-aes-sha2` until this proposal is accepted.
+After this proposal is accepted, clients that understand the
+`org.matrix.msc4048.curve25519-aes-sha2` algorithm name should migrate the user
+to a backup using the accepted version of the
+`m.backup.v2.curve25519-aes-sha2` algorithm."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "postRoomKeysVersion"
+pointer = "/requestBody/content/application~1json/schema/properties/algorithm"
+
+[[block]]
+text = """
+The unstable name `org.matrix.msc4048.curve25519-aes-sha2` should be used in
+place of `m.backup.v2.curve25519-aes-sha2` until this proposal is accepted."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getRoomKeysVersionCurrent"
+pointer = "/responses/200/content/application~1json/schema/properties/algorithm"
+
+[[block]]
+text = """
+The unstable name `org.matrix.msc4048.curve25519-aes-sha2` should be used in
+place of `m.backup.v2.curve25519-aes-sha2` until this proposal is accepted."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getRoomKeysVersion"
+pointer = "/responses/200/content/application~1json/schema/properties/algorithm"
+
+[[block]]
+text = """
+The unstable name `org.matrix.msc4048.curve25519-aes-sha2` should be used in
+place of `m.backup.v2.curve25519-aes-sha2` until this proposal is accepted."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "putRoomKeysVersion"
+pointer = "/requestBody/content/application~1json/schema/properties/algorithm"
