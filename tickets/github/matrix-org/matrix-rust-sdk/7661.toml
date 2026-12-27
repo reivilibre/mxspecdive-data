@@ -1,0 +1,147 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7661
+title = "Event cache: a late room key makes a new thread lose its first chunk; every sync then fails, or opening the thread panics"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7661"
+state = "open"
+labels = []
+author = "Stvad"
+created_at = "2026-12-26T18:42:36Z"
+updated_at = "2026-12-26T18:42:36Z"
+body = """
+### What happens
+
+A room key arrives while a thread that has nothing in the store is being opened, before its first events are there. After that, one of two things happens:
+
+1. **A reply arrives by sync, with a gap before it.** Storing it fails, and so does every following sync, with the same error, until the client is created again. With the IndexedDB store: `RoomList(SlidingSync(EventCache(Storage(InvalidData { details: "item not found" }))))`
+2. **The thread's first page arrives from `/relations`, without a gap.** That seems to work. After a restart, opening the thread can panic, and does so each time:
+   `failed to remove an event: InvalidItemIndex { index: 0 }`
+
+We saw both in a web client that uses the SDK compiled to WebAssembly (0.21.0, with the IndexedDB store, from a fork with the same code in these places). The tests below fail on `main` at 760b186, with the memory store.
+
+### Cause
+
+The redecryptor calls `replace_in_memory_utds` [for every thread of the room](https://github.com/matrix-org/matrix-rust-sdk/blob/760b18645c2f97d95d2c878ecf7e2cdea8ce04bc/crates/matrix-sdk/src/event_cache/redecryptor.rs#L579), including threads that have none of the resolved events. There, the pending store updates are [dropped even if nothing was replaced](https://github.com/matrix-org/matrix-rust-sdk/blob/760b18645c2f97d95d2c878ecf7e2cdea8ce04bc/crates/matrix-sdk/src/event_cache/caches/thread/mod.rs#L374-L376). A new thread has one such update: the `NewItemsChunk` for its first chunk. The store never hears of that chunk.
+
+- In case 1, the gap is a new chunk whose previous chunk [isn't in the store](https://github.com/matrix-org/matrix-rust-sdk/blob/760b18645c2f97d95d2c878ecf7e2cdea8ce04bc/crates/matrix-sdk-indexeddb/src/event_cache_store/transaction.rs#L262-L267).
+- In case 2, `PushItems` [doesn't check that the chunk exists](https://github.com/matrix-org/matrix-rust-sdk/blob/760b18645c2f97d95d2c878ecf7e2cdea8ce04bc/crates/matrix-sdk-indexeddb/src/event_cache_store/mod.rs#L230), so the events are stored without one. After a restart, no chunk is loaded. The thread starts with an empty chunk 0, and the stored events [count as in-memory duplicates](https://github.com/matrix-org/matrix-rust-sdk/blob/760b18645c2f97d95d2c878ecf7e2cdea8ce04bc/crates/matrix-sdk/src/event_cache/deduplicator.rs#L88) because their position is in chunk 0. [Removing them](https://github.com/matrix-org/matrix-rust-sdk/blob/760b18645c2f97d95d2c878ecf7e2cdea8ce04bc/crates/matrix-sdk/src/event_cache/caches/thread/state.rs#L809) panics. (If all events of the page are duplicates and at least one is by someone else, nothing is removed, so it doesn't panic.)
+
+The room's cache [drains only after replacing something](https://github.com/matrix-org/matrix-rust-sdk/blob/760b18645c2f97d95d2c878ecf7e2cdea8ce04bc/crates/matrix-sdk/src/event_cache/caches/room/state.rs#L1000-L1003). The pinned events' cache [drains unconditionally too](https://github.com/matrix-org/matrix-rust-sdk/blob/760b18645c2f97d95d2c878ecf7e2cdea8ce04bc/crates/matrix-sdk/src/event_cache/caches/pinned_events/mod.rs#L569-L573); we haven't seen that one fail.
+
+### Steps to reproduce
+
+1. Open a thread that has nothing stored, and hold back the answer to its first `/relations` request.
+2. Receive a message in the room whose key is missing, then its key.
+3. For case 1, receive a reply in the thread by sync, with a `prev_batch`. For case 2, let the `/relations` answer through, restart, and open the thread again. A thread with only your own messages is enough for the panic.
+
+Expected: the events are stored with their chunk, sync goes on, and the thread opens.
+
+### Fix
+
+Two changes work for us. With both, the tests below pass, and so do the other tests of the thread cache. The first prevents the problem:
+
+```diff
+ // caches/thread/mod.rs, replace_in_memory_utds
+-        let _ = state.thread_linked_chunk_mut().store_updates().take();
++        if timeline_event_diffs.is_some() {
++            let _ = state.thread_linked_chunk_mut().store_updates().take();
++        }
+```
+
+The second is for stores that already have such events. Without it, those threads go on panicking after the first fix:
+
+```diff
+ // caches/thread/state.rs, ThreadEventCacheState::new
+         }) {
++            Ok(None) => {
++                // No chunk is stored, so no event should be either.
++                store_guard
++                    .handle_linked_chunk_updates(linked_chunk_id, vec![Update::Clear])
++                    .await?;
++
++                None
++            }
+             Ok(linked_chunk) => linked_chunk,
+```
+
+<details>
+<summary>Two failing tests, for <code>caches/thread/mod.rs</code></summary>
+
+The first calls `replace_in_memory_utds` with no events, which is what it amounts to for a thread without any of the resolved ones. It finds 0 chunks in the store instead of 1. The second starts from a store as case 2 leaves it, and panics.
+
+```diff
+diff --git a/crates/matrix-sdk/src/event_cache/caches/thread/mod.rs b/crates/matrix-sdk/src/event_cache/caches/thread/mod.rs
+index 38f0361..bf98e9d 100644
+--- a/crates/matrix-sdk/src/event_cache/caches/thread/mod.rs
++++ b/crates/matrix-sdk/src/event_cache/caches/thread/mod.rs
+@@ -629,6 +629,122 @@ mod timed_tests {
+         assert!(chunks.next().is_none());
+     }
+ 
++    /// Resolving UTDs of other threads must not lose the first chunk of a new
++    /// thread, which isn't stored until the thread gets its first events.
++    #[cfg(feature = "e2e-encryption")]
++    #[async_test]
++    async fn test_resolved_utds_keep_first_chunk_of_new_thread() {
++        let room_id = room_id!("!r0");
++        let thread_root = event_id!("$t0");
++        let f = EventFactory::new().room(room_id).sender(user_id!("@mnt_io:matrix.org"));
++        let event_cache_store = Arc::new(MemoryStore::new());
++
++        let client = MockClientBuilder::new(None)
++            .on_builder(|builder| {
++                builder
++                    .store_config(
++                        StoreConfig::new(CrossProcessLockConfig::multi_process("hodor"))
++                            .event_cache_store(event_cache_store.clone()),
++                    )
++                    .with_threading_support(ThreadingSupport::Enabled { with_subscriptions: true })
++            })
++            .build()
++            .await;
++
++        let event_cache = client.event_cache().unwrap();
++
++        client.base_client().get_or_create_room(room_id, RoomState::Joined);
++
++        let (thread_event_cache, _drop_handles) =
++            event_cache.thread(room_id, thread_root).await.unwrap();
++
++        // `Redecryptor` calls this on all threads of the room, including those
++        // without any of the resolved events.
++        assert!(!thread_event_cache.replace_in_memory_utds(&[]).await.unwrap());
++
++        let timeline = Timeline {
++            limited: false,
++            prev_batch: None,
++            events: vec![
++                f.text_msg("salut")
++                    .event_id(event_id!("$ev0"))
++                    .in_thread(thread_root, thread_root)
++                    .into_event(),
++            ],
++        };
++        thread_event_cache
++            .handle_joined_room_update(timeline, MaybeReceiptEventContent::none())
++            .await
++            .unwrap();
++
++        let chunks = event_cache_store
++            .load_all_chunks(LinkedChunkId::Thread(room_id, thread_root))
++            .await
++            .unwrap();
++        assert_eq!(chunks.len(), 1);
++        assert_matches!(&chunks[0].content, ChunkContent::Items(events) => {
++            assert_eq!(events.len(), 1);
++        });
++    }
++
++    /// A thread that has events in the store, but no chunk.
++    #[async_test]
++    async fn test_load_from_storage_with_events_but_no_chunk() {
++        let room_id = room_id!("!r0");
++        let thread_root = event_id!("$t0");
++        let f = EventFactory::new().room(room_id).sender(user_id!("@mnt_io:matrix.org"));
++        let event = |event_id| {
++            f.text_msg("s…"""
+
+[mentions]
