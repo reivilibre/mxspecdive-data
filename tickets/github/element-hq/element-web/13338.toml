@@ -1,0 +1,171 @@
+repository = "element-hq/element-web"
+number = 13338
+title = "Resetting cross-signing leaves account in a broken state if you abort halfway"
+url = "https://github.com/element-hq/element-web/issues/13338"
+state = "closed"
+labels = [
+    "A-E2EE-Cross-Signing",
+    "A-E2EE-Key-Backup",
+    "O-Uncommon",
+    "S-Critical",
+    "T-Defect",
+]
+author = "bwindels"
+created_at = "2020-04-23T08:29:23Z"
+updated_at = "2025-04-30T12:44:56Z"
+body = """
+* Open Security & Privacy settings
+* Under "Cross-signing", click "Reset"
+* Click "Clear cross-signing keys"
+* Click "Reset all"
+* Click "Reset"
+* Choose "Enter a security phase", click "continue", enter a phrase, click "continue", confirm, click "continue"
+   OR: Choose "Generate a Security Key", click "continue", copy the generated key
+* Click "continue"
+* **Click "X", or the background, or refresh**
+* Attempt to log in again
+* Click "Verify with Security Key or Phrase"
+* Enter new key
+* Click "continue"
+
+Expected: new device is verified
+Actual: back to the "Verify this device" screen.
+
+---
+
+<details>
+<summary>Original report</summary>
+While testing retrying account data requests during cross-signing reset, I managed to get reset cross-signing in a completely broken state. Even on a fresh login with that account, I can't reset the cross-signing keys anymore.
+
+During testing, I purposefully made set account data requests fail, and I refreshed while not having completed the reset operation. In any case, refreshing the app, or having requests fail should not leave you in a state where cross-signing is just completely broken and there is no way to fix it. I just get this dialog when trying:
+
+![image](https://user-images.githubusercontent.com/274386/80077678-5a238d00-853d-11ea-82c2-e82fa82ba904.png)
+
+When trying to verify somebody in this state, I get a passphrase dialog, and when entering my passphrase nothing happens with the following error in the console:
+```
+CrossSigning.js?c1e7:122 Uncaught (in promise) Error: Key type master from getCrossSigningKey callback did not match
+    at CrossSigningInfo.getCrossSigningKey (CrossSigning.js?c1e7:122)
+    at async Crypto.checkOwnCrossSigningTrust (index.js?89dd:1314)
+    at async Crypto.bootstrapSecretStorage (index.js?89dd:719)
+    at async accessSecretStorage (CrossSigningManager.js?bc8a:238)
+    at async enable4SIfNeeded (verification.js?ee94:35)
+    at async verifyUser (verification.js?ee94:117)
+```
+
+The security settings show this:
+![image](https://user-images.githubusercontent.com/274386/80077839-93f49380-853d-11ea-8d7d-185007cedee7.png)
+![image](https://user-images.githubusercontent.com/274386/80077880-a2db4600-853d-11ea-85ba-726448cef712.png)
+
+This was on a local synapse that I last updated on Monday Apr 20, last commit `f5ea8b48bd57c19dae126a5cc631dc79cf5ce332`.
+
+This is the account data of the broken account:
+```json
+{
+  "m.secret_storage.key.NqawOlJcxXqeVRWYcgV9h6SMb89TNOe0": {
+    "type": "m.secret_storage.key.NqawOlJcxXqeVRWYcgV9h6SMb89TNOe0",
+    "content": {
+      "algorithm": "m.secret_storage.v1.curve25519-aes-sha2",
+      "passphrase": {
+        "algorithm": "m.pbkdf2",
+        "iterations": 500000,
+        "salt": "y0UEjkoLynttHNQAAStmEe5aQKmit0IW"
+      },
+      "pubkey": "R9kN1CKC6uo8PicfPl7l+PmvxJRirLLVzDmBR3/hd08",
+      "signatures": {
+        "@bruno-cs2:localhost": {
+          "ed25519:j6vzDKIjYJFWxeWVIOBYi3Z0NZYpchgzrbx0vKYOWIA": "9bnkJVfnoM6OeVdXBWo+TX36Q8lAm7Y6ynOfAqPuv46L/sYlzknUT20fazyPyHsehxKHQdQk618YOcfP49YFBw"
+        }
+      }
+    },
+    "unsigned": {}
+  },
+  "m.secret_storage.default_key": {
+    "type": "m.secret_storage.default_key",
+    "content": {
+      "key": "UDEgkBfKmKP9IZIgeYkb3GqcpSqSDlUz"
+    },
+    "unsigned": {}
+  },
+  "m.secret_storage.key.UDEgkBfKmKP9IZIgeYkb3GqcpSqSDlUz": {
+    "type": "m.secret_storage.key.UDEgkBfKmKP9IZIgeYkb3GqcpSqSDlUz",
+    "content": {
+      "algorithm": "m.secret_storage.v1.aes-hmac-sha2",
+      "passphrase": {
+        "algorithm": "m.pbkdf2",
+        "iterations": 500000,
+        "salt": "y0UEjkoLynttHNQAAStmEe5aQKmit0IW"
+      },
+      "iv": "RWyi8OHhl+0YdWAc1c1d3g==",
+      "mac": "g5tEycHZgFMRCA5n2v5dgKeGQDHD0XoKeCKmDBOa1nc=",
+      "signatures": {
+        "@bruno-cs2:localhost": {
+          "ed25519:j6vzDKIjYJFWxeWVIOBYi3Z0NZYpchgzrbx0vKYOWIA": "uDTSYBEsBGk7FFDg3oMz4r2tQ7gheBCIohdYBeKH5jfvyph7t0edTtrZlG3jHywFE58XS+liFqYRQ0uWHJBBDA",
+          "ed25519:J+RSIygjIzFbtvmrnJ6hplo/wtbd/gVJsw0Bg24B/Kc": "92dB/bLhnrgzK7rsYh+5fh8m55CGGVmvReLSKftXs/UMXRfVNh/BsnujGhKJgkH+j+lem838rlmlsZC3gphaDA",
+          "ed25519:o6KENMS74YIKmQdyFuRkxMYBhxgvnyn1FScHAEuCuSk": "p7SAlqZC+BvCzSIMODWr1DhtTGedln7pLorqqJQnDlD9x7nNtagEtYMDs8B+lmNPtZ23cw5huE0QpRSnQJ2ZCA",
+          "ed25519:mmjnpW61nos/UMdbnB5xDA4LYq3uWhG2UWm8sTwzmKs": "BfQwWAcwh5hqF10aylQXyMDqFdAVR6VAnlBwgmlCz+JCoqaiBC42k4AEXAuaQJLmKlFNkCT+/D+a7HLLBfJTBA"
+        }
+      }
+    },
+    "unsigned": {}
+  },
+  "m.cross_signing.master": {
+    "type": "m.cross_signing.master",
+    "content": {
+      "encrypted": {
+        "UDEgkBfKmKP9IZIgeYkb3GqcpSqSDlUz": {
+          "iv": "eA48yeLZnb474LvIrsPWyg==",
+          "ciphertext": "Inep5o8uPSJ3JSQtdvn5llt8LHQb7EJBg50gCbbMCjZ3mM5hDzjGyqBIme4=",
+          "mac": "qQyC1CIs/LBfsPS/UrhNf5Wt8F+aCxkgiO1v+tOoLVM="
+        }
+      }
+    },
+    "unsigned": {}
+  },
+  "m.cross_signing.self_signing": {
+    "type": "m.cross_signing.self_signing",
+    "content": {
+      "encrypted": {
+        "UDEgkBfKmKP9IZIgeYkb3GqcpSqSDlUz": {
+          "iv": "9/rBfZ2ulK0tkhDmiR4IkQ==",
+          "ciphertext": "BCWiQJK/IThOHvokatv3P7A6/D78uHb5UOKBykZkFiDjluixuOCLIzDWBE8=",
+          "mac": "ny7Fdim7aqAkdJG95Ks4z3PPygoa3dkf3lIbFneaLhE="
+        }
+      }
+    },
+    "unsigned": {}
+  },
+  "m.cross_signing.user_signing": {
+    "type": "m.cross_signing.user_signing",
+    "content": {
+      "encrypted": {
+        "UDEgkBfKmKP9IZIgeYkb3GqcpSqSDlUz": {
+          "iv": "GQU2r9LDQAIXTr3wxSzo8Q==",
+          "ciphertext": "+EGISntCnPi9PFrjrDGKxElkKDH3G8sPzl0QuK0r+VqexWOcB/9s4AfXDjI=",
+          "mac": "976KULDLCXApHmCjUocdKANzt2G8NhEWSmoOALxvGJY="
+        }
+      }
+    },
+    "unsigned": {}
+  },
+  "m.megolm_backup.v1": {
+    "type": "m.megolm_backup.v1",
+    "content": {
+      "encrypted": {
+        "UDEgkBfKmKP9IZIgeYkb3GqcpSqSDlUz": {
+          "iv": "Qa/pR5CxKEUfupnCQYBipA==",
+          "ciphertext": "zviX2Yf4nAs5lN34ZjsJwmGEgGZqF13GY8YW4vJfhEQ0cGH4AP1PofpU+bc=",
+          "mac": "0/TASoY80XD9zT5kkdNo2jukQ8lA+6msUedjldVhReQ="
+        }
+      }
+    },
+    "unsigned": {}
+  },
+}
+```
+
+---
+
+@jryans: Edited to remove unrelated account data
+</summary>"""
+
+[mentions]
