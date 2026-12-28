@@ -1,23 +1,26 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:ccd1fb6d83bbb4484e8b953b22e3b6473679863bdba69b568db9466d2491959c"
+patch_hash = "sha256:09b4d65013bf582a9db44fbc1801f4bd4c9b26702b77b50aebdae45109453b54"
 notes = [
-    "The MSC does not define any new endpoints or paths: it adapts the existing upload (PUT /_matrix/media/v3/upload/{serverName}/{mediaId}, extended with tus HEAD/PATCH) and download endpoints (Range/206 added). Because it gives no unstable paths, there are no `alias` entries; the only unstable prefix it gives is for the value of the `v` property (`org.matrix.msc4016.v3`), which is a value rather than an event type or field name, so no `[[unstable]]` pointer is recorded (a pointer into the shared `EncryptedFile` definition is not supported by the format).",
-    "The MSC does not spell out the HTTP details of resumable uploads; the tus 1.0.0 methods and headers on the upload path (HEAD `getUploadOffset`, PATCH `uploadContentChunk`, `Tus-Resumable`, `Upload-Offset`, 204/409 handling) are taken from the tus protocol it cites by name.",
-    "The requirement that `hashes` is present for `v2` files and absent for `v3` files is expressed in the property descriptions: the spec has no convention for conditional schemas, and `hashes` was removed from the top-level `required` list so that both versions validate.",
-    "Marking a transfer as complete or cancelled, DELETE of file transfers, and the handling of variable-size block metadata are open TODOs in the MSC and are left unspecified.",
-    "Whether the server must also accept streaming bodies on the deprecated unauthenticated upload (POST /_matrix/media/v3/upload) is not stated; only the PUT-to-created-MXC upload is described.",
+    "The MSC's `EncryptedFile` protocol version `v3` affects the shared `EncryptedFile` definition, so the version, algorithm, IV, hashes and `required` changes were made there in place (`data/api/client-server/definitions/encrypted_file.yaml`).",
+    "The MSC gives no unstable prefix for the resumable-upload endpoints (only the protocol version `org.matrix.msc4016.v3` as the value of `file.v`), so no `[[unstable]]` entries name an unstable identifier and the new endpoints use their stable paths. The protocol version is described in the `v` field rather than listed as an unstable identifier.",
+    "The MSC leaves the deletion/cancellation of a (partial) upload as a TODO (`TODO: We need a way to mark a transfer as complete or cancelled`; `let users DELETE their file transfers`), so no `DELETE` endpoint or completeness/cancellation mechanism was added.",
+    "The MSC says nothing about how a `Range` request should interact with 307/308 redirect responses or remote media, or what `Content-Range` a server should send when it cannot serve the full requested range; only the `206` response and its headers are described.",
+    "The MSC does not define tus `OPTIONS` support or `Upload-Length`/`Upload-Metadata` handling; the schema follows the tus 1.0.0 headers the MSC names (`Tus-Resumable`, `Upload-Offset`) and states the 1.0.0 version and the 409 conflict behaviour.",
+    "The framing (magic number 0x4D 0x58 0x43 0x03, per-block 32-bit fields for registration code 0xFFFFFFFF, block sequence number, encrypted block length and CRC32, and AES-GCM with the sequence number as additional authenticated data) has no schema representation, so it is described in the `encrypted_file.yaml` field descriptions and the prose block on `end_to_end_encryption.md`.",
+    "The MSC's security considerations (non-key-committing AES-GCM, variable block sizes leaking VBR metadata, sequence-number reuse after 2^32-1 blocks, partial leakage on cancellation) are prose-only and not represented in the schemas; the only schema-visible consequence is the removal of `hashes`.",
+    "`POST /_matrix/media/v3/upload` was not given tus support: the MSC describes streaming and resumable uploads for content uploaded to an `mxc://` URI created earlier via `/media/v1/create`, which is `uploadContentToMXC`.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T12:43:27Z"
+generated_at = "2026-12-28T10:49:09Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:548a99efdf81c07009ac8020cddfe257b52ec69c6bc1e881ffa3513d965ffb83"
-prompt = "sha256:ef74d29cb7c71f80c0b59c0c5f836a4deafc00316b37d3b387c2a55b0bd02dd1"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
 
 [[alias]]
 method = "HEAD"
@@ -30,7 +33,10 @@ stable_path = "/_matrix/media/v3/upload/{serverName}/{mediaId}"
 unstable_path = "/_matrix/media/unstable/org.matrix.msc4016/upload/{serverName}/{mediaId}"
 
 [[block]]
-text = "The content may be streamed in the request body, letting the server accept the upload incrementally as it arrives. Clients that cannot stream the request body (or that want to resume an interrupted upload) MAY upload in chunks using the [tus resumable upload protocol](https://tus.io/protocols/resumable-upload) 1.0.0: the current offset is discovered with a `HEAD` request and further chunks are appended with `PATCH` requests carrying an `Upload-Offset` header."
+text = """
+The request body MAY be sent as a streaming upload. The upload can also be
+interrupted and resumed later using the
+[tus resumable upload protocol](https://tus.io/protocols/resumable-upload)."""
 
 [block.anchor]
 kind = "schema"
@@ -39,41 +45,92 @@ operation_id = "uploadContentToMXC"
 pointer = ""
 
 [[block]]
-text = "A download can be streamed in the response body: the server SHOULD send the content as rapidly as it becomes available, letting the receiver view it incrementally as the upload proceeds (and store the stream to disk). Servers SHOULD support HTTP `Range` headers on downloads so that clients can resume interrupted downloads and seek randomly within the content. Clients which display blurhashes should progressively load the thumbnail over the top of the blurhash as the thumbnail streams in."
+text = """
+When a `Range` header is supplied, the server SHOULD return a `206` response
+with the requested range of the content, including a `Content-Range` header."""
 
 [block.anchor]
-kind = "text"
-document = "spec:content/client-server-api/modules/content_repo.md"
-heading = "content-repo-client-behaviour"
-prefix = """
-ontent-repo-client-behaviour"}
-
-"""
-exact = "Clients can access the content repository using the following endpoints."
-suffix = """
-
-
-{{% changed-in v="1.11" %}} A """
-start = 2113
+kind = "schema"
+api = "client-server"
+operation_id = "getContentAuthed"
+pointer = "/parameters/3"
 
 [[block]]
-text = """Files may also be encrypted using protocol version `v3`, which uses AES-256-GCM in place of AES-CTR. A `v3` file is a stream of variable-length blocks: it starts with a file header with the four bytes `0x4D 0x58 0x43 0x03` ("MXC" followed by `0x03`), followed by 1..N blocks. Each block is a 16-byte header followed by the AES-GCM ciphertext (including its authentication tag): the header is a 32-bit registration code `0xFFFFFFFF`, a 32-bit block sequence number starting at zero, a 32-bit length in bytes of the encrypted data in the block, and a 32-bit CRC32 checksum of the block including its header (used as a consistency check when seeking randomly, not for cryptographic integrity). The plaintext block size may be variable; 32KB is a good default, with smaller blocks (for example 1KB) suitable for low-latency audio streams. Block IVs are formed by concatenating the 32-bit block sequence number with the file's 96-bit IV to form a 128-bit IV, which is hashed to 96 bits for AES-GCM; the 32-bit block sequence number is also supplied as Additional Authenticated Data. Implementations MUST terminate a stream if the block sequence number is exhausted, to avoid IV reuse; receivers MUST terminate a stream if the block sequence number does not increase sequentially. The `iv` property of a `v3` `EncryptedFile` is the 96-bit initialisation vector, encoded as unpadded Base64, and `A256GCM` is the JWK `alg` for such files."""
+text = """
+When a `Range` header is supplied, the server SHOULD return a `206` response
+with the requested range of the content, including a `Content-Range` header."""
 
 [block.anchor]
-kind = "text"
-document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
-heading = "sending-encrypted-attachments"
-prefix = """
-erates a single-use 256-bit AES
-"""
-exact = "key, and encrypts the file using AES-CTR."
-suffix = """
- The counter is 64 bits long,
-st"""
-start = 18581
+kind = "schema"
+api = "client-server"
+operation_id = "getContentOverrideNameAuthed"
+pointer = "/parameters/4"
 
 [[block]]
-text = "Files encrypted using protocol version `v3` use AES-GCM, so they do not include a `hashes` object: the authenticated encryption is what enforces the integrity of the transfer, and recipients authenticate the file by decrypting each block using the key and IV."
+text = """
+When a `Range` header is supplied, the server SHOULD return a `206` response
+with the requested range of the content, including a `Content-Range` header."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getContent"
+pointer = "/parameters/5"
+
+[[block]]
+text = """
+When a `Range` header is supplied, the server SHOULD return a `206` response
+with the requested range of the content, including a `Content-Range` header."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getContentOverrideName"
+pointer = "/parameters/6"
+
+[[block]]
+text = """
+When a `Range` header is supplied, the server SHOULD return a `206` response
+with the requested range of the content as the second part of the
+`multipart/mixed` body, including a `Content-Range` header."""
+
+[block.anchor]
+kind = "schema"
+api = "server-server"
+operation_id = "getContent"
+pointer = "/parameters/2"
+
+[[block]]
+text = """
+For protocol version `v2` of [`EncryptedFile`](#definition-encryptedfile), a
+hash of the ciphertext MUST also be included, as above. For protocol version
+`v3`, the file content is encrypted as a sequence of AES-GCM blocks, which
+provides authenticated encryption, so `hashes` is no longer included and
+clients MUST NOT rely on it; the integrity of the transfer is established by
+successfully decrypting the content with the key and IV.
+
+A `v3` encrypted file is framed as follows:
+
+* A file header with a magic number of `0x4D`, `0x58`, `0x43`, `0x03` (`MXC` 0x03).
+* One or more blocks, each with a header of four 32-bit fields:
+  * the registration code `0xFFFFFFFF`, which allows a parser to find block
+    boundaries for random access;
+  * the block sequence number, starting at zero;
+  * the length in bytes of the encrypted data in the block;
+  * a CRC32 checksum of the block, including its headers, used when seeking to
+    confirm that the registration code begins a valid frame. This is not used
+    for cryptographic integrity;
+* followed by the AES-GCM ciphertext of the block.
+
+The block sequence number and the file's `iv` are concatenated to form the
+128-bit IV for the block, which AES-GCM uses as its 96-bit nonce (hashed down
+within AES-GCM). The block sequence number is also encrypted as additional
+authenticated data, so that blocks cannot impersonate each other.
+
+An implementation MUST terminate a stream if the block sequence number is
+exhausted, to prevent IV reuse, and a receiver MUST terminate a stream if the
+sequence numbers do not increase sequentially, to prevent the server from
+reordering the blocks."""
 
 [block.anchor]
 kind = "text"
@@ -84,8 +141,44 @@ prefix = """
 access to the decrypted file.
 
 """
-exact = "A hash of the ciphertext MUST also be included"
+exact = """
+A hash of the ciphertext MUST also be included, in order to prevent the
+homeserver from changing the file content. Clients MUST verify the hash
+before using the file contents."""
 suffix = """
-, in order to prevent the
-homese"""
+
+
+A client should send the data """
 start = 19573
+
+[[block]]
+text = """
+Content uploads to an existing `mxc://` URI can be streamed in the request
+body, and can be interrupted and resumed using the
+[tus resumable upload protocol](https://tus.io/protocols/resumable-upload). The
+download can likewise be streamed in the response body, and clients can use a
+`Range` header to seek within or resume a download, receiving a `206` response
+with the requested range. A server SHOULD serve the download as rapidly as
+possible, so that a receiver can consume the content incrementally while the
+upload is still in progress."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/content_repo.md"
+heading = "content-repository"
+prefix = """
+ avatar
+the user wants to use.
+
+"""
+exact = """
+Uploads are POSTed to a resource on the user's local homeserver which
+returns an `mxc://` URI which can later be used to GET the download. Content
+is downloaded from the recipient's local homeserver, which must first
+transfer the content from the origin homeserver using the same API
+(unless the origin and destination homeservers are the same)."""
+suffix = """
+
+
+When serving content, the serv"""
+start = 261
