@@ -1,23 +1,53 @@
+diff --git a/data/api/client-server/to_device.yaml b/data/api/client-server/to_device.yaml
+index 265edff..bcc99a0 100644
+--- a/data/api/client-server/to_device.yaml
++++ b/data/api/client-server/to_device.yaml
+@@ -81,6 +81,22 @@ paths:
+               examples:
+                 response:
+                   value: {}
++        "403":
++          description: |-
++            The user is not allowed to send this message, for example because
++            they are not a member of the room named by an `m.whisper` message's
++            `room_id` or do not have the power level required to send
++            `m.whisper` events in that room. Errcode: `M_FORBIDDEN`.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "You don't have permission to send whispers in this room."
++                  }
+       tags:
+         - Send-to-Device messaging
+ servers:
 diff --git a/data/event-schemas/examples/m.whisper$olm.yaml b/data/event-schemas/examples/m.whisper$olm.yaml
 new file mode 100644
-index 0000000..c490bf3
+index 0000000..2b7db0c
 --- /dev/null
 +++ b/data/event-schemas/examples/m.whisper$olm.yaml
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,19 @@
 +{
 +  "sender": "@logn:zirco.dev",
 +  "type": "m.whisper",
 +  "content": {
-+    "algorithm": "m.olm.v1.curve25519-aes-sha2",
-+    "sender_key": "Szl29ksW/L8yZGWAX+8dY1XyFi+i5wm+DRhTGkbMiwU",
-+    "ciphertext": {
-+      "7qZcfnBmbEGzxxaWfBjElJuvn7BZx+lSz/SvFrDF/z8": {
-+        "type": 0,
-+        "body": "AwogGJJzMhf/S3GQFXAOrCZ3iKyGU5ZScVtjI0KypTYrW..."
-+      }
-+    },
 +    "origin_client_ts": 1797903802495,
-+    "room_id": "!nexy-EHE-ZDufJbaJZwNc4OpwMkjIR3Jcwp90ylObV4"
++    "room_id": "!nexy-EHE-ZDufJbaJZwNc4OpwMkjIR3Jcwp90ylObV4",
++    "type": "m.room.encrypted",
++    "content": {
++      "algorithm": "m.olm.v1.curve25519-aes-sha2",
++      "sender_key": "Szl29ksW/L8yZGWAX+8dY1XyFi+i5wm+DRhTGkbMiwU",
++      "ciphertext": {
++        "7qZcfnBmbEGzxxaWfBjElJuvn7BZx+lSz/SvFrDF/z8": {
++          "type": 0,
++          "body": "AwogGJJzMhf/S3GQFXAOrCZ3iKyGU5ZScVtjI0KypTYrW..."
++        }
++      }
++    }
 +  }
 +}
 diff --git a/data/event-schemas/examples/m.whisper.yaml b/data/event-schemas/examples/m.whisper.yaml
@@ -42,10 +72,10 @@ index 0000000..b31de81
 +}
 diff --git a/data/event-schemas/schema/m.whisper.yaml b/data/event-schemas/schema/m.whisper.yaml
 new file mode 100644
-index 0000000..9eb9f84
+index 0000000..b73d800
 --- /dev/null
 +++ b/data/event-schemas/schema/m.whisper.yaml
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,100 @@
 +---
 +$schema: https://json-schema.org/draft/2020-12/schema
 +
@@ -54,118 +84,95 @@ index 0000000..9eb9f84
 +
 +description: |-
 +  An event that carries another event, which is intended to be displayed
-+  ephemerally in the timeline of the room given by `room_id` only. Whisper events
-+  are sent as a [to-device](/client-server-api/#send-to-device-messaging) event
-+  rather than as a room event, so they are not persisted in the room's timeline
-+  or DAG.
++  ephemerally in the timeline of the room given by `room_id` only. Whispers are
++  also known as ephemeral timeline events, or simply whispers. They are sent as
++  a [to-device](/client-server-api/#send-to-device-messaging) event rather than
++  as a room event, so they are not persisted in the room's timeline or DAG, and
++  they are not durable room history: they may be lost or expired if the
++  recipient has no active devices, or if federation is intermittent.
 +
 +  The wrapped event SHOULD be an `m.room.message`, though other event types are
 +  not forbidden. Clients SHOULD be cautious and only render whispers that lack
 +  side effects: for example, a whispered `m.reaction` MAY be ignored. Whispers
-+  MUST be visually distinct from the room's normal events.
++  MUST be visually distinct when rendered in the timeline. For messages
++  contained within whispers, clients MAY honour `m.mentions`.
 +
-+  Whispers are not durable room history and have no delivery guarantees: they may
-+  be lost or expired if the recipient has no active devices, or if federation is
-+  intermittent.
++  In end-to-end encrypted rooms, the wrapped event SHOULD be an
++  [`m.room.encrypted`](/client-server-api/#mroomencrypted) event encrypted
++  using [Olm](/client-server-api/#molmv1curve25519-aes-sha2), with the
++  remainder of the top-level fields, notably `origin_client_ts` and `room_id`,
++  preserved. Whispers sent in rooms where encryption is disabled SHOULD NOT be
++  encrypted.
 +
-+  In end-to-end encrypted rooms, an `m.whisper` SHOULD be encrypted as an
-+  [`m.room.encrypted`](/client-server-api/#mroomencrypted) event using
-+  [Olm](/client-server-api/#molmv1curve25519-aes-sha2) before being sent, whereas
-+  in rooms where encryption is disabled it SHOULD NOT be encrypted. For encrypted
-+  whispers, the room ID is not included in the ciphertext and is instead given by
-+  the top-level `room_id` property, so that the sending server can check that the
-+  sender is authorised to send whispers to that room.
++  Generally, whispers SHOULD be sent to all devices of the target user. The
++  special device ID `*` MAY be used in place of a device ID for whispers sent
++  in unencrypted rooms. In end-to-end encrypted rooms, senders SHOULD only send
++  the whisper to cross-signed devices.
 +
-+  The sender of a whisper MUST be a member of the room identified by `room_id`,
++  Sending a whisper is restricted to the `events["m.whisper"]` power level of
++  its room: the sender MUST be a member of the room identified by `room_id`,
 +  and MUST have sufficient power to send `m.whisper` events given the current
-+  state of that room: the level required is `events["m.whisper"]` in the room's
-+  `m.room.power_levels` event. When a client receives a whisper, it MUST perform
-+  the same checks and drop the whisper without displaying it if either condition
-+  is false. When handling an encrypted whisper, clients MUST use the top-level
-+  `room_id`, ignore any room ID given within the ciphertext, and MUST NOT display
-+  the whisper in any other room.
++  state of that room. When a client receives a whisper, it MUST perform the
++  same checks at the time of receipt, dropping the whisper if either condition
++  is false. When the sender calls
++  [`/sendToDevice`](/client-server-api/#put_matrixclientv3sendtodeviceeventtypetxnid)
++  with the `m.whisper` event type, the sending server SHOULD evaluate the same
++  conditions and SHOULD reject the request if one of them is false.
 +
-+  Clients SHOULD determine a location for a whisper within the timeline of its
-+  room, often at the end of the timeline. Because whispers are not part of the
-+  room DAG and have no server-assigned ordering relative to room events, clients
-+  SHOULD consider the `origin_client_ts` of the whisper and any `m.relates_to`
-+  relation within the wrapped event when ordering whispers amongst other events:
-+  for example, a whisper that is an `m.in_reply_to` another event MAY be
-+  displayed no earlier than that replied-to event. Clients MAY honour
-+  `m.mentions` within the wrapped event.
++  Servers SHOULD NOT sync whispers received from users that the target has
++  [ignored](/client-server-api/#ignoring-users) to the client. Clients SHOULD
++  additionally hide whispers from ignored users if any are received.
++
++  When a client receives a whisper, it SHOULD determine an appropriate location
++  for it within the timeline of its room, often at the end of the timeline.
++  Because whispers are not part of the room DAG and have no server-assigned
++  ordering relative to room events, clients SHOULD consider the whisper's
++  `origin_client_ts` and any relations (`m.relates_to`) within the wrapped
++  event when ordering whispers amongst other events: for example, a whisper
++  that is an `m.in_reply_to` another event MAY be displayed no earlier than
++  that replied-to event. `origin_client_ts` is an untrusted field, supplied by
++  the sending client and not checked by servers.
++
++  Because whispers are delivered to all of a user's devices, a whisper dismissed
++  on one device may still appear on another, as dismissals do not automatically
++  sync across devices. Servers MAY expire old whispers.
 +properties:
 +  content:
 +    properties:
-+      algorithm:
-+        description: |-
-+          The encryption algorithm used to encrypt this whisper, if it is
-+          encrypted.
-+
-+          For an encrypted whisper this is `m.olm.v1.curve25519-aes-sha2`, and the
-+          `sender_key` and `ciphertext` properties (along with the optional
-+          `device_id` and `session_id` of an
-+          [`m.room.encrypted`](/client-server-api/#mroomencrypted) event using
-+          Olm) are present, with the wrapped event as the plaintext. For an
-+          unencrypted whisper this property is absent.
-+        type: string
-+        enum:
-+          - m.olm.v1.curve25519-aes-sha2
-+      ciphertext:
-+        description: |-
-+          The encrypted payload of an encrypted whisper, as for an Olm
-+          [`m.room.encrypted`](/client-server-api/#mroomencrypted) event: a map from
-+          the recipient's Curve25519 identity key to ciphertext information. Present
-+          if and only if the whisper is encrypted.
-+        type: object
-+        additionalProperties:
-+          type: object
-+          title: CiphertextInfo
-+          properties:
-+            body:
-+              type: string
-+              description: The encrypted payload.
-+            type:
-+              type: integer
-+              description: The Olm message type.
-+      content:
-+        description: |-
-+          The body of the wrapped event. Required for an unencrypted whisper;
-+          absent from an encrypted whisper, where the wrapped event is the
-+          plaintext of the ciphertext instead.
-+        type: object
 +      origin_client_ts:
 +        type: integer
 +        format: int64
 +        description: |-
-+          Timestamp in milliseconds on the originating client when this whisper was
-+          sent. This is an untrusted field: it is supplied by the sending client and
-+          is not checked by servers.
++          The timestamp in milliseconds on the originating client when this
++          whisper was sent. This is an untrusted field, supplied by the sending
++          client and not checked by servers.
 +      room_id:
 +        type: string
 +        format: mx-room-id
 +        pattern: "^!"
 +        description: |-
-+          The ID of the room this whisper is intended to be displayed in. Required
-+          when the whisper is unencrypted. For an encrypted whisper it is instead
-+          present at the top level of the plaintext, outside the ciphertext.
-+      sender_key:
-+        description: |-
-+          The Curve25519 key of the sender, as for an Olm
-+          [`m.room.encrypted`](/client-server-api/#mroomencrypted) event. Present if
-+          and only if the whisper is encrypted.
-+        type: string
++          The ID of the room this whisper is intended to be displayed in.
 +      type:
 +        type: string
 +        description: |-
-+          The type of the wrapped event. Required when the whisper is unencrypted;
-+          for an encrypted whisper the wrapped event's type is inside the
-+          ciphertext.
++          The type of the encapsulated event. For an encrypted whisper, this is
++          `m.room.encrypted`.
++      content:
++        type: object
++        description: |-
++          The body of the encapsulated event, in the format given by `type`.
++          For an encrypted whisper, this is an
++          [`m.room.encrypted`](/client-server-api/#mroomencrypted) event
++          encrypted with Olm, whose plaintext is the encapsulated event's
++          content.
 +    required:
 +      - origin_client_ts
++      - room_id
++      - type
++      - content
 +    type: object
 +  type:
 +    enum:
 +      - m.whisper
 +    type: string
-+title: Whisper
 +type: object
