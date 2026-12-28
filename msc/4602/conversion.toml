@@ -1,22 +1,185 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:db6558280d7730a308f594e0e790e23d6535fcd671d9c9be908da30b6f3a06df"
+patch_hash = "sha256:cb42a96c3b5b7380e404a6d1cecb1407fa8775c3acc67277e5b330b7ed9f7635"
 alias = []
 notes = [
-    "No new endpoints: the MSC uses existing account data and Secret Storage mechanisms.",
-    "The stable event type m.cross_signing.pins and secret name m.cross_signing.pins_key are specified; the MSC's unstable identifiers (de.connect2x.msc4602.*) are omitted because this conversion uses stable identifiers.",
-    "The m.cross_signing.pins content is modelled as the map of secret storage key ID to AesHmacSha2EncryptedData objects, with the decrypted payload (master_key_pins) described by definition CrossSigningPins.",
-    "The decrypted payload's hash field is nullable; a missing hash is treated the same as null per the MSC.",
-    "The MSC does not specify any server-side behaviour changes beyond storing account data, so no server-behaviour prose changes were made.",
-    "The MSC's alternatives and security-considerations sections were not transcribed into the specification.",
+    "The new Secret Storage identifier `m.cross_signing.pins_key` has no schema: secret names are not catalogued in `data/`, and the MSC adds no event or API schema for it, so its storage is described in a block on the Secrets prose.",
+    "The `m.cross_signing.pins` event and the `CrossSigningPins` payload are rendered from `data/`; the prose placing them (bootstrap, automatic pinning, merging and the warning rule) is in a block on the E2EE prose, because `content/` cannot be edited.",
+    "The MSC gives unstable identifiers with the `de.connect2x.msc4602.` prefix rather than `org.matrix.msc4602.`; the `[[unstable]]` entry reproduces the prefix the MSC actually gives. The MSC gives no unstable identifier for the pin-store payload fields `hash` and `gen`.",
+    "The MSC says `hash` is `null`/absent after a same-generation conflict; it is expressed as nullable but not required.",
+    "The `m.cross_signing.pins` example is a bare encrypted object, as the MSC's own encrypted payload example shows; the MSC does not state that the event content is keyed by key ID.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T04:20:53Z"
+generated_at = "2026-12-28T11:05:19Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:ee737ff790a0ae18f3cc6c4bd052e2a68b3e0d0c98356e2329a53f14c238a729"
-prompt = "sha256:8fdfb71a264f0ee2a73b2190b491d6d80733307c314ea2188b6f9b56d121c3d4"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[unstable]]
+unstable = "de.connect2x.msc4602.cross_signing.pins"
+
+[unstable.anchor]
+event = "m.cross_signing.pins"
+pointer = ""
+
+[[event_kind]]
+event = "m.cross_signing.pins"
+kind = "account-data"
+
+[[block]]
+text = """
+The 256-bit symmetric key protecting the [synchronized Trust-On-First-Use
+(TOFU) cross-signing](#synchronized-tofu-cross-signing) pin store is stored
+in [Secret Storage](#storage) under the name `m.cross_signing.pins_key` and
+shared between the user's verified cross-signed devices via `m.secret.request`
+and `m.secret.send` events, identically to other secrets such as
+`m.cross_signing.user_signing`. The key is encoded as unpadded base64."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
+heading = "cross-signing"
+prefix = """
+ross_signing.user_signing`, and
+"""
+exact = "`m.cross_signing.self_signing`, respectively, and the keys are base64-encoded"
+suffix = """
+
+before being encrypted.
+
+######"""
+start = 57461
+
+[[block]]
+text = """
+###### Synchronized Trust-On-First-Use (TOFU) cross-signing
+
+Clients SHOULD pin the cross-signing master keys of contacts so that a change
+to a contact's master key, or a failure to retrieve it, is detected in the
+same way on all of the user's devices. This section specifies how clients
+synchronize such pins between devices and when they must warn the user.
+
+The pin store is stored in the user's global [account data](#client-config) as
+an [`m.cross_signing.pins`](#mcross_signingpins) event. Its content is
+encrypted with the 256-bit symmetric key stored in [Secret
+Storage](#storage) under the name `m.cross_signing.pins_key`, using the
+[`m.secret_storage.v1.aes-hmac-sha2`](#msecret_storagev1aes-hmac-sha2)
+algorithm. The key is shared between the user's verified cross-signed devices
+via `m.secret.request` and `m.secret.send` events, as for other secrets.
+
+The decrypted content of the `m.cross_signing.pins` event is a JSON object
+with a `master_key_pins` property mapping the user ID of each pinned contact
+to an object with a `hash` property and a required `gen` property:
+
+{{% definition path="api/client-server/definitions/cross_signing_pins" %}}
+
+{{% event event="m.cross_signing.pins" %}}
+
+Pinning is considered active on a device once it possesses
+`m.cross_signing.pins_key` (from Secret Storage or from an `m.secret.send`
+event) or observes `m.cross_signing.pins_key` or `m.cross_signing.pins` in
+global account data.
+
+When a verified cross-signed device has Secret Storage unlocked (during
+initial cross-signing setup or when unlocking Secret Storage on an existing
+account) and pinning is not yet active, the client generates
+`m.cross_signing.pins_key` and stores it in Secret Storage.
+
+Clients MUST NOT perform automatic pinning before both
+`m.cross_signing.pins_key` and any existing `m.cross_signing.pins` global
+account data are available and decrypted on the device (usually after initial
+bootstrap, or after device verification and an initial `/sync` have
+completed). Pinning earlier would treat already-pinned users as unseen and
+cause false merge conflicts. Because pinning or device verification may be
+enabled later in usage, once `m.cross_signing.pins_key` and
+`m.cross_signing.pins` become available, clients SHOULD initially pin any
+already locally cached `master_key`s for users not yet present in
+`master_key_pins`.
+
+Once ready, during normal operation:
+
+* Whenever the client first sees a `master_key` for a user (usually when
+  [`POST /_matrix/client/v3/keys/query`](#post_matrixclientv3keysquery) is
+  called) and that user is not yet in `master_key_pins`, the client silently
+  inserts an entry for that user with `hash` set to the hash of the user's
+  `master_key` and `gen` set to `1`, and uploads the updated
+  `m.cross_signing.pins`.
+* Automatic pinning MUST NEVER overwrite an existing entry in
+  `master_key_pins` or increment `gen`.
+
+Whenever a device receives `m.cross_signing.pins` from `/sync`, before
+replacing its locally cached `m.cross_signing.pins` event it MUST merge the
+incoming `master_key_pins` map with its cached `master_key_pins` map, per user
+ID:
+
+* If a user ID exists on only one side, keep that entry.
+* If one side has a higher `gen`, keep the higher-`gen` entry.
+* If both sides have the same `gen` and identical `hash`, keep that entry.
+* If both sides have the same `gen` and different `hash` values, produce
+  `{ "hash": null, "gen": gen + 1 }`.
+
+The client stores the merged event in its local account data cache and, if the
+merged `master_key_pins` map differs from the received `master_key_pins` map,
+uploads the merged `m.cross_signing.pins`. Even if two devices detect a
+conflict simultaneously and both upload `{ "hash": null, "gen": gen + 1 }`,
+they converge immediately on the next sync because their `gen` and `null`
+`hash` values now match.
+
+When pinning is active on a device, the client MUST display a warning and
+require explicit acknowledgement before sending encrypted messages when the
+target user is present in `master_key_pins`, but their `master_key` is not
+signed by their `user_signing_key` or differs from the pinned `hash`. Pinning
+MUST also warn when the pin store itself is withheld or corrupted.
+
+Clients SHOULD allow the user to resolve a per-user warning either by
+out-of-band verification (signing with the `user_signing_key` and updating
+`master_key_pins[target_user_id]`) or by explicit acknowledgement, which
+updates `master_key_pins[target_user_id].hash` to the hash of the contact's
+current `master_key` and sets `gen` to `old_gen + 1`."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
+heading = "key-and-signature-security"
+prefix = """
+ther users'
+user-signing keys.
+
+"""
+exact = '{{% http-api spec="client-server" api="cross_signing" %}}'
+suffix = """
+
+
+##### QR codes
+
+{{% added-in v"""
+start = 60385
+
+[[block]]
+text = """
+The secret named `m.cross_signing.pins_key` holds the 256-bit symmetric key
+which encrypts the [`m.cross_signing.pins`](#mcross_signingpins) global
+account data event used by [synchronized Trust-On-First-Use (TOFU)
+cross-signing](#synchronized-tofu-cross-signing). Clients store it in Secret
+Storage and share it between the user's verified cross-signed devices in the
+same way as other secrets such as `m.cross_signing.user_signing`."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/secrets.md"
+heading = "sharing"
+prefix = """
+ients should only share secrets
+"""
+exact = "with the user’s own devices that are verified and may prompt the user to"
+suffix = """
+
+confirm sharing the secret.
+
+##"""
+start = 13123
