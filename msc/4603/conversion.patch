@@ -1,309 +1,9 @@
-diff --git a/content/appendices.md b/content/appendices.md
-index f6a6d9f3..9fc5b150 100644
---- a/content/appendices.md
-+++ b/content/appendices.md
-@@ -349,6 +349,62 @@ the algorithm used to sign the JSON. The currently supported value for
- (<http://nacl.cr.yp.to/>). The *key identifier* is used to distinguish
- between different signing keys used by the same entity.
- 
-+Server signing key IDs come in two formats: [key ID format
-+1](#key-id-format-1) (the existing format) and [key ID format
-+2](#key-id-format-2), which restricts the key version to a hash of the public
-+key.
-+
-+#### Key ID format 1
-+
-+The *key identifier* (also referred to as the *key version*) is an arbitrary
-+string that MUST match the regular expression `[a-zA-Z0-9_]+`.
-+
-+#### Key ID format 2
-+
-+Key ID format 2 is based on key ID format 1, with the following changes:
-+
-+1.  The *key identifier* part of the *signing key identifier* is no longer an
-+    arbitrary string. It MUST be produced as follows:
-+    1.  Generate a SHA-256 hash of the public key. The public key is the data
-+        that is encoded as [unpadded Base64](#unpadded-base64) and included in
-+        the `key` property of ["Verify Key"
-+        objects](/server-server-api/#get_matrixkeyv2server_response-200_verify-key).
-+    2.  Encode the bytes of the hash as unpadded Base64.
-+    3.  The resulting base64 string is the *key identifier* part of the
-+        *signing key identifier*.
-+2.  The *key identifier* part of the *signing key identifier* MUST match the
-+    regular expression `[a-zA-Z0-9+/_]+`.
-+
-+Servers MUST enforce key ID format 2 when validating signatures on objects
-+that are required to use it: events in room versions which enforce it, and
-+`SignedThirdPartyInvite` objects for rooms of such versions. In these cases,
-+servers MUST independently derive the key version from the public key and
-+ensure that it is exactly equivalent to the version used by the key that
-+signed the object. If this check fails, the signature MUST be treated as
-+invalid.
-+
-+#### Key ID usage
-+
-+Servers MUST NOT reuse a signing key ID for multiple signing key pairs.
-+Multiple distinct key IDs using key ID format 1 MAY map to the same public
-+key. Keys using key ID format 2 MUST only be advertised through the
-+`/_matrix/key/v3/` server key endpoints, and MUST NOT be returned by the
-+`/_matrix/key/v2/` endpoints.
-+
-+Key ID format 2 MUST be used for signing keys used to sign the following
-+objects:
-+
-+* Events in room versions which enforce it, including signatures from the
-+  event's origin server, from the invite recipient's homeserver if the event is
-+  an invite, from a server denoted by `join_authorised_via_users_server` if the
-+  event is a join, and from the room's policy server if one is configured.
-+* `SignedThirdPartyInvite` objects in requests to
-+  `PUT /_matrix/federation/v1/3pid/onbind` and
-+  `PUT /_matrix/federation/v1/exchange_third_party_invite/{roomId}` where the
-+  referenced `room_id` is a room of such a version.
-+
-+In all other cases, key ID format 1 MUST be used.
-+
- The `unsigned` object and the `signatures` object are not covered by the
- signature. Therefore intermediate entities can add unsigned data such as
- timestamps and additional signatures.
-diff --git a/content/rooms/_index.md b/content/rooms/_index.md
-index 818ae3ce..3e9175bb 100644
---- a/content/rooms/_index.md
-+++ b/content/rooms/_index.md
-@@ -36,12 +36,12 @@ Alternatively, consider flipping the column/row organization to be features
- up top and versions on the left.
- -->
- 
--| Feature \ Version | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
--|-------------------|---|---|---|---|---|---|---|---|---|----|----|----|
--| **Knocking**      | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
--| **Restricted join rules** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ |
--| **`knock_restricted` join rule** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ |
--| **Additional room creators** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ |
-+| Feature \ Version | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
-+|-------------------|---|---|---|---|---|---|---|---|---|----|----|----|----|
-+| **Knocking**      | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
-+| **Restricted join rules** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
-+| **`knock_restricted` join rule** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ | ✔ | ✔ |
-+| **Additional room creators** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✔ | ✔ |
- 
- ## Complete list of room versions
- 
-@@ -80,6 +80,8 @@ The available room versions are:
- -   [Version 12](/rooms/v12) - **Stable**. Changes room IDs to be hashes of the
-     create event, formalizes room creators with infinite power level, and iterates
-     on state resolution.
-+-   [Version 13](/rooms/v13) - **Stable**. Requires server signing keys to be
-+    identified by a hash of their public key.
- 
- ## Room version grammar
- 
-diff --git a/content/rooms/fragments/v13-event-format.md b/content/rooms/fragments/v13-event-format.md
-new file mode 100644
-index 00000000..e19f4483
---- /dev/null
-+++ b/content/rooms/fragments/v13-event-format.md
-@@ -0,0 +1,4 @@
-+
-+Events in rooms of this version have the following structure:
-+
-+{{% definition path="api/server-server/definitions/pdu_v13" %}}
-diff --git a/content/rooms/v13.md b/content/rooms/v13.md
-new file mode 100644
-index 00000000..23f29d40
---- /dev/null
-+++ b/content/rooms/v13.md
-@@ -0,0 +1,89 @@
-+---
-+title: Room Version 13
-+type: docs
-+weight: 100
-+version: 13
-+---
-+
-+This room version builds on [version 12](/rooms/v12) by requiring server
-+signing keys to be identified by a hash of their public key.
-+
-+## Client considerations
-+
-+Clients do not need to change their behaviour for this room version.
-+
-+## Server implementation components
-+
-+{{% boxes/warning %}}
-+The information contained in this section is strictly for server
-+implementors. Applications which use the Client-Server API are generally
-+unaffected by the intricacies contained here. The section above
-+regarding client considerations is the resource that Client-Server API
-+use cases should reference.
-+{{% /boxes/warning %}}
-+
-+Room version 13 is based upon room version 12 with the following
-+considerations.
-+
-+### Event format
-+
-+{{% rver-fragment name="v13-event-format" %}}
-+
-+### Signing
-+
-+Events in this room version MUST be signed using server signing keys whose
-+key IDs use [key ID format
-+2](/appendices/#key-identifiers-in-key-id-format-2). This applies to all
-+signatures on the event: from the origin server, from the invite recipient's
-+homeserver if the event is an invite, from the server denoted by
-+`join_authorised_via_users_server` if the event is a join, and from the room's
-+policy server if one is configured.
-+
-+When validating signatures in this room version, servers MUST also verify that
-+the key version of each key ID is the hash of the corresponding public key, as
-+described in [key ID format
-+2](/appendices/#key-identifiers-in-key-id-format-2). If this check fails, the
-+signature MUST be treated as invalid and the event handled appropriately.
-+
-+### Authorisation rules
-+
-+Events must be signed by the server denoted by the `sender` property.
-+
-+The types of state events that affect authorisation are:
-+
-+-   [`m.room.create`](/client-server-api#mroomcreate)
-+-   [`m.room.member`](/client-server-api#mroommember)
-+-   [`m.room.join_rules`](/client-server-api#mroomjoin_rules)
-+-   [`m.room.power_levels`](/client-server-api#mroompower_levels)
-+-   [`m.room.third_party_invite`](/client-server-api#mroomthird_party_invite)
-+
-+The authorisation rules are identical to [room version 12](/rooms/v12).
-+
-+### State resolution
-+
-+The state resolution algorithm is identical to [room version 12](/rooms/v12).
-+
-+## Unchanged from v12
-+
-+The following sections have not been modified since v12, but are included for
-+completeness.
-+
-+### Redactions
-+
-+{{% rver-fragment name="v11-redactions" %}}
-+
-+### Handling redactions
-+
-+{{% rver-fragment name="v3-handling-redactions" %}}
-+
-+### Event IDs
-+
-+{{% rver-fragment name="v4-event-ids" %}}
-+
-+### Canonical JSON
-+
-+{{% rver-fragment name="v6-canonical-json" %}}
-+
-+### Signing key validity period
-+
-+{{% rver-fragment name="v5-signing-requirements" %}}
-diff --git a/content/server-server-api.md b/content/server-server-api.md
-index 85da017f..25e1ca01 100644
---- a/content/server-server-api.md
-+++ b/content/server-server-api.md
-@@ -239,6 +239,21 @@ another server and sign the response with their own key. A server may
- query multiple notary servers to ensure that they all report the same
- public keys.
- 
-+Signing keys may use either [key ID format 1 or key ID format
-+2](/appendices/#key-identifiers-in-key-id-format-2). Keys whose key ID uses
-+key ID format 2 MUST only be returned by the v3 key endpoints
-+(`/_matrix/key/v3/server`, `/_matrix/key/v3/query` and
-+`/_matrix/key/v3/query/{serverName}`), and MUST NOT be returned by the v2
-+endpoints. The request and response formats of the v3 endpoints are identical
-+to those of the v2 endpoints, except that key versions match the regular
-+expression `[a-zA-Z0-9+/_]` instead of `[a-zA-Z0-9_]`.
-+
-+Servers MUST NOT reuse a signing key ID for multiple signing keypairs. In
-+particular, servers MUST always advertise the same public key for a particular
-+key ID in responses to `GET /_matrix/key/v2/server` (or `GET /_matrix/key/v3/server`
-+for keys using key ID format 2), and MUST always use the same public key when
-+generating a signature for a particular key ID.
-+
- This approach is borrowed from the [Perspectives
- Project](https://web.archive.org/web/20170702024706/https://perspectives-project.org/),
- but modified to include the NACL keys and to use JSON instead of XML. It
-@@ -254,8 +269,17 @@ Homeservers publish their signing keys in a JSON object at
- homeserver and for signing events. It contains a list of
- `old_verify_keys` which are only valid for signing events.
- 
-+The v2 endpoints MUST NOT return keys whose key ID uses [key ID format
-+2](/appendices/#key-identifiers-in-key-id-format-2); those keys MUST only be
-+returned by the equivalent v3 endpoints described below.
-+
-+Servers MUST strictly validate that key versions of signing keys using key ID
-+format 1 match the regular expression `[a-zA-Z0-9_]+`.
-+
- {{% http-api spec="server-server" api="keys_server" %}}
- 
-+{{% http-api spec="server-server" api="keys_server_v3" %}}
-+
- #### Querying Keys Through Another Server
- 
- Servers may query another server's keys through a notary server. The
-@@ -271,6 +295,8 @@ queried from multiple servers to mitigate against DNS spoofing.
- 
- {{% http-api spec="server-server" api="keys_query" %}}
- 
-+{{% http-api spec="server-server" api="keys_query_v3" %}}
-+
- ## Authentication
- 
- ### Request Authentication
-@@ -1540,6 +1566,23 @@ Finally it is signed as described in [Signing
- JSON](/appendices#signing-json), using the server's signing key
- (see also [Retrieving server keys](#retrieving-server-keys)).
- 
-+When signing events in a room version that enforces [key ID format
-+2](/appendices/#when-to-use-key-id-format-2), the server MUST use a key ID
-+using key ID format 2. This includes signatures from the event's origin
-+server, from the invite recipient's homeserver for invites, from a server
-+specified by `join_authorised_via_users_server` for joins, and from the
-+room's policy server. In all other cases, the server MUST use a key ID using
-+key ID format 1.
-+
-+The same rule applies to signatures on `SignedThirdPartyInvite` objects (in
-+the `token` returned by [`POST
-+/_matrix/federation/v1/3pid/onbind`](#post_matrixfederationv13pidonbind) and in
-+the request to [`PUT
-+/_matrix/federation/v1/exchange_third_party_invite/{roomId}`](#put_matrixfederationv1exchange_third_party_inviteroomid)):
-+a key ID using key ID format 2 MUST be used when the request's `room_id` or
-+`roomId` refers to a room of that version, and a key ID using key ID format 1
-+MUST be used otherwise.
-+
- The signature is then copied back to the original event object.
- 
- For an example of a signed event, see the [room version
-@@ -1575,6 +1618,18 @@ If the event is a 3rd party invite, the sender must already match the 3rd party
- invite, and the server which actually sends the event may be a different
- server.
- 
-+{{% boxes/note %}}
-+In room versions that enforce [key ID format
-+2](/appendices/#key-identifiers-in-key-id-format-2), servers MUST verify that
-+every signature on the event (origin server, invite recipient's homeserver,
-+join-authorising server and policy server) uses key ID format 2. To do so,
-+servers MUST independently derive the key version from the public key as [key
-+ID format 2](/appendices/#key-identifiers-in-key-id-format-2) describes, and
-+check that it is equal to the key version used in the signature's key ID. If
-+this check fails, the signature MUST be treated as invalid and the event
-+handled accordingly.
-+{{% /boxes/note %}}
-+
- Only signatures from known server keys are validated here. Any unknown keys are ignored.
- In particular, the [policy server key](#validating-policy-server-signatures) is not
- expected to be published and therefore should be skipped at this stage.
 diff --git a/data/api/server-server/definitions/keys_query_response_v3.yaml b/data/api/server-server/definitions/keys_query_response_v3.yaml
 new file mode 100644
-index 00000000..a99c1768
+index 0000000..b3d9203
 --- /dev/null
 +++ b/data/api/server-server/definitions/keys_query_response_v3.yaml
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,26 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -319,11 +19,10 @@ index 00000000..a99c1768
 +# limitations under the License.
 +type: object
 +description: Server keys
-+example: {
++example:
 +  "server_keys": [{
 +    $ref: "../examples/server_key_notary_signed_v3.json"
 +  }]
-+}
 +properties:
 +  server_keys:
 +    type: array
@@ -333,10 +32,10 @@ index 00000000..a99c1768
 +      $ref: "keys_v3.yaml"
 diff --git a/data/api/server-server/definitions/keys_v3.yaml b/data/api/server-server/definitions/keys_v3.yaml
 new file mode 100644
-index 00000000..6eab17e6
+index 0000000..3f596c1
 --- /dev/null
 +++ b/data/api/server-server/definitions/keys_v3.yaml
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,108 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -355,9 +54,11 @@ index 00000000..6eab17e6
 +description: |-
 +  Server keys, as returned by the v3 key endpoints.
 +
-+  Keys whose key ID uses [key ID format 2](/appendices/#key-identifiers-in-key-id-format-2)
-+  MAY be included. The key version of a key ID using key ID format 2 MUST be the
-+  unpadded base64 encoding of the SHA-256 hash of the key's public key.
++  Keys whose key IDs use [key ID format
++  2](/appendices/#key-identifiers-in-key-id-format-2) MAY be included. The key
++  version of such a key ID MUST be the [unpadded
++  base64](/appendices/#unpadded-base64) encoding of the SHA-256 hash of the
++  key's public key.
 +example:
 +  $ref: "../examples/server_key_v3.json"
 +properties:
@@ -445,7 +146,7 @@ index 00000000..6eab17e6
 +required: ["server_name", "verify_keys", "signatures", "valid_until_ts"]
 diff --git a/data/api/server-server/definitions/pdu_v13.yaml b/data/api/server-server/definitions/pdu_v13.yaml
 new file mode 100644
-index 00000000..06179146
+index 0000000..1ee1a1c
 --- /dev/null
 +++ b/data/api/server-server/definitions/pdu_v13.yaml
 @@ -0,0 +1,24 @@
@@ -473,10 +174,9 @@ index 00000000..06179146
 +  - $ref: "components/auth_events_prev_events_v4.yaml"
 +  - $ref: "components/depth_v6.yaml"
 +  - $ref: "components/room_id_v12.yaml"
-\ No newline at end of file
 diff --git a/data/api/server-server/examples/pdu_v13.json b/data/api/server-server/examples/pdu_v13.json
 new file mode 100644
-index 00000000..9d7120e3
+index 0000000..9d7120e
 --- /dev/null
 +++ b/data/api/server-server/examples/pdu_v13.json
 @@ -0,0 +1,9 @@
@@ -491,7 +191,7 @@ index 00000000..9d7120e3
 +}
 diff --git a/data/api/server-server/examples/server_key_notary_signed_v3.json b/data/api/server-server/examples/server_key_notary_signed_v3.json
 new file mode 100644
-index 00000000..e2c030a6
+index 0000000..e2c030a
 --- /dev/null
 +++ b/data/api/server-server/examples/server_key_notary_signed_v3.json
 @@ -0,0 +1,11 @@
@@ -508,7 +208,7 @@ index 00000000..e2c030a6
 +}
 diff --git a/data/api/server-server/examples/server_key_v3.json b/data/api/server-server/examples/server_key_v3.json
 new file mode 100644
-index 00000000..86a991ac
+index 0000000..86a991a
 --- /dev/null
 +++ b/data/api/server-server/examples/server_key_v3.json
 @@ -0,0 +1,20 @@
@@ -533,10 +233,10 @@ index 00000000..86a991ac
 +    "valid_until_ts": 1652262000000
 +}
 diff --git a/data/api/server-server/keys_query.yaml b/data/api/server-server/keys_query.yaml
-index 02d31568..9666a6f0 100644
+index 02d3156..8cde870 100644
 --- a/data/api/server-server/keys_query.yaml
 +++ b/data/api/server-server/keys_query.yaml
-@@ -18,10 +18,20 @@ info:
+@@ -18,10 +18,21 @@ info:
  paths:
    "/query/{serverName}":
      get:
@@ -550,14 +250,15 @@ index 02d31568..9666a6f0 100644
          Query for another server's keys. The receiving (notary) server must
          sign the keys returned by the queried server.
 +
-+        Keys whose key ID uses [key ID format 2](/appendices/#key-identifiers-in-key-id-format-2)
-+        MUST NOT be returned by this endpoint. They are returned by
++        Keys whose key IDs use [key ID format
++        2](/appendices/#key-identifiers-in-key-id-format-2) MUST NOT be returned
++        by this endpoint. They are returned by
 +        [`GET /_matrix/key/v3/query/{serverName}`](/server-server-api/#get_matrixkeyv3queryservername)
 +        instead.
        operationId: perspectivesKeyQuery
        parameters:
          - in: path
-@@ -54,10 +64,20 @@ paths:
+@@ -54,10 +65,21 @@ paths:
                  $ref: definitions/keys_query_response.yaml
    /query:
      post:
@@ -571,8 +272,9 @@ index 02d31568..9666a6f0 100644
          Query for keys from multiple servers in a batch format. The receiving (notary)
          server must sign the keys returned by the queried servers.
 +
-+        Keys whose key ID uses [key ID format 2](/appendices/#key-identifiers-in-key-id-format-2)
-+        MUST NOT be returned by this endpoint. They are returned by
++        Keys whose key IDs use [key ID format
++        2](/appendices/#key-identifiers-in-key-id-format-2) MUST NOT be returned
++        by this endpoint. They are returned by
 +        [`POST /_matrix/key/v3/query`](/server-server-api/#post_matrixkeyv3query)
 +        instead.
        operationId: bulkPerspectivesKeyQuery
@@ -580,7 +282,7 @@ index 02d31568..9666a6f0 100644
          content:
 diff --git a/data/api/server-server/keys_query_v3.yaml b/data/api/server-server/keys_query_v3.yaml
 new file mode 100644
-index 00000000..65c25c8e
+index 0000000..fb70c09
 --- /dev/null
 +++ b/data/api/server-server/keys_query_v3.yaml
 @@ -0,0 +1,138 @@
@@ -609,7 +311,7 @@ index 00000000..65c25c8e
 +        Query for another server's keys. The receiving (notary) server must
 +        sign the keys returned by the queried server.
 +
-+        Keys whose key ID uses [key ID format 2](/appendices/#key-identifiers-in-key-id-format-2)
++        Keys using [key ID format 2](/appendices/#key-identifiers-in-key-id-format-2)
 +        MUST only be returned by this endpoint and MUST NOT be returned by
 +        [`GET /_matrix/key/v2/query/{serverName}`](/server-server-api/#get_matrixkeyv2queryservername).
 +      operationId: perspectivesKeyQueryV3
@@ -649,7 +351,7 @@ index 00000000..65c25c8e
 +        Query for keys from multiple servers in a batch format. The receiving (notary)
 +        server must sign the keys returned by the queried servers.
 +
-+        Keys whose key ID uses [key ID format 2](/appendices/#key-identifiers-in-key-id-format-2)
++        Keys using [key ID format 2](/appendices/#key-identifiers-in-key-id-format-2)
 +        MUST only be returned by this endpoint and MUST NOT be returned by
 +        [`POST /_matrix/key/v2/query`](/server-server-api/#post_matrixkeyv2query).
 +      operationId: bulkPerspectivesKeyQueryV3
@@ -723,7 +425,7 @@ index 00000000..65c25c8e
 +      basePath:
 +        default: /_matrix/key/v3
 diff --git a/data/api/server-server/keys_server.yaml b/data/api/server-server/keys_server.yaml
-index 8929458d..06e504ba 100644
+index 8929458..f982279 100644
 --- a/data/api/server-server/keys_server.yaml
 +++ b/data/api/server-server/keys_server.yaml
 @@ -18,8 +18,13 @@ info:
@@ -740,13 +442,14 @@ index 8929458d..06e504ba 100644
          Gets the homeserver's published signing keys.
          The homeserver may have any number of active keys and may have a
          number of old keys.
-@@ -35,6 +40,11 @@ paths:
+@@ -35,6 +40,12 @@ paths:
          servers should continue to return the last response they received
          from the server so that the signatures of old events can still be
          checked.
 +
-+        Keys whose key ID uses [key ID format 2](/appendices/#key-identifiers-in-key-id-format-2)
-+        MUST NOT be returned by this endpoint. They are returned by
++        Keys whose key IDs use [key ID format
++        2](/appendices/#key-identifiers-in-key-id-format-2) MUST NOT be returned
++        by this endpoint. They are returned by
 +        [`GET /_matrix/key/v3/server`](/server-server-api/#get_matrixkeyv3server)
 +        instead.
        operationId: getServerKey
@@ -754,10 +457,10 @@ index 8929458d..06e504ba 100644
          "200":
 diff --git a/data/api/server-server/keys_server_v3.yaml b/data/api/server-server/keys_server_v3.yaml
 new file mode 100644
-index 00000000..aaa0e0a8
+index 0000000..2fa4d21
 --- /dev/null
 +++ b/data/api/server-server/keys_server_v3.yaml
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,64 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -784,9 +487,12 @@ index 00000000..aaa0e0a8
 +        The homeserver may have any number of active keys and may have a
 +        number of old keys.
 +
-+        Keys whose key ID uses [key ID format 2](/appendices/#key-identifiers-in-key-id-format-2)
++        Keys using [key ID format 2](/appendices/#key-identifiers-in-key-id-format-2)
 +        MUST only be returned by this endpoint and MUST NOT be returned by
 +        [`GET /_matrix/key/v2/server`](/server-server-api/#get_matrixkeyv2server).
++
++        A homeserver MUST always advertise the same public key for a particular
++        key ID.
 +
 +        Intermediate notary servers should cache a response for half of its
 +        lifetime to avoid serving a stale response. Originating servers should
