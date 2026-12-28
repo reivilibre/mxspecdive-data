@@ -1,204 +1,9 @@
-diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
-index a82855b9..b46242c7 100644
---- a/content/client-server-api/_index.md
-+++ b/content/client-server-api/_index.md
-@@ -4398,6 +4398,7 @@ that profile.
- | [Spaces](#spaces)                                          | Optional  | Optional | Optional | Optional | Optional |
- | [Sticker Messages](#sticker-messages)                      | Optional  | Optional | Optional | Optional | Optional |
- | [Sticky Events](#sticky-events)                            | Optional  | Optional | Optional | Optional | Optional |
-+| [In-room Bot Commands](#in-room-bot-commands)              | Optional  | Optional | Optional | Optional | Optional |
- | [Third-party Networks](#third-party-networks)              | Optional  | Optional | Optional | Optional | Optional |
- | [Threading](#threading)                                    | Optional  | Optional | Optional | Optional | Optional |
- | [Invite permission](#invite-permission)                    | Optional  | Optional | Optional | Optional | Optional |
-@@ -4497,4 +4498,5 @@ systems.
- {{% cs-module name="Mutual Rooms" filename="mutual_rooms" %}}
- {{% cs-module name="Delayed Events" filename="delayed_events" %}}
- {{% cs-module name="Sticky Events" filename="sticky_events" %}}
-+{{% cs-module name="In-room Bot Commands" filename="bot_commands" %}}
- {{% cs-module name="Real-Time Communication (MatrixRTC)" filename="matrixrtc" %}}
-diff --git a/content/client-server-api/modules/bot_commands.md b/content/client-server-api/modules/bot_commands.md
-new file mode 100644
-index 00000000..0b94d3f5
---- /dev/null
-+++ b/content/client-server-api/modules/bot_commands.md
-@@ -0,0 +1,171 @@
-+### In-room bot commands
-+
-+This module allows bots to describe the commands they accept to clients as room
-+state, and clients to invoke those commands with a JSON representation of the
-+command and its arguments rather than relying on a bot-specific textual command
-+syntax.
-+
-+#### Command descriptions
-+
-+{{% event event="m.bot.command_description" %}}
-+
-+A bot advertises a command by sending an
-+[`m.bot.command_description`](#mbotcommand_description) state event. Command
-+descriptions only specify commands for the sender of the event: if the sender is
-+not currently joined to the room, the command SHOULD be hidden. When presenting
-+command options to users, clients SHOULD use these events to suggest commands,
-+scoped by the `sender` of the description.
-+
-+The `state_key` MUST be a padded base64 encoded SHA256 digest of the `command`
-+property of the command description AND the Matrix user ID of the sender. This
-+is in order to ensure that command descriptions are deduplicated and conflict
-+free between different bots.
-+
-+The description of the command and of each of its parameters is represented as
-+an extensible event content block, using `m.text` as described in the
-+[`m.room.topic`](#mroomtopic) event.
-+
-+The following restrictions apply to command descriptions:
-+
-+- A command description with parameters that have duplicate `key` values is
-+  invalid, and the command SHOULD be hidden by clients.
-+- The position of parameter descriptions in the `parameters` property that are
-+  required is significant, and clients SHOULD use the same order when prompting
-+  for arguments. The position of parameter descriptions that are not required
-+  is not significant.
-+- Parameters with an `array` schema may appear in any place in the parameter
-+  list, not just at the end. This is to provide a ubiquitous way of providing
-+  multiple arguments. Clients that parse command text may need to provide
-+  special syntax for lists or multiple arguments in order to support required
-+  parameters that have an array schema.
-+
-+##### Type schemas
-+
-+The following primitive types are predefined for the `type` property of a
-+`primitive` schema:
-+
-+- `string`: an arbitrary string.
-+- `integer`: an arbitrary whole number. May be negative or zero.
-+- `boolean`: a `true` or `false` literal.
-+
-+The following constrained string types are also predefined:
-+
-+- `user_id`: a valid [user ID](/appendices/#user-identifiers) for the room version encoded
-+  as a string.
-+- `server_name`: a valid [server name](/appendices/#server-name).
-+- `room_alias`: a valid [room alias](/appendices/#room-aliases).
-+
-+The following room reference types are predefined:
-+
-+- `room_id`: an object with the property `id`, which must be a valid
-+  [room ID](/appendices/#room-ids). The object SHOULD also contain a `via` property that
-+  contains an array of server names that the room can be joined via, and a
-+  `type` property of `room_id`.
-+- `event_id`: an object with the same properties as `room_id` with the
-+  addition of an `event_id` property that must be a valid
-+  [event ID](/appendices/#event-ids), and a `type` property of `event_id`.
-+
-+The other schema types are derived from the `schema_type` property:
-+
-+- The `array` schema type specifies the type of the items with the `items`
-+  property. Arrays can only appear at the top level, and `items` can only be a
-+  schema type of `union`, `primitive` or `literal`.
-+- The `union` schema type specifies the types of the variants with the
-+  `variants` property, which is an array of schemas. Outside of the top level,
-+  only an array of unions is permitted. Nested unions are not permitted, and
-+  SHOULD be flattened. A union of arrays is not permitted. Therefore `variants`
-+  can only contain a schema type of `primitive` or `literal`.
-+- The `literal` schema type specifies a literal value with the `value` property
-+  and the type of the literal value with the `literal_type` property. For
-+  simplicity, only `boolean`, `integer` and `string` may be provided for the
-+  `value` property.
-+
-+{{% boxes/note %}}
-+An `integer` type is used rather than a `number` type to match a JSON value,
-+because Matrix's canonical JSON does not support encoding floats.
-+{{% /boxes/note %}}
-+
-+{{% boxes/note %}}
-+Bots SHOULD NOT rely on clients to validate or build input with respect to the
-+input, and should perform their own parsing of command arguments.
-+{{% /boxes/note %}}
-+
-+{{% boxes/note %}}
-+Clients can accept a wider variety of inputs for some types, provided they
-+reduce them down to the expected value types when sending the command. For
-+example, accepting a room permalink for a `room_id` type, or `yes` in place of
-+`true` for a `boolean`.
-+{{% /boxes/note %}}
-+
-+##### Discovering commands
-+
-+Clients discover the commands available in a room from the
-+[`m.bot.command_description`](#mbotcommand_description) state events in the
-+room's state. A command is only available if the sender of the state event is
-+currently joined to the room.
-+
-+Clients SHOULD be aware that some bots may attempt to create conflicts with the
-+client's built-in commands (such as `/myroomnick`) or the commands of other
-+bots. Where conflicts with built-in events exist, clients SHOULD NOT show the
-+bot's option to the user. Where conflicts with other bots exist, clients SHOULD
-+show the bot's name or user ID in the autocomplete text, for example
-+`@Giphy /gif {search}`. Clients MAY wish to always disambiguate commands in
-+this way to avoid future conflicts with built-in commands. From an
-+implementation perspective, clients might cause their built-in commands to
-+always take precedence over any bot's commands to avoid users becoming
-+confused.
-+
-+#### Invoking commands
-+
-+{{% event event="m.room.bot.command" %}}
-+
-+When the user sends a command, the client MAY send an
-+[`m.room.bot.command`](#mroombotcommand) event, or an
-+[`m.room.message`](#mroommessage) event, with an `m.bot.command` content block
-+in its content containing the name of the command and the user-supplied
-+arguments:
-+
-+```json
-+{
-+  "body": "@bot:example.org ban !room:example.org 42 true @alice:example.org @bob:example.org",
-+  "msgtype": "m.text",
-+  "m.mentions": {
-+    "user_ids": ["@bot:example.org"]
-+  },
-+  "m.bot.command": {
-+    "command": "ban",
-+    "arguments": {
-+      "target_room": {
-+        "id": "!room:example.org",
-+        "via": ["second.example.org"],
-+        "type": "room_id"
-+      },
-+      "timeout_seconds": 42,
-+      "apply_to_policy": true,
-+      "target_users": ["@alice:example.org", "@bob:example.org"]
-+    }
-+  }
-+}
-+```
-+
-+The `body` property is client-supplied and may not match at all with the bot's
-+fallback syntax. The `body` property may be omitted entirely in an
-+`m.room.bot.command` event.
-+
-+Mentions SHOULD always be added, to lower the chances of command conflicts.
-+Bots SHOULD look for mentions where possible to avoid accidental activations.
-+The `m.mentions` property SHOULD contain a single element array containing the
-+bot's user ID. It does not include other users which may be referenced by the
-+command being sent, such as via `user_id` arguments.
-+
-+The `m.bot.command` content block allows bots to avoid having to unpack the
-+`body` when commands are sent this way. Bots may still need to unpack `body`
-+when users send commands manually or without client support.
-+
-+The values of the arguments use the appropriate JSON value types for the
-+parameter's type, converted from the user's input where necessary. For example,
-+integers and booleans use appropriate value types, and clients can convert user
-+input such as `yes` to booleans. Room reference types are represented as
-+objects, as shown above.
-+
-+Bots can then respond however they normally would to the command input.
 diff --git a/data/event-schemas/examples/m.bot.command_description.yaml b/data/event-schemas/examples/m.bot.command_description.yaml
 new file mode 100644
-index 00000000..1a68379f
+index 0000000..d3bb107
 --- /dev/null
 +++ b/data/event-schemas/examples/m.bot.command_description.yaml
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,77 @@
 +{
 +  "$ref": "core/state_event.json",
 +  "type": "m.bot.command_description",
@@ -208,21 +13,44 @@ index 00000000..1a68379f
 +    "parameters": [
 +      {
 +        "key": "target_room",
-+        "schema": { "schema_type": "primitive", "type": "room_id" },
++        "schema": {
++          "schema_type": "primitive",
++          "type": "room_id"
++        },
 +        "description": {
-+          "m.text": [{ "body": "The room ID" }]
++          "m.text": [
++            {
++              "body": "The room ID"
++            }
++          ]
 +        }
 +      },
 +      {
 +        "key": "timeout_seconds",
-+        "schema": { "schema_type": "primitive", "type": "integer" },
-+        "description": { "m.text": [{ "body": "The timeout in seconds" }] }
++        "schema": {
++          "schema_type": "primitive",
++          "type": "integer"
++        },
++        "description": {
++          "m.text": [
++            {
++              "body": "The timeout in seconds"
++            }
++          ]
++        }
 +      },
 +      {
 +        "key": "apply_to_policy",
-+        "schema": { "schema_type": "primitive", "type": "boolean" },
++        "schema": {
++          "schema_type": "primitive",
++          "type": "boolean"
++        },
 +        "description": {
-+          "m.text": [{ "body": "Whether to apply this to the policy" }]
++          "m.text": [
++            {
++              "body": "Whether to apply this to the policy"
++            }
++          ]
 +        },
 +        "optional": true
 +      },
@@ -230,22 +58,70 @@ index 00000000..1a68379f
 +        "key": "target_users",
 +        "schema": {
 +          "schema_type": "array",
-+          "items": { "schema_type": "primitive", "type": "user_id" }
++          "items": {
++            "schema_type": "primitive",
++            "type": "user_id"
++          }
 +        },
-+        "description": { "m.text": [{ "body": "The user ID(s)" }] }
++        "description": {
++          "m.text": [
++            {
++              "body": "The user ID(s)"
++            }
++          ]
++        }
 +      }
 +    ],
 +    "description": {
-+      "m.text": [{ "body": "An example command with arguments" }]
++      "m.text": [
++        {
++          "body": "An example command with arguments"
++        }
++      ]
++    }
++  }
++}
+diff --git a/data/event-schemas/examples/m.bot.command_invocation.yaml b/data/event-schemas/examples/m.bot.command_invocation.yaml
+new file mode 100644
+index 0000000..030f04b
+--- /dev/null
++++ b/data/event-schemas/examples/m.bot.command_invocation.yaml
+@@ -0,0 +1,29 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.bot.command_invocation",
++  "content": {
++    "m.mentions": {
++      "user_ids": [
++        "@bot:example.org"
++      ]
++    },
++    "m.bot.command": {
++      "command": "ban",
++      "arguments": {
++        "target_room": {
++          "id": "!room:example.org",
++          "via": [
++            "second.example.org"
++          ],
++          "type": "room_id"
++        },
++        "timeout_seconds": 42,
++        "apply_to_policy": true,
++        "target_users": [
++          "@alice:example.org",
++          "@bob:example.org"
++        ]
++      }
 +    }
 +  }
 +}
 diff --git a/data/event-schemas/examples/m.room.bot.command.yaml b/data/event-schemas/examples/m.room.bot.command.yaml
 new file mode 100644
-index 00000000..12604c29
+index 0000000..7f5d4a5
 --- /dev/null
 +++ b/data/event-schemas/examples/m.room.bot.command.yaml
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,31 @@
 +{
 +  "$ref": "core/room_event.json",
 +  "type": "m.room.bot.command",
@@ -253,41 +129,44 @@ index 00000000..12604c29
 +    "body": "@bot:example.org ban !room:example.org 42 true @alice:example.org @bob:example.org",
 +    "msgtype": "m.text",
 +    "m.mentions": {
-+      "user_ids": ["@bot:example.org"]
++      "user_ids": [
++        "@bot:example.org"
++      ]
 +    },
 +    "m.bot.command": {
 +      "command": "ban",
 +      "arguments": {
 +        "target_room": {
 +          "id": "!room:example.org",
-+          "via": ["second.example.org"],
++          "via": [
++            "second.example.org"
++          ],
 +          "type": "room_id"
 +        },
 +        "timeout_seconds": 42,
 +        "apply_to_policy": true,
-+        "target_users": ["@alice:example.org", "@bob:example.org"]
++        "target_users": [
++          "@alice:example.org",
++          "@bob:example.org"
++        ]
 +      }
 +    }
 +  }
 +}
 diff --git a/data/event-schemas/schema/components/bot_command_argument.yaml b/data/event-schemas/schema/components/bot_command_argument.yaml
 new file mode 100644
-index 00000000..de0723e2
+index 0000000..b1f9f9f
 --- /dev/null
 +++ b/data/event-schemas/schema/components/bot_command_argument.yaml
-@@ -0,0 +1,19 @@
-+title: BotCommandArgument
-+description: |-
-+  The user-supplied value of a command argument.
-+
-+  Primitive values such as integers and booleans use the appropriate JSON value
-+  types. Room references (`room_id` and `event_id` types) are represented as
-+  objects.
+@@ -0,0 +1,22 @@
 +anyOf:
 +  - type: string
 +  - type: integer
 +  - type: boolean
 +  - type: array
++    description: |-
++      The user-supplied values of an argument whose parameter has an `array`
++      schema.
 +    items:
 +      anyOf:
 +        - type: string
@@ -295,14 +174,20 @@ index 00000000..de0723e2
 +        - type: boolean
 +        - $ref: bot_command_room_reference.yaml
 +  - $ref: bot_command_room_reference.yaml
++description: |-
++  The user-supplied value of a command argument.
++
++  Primitive values use the appropriate JSON value types for the parameter's
++  type. Room reference types (`room_id` and `event_id`) are represented as
++  objects.
++title: BotCommandArgument
 diff --git a/data/event-schemas/schema/components/bot_command_invocation.yaml b/data/event-schemas/schema/components/bot_command_invocation.yaml
 new file mode 100644
-index 00000000..de6788c6
+index 0000000..1cf45d0
 --- /dev/null
 +++ b/data/event-schemas/schema/components/bot_command_invocation.yaml
 @@ -0,0 +1,21 @@
 +type: object
-+title: BotCommandInvocation
 +description: |-
 +  Describes a command invocation, comprising the name of the command and the
 +  arguments supplied by the user.
@@ -311,44 +196,52 @@ index 00000000..de6788c6
 +    type: string
 +    description: |-
 +      The name of the command being invoked, as given in the `command` property
-+      of the bot's [`m.bot.command_description`](#mbotcommand_description)
++      of the bot's
++      [`m.bot.command_description`](/client-server-api/#mbotcommand_description)
 +      state event.
 +  arguments:
 +    type: object
 +    description: |-
-+      The arguments supplied by the user, keyed by the parameter `key` of the
-+      bot's command description.
++      The arguments supplied by the user, keyed by the `key` property of each
++      parameter in the bot's command description.
 +    additionalProperties:
 +      $ref: bot_command_argument.yaml
 +required:
 +  - command
 diff --git a/data/event-schemas/schema/components/bot_command_parameter.yaml b/data/event-schemas/schema/components/bot_command_parameter.yaml
 new file mode 100644
-index 00000000..594c0924
+index 0000000..c4b06d7
 --- /dev/null
 +++ b/data/event-schemas/schema/components/bot_command_parameter.yaml
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,44 @@
 +type: object
-+title: BotCommandParameter
 +description: |-
 +  Describes a parameter that a command accepts.
 +properties:
 +  key:
 +    type: string
 +    description: |-
-+      The name of the parameter, used as a key in the arguments of a command
++      The name of the parameter, used as the key for the argument in a command
 +      invocation.
 +  schema:
-+    $ref: bot_command_schema.yaml
++    $ref: bot_command_type_schema.yaml
 +  description:
 +    type: object
-+    title: BotCommandParameterDescription
++    title: CommandParameterDescription
 +    description: |-
-+      A description of the parameter, represented as an extensible event content
-+      block.
++      A description of the parameter, represented as an extensible event
++      content block.
 +    properties:
 +      m.text:
 +        $ref: m_text_content_block.yaml
++  static_default_value:
++    description: |-
++      A default value which clients SHOULD pre-fill into the appropriate input
++      field in UI.
++
++      The value MUST match the parameter's `schema`. A command description with
++      a parameter whose `static_default_value` does not match its `schema` is
++      invalid and SHOULD be hidden by clients.
 +  optional:
 +    type: boolean
 +    description: |-
@@ -358,24 +251,29 @@ index 00000000..594c0924
 +      and clients SHOULD use the same order when prompting for arguments. The
 +      position of parameter descriptions that are not required is not
 +      significant.
++
++      Parameters with an `array` schema may appear in any position in the list,
++      not just at the end.
 +required:
 +  - key
 +  - schema
 +  - description
 diff --git a/data/event-schemas/schema/components/bot_command_room_reference.yaml b/data/event-schemas/schema/components/bot_command_room_reference.yaml
 new file mode 100644
-index 00000000..0743fa93
+index 0000000..e15a0c3
 --- /dev/null
 +++ b/data/event-schemas/schema/components/bot_command_room_reference.yaml
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,38 @@
 +type: object
-+title: BotCommandRoomReference
++title: RoomReference
 +description: |-
 +  A reference to a room, which may also carry routing information for joining
 +  the room.
 +properties:
 +  id:
 +    type: string
++    format: mx-room-id
++    pattern: "^!"
 +    description: |-
 +      The room ID of the room.
 +  via:
@@ -385,32 +283,35 @@ index 00000000..0743fa93
 +      joined via.
 +    items:
 +      type: string
++      format: mx-server-name
 +  type:
 +    type: string
 +    enum:
 +      - room_id
 +      - event_id
 +    description: |-
-+      The type of the reference.
++      The type of the reference. `room_id` references a room, while `event_id`
++      references an event within a room.
 +  event_id:
 +    type: string
++    format: mx-event-id
++    pattern: "^\\$"
 +    description: |-
-+      The event ID of an event in the room. Present when `type` is `event_id`.
++      The event ID of an event in the room. MUST be present when `type` is
++      `event_id`.
 +required:
 +  - id
 +  - type
-diff --git a/data/event-schemas/schema/components/bot_command_schema.yaml b/data/event-schemas/schema/components/bot_command_schema.yaml
+diff --git a/data/event-schemas/schema/components/bot_command_type_schema.yaml b/data/event-schemas/schema/components/bot_command_type_schema.yaml
 new file mode 100644
-index 00000000..e4f7587c
+index 0000000..917637d
 --- /dev/null
-+++ b/data/event-schemas/schema/components/bot_command_schema.yaml
-@@ -0,0 +1,84 @@
++++ b/data/event-schemas/schema/components/bot_command_type_schema.yaml
+@@ -0,0 +1,93 @@
 +type: object
-+title: BotCommandSchema
 +description: |-
-+  Describes the type of a command parameter (or of the items and variants of
-+  a command parameter), derived from a schema described by the `schema_type`
-+  property.
++  Describes the type of a command parameter, or of the items or variants of
++  that type, derived from a schema described by the `schema_type` property.
 +properties:
 +  schema_type:
 +    type: string
@@ -420,7 +321,7 @@ index 00000000..e4f7587c
 +      - union
 +      - literal
 +    description: |-
-+      The kind of schema that this schema is:
++      The kind of schema:
 +
 +      - `primitive`: a schema for a primitive type, given by the `type`
 +        property.
@@ -444,39 +345,43 @@ index 00000000..e4f7587c
 +    description: |-
 +      The type of a `primitive` schema.
 +
-+      `string` is an arbitrary string, `integer` is an arbitrary whole number
-+      which may be negative or zero, and `boolean` is a `true` or `false`
-+      literal.
++      The following basic types are defined:
 +
-+      The constrained string types are:
++      - `string`: an arbitrary string.
++      - `integer`: an arbitrary whole number. May be negative or zero.
++      - `boolean`: a `true` or `false` literal.
 +
-+      - `user_id`: a valid user ID for the room version, encoded as a string.
-+      - `server_name`: a valid server name.
-+      - `room_alias`: a valid room alias.
-+      - `room_id`: an object with the properties of a room reference.
-+      - `event_id`: an object with the properties of a room reference, with
-+        the addition of an `event_id` property.
++      The following constrained string types are defined:
++
++      - `user_id`: a valid [user ID](/appendices/#user-identifiers) for the
++        room version, encoded as a string.
++      - `server_name`: a valid [server name](/appendices/#server-name).
++      - `room_alias`: a valid [room alias](/appendices/#room-aliases).
++
++      The following room reference types are defined, which are objects:
++
++      - `room_id`: a [room reference](#roomreference) to a room.
++      - `event_id`: a [room reference](#roomreference) to an event within a
++        room; the reference additionally has an `event_id` property.
 +  items:
-+    $ref: bot_command_schema.yaml
++    $ref: bot_command_type_schema.yaml
 +    description: |-
 +      The schema of the items of an `array` schema.
 +
-+      `items` can only be a schema type of `union`, `primitive` or `literal`.
++      MUST be a schema of type `union`, `primitive`, or `literal`.
 +  variants:
 +    type: array
 +    description: |-
-+      The schemas of the variants of a `union` schema.
++      The types of the variants of a `union` schema.
 +
-+      Outside of the top level, only an array of unions is permitted. Nested
-+      unions are not permitted and SHOULD be flattened. A union of arrays is
-+      not permitted. Therefore `variants` can only be a schema type of
-+      `primitive` or `literal`.
++      MUST only contain schemas of type `primitive` or `literal`.
 +    items:
-+      $ref: bot_command_schema.yaml
++      $ref: bot_command_type_schema.yaml
 +  value:
 +    description: |-
-+      The literal value of a `literal` schema. Only a `boolean`, `integer` or
-+      `string` may be provided.
++      The literal value of a `literal` schema.
++
++      MUST be a `boolean`, `integer`, or `string`.
 +    oneOf:
 +      - type: boolean
 +      - type: integer
@@ -488,13 +393,20 @@ index 00000000..e4f7587c
 +      - integer
 +      - string
 +    description: |-
-+      The type of the literal value of a `literal` schema.
++      The type of the `value` property of a `literal` schema.
++  label:
++    type: string
++    description: |-
++      A label to use in UI elements for a `literal` schema, such as if a union
++      of literals is rendered as a dropdown.
++required:
++  - schema_type
 diff --git a/data/event-schemas/schema/m.bot.command_description.yaml b/data/event-schemas/schema/m.bot.command_description.yaml
 new file mode 100644
-index 00000000..0e2cccec
+index 0000000..f812680
 --- /dev/null
 +++ b/data/event-schemas/schema/m.bot.command_description.yaml
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,82 @@
 +---
 +$schema: https://json-schema.org/draft/2020-12/schema
 +
@@ -504,9 +416,18 @@ index 00000000..0e2cccec
 +  Describes a command that the sender of this event makes available to users
 +  of the room.
 +
-+  Command descriptions only specify commands for the sender of the event. A
-+  command description is scoped to the sender, and the sender MUST currently be
-+  joined to the room for the command to be available.
++  Command descriptions only specify commands for the sender of the event. When
++  presenting command options to users, clients SHOULD use these events to
++  suggest commands, scoped by the `sender` of the description. If the `sender`
++  is not currently joined to the room, the command SHOULD be hidden.
++
++  Clients SHOULD be aware that some bots may attempt to create conflicts with
++  the client's built-in commands (such as `/myroomnick`) or the commands of
++  other bots. Where conflicts with built-in commands exist, clients SHOULD NOT
++  show the bot's option to the user. Where conflicts with other bots exist,
++  clients SHOULD show the bot's name or user ID in the autocomplete text, for
++  example `@Giphy /gif {search}`. Clients MAY wish to always disambiguate
++  commands in this way to avoid future conflicts with built-in commands.
 +properties:
 +  content:
 +    type: object
@@ -521,8 +442,16 @@ index 00000000..0e2cccec
 +        description: |-
 +          The parameters that the command accepts.
 +
-+          A parameter description that has a `schema` describing an array may
-+          appear in any position in the list, not just at the end.
++          The position of parameter descriptions that are required is
++          significant, and clients SHOULD use the same order when prompting
++          for arguments. The position of parameter descriptions that are not
++          required is not significant.
++
++          Parameters with an `array` schema may appear in any position in the
++          list, not just at the end, to provide a ubiquitous way of providing
++          multiple arguments. Clients that parse command text may need to
++          provide special syntax for lists or multiple arguments in order to
++          support required parameters that have an array schema.
 +
 +          A command description with parameters that have duplicate `key`
 +          values is invalid, and the command SHOULD be hidden by clients.
@@ -530,55 +459,103 @@ index 00000000..0e2cccec
 +          $ref: components/bot_command_parameter.yaml
 +      description:
 +        type: object
-+        title: CommandDescriptionText
++        title: BotCommandDescriptionContent
 +        description: |-
 +          A description of the command, represented as an extensible event
 +          content block.
 +        properties:
 +          m.text:
 +            $ref: components/m_text_content_block.yaml
++      hide_invocation:
++        type: boolean
++        description: |-
++          If `true`, clients SHOULD send the command invocation as a
++          [`m.bot.command_invocation`](#mbotcommand_invocation) event instead
++          of a normal `m.room.message` event. Defaults to `false`.
 +    required:
++      - command
 +      - parameters
 +      - description
 +  state_key:
 +    type: string
 +    description: |-
 +      A padded base64 encoded SHA256 digest of the `command` property of the
-+      command description AND the Matrix user ID of the sender, so that
-+      command descriptions are deduplicated and conflict free between
-+      different bots.
++      command description AND the Matrix user ID of the sender, in order to
++      ensure that command descriptions are deduplicated and conflict free
++      between different bots.
 +  type:
 +    enum:
 +      - m.bot.command_description
 +    type: string
 +title: BotCommandDescription
 +type: object
-diff --git a/data/event-schemas/schema/m.room.bot.command.yaml b/data/event-schemas/schema/m.room.bot.command.yaml
+diff --git a/data/event-schemas/schema/m.bot.command_invocation.yaml b/data/event-schemas/schema/m.bot.command_invocation.yaml
 new file mode 100644
-index 00000000..d265fb45
+index 0000000..d90251d
 --- /dev/null
-+++ b/data/event-schemas/schema/m.room.bot.command.yaml
-@@ -0,0 +1,38 @@
++++ b/data/event-schemas/schema/m.bot.command_invocation.yaml
+@@ -0,0 +1,30 @@
 +---
 +$schema: https://json-schema.org/draft/2020-12/schema
 +
 +allOf:
 +  - $ref: core-event-schema/room_event.yaml
 +description: |-
-+  An `m.room.bot.command` event is sent by a client to invoke a bot command
-+  described by an [`m.bot.command_description`](#mbotcommand_description)
-+  state event. Its content contains a `m.bot.command` content block describing
-+  the command and the user-supplied arguments, alongside a client-supplied
-+  `body`, `msgtype`, and `m.mentions`, as for an `m.room.message` event.
++  Sent by a client to invoke a bot command where the bot's
++  [`m.bot.command_description`](/client-server-api/#mbot.command_description)
++  state event specified `hide_invocation: true`.
++
++  The event has the same `content` as an `m.room.message` event carrying an
++  [`m.bot.command`](#mbotcommand) content block, except that no `msgtype` or
++  `body` is included. Other properties, such as `m.mentions`, are kept as-is.
 +properties:
 +  content:
++    type: object
++    properties:
++      m.mentions:
++        $ref: ../../api/client-server/definitions/m.mentions.yaml
++      m.bot.command:
++        $ref: components/bot_command_invocation.yaml
++    required:
++      - m.mentions
++      - m.bot.command
++  type:
++    enum:
++      - m.bot.command_invocation
++    type: string
++title: BotCommandInvocation
++type: object
+diff --git a/data/event-schemas/schema/m.room.bot.command.yaml b/data/event-schemas/schema/m.room.bot.command.yaml
+new file mode 100644
+index 0000000..b22d238
+--- /dev/null
++++ b/data/event-schemas/schema/m.room.bot.command.yaml
+@@ -0,0 +1,42 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++description: |-
++  Sent by a client to invoke a bot command. The command and the user-supplied
++  arguments are carried in an
++  [`m.bot.command`](#mbotcommand) content block.
++
++  A client MAY send the invocation as an `m.room.message` event with the same
++  `m.bot.command` content block instead, in which case the `body` and `msgtype`
++  properties are those of the message.
++
++  Bots SHOULD look for mentions where possible to avoid accidental activations.
++properties:
++  content:
++    type: object
 +    properties:
 +      body:
 +        type: string
 +        description: |-
-+          A client-supplied fallback representation of the command invocation.
-+          It may not match at all with the bot's fallback syntax, and may be
-+          omitted entirely in an `m.room.bot.command` event.
++          A client-supplied representation of the command invocation. It may
++          not match at all with the bot's fallback syntax, and may be omitted
++          entirely in an `m.room.bot.command` event.
 +      msgtype:
 +        type: string
 +        description: |-
@@ -590,10 +567,24 @@ index 00000000..d265fb45
 +    required:
 +      - m.mentions
 +      - m.bot.command
-+    type: object
 +  type:
 +    enum:
 +      - m.room.bot.command
 +    type: string
-+title: BotCommand
++title: BotCommandInvocation
 +type: object
+diff --git a/data/event-schemas/schema/m.room.message.yaml b/data/event-schemas/schema/m.room.message.yaml
+index 561286a..e866954 100644
+--- a/data/event-schemas/schema/m.room.message.yaml
++++ b/data/event-schemas/schema/m.room.message.yaml
+@@ -13,6 +13,10 @@ properties:
+       msgtype:
+         description: 'The type of message, e.g. `m.image`, `m.text`'
+         type: string
++      m.bot.command:
++        $ref: components/bot_command_invocation.yaml
++        description: |-
++          The name of a bot command and the user-supplied arguments for it.
+     required:
+       - msgtype
+       - body
