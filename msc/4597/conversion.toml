@@ -1,24 +1,243 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:cdba145dc2a028c0c32a2538860da0798b96587b785d322d7930fe5e382cd9f3"
+patch_hash = "sha256:59918edc8856bde5c66fef2265856d1e1a26a84297caa93b7e39a1898ae06666"
 alias = []
 notes = [
-    "MSC4597 defines no new HTTP endpoints, events or capabilities, so there are no unstable-prefix aliases. It changes the existing `GET /_matrix/key/v2/server` response schema (`request_algorithms`, both-signature requirements, `mldsa65` keys) and adds signing requirements.",
-    "Added a new room version 13 (the MSC's 'room version vNext') as content/rooms/v13.md with the corresponding PDU schema (pdu_v13) and event format fragment, and listed it in the rooms index feature matrix.",
-    "The MSC does not give the unstable room version name 'org.matrix.msc4597.12' a stable path/endpoint; room versions are not endpoints, so no alias is emitted for it.",
-    "The unstable JSON field name `org.matrix.msc4597.request_algorithms` and unstable context strings (`unstable.matrix.keys.v1`, `unstable.matrix.request.v1`) are not given stable equivalents, as the MSC specifies them only for the unstable prefix; the stable field name is `request_algorithms` and the stable context strings are `matrix.keys.v1`, `matrix.request.v1`, `matrix.pdu.v1`.",
-    "The MSC does not specify a concrete version number for 'vNext'; room version 13 was chosen as the next available number after 12.",
-    "The MSC mentions changes to homeserver configuration (notary server key pinning / `trusted_key_servers`) and rollout guidance, which are outside the specification's scope and were not added.",
-    "The MSC's statement that Ed25519-only signing remains for existing rooms (1-12) and that Policy Server/3PID invite Ed25519 keys are out of scope was left as-is; only the signing-algorithm list in the appendices and the validation prose were updated.",
-    "The exact ML-DSA-65 signature/key byte lengths and the 'request_algorithms' per-server valid_until_ts semantics are described in prose only; the schema does not enforce byte lengths.",
+    "Adds room version 13 (unstable `org.matrix.msc4597.12`) with hybrid `ed25519` and `mldsa65` PDU signatures; its room version page, feature matrix row and room list entry are prose and not added, because content/ is left untouched.",
+    "The MSC does not say whether `request_algorithms` is required, so it is added as an optional property of the server key response.",
+    "The ML-DSA-65 context strings (`matrix.pdu.v1` for PDUs in room version 13, `matrix.keys.v1` for server key responses, `matrix.request.v1` for federation requests) are described in prose blocks and in the relevant schema descriptions.",
+    "The `mldsa_key` and `mldsa_sig` parameters of the `X-Matrix` Authorization header are described in a block against the existing request authentication prose; the header is not modelled in the OpenAPI schemas.",
+    "The unstable name for the JSON key `request_algorithms` is `org.matrix.msc4597.request_algorithms`; the unstable ML-DSA context strings are `unstable.matrix.keys.v1` and `unstable.matrix.request.v1` (PDU signing uses the unstable room version's context, so it has no separate unstable name).",
+    "The rollout phases and the server configuration guidance (e.g. `trusted_key_servers`) are not converted, as they are implementation guidance rather than normative specification text.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T05:15:36Z"
+generated_at = "2026-12-28T11:23:50Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:ed4d67e70c42c43eaebd76e1efd7c6ef455bdb2b1e36d7c16045f1b0056df9d8"
-prompt = "sha256:8fdfb71a264f0ee2a73b2190b491d6d80733307c314ea2188b6f9b56d121c3d4"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[block]]
+text = """
+The currently supported values for *signing algorithm* are `ed25519`, as
+implemented by NACL (<http://nacl.cr.yp.to/>), and `mldsa65`, as implemented
+by ML-DSA-65 (<https://csrc.nist.gov/pubs/fips/204/final>).
+
+When signing with ML-DSA-65, the context string used when signing PDUs in
+room version 13 is `matrix.pdu.v1`; for server key responses it is
+`matrix.keys.v1`; and for federation requests it is `matrix.request.v1`."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/appendices.md"
+heading = "signing-details"
+prefix = """
+ng with the
+`unsigned` object.
+
+"""
+exact = """
+The *signing key identifier* is the concatenation of the *signing
+algorithm* and a *key identifier*. The *signing algorithm* identifies
+the algorithm used to sign the JSON. The currently supported value for
+*signing algorithm* is `ed25519` as implemented by NACL
+(<http://nacl.cr.yp.to/>). The *key identifier* is used to distinguish
+between different signing keys used by the same entity."""
+suffix = """
+
+
+The `unsigned` object and the """
+start = 9962
+
+[[block]]
+text = """
+Homeservers MUST publish an `ed25519` key and an `mldsa65` key in
+`verify_keys`, and MUST sign the `GET /_matrix/key/v2/server` response with an
+`ed25519` key and an `mldsa65` key that are present in `verify_keys` and valid
+within `valid_until_ts`.
+
+The response includes a `request_algorithms` field listing the signing
+algorithms the homeserver supports for authenticating federation requests,
+for example `["ed25519", "mldsa65"]`. When both algorithms are present,
+incoming requests from this homeserver MUST be authenticated with a signature
+from an `ed25519` key AND a signature from an `mldsa65` key, both of which
+are present in `verify_keys` and valid within `valid_until_ts`.
+
+The ML-DSA-65 context string used when signing key responses is
+`matrix.keys.v1`."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "publishing-keys"
+prefix = """
+servers.
+
+#### Publishing Keys
+
+"""
+exact = """
+Homeservers publish their signing keys in a JSON object at
+`/_matrix/key/v2/server`. The response contains a list of
+`verify_keys` that are valid for signing federation requests made by the
+homeserver and for signing events. It contains a list of
+`old_verify_keys` which are only valid for signing events."""
+suffix = """
+
+
+{{% http-api spec="server-serv"""
+start = 12477
+
+[[block]]
+text = """
+Notary servers are not covered by room version signing requirements, so
+notary servers MUST sign their responses with BOTH `ed25519` and `mldsa65`
+keys. The ML-DSA-65 context string used when signing notary server responses
+is `matrix.keys.v1`."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "querying-keys-through-another-server"
+prefix = """
+ng Keys Through Another Server
+
+"""
+exact = """
+Servers may query another server's keys through a notary server. The
+notary server may be another homeserver. The notary server will retrieve
+keys from the queried servers through use of the
+`/_matrix/key/v2/server` API. The notary server will
+additionally sign the response from the queried server before returning
+the results."""
+suffix = """
+
+
+Notary servers can return keys"""
+start = 12884
+
+[[block]]
+text = """
+In addition, servers sign their requests with both keys when both `ed25519`
+and `mldsa65` are in `request_algorithms`. The additional parameters are:
+
+- `mldsa_key`: the ML-DSA-65 key ID, including the algorithm name, e.g.
+  `mldsa65:abc123`.
+- `mldsa_sig`: the ML-DSA-65 signature of the JSON as calculated in step 1.
+
+The ML-DSA-65 context string used when signing federation requests is
+`matrix.request.v1`. When the sending server's
+[`GET /_matrix/key/v2/server`](#get_matrixkeyv2server) response lists both
+`ed25519` and `mldsa65` in `request_algorithms`, incoming requests from that
+server MUST be authenticated with a valid signature from an `ed25519` key AND
+a valid signature from an `mldsa65` key, both present in `verify_keys` and
+valid within `valid_until_ts`. This remains backwards compatible because
+`key` and `sig` are still present for the `ed25519` key."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "request-authentication"
+prefix = """
+key used
+  to sign the request.
+"""
+exact = """
+- `sig`: the signature of the JSON as calculated in step 1.
+
+Unknown parameters are ignored."""
+suffix = """
+
+
+{{% boxes/note %}}
+{{% changed"""
+start = 18042
+
+[[block]]
+text = """
+Each room version defines a set of *required algorithms*: a list of signing
+algorithms that MUST each sign every event in the room. For room versions 1
+to 12 these are `["ed25519"]`; for room version 13 they are
+`["ed25519", "mldsa65"]`. This creates a non-composite hybrid signing scheme."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "adding-hashes-and-signatures-to-outgoing-events"
+prefix = """
+/client-server-api#redactions).
+"""
+exact = """
+Finally it is signed as described in [Signing
+JSON](/appendices#signing-json), using the server's signing key
+(see also [Retrieving server keys](#retrieving-server-keys))."""
+suffix = """
+
+
+The signature is then copied b"""
+start = 69386
+
+[[block]]
+text = """
+For the signature check to succeed, there MUST be a valid signature for ALL of
+the room version's *required algorithms*. Signatures using algorithms not in
+the room version's *required algorithms* MUST be ignored.
+
+This assumes each signing algorithm maps to exactly one key and hence one
+signature. In the unlikely event that there are multiple signatures for the
+same algorithm by the same entity, ALL signatures must be valid for the check
+to pass.
+
+For room version 13, the ML-DSA-65 context string used when signing PDUs is
+`matrix.pdu.v1`."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "validating-hashes-and-signatures-on-received-events"
+prefix = """
+ and signatures on that event.
+
+"""
+exact = """
+First the signatures are checked. The event is redacted following the
+[redaction algorithm](/client-server-api#redactions), and
+the resultant object is checked for signatures from the originating
+server, following the algorithm described in [Checking for a
+signature](/appendices#checking-for-a-signature). Note that this
+step should succeed whether we have been sent the full event or a
+redacted copy."""
+suffix = """
+
+
+For room versions 3 and later,"""
+start = 70134
+
+[[block]]
+text = """
+In room version 13, if `content` has a `join_authorised_via_users_server`
+key, the event MUST be validly signed with all of the room version's
+*required algorithms* (`ed25519` and `mldsa65`) by the homeserver of the user
+ID denoted by the key, otherwise reject."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/rooms/v12.md"
+heading = "authorisation-rules"
+prefix = """
+
+        `content`, reject.
+    """
+exact = """
+2.  If `content` has a `join_authorised_via_users_server`
+        key:
+        1.  If the event is not validly signed by the homeserver of the user ID denoted
+            by the key, reject."""
+suffix = """
+
+    3.  If `membership` is `joi"""
+start = 5650
