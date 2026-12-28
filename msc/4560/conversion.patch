@@ -1,173 +1,9 @@
-diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
-index a82855b9..b899a2ce 100644
---- a/content/client-server-api/_index.md
-+++ b/content/client-server-api/_index.md
-@@ -4271,6 +4271,96 @@ that are not `world_readable` regardless of their visibility.
- 
- {{% http-api spec="client-server" api="room_summary" %}}
- 
-+#### Stripped state requests
-+
-+{{% boxes/note %}}
-+This replaces the functionality of the deprecated
-+[Room Summaries](#room-summaries) and client-server
-+[Spaces module](#spaces) hierarchy endpoints, apart from the `membership`
-+field of the room summary endpoint. Clients should traverse the space
-+hierarchy by fetching `m.space.child` state events with the endpoint below.
-+{{% /boxes/note %}}
-+
-+The following events may be requested in stripped form over federation, using
-+the stripped state endpoints described in this section:
-+
-+-   `m.room.create`
-+-   `m.room.name`
-+-   `m.room.avatar`
-+-   `m.room.topic`
-+-   `m.room.join_rules`
-+-   `m.room.canonical_alias`
-+-   `m.room.guest_access`
-+-   `m.room.history_visibility`
-+-   `m.room.encryption`
-+-   `m.space.child`
-+-   `m.space.parent`
-+
-+Future MSCs may add more events to this list. Homeserver developers MUST NOT
-+forbid events included in this list (including future extensions) from being
-+requested, but MAY extend the list with additional state events, including
-+vendor-specific state events, as they see fit.
-+
-+{{% http-api spec="client-server" api="stripped_state" %}}
-+
-+If the server can generate the stripped state locally, it MUST include ALL of
-+the allowed stripped state events listed in the request that are present in the
-+room's state, regardless of their `state_key`.
-+
-+`num_joined_members` is derived from the room's `m.room.member` state events.
-+Since there may be many thousands of `m.room.member` state events in a room, it
-+is substantially more efficient to only send this field instead of including
-+the room's complete membership list.
-+
-+If the server is a resident of the provided room, it MUST generate the stripped
-+state itself based off of its copy of the room's current state, and MUST set its
-+own server name in the `via` field of the response. Otherwise, it SHOULD ask
-+the provided `via` servers using the federation
-+[`POST /_matrix/federation/v1/stripped_state/{roomId}`](/server-server-api/#post_matrixfederationv1stripped_stateroomid)
-+endpoint. The server MAY query vias in parallel, but in all cases MUST NOT
-+return an error response unless ALL of the vias return an error response. This
-+is to handle future outdated servers returning `M_INVALID_PARAM` for state event
-+types that are added to the allowlist in newer versions of Matrix. In all cases,
-+the server MUST set the `via` field in the response to the name of the server
-+whose successful response it decides to use.
-+
-+If a via cannot be contacted for any reason, the server SHOULD treat it as if it
-+returned `M_NOT_FOUND`.
-+
-+Clients SHOULD show the `via` in their UI when displaying data derived from
-+stripped state, such as a room preview before joining, in a manner that
-+indicates that the displayed data was provided by the `via`. This is necessary
-+to provide accountability and guard against malicious servers returning
-+falsified room previews, as it is impossible to validate the `via`'s response
-+without joining the room. If the `via` is the local server, clients MAY show an
-+indicator that the preview is trustworthy.
-+
-+##### Stripped state visibility checks
-+
-+Servers SHOULD use the below rules to determine if a user (possibly anonymous)
-+may access a room's stripped state. These are the same rules that currently
-+apply to the room summary endpoint.
-+
-+These checks can only be performed if the server is a resident of the room. They
-+do not apply if the server is asking a via for the stripped state.
-+
-+All checks use the room's current state. Checks that require an authenticated
-+user are skipped if the request is anonymous.
-+
-+1.  If the room's history visibility is `world_readable`, allow.
-+2.  If the authenticated user is joined or invited to the room, allow.
-+3.  If the room's join rule is `public`, `knock`, or `knock_restricted`, allow.
-+4.  If the room's join rule is `restricted`, and the server
-+    [is able to verify](/server-server-api/#restricted-rooms) that the
-+    authenticated user fulfills all of the join conditions, allow.
-+5.  Otherwise, deny.
-+
-+If the user does not pass the checks, an error MUST be returned. This error
-+SHOULD be `M_FORBIDDEN`, but servers MAY choose to return `M_NOT_FOUND` instead
-+of `M_FORBIDDEN`. As clients MAY show different UI for the two error codes,
-+server developers are encouraged to consider the security and user experience
-+tradeoffs before doing this.
-+
- ## User Data
- 
- ### User Directory
-diff --git a/content/server-server-api.md b/content/server-server-api.md
-index 85da017f..d9e7ab89 100644
---- a/content/server-server-api.md
-+++ b/content/server-server-api.md
-@@ -1094,6 +1094,58 @@ homeservers need a way to query information about spaces from other servers.
- 
- {{% http-api spec="server-server" api="space_hierarchy" %}}
- 
-+## Stripped state
-+
-+To complement the [Client-Server API's stripped state
-+endpoint](/client-server-api/#stripped-state-requests), homeservers need a way
-+to request a room's [stripped state](/client-server-api/#stripped-state) from
-+other servers.
-+
-+The `state` array in a response MUST include ALL allowed stripped state events
-+of the types listed in the request's `state` array that are present in the
-+room's state, regardless of their `state_key`.
-+
-+{{% http-api spec="server-server" api="stripped_state" %}}
-+
-+### Stripped state visibility checks for servers
-+
-+When responding to requests to the federation stripped state endpoint, servers
-+SHOULD use the below rules to determine if the requesting server may access a
-+room's stripped state.
-+
-+All checks use the room's current state.
-+
-+1.  If the requesting server is ACLed from the room, deny.
-+2.  If the server has at least one user joined to the room, allow.
-+3.  If the room is `restricted`, and the requesting *server* [satisfies the join
-+    conditions](#servers-and-join-conditions), allow.
-+4.  Otherwise, proceed through the [visibility checks for
-+    users](/client-server-api/#stripped-state-visibility-checks), treating the
-+    server as an unauthenticated user.
-+
-+If the server does not pass the checks, an error MUST be returned, which SHOULD
-+be `M_FORBIDDEN`. Servers MAY choose to return `M_NOT_FOUND` instead of
-+`M_FORBIDDEN`, as with the visibility checks for users, and with the same
-+tradeoff.
-+
-+#### Servers and join conditions
-+
-+To perform visibility checks for a remote server asking for a `restricted`
-+room's stripped state, the local server must determine if the remote server
-+satisfies the room's join conditions. The concept of a server satisfying join
-+conditions is unusual, but is necessary to allow remote servers to view
-+`restricted` rooms' stripped state; otherwise they would be treated as anonymous
-+users and not allowed to see the state at all. What it means for a server to
-+satisfy a join condition depends on the join condition in question, and for
-+some join conditions it may be impossible for a server to adequately satisfy
-+them, but generally a server should be seen as satisfying a join condition if
-+any of its users satisfy the condition.
-+
-+##### `m.room_membership`
-+
-+A server satisfies a `m.room_membership` join condition if any of its users are
-+joined to the room listed in the condition.
-+
- ## Typing Notifications
- 
- When a server's users send typing notifications, those notifications
 diff --git a/data/api/client-server/definitions/stripped_state_response.yaml b/data/api/client-server/definitions/stripped_state_response.yaml
 new file mode 100644
-index 00000000..775a5e44
+index 0000000..f20a241
 --- /dev/null
 +++ b/data/api/client-server/definitions/stripped_state_response.yaml
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,46 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -198,12 +34,16 @@ index 00000000..775a5e44
 +  num_joined_members:
 +    type: integer
 +    description: |-
-+      The number of members joined to the room.
++      The number of members joined to the room. Derived from the room's
++      [`m.room.member`](/client-server-api/#mroommember) state events.
++
++      Absent if `num_joined_members` was not `true` in the request.
 +    example: 37
 +  via:
 +    description: |-
-+      The server that provided the stripped state. This MUST be the local server's
-+      name if the local server provided the stripped state without asking a via.
++      The server that provided the stripped state. This MUST be the local
++      server's name if the local server provided the stripped state without
++      asking a via.
 +    type: string
 +    format: mx-server-name
 +    example: matrix.org
@@ -211,10 +51,10 @@ index 00000000..775a5e44
 +  - state
 +  - via
 diff --git a/data/api/client-server/room_summary.yaml b/data/api/client-server/room_summary.yaml
-index b7e4c869..34e1f28f 100644
+index b7e4c86..c654e9c 100644
 --- a/data/api/client-server/room_summary.yaml
 +++ b/data/api/client-server/room_summary.yaml
-@@ -19,10 +19,15 @@ paths:
+@@ -19,6 +19,7 @@ paths:
    "/room_summary/{roomIdOrAlias}":
      get:
        x-addedInMatrixVersion: "1.15"
@@ -222,19 +62,11 @@ index b7e4c869..34e1f28f 100644
        summary: Retrieves a summary for a room.
        description: |-
          Retrieves a summary for a room.
- 
-+        **Deprecated:** This endpoint is deprecated in favour of
-+        [`POST /_matrix/client/v1/stripped_state/{roomIdOrAlias}`](/client-server-api/#post_matrixclientv1stripped_stateroomidoralias),
-+        and will be removed in a future specification version.
-+
-         Clients should note that requests for rooms where the user's membership
-         is `invite` or `knock` might yield outdated, partial or even no data
-         since the server may not have access to the current state of the room.
 diff --git a/data/api/client-server/space_hierarchy.yaml b/data/api/client-server/space_hierarchy.yaml
-index c0a3be0d..4cb24266 100644
+index c0a3be0..aaad461 100644
 --- a/data/api/client-server/space_hierarchy.yaml
 +++ b/data/api/client-server/space_hierarchy.yaml
-@@ -19,10 +19,16 @@ paths:
+@@ -19,6 +19,7 @@ paths:
    "/rooms/{roomId}/hierarchy":
      get:
        x-addedInMatrixVersion: "1.2"
@@ -242,21 +74,12 @@ index c0a3be0d..4cb24266 100644
        summary: Retrieve a portion of a space tree.
        description: |-
          Paginates over the space tree in a depth-first manner to locate child rooms of a given space.
- 
-+        **Deprecated:** This endpoint is deprecated in favour of fetching
-+        [`m.space.child`](/client-server-api/#mspacechild) state events with the
-+        [`POST /_matrix/client/v1/stripped_state/{roomIdOrAlias}`](/client-server-api/#post_matrixclientv1stripped_stateroomidoralias)
-+        endpoint, and will be removed in a future specification version.
-+
-         Where a child room is unknown to the local server, federation is used to fill in the details.
-         The servers listed in the `via` array should be contacted to attempt to fill in missing rooms.
- 
 diff --git a/data/api/client-server/stripped_state.yaml b/data/api/client-server/stripped_state.yaml
 new file mode 100644
-index 00000000..76499652
+index 0000000..6d62acd
 --- /dev/null
 +++ b/data/api/client-server/stripped_state.yaml
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,216 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -279,37 +102,64 @@ index 00000000..76499652
 +    post:
 +      summary: Request the stripped state of a room.
 +      description: |-
-+        This endpoint allows clients to ask for a room's [stripped state](/client-server-api/#stripped-state).
++        This endpoint allows clients to ask for a room's
++        [stripped state](/client-server-api/#stripped-state).
 +
-+        If the server is a resident of the provided room, it MUST generate the stripped
-+        state itself based off of its copy of the room's current state, and MUST set its
-+        own server name in the `via` field of the response.
++        If the server is a resident of the provided room, it MUST generate the
++        stripped state itself based off of its copy of the room's current state,
++        and MUST set its own server name in the `via` field of the response.
 +
-+        If the server can generate the stripped state locally, it MUST include ALL of the
-+        [allowed stripped state events](/client-server-api/#allowed-stripped-state-events)
-+        listed in the request that are present in the room's state, regardless of their
-+        `state_key`.
++        If the server can generate the stripped state locally, it MUST include ALL
++        of the allowed stripped state events listed in the request that are present
++        in the room's state, regardless of their `state_key`. The allowed stripped
++        state event types are `m.room.create`, `m.room.name`, `m.room.avatar`,
++        `m.room.topic`, `m.room.join_rules`, `m.room.canonical_alias`,
++        `m.room.guest_access`, `m.room.history_visibility`, `m.room.encryption`,
++        `m.space.child`, and `m.space.parent`. Homeserver developers MUST NOT
++        forbid events in this list (including future extensions) from being
++        requested, but MAY extend the list with additional state events, including
++        vendor-specific state events.
 +
 +        Otherwise, the server SHOULD ask the provided `via` servers using the
 +        [`POST /_matrix/federation/v1/stripped_state/{roomId}`](/server-server-api/#post_matrixfederationv1stripped_stateroomid)
-+        endpoint. The server MAY query vias in parallel, but in all cases MUST NOT return
-+        an error response unless ALL of the vias return an error response. The server MUST
-+        set the `via` field in the response to the name of the server whose successful
-+        response it decides to use.
++        endpoint. The server MAY query vias in parallel, but in all cases MUST NOT
++        return an error response unless ALL of the vias return an error response.
++        This is to handle future outdated servers returning `M_INVALID_PARAM` for
++        state event types that are added to the allowlist in newer versions of
++        Matrix. The server MUST set the `via` field in the response to the name of
++        the server whose successful response it decides to use.
 +
-+        If a via cannot be contacted for any reason, the server SHOULD treat it as if it
-+        returned `M_NOT_FOUND`.
++        If a via cannot be contacted for any reason, the server SHOULD treat it as
++        if it returned `M_NOT_FOUND`.
 +
-+        Servers SHOULD use the [visibility checks](/client-server-api/#stripped-state-visibility-checks)
-+        to determine if a user (possibly anonymous) may access a room's stripped state.
++        Servers SHOULD use the following rules to determine if a user (possibly
++        anonymous) may access a room's stripped state. These checks can only be
++        performed if the server is a resident of the room, and do not apply if the
++        server is asking a via for the stripped state. They all use the room's
++        current state, and checks that require an authenticated user are skipped if
++        the request is anonymous:
++
++        1. If the room's history visibility is `world_readable`, allow.
++        2. If the authenticated user is joined or invited to the room, allow.
++        3. If the room's join rule is `public`, `knock`, or `knock_restricted`, allow.
++        4. If the room's join rule is `restricted`, and the server is able to verify
++           that the authenticated user fulfills all of the join conditions of the
++           restricted room, allow.
++        5. Otherwise, deny.
++
++        If the user does not pass the checks, an error MUST be returned. This error
++        SHOULD be `M_FORBIDDEN`, but servers MAY choose to return `M_NOT_FOUND`
++        instead of `M_FORBIDDEN`. As clients MAY show different UI for the two
++        error codes, server developers are encouraged to consider the security and
++        user experience tradeoffs before doing this.
 +
 +        Clients SHOULD show the `via` in their UI when displaying data derived from
-+        stripped state, such as a room preview before joining, in a manner that indicates
-+        that the displayed data was provided by the `via`. This is necessary to provide
-+        accountability and guard against malicious servers returning falsified room
-+        previews, as it is impossible to validate the `via`'s response without joining
-+        the room. If the `via` is the local server, clients MAY show an indicator that
-+        the preview is trustworthy.
++        stripped state, such as a room preview before joining, in a manner that
++        indicates that the displayed data was provided by the `via`. This is
++        necessary to provide accountability and guard against malicious servers
++        returning falsified room previews, as it is impossible to validate the
++        `via`'s response without joining the room. If the `via` is the local
++        server, clients MAY show an indicator that the preview is trustworthy.
 +      operationId: getStrippedState
 +      security:
 +        - {}
@@ -334,7 +184,8 @@ index 00000000..76499652
 +            A list of server names to request the stripped state from, if the local
 +            server cannot provide it.
 +
-+            If more than 32 servers are supplied, the server MUST return `M_TOO_LARGE`.
++            If more than 32 servers are supplied, the server MUST return
++            `M_TOO_LARGE`.
 +          example:
 +            - matrix.org
 +            - elsewhere.ca
@@ -351,12 +202,13 @@ index 00000000..76499652
 +              properties:
 +                state:
 +                  type: array
++                  default: []
 +                  description: |-
 +                    The state event types to include in the response.
 +
-+                    If this includes event types that are not
-+                    [allowed stripped state events](/client-server-api/#allowed-stripped-state-events),
-+                    the server MUST return `M_INVALID_PARAM` *before* contacting any vias.
++                    If this includes event types that are not allowed stripped state
++                    events, the server MUST return `M_INVALID_PARAM` *before*
++                    contacting any vias.
 +                  items:
 +                    type: string
 +                    description: The `type` of a state event.
@@ -367,8 +219,9 @@ index 00000000..76499652
 +                  type: boolean
 +                  default: false
 +                  description: |-
-+                    Whether to include `num_joined_members` in the response. To speed up
-+                    responses, clients should not set this unless they intend to use it.
++                    Whether to include `num_joined_members` in the response. To speed
++                    up responses, clients should not set this unless they intend to
++                    use it.
 +      responses:
 +        "200":
 +          description: The room's stripped state was successfully fetched.
@@ -421,6 +274,12 @@ index 00000000..76499652
 +                    "errcode": "M_NOT_FOUND",
 +                    "error": "Room not found."
 +                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
 +servers:
 +  - url: "{protocol}://{hostname}{basePath}"
 +    variables:
@@ -439,10 +298,10 @@ index 00000000..76499652
 +      $ref: definitions/security.yaml#/accessTokenBearer
 diff --git a/data/api/server-server/definitions/stripped_state_response.yaml b/data/api/server-server/definitions/stripped_state_response.yaml
 new file mode 100644
-index 00000000..93a83827
+index 0000000..83f340c
 --- /dev/null
 +++ b/data/api/server-server/definitions/stripped_state_response.yaml
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,33 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -471,35 +330,29 @@ index 00000000..93a83827
 +  num_joined_members:
 +    type: integer
 +    description: |-
-+      The number of members joined to the room.
++      The number of members joined to the room. Derived from the room's
++      `m.room.member` state events.
 +    example: 37
 +required:
 +  - state
 diff --git a/data/api/server-server/space_hierarchy.yaml b/data/api/server-server/space_hierarchy.yaml
-index adc2c3e5..120e8ea8 100644
+index adc2c3e..b37ea57 100644
 --- a/data/api/server-server/space_hierarchy.yaml
 +++ b/data/api/server-server/space_hierarchy.yaml
-@@ -19,8 +19,14 @@ paths:
+@@ -19,6 +19,7 @@ paths:
    "/hierarchy/{roomId}":
      get:
        x-addedInMatrixVersion: "1.2"
 +      deprecated: true
        summary: Retrieve a portion of a space tree.
        description: |-
-+        **Deprecated:** This endpoint is deprecated in favour of fetching
-+        [`m.space.child`](/client-server-api/#mspacechild) state events with the
-+        [`POST /_matrix/federation/v1/stripped_state/{roomId}`](/server-server-api/#post_matrixfederationv1stripped_stateroomid)
-+        endpoint, and will be removed in a future specification version.
-+
          Federation version of the Client-Server [`GET /hierarchy`](/client-server-api/#get_matrixclientv1roomsroomidhierarchy)
-         endpoint. Unlike the Client-Server API version, this endpoint does not paginate. Instead, all
-         the space-room's children the requesting server could feasibly peek/join are returned. The
 diff --git a/data/api/server-server/stripped_state.yaml b/data/api/server-server/stripped_state.yaml
 new file mode 100644
-index 00000000..f93cd083
+index 0000000..677be74
 --- /dev/null
 +++ b/data/api/server-server/stripped_state.yaml
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,158 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -525,8 +378,37 @@ index 00000000..f93cd083
 +        This endpoint allows servers to ask other servers for a room's
 +        [stripped state](/client-server-api/#stripped-state).
 +
-+        Servers SHOULD use the [visibility checks for servers](/server-server-api/#stripped-state-visibility-checks-for-servers)
-+        to determine if the requesting server may access a room's stripped state.
++        Servers MUST include ALL allowed stripped state events of the types listed
++        in the request's `state` array that are present in the room's state,
++        regardless of their `state_key`. The allowed stripped state event types are
++        `m.room.create`, `m.room.name`, `m.room.avatar`, `m.room.topic`,
++        `m.room.join_rules`, `m.room.canonical_alias`, `m.room.guest_access`,
++        `m.room.history_visibility`, `m.room.encryption`, `m.space.child`, and
++        `m.space.parent`. Homeserver developers MUST NOT forbid events in this list
++        (including future extensions) from being requested, but MAY extend the list
++        with additional state events, including vendor-specific state events.
++
++        Servers SHOULD use the following rules to determine if the requesting
++        server may access a room's stripped state. They all use the room's current
++        state:
++
++        1. If the requesting server is ACLed from the room, deny.
++        2. If the server has at least one user joined or invited to the room, allow.
++        3. If the room is `restricted`, and the requesting *server* satisfies the join
++           conditions, allow.
++        4. Otherwise, proceed through the visibility checks for users, treating the
++           server as an unauthenticated user.
++
++        If the server does not pass the checks, an error MUST be returned, which
++        SHOULD be `M_FORBIDDEN`. Servers MAY choose to return `M_NOT_FOUND` instead
++        of `M_FORBIDDEN`, as with the visibility checks for users, and with the same
++        tradeoff.
++
++        To determine if a remote server satisfies the join conditions of a
++        `restricted` room, a server should generally be seen as satisfying a join
++        condition if any of its users satisfy the condition. A server satisfies an
++        `m.room_membership` join condition if any of its users are joined to the
++        room listed in the condition.
 +      operationId: getStrippedState
 +      security:
 +        - signedRequest: []
@@ -548,12 +430,12 @@ index 00000000..f93cd083
 +              properties:
 +                state:
 +                  type: array
++                  default: []
 +                  description: |-
 +                    The state event types to include in the response.
 +
-+                    If this includes event types that are not
-+                    [allowed stripped state events](/client-server-api/#allowed-stripped-state-events),
-+                    the server MUST return `M_INVALID_PARAM`.
++                    If this includes event types that are not allowed stripped state
++                    events, the server MUST return `M_INVALID_PARAM`.
 +                  items:
 +                    type: string
 +                    description: The `type` of a state event.
