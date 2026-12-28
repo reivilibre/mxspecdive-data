@@ -1,40 +1,5 @@
-diff --git a/content/client-server-api/modules/ignore_users.md b/content/client-server-api/modules/ignore_users.md
-index 4c129de6..d363b7cf 100644
---- a/content/client-server-api/modules/ignore_users.md
-+++ b/content/client-server-api/modules/ignore_users.md
-@@ -25,6 +25,12 @@ State events will still be sent to the client, even if the user is
- ignored. This is to ensure parts, such as the room name, do not appear
- different to the user just because they ignored the sender.
- 
-+When an ignored user has a `mode` of `soft` in a room, the client still
-+receives events from that user as usual. The client should still show such
-+events in the relevant room's timeline, but should hide them by default in some
-+capacity, for example by collapsing the message or by forcing a spoiler on the
-+text. Invites from ignored users are still withheld regardless of the mode.
-+
- To remove a user from the ignored users list, remove them from the
- account data event. The server will resume sending events from the
- previously ignored user, however it should not send events that were
-@@ -42,9 +48,16 @@ sent events or to start a new sync stream.
- 
- Servers must still send state events sent by ignored users to clients.
- 
--Servers must not send room invites from ignored users to clients.
-+Servers must not send room invites from ignored users to clients, regardless
-+of the ignore mode.
- Servers may optionally decide to reject the invite, however.
- 
-+Events sent by users ignored with a `mode` of `soft` (and not overridden to
-+`hard` in the room) are still sent to clients via the normal mechanisms
-+(`/sync`, `/messages`, `/event`, `/context`, and so on). The remaining server
-+behaviour in this section applies to ignored users whose effective mode in
-+the room is `hard`.
-+
- {{% added-in v="1.20" %}} Servers MUST omit [sticky events](#sticky-events)
- sent by ignored users from the `sticky.events` section in the response of
- [`/sync`](#get_matrixclientv3sync).
 diff --git a/data/event-schemas/examples/m.ignored_user_list.yaml b/data/event-schemas/examples/m.ignored_user_list.yaml
-index 83def6e4..373eb21f 100644
+index 83def6e..373eb21 100644
 --- a/data/event-schemas/examples/m.ignored_user_list.yaml
 +++ b/data/event-schemas/examples/m.ignored_user_list.yaml
 @@ -3,7 +3,15 @@
@@ -55,10 +20,10 @@ index 83def6e4..373eb21f 100644
    }
  }
 diff --git a/data/event-schemas/schema/m.ignored_user_list.yaml b/data/event-schemas/schema/m.ignored_user_list.yaml
-index 5be09590..0fce8f88 100644
+index 5be0959..8aa5a61 100644
 --- a/data/event-schemas/schema/m.ignored_user_list.yaml
 +++ b/data/event-schemas/schema/m.ignored_user_list.yaml
-@@ -13,12 +13,55 @@ properties:
+@@ -13,12 +13,66 @@ properties:
        ignored_users:
          type: object
          description: |-
@@ -68,9 +33,16 @@ index 5be09590..0fce8f88 100644
 +          describing how the user is ignored.
          patternProperties:
            "^@":
-             type: "object"
+-            type: "object"
 -            description: "An empty object for future enhancement"
++            type: object
 +            title: Ignored User
++            description: |-
++              The ignore settings for this user.
++
++              The `mode` to apply is determined by checking
++              `overrides[room_id].mode`, then `mode`, and finally defaulting to
++              `hard` if no mode is explicitly defined.
 +            properties:
 +              mode:
 +                type: string
@@ -81,26 +53,32 @@ index 5be09590..0fce8f88 100644
 +                  The ignore mode to apply to the user.
 +
 +                  * `hard`: events sent by the user are completely hidden.
-+                  * `soft`: events sent by the user are still sent to clients,
-+                    but clients are expected to hide them by default. See
-+                    [client behaviour](#ignoring-users) for details.
++                  * `soft`: events sent by the user are still sent to clients
++                    and shown in the room's timeline, but clients SHOULD hide
++                    them in some capacity by default (for example, visually
++                    collapsing the message or forcing a spoiler on the text).
 +
-+                  Defaults to `hard` if omitted or empty. Unrecognised values are
-+                  treated as `hard`.
++                  Defaults to `hard` if omitted or empty. Unrecognised values
++                  are treated as `hard`.
 +              overrides:
 +                type: object
 +                description: |-
-+                  Per-room overrides of the fields in this ignored user object.
++                  Per-room overrides of the ignore settings in this object.
 +
 +                  Mapped from room ID to an object holding the overridden
 +                  values. If a room's ID is not a key of this object, the
 +                  top-level values are used. If a field is missing from the
 +                  object for a room, its top-level value is used instead.
-+                  Overriding `overrides` itself is not supported.
++
++                  Only top-level keys can be overridden: overriding `overrides`
++                  itself is not supported.
 +                patternProperties:
 +                  "^!":
 +                    type: object
 +                    title: Ignore Overrides
++                    description: |-
++                      The ignore settings to apply to the user in this room,
++                      overriding the top-level values.
 +                    properties:
 +                      mode:
 +                        type: string
@@ -111,8 +89,7 @@ index 5be09590..0fce8f88 100644
 +                          The ignore mode to apply to the user in this room,
 +                          overriding the top-level `mode`. Unrecognised values
 +                          are treated as `hard`.
-+                    additionalProperties: false
-+                    x-pattern-format: "mx-room-id"
++                    additionalProperties: true
 +            additionalProperties: true
              x-pattern-format: "mx-user-id"
      required:
