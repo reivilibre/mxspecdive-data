@@ -1,225 +1,6 @@
-diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
-index a82855b9..d79bc505 100644
---- a/content/client-server-api/_index.md
-+++ b/content/client-server-api/_index.md
-@@ -4396,6 +4396,7 @@ that profile.
- | [Server Notices](#server-notices)                          | Optional  | Optional | Optional | Optional | Optional |
- | [Server Side Search](#server-side-search)                  | Optional  | Optional | Optional | Optional | Optional |
- | [Spaces](#spaces)                                          | Optional  | Optional | Optional | Optional | Optional |
-+| [Soundboards](#soundboards)                                | Optional  | Optional | Optional | Optional | Optional |
- | [Sticker Messages](#sticker-messages)                      | Optional  | Optional | Optional | Optional | Optional |
- | [Sticky Events](#sticky-events)                            | Optional  | Optional | Optional | Optional | Optional |
- | [Third-party Networks](#third-party-networks)              | Optional  | Optional | Optional | Optional | Optional |
-@@ -4498,3 +4499,4 @@ systems.
- {{% cs-module name="Delayed Events" filename="delayed_events" %}}
- {{% cs-module name="Sticky Events" filename="sticky_events" %}}
- {{% cs-module name="Real-Time Communication (MatrixRTC)" filename="matrixrtc" %}}
-+{{% cs-module name="Soundboards" filename="soundboards" %}}
-diff --git a/content/client-server-api/modules/soundboards.md b/content/client-server-api/modules/soundboards.md
-new file mode 100644
-index 00000000..489bf98c
---- /dev/null
-+++ b/content/client-server-api/modules/soundboards.md
-@@ -0,0 +1,196 @@
-+### Soundboards
-+
-+Users in a voice or video call sometimes want to play a short sound for
-+everyone: an air horn, a laugh track, a notification chime. This module adds
-+sound packs, stored the way [image packs](#image-packs) are, and a small
-+message that tells the other participants of a call to play one of them.
-+
-+#### Sound packs
-+
-+A sound pack is a state event of type [`m.room.soundboard`](#mroomsoundboard).
-+The `state_key` is a unique identifier for the pack and is not shown to users.
-+A room can have any number of packs. Whoever may send state events of this type
-+in the room may edit its packs, by the usual power-level rules. An event with
-+empty content deletes the pack.
-+
-+{{% event event="m.room.soundboard" %}}
-+
-+Shortcodes follow the [shortcode grammar](#shortcode-grammar) of
-+[image packs](#image-packs): at most 100 bytes, matching `[a-zA-Z0-9-_]+`.
-+They do not have to be unique across packs. Clients SHOULD enforce the grammar when creating or editing a
-+pack, and SHOULD still offer sounds whose shortcodes do not follow it.
-+
-+##### Pack object
-+
-+The `pack` object in a sound pack uses the following properties. They have the
-+same meaning as in an [`m.room.image_pack`](#mroomimage_pack) object. The image pack
-+`usage` property is not used, because a sound pack has only one use.
-+
-+- `display_name`: **Optional, String**. A display name for the pack. If unset,
-+  it defaults to the room's name.
-+- `avatar_url`: **Optional, String**. The `mxc://` URI of an icon for the pack.
-+  If unset, it defaults to the room's avatar.
-+- `attribution`: **Optional, String**. The attribution for this pack.
-+
-+##### Sound object
-+
-+Each entry in `sounds` maps a shortcode to a sound object with the following
-+properties:
-+
-+- `url`: **Required, String**. The `mxc://` URI of an audio file. Entries
-+  without one, or with a URL that is not an `mxc://` URI, are ignored.
-+- `body`: **Optional, String**. A textual description of the sound, for display
-+  and accessibility. Clients fall back to the shortcode.
-+- `info`: **Optional, AudioInfo**. The existing
-+  [`AudioInfo`](/client-server-api/#maudio) object from `m.audio`: `mimetype`, `size` (bytes) and `duration` (milliseconds).
-+  These are hints. Clients MUST NOT trust them for enforcing limits.
-+- `emoji`: **Optional, String**. An emoji to show with the sound, for example
-+  on its button. It follows the same rules as the `key` of an `m.reaction`
-+  annotation: usually a unicode emoji, but any text is allowed, and an
-+  `mxc://` URI refers to a custom emoji image, as with custom emoji reactions
-+  ([MSC4027](https://github.com/matrix-org/matrix-spec-proposals/pull/4027)).
-+
-+Unknown keys in any of these objects are preserved by clients that edit a
-+pack.
-+
-+#### `m.soundboard.rooms` account data event
-+
-+By default a room's packs are offered only in calls in that room. A user can
-+make a room's pack available in every call by adding it to the
-+`m.soundboard.rooms` account data event. It has the same shape and meaning as
-+the [`m.image_pack.rooms`](#mimage_packrooms) account data event:
-+
-+- `rooms`: **Required, Map[String, Map[String, Object]]**. A map from room ID
-+  to a map from the pack's `state_key` to an empty object.
-+
-+A user who wants sounds of their own can keep them in a pack in any room they
-+control, for example a private room with only themselves in it, and add that
-+pack here.
-+
-+Clients should be aware that users may not be in a room referenced by this
-+event, and MAY show appropriate UX around this.
-+
-+{{% event event="m.soundboard.rooms" %}}
-+
-+#### Space packs
-+
-+Clients SHOULD offer the sound packs of a room's canonical space, if the user
-+is also in that space, recursively, as image packs do. Care SHOULD be taken to
-+avoid cycles and to limit the length of the chain.
-+
-+#### Pack order
-+
-+Clients SHOULD offer packs in a call in this order, matching
-+[image pack source priority](#image-pack-source-priority):
-+
-+1. Packs listed in `m.soundboard.rooms`.
-+2. Packs in the room of the call.
-+3. Packs in the room's canonical spaces.
-+
-+#### Playing a sound
-+
-+A participant plays a sound by sending a play message to the other
-+participants of the call. The message is a JSON object:
-+
-+```json
-+{
-+  "url": "mxc://example.org/abcdef",
-+  "shortcode": "airhorn",
-+  "emoji": "📯"
-+}
-+```
-+
-+- `url`: **Required, String**. The sound's `mxc://` URI.
-+- `shortcode`: **Optional, String**. The sound's shortcode, for display. At most
-+  100 bytes.
-+- `emoji`: **Optional, String**. The sound's `emoji` from its pack, so that
-+  receivers who cannot see the sender's pack can still show it. The same format
-+  as in the sound object.
-+
-+Receivers ignore unknown keys. Messages over 1 KiB are ignored. The sender
-+plays the sound locally as well.
-+
-+The message names the media rather than carrying audio. Every client downloads
-+the file (the media is shared and cacheable) and plays it locally.
-+
-+The message carries no sender. A transport binding MUST deliver it only to the
-+participants of the call, and MUST attribute each message to the call member
-+who sent it, from that member's authenticated connection and not from the
-+message itself. A client resolves that member to a Matrix user in the same way
-+it does for the member's media, and uses that user for everything below:
-+per-user volume, per-user mute, and rate limiting. Because the identity is not
-+taken from the message, a participant cannot make a sound appear to come from
-+someone else. A message that the transport cannot attribute to a call
-+member is ignored.
-+
-+#### LiveKit binding
-+
-+On a [MatrixRTC](#matrixrtc) call that uses the LiveKit transport, the play
-+message is sent as a reliable LiveKit data message with the topic
-+`m.soundboard.play`, whose payload is the message encoded as UTF-8 JSON.
-+LiveKit does not deliver data messages back to their sender.
-+
-+The sender is the participant the SFU reports for the data message. Its
-+identity comes from the sender's access token and is the same identity their
-+audio and video tracks carry. A data message with no participant (for example
-+one injected through the SFU's server API) is ignored.
-+
-+Sending needs the `video.canPublishData` grant in the participant's LiveKit
-+access token. The service issuing those tokens SHOULD grant `canPublishData` to participants
-+who may publish media (`canPublish`) where it is in use; without the grant the
-+message cannot be sent and the soundboard does not work. Receiving needs no
-+extra grant.
-+
-+#### Receiving
-+
-+On a valid message a client fetches the media with its usual authenticated
-+media request and plays it, mixed into the call's audio output. To keep the
-+feature from being used to harass or crash other clients, receivers SHOULD:
-+
-+- accept only `mxc://` URIs, and fetch them from their own homeserver like any
-+  other media, never from a URL in the message;
-+- refuse files over a size limit (suggested: 1 MiB) and clips over a duration
-+  limit after decoding (suggested: 15 seconds);
-+- limit how fast one sender can trigger sounds (suggested: at most one per
-+  400 ms, and at most 3 playing at once per sender);
-+- drop sounds from senders the user has muted in the call, and while the user
-+  is deafened or has the call's output muted;
-+- treat undecodable media as an error to ignore, not to report to the sender.
-+
-+Senders SHOULD apply the same size and duration limits when a user adds a
-+sound.
-+
-+How loud a sound is, is entirely the listener's choice. This module sends no
-+volume. A client is expected to let a user set, for each other participant, a
-+soundboard volume that is separate from that participant's voice volume, and to
-+apply the call's output volume as well.
-+
-+#### Security considerations
-+
-+- **Sender-controlled fetches.** The sender chooses which media every
-+  participant's client fetches and decodes. Receivers MUST only fetch `mxc://`
-+  references through their own homeserver, enforce size and duration limits,
-+  and never act on `info` as trusted. The media is decoded by the platform's
-+  audio decoder, which SHOULD be treated as an attack surface for malformed
-+  files.
-+- **Loudness and spam.** A malicious participant can play loud or repeated
-+  sounds. Rate limits, per-participant mute, and the listener-side volume cap
-+  limit the effect. A client MAY also apply a limiter to the mixed output.
-+- **Encryption of the message.** The message is encrypted only if the transport
-+  encrypts it. On LiveKit, data messages are encrypted when the client creates
-+  its `Room` with the `encryption` option (the older `e2ee` option alone covers
-+  only media tracks). A client in an encrypted MatrixRTC call SHOULD set it, so
-+  the SFU operator cannot see which media was referenced. In a call that is not
-+  encrypted the message is plaintext. In an encrypted call a client MUST ignore
-+  a message that arrives unencrypted, since LiveKit passes such a packet
-+  through and it could have been injected with any sender attached.
-+
-+  The media itself is an ordinary, unencrypted upload, so the homeserver can
-+  see it regardless. Sounds that are private should not be used.
-+- **Attribution.** Trust in the sender rests on the transport's attribution of
-+  the message, exactly as it does for the call's audio and video. Clients MUST
-+  NOT read a sender from the message.
-+- **Abusive sounds in packs.** As with image packs, the administrator of a pack
-+  that users have added to `m.soundboard.rooms` can later replace its sounds.
-+  Clients SHOULD show where a pack comes from, and users can remove the pack.
-+  Moderation tools that apply to state events apply to packs.
 diff --git a/data/event-schemas/examples/m.room.soundboard.yaml b/data/event-schemas/examples/m.room.soundboard.yaml
 new file mode 100644
-index 00000000..48dd6011
+index 0000000..48dd601
 --- /dev/null
 +++ b/data/event-schemas/examples/m.room.soundboard.yaml
 @@ -0,0 +1,22 @@
@@ -247,7 +28,7 @@ index 00000000..48dd6011
 +}
 diff --git a/data/event-schemas/examples/m.soundboard.rooms.yaml b/data/event-schemas/examples/m.soundboard.rooms.yaml
 new file mode 100644
-index 00000000..80a26a4f
+index 0000000..80a26a4
 --- /dev/null
 +++ b/data/event-schemas/examples/m.soundboard.rooms.yaml
 @@ -0,0 +1,11 @@
@@ -264,11 +45,10 @@ index 00000000..80a26a4f
 +}
 diff --git a/data/event-schemas/schema/core-event-schema/msgtype_infos/audio_info.yaml b/data/event-schemas/schema/core-event-schema/msgtype_infos/audio_info.yaml
 new file mode 100644
-index 00000000..d76450c6
+index 0000000..4eb382d
 --- /dev/null
 +++ b/data/event-schemas/schema/core-event-schema/msgtype_infos/audio_info.yaml
-@@ -0,0 +1,14 @@
-+---
+@@ -0,0 +1,15 @@
 +$schema: https://json-schema.org/draft/2020-12/schema
 +
 +description: Metadata about an audio clip.
@@ -282,11 +62,13 @@ index 00000000..d76450c6
 +  size:
 +    description: The size of the audio clip in bytes.
 +    type: integer
++title: AudioInfo
++type: object
 diff --git a/data/event-schemas/schema/m.room.message$m.audio.yaml b/data/event-schemas/schema/m.room.message$m.audio.yaml
-index 462933c9..ab8b7827 100644
+index 462933c..3e935e7 100644
 --- a/data/event-schemas/schema/m.room.message$m.audio.yaml
 +++ b/data/event-schemas/schema/m.room.message$m.audio.yaml
-@@ -32,18 +32,9 @@ properties:
+@@ -32,19 +32,9 @@ properties:
          type: string
          x-addedInMatrixVersion: "1.10"
        info:
@@ -304,15 +86,16 @@ index 462933c9..ab8b7827 100644
 -            description: The size of the audio clip in bytes.
 -            type: integer
 -        title: AudioInfo
-         type: object
+-        type: object
        msgtype:
          enum:
+           - m.audio
 diff --git a/data/event-schemas/schema/m.room.soundboard.yaml b/data/event-schemas/schema/m.room.soundboard.yaml
 new file mode 100644
-index 00000000..6663f437
+index 0000000..0666f8f
 --- /dev/null
 +++ b/data/event-schemas/schema/m.room.soundboard.yaml
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,108 @@
 +---
 +$schema: https://json-schema.org/draft/2020-12/schema
 +
@@ -324,7 +107,9 @@ index 00000000..6663f437
 +  the call.
 +
 +  A room MAY contain multiple sound packs, each identified by a unique
-+  `state_key`. An event with empty `content` deletes the pack.
++  `state_key` which is not shown to users. An event with empty `content`
++  deletes the pack. Sound packs are edited by whoever may send state events
++  of this type in the room, by the usual power-level rules.
 +properties:
 +  content:
 +    type: object
@@ -336,7 +121,7 @@ index 00000000..6663f437
 +
 +          Shortcodes follow the [shortcode grammar](#shortcode-grammar): at
 +          most 100 bytes, matching `[a-zA-Z0-9-_]+`. They do not have to be
-+          unique across packs. Clients SHOULD enforce this grammar when
++          unique across packs. Clients SHOULD enforce the grammar when
 +          creating or editing a pack, and SHOULD still offer sounds whose
 +          shortcodes do not follow it.
 +        type: object
@@ -367,15 +152,17 @@ index 00000000..6663f437
 +                - $ref: core-event-schema/msgtype_infos/audio_info.yaml
 +              description: |-
 +                Metadata about the audio referred to in `url`, using the same
-+                `AudioInfo` structure as [`m.audio`](/client-server-api/#maudio)
-+                events. These are hints; clients MUST NOT trust them for
-+                enforcing limits.
++                `AudioInfo` structure as
++                [`m.audio`](/client-server-api/#maudio) events: `mimetype`,
++                `size` in bytes, and `duration` in milliseconds. These are
++                hints; clients MUST NOT trust them for enforcing limits.
 +            emoji:
 +              description: |-
 +                An emoji to show with the sound, for example on its button. It
 +                follows the same rules as the `key` of an `m.reaction`
 +                annotation: usually a unicode emoji, but any text is allowed,
-+                and an `mxc://` URI refers to a custom emoji image.
++                and an `mxc://` URI refers to a custom emoji image, as with
++                custom emoji reactions.
 +              type: string
 +          required:
 +            - url
@@ -419,7 +206,7 @@ index 00000000..6663f437
 +type: object
 diff --git a/data/event-schemas/schema/m.soundboard.rooms.yaml b/data/event-schemas/schema/m.soundboard.rooms.yaml
 new file mode 100644
-index 00000000..4883f61c
+index 0000000..4883f61
 --- /dev/null
 +++ b/data/event-schemas/schema/m.soundboard.rooms.yaml
 @@ -0,0 +1,45 @@

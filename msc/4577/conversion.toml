@@ -1,23 +1,163 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:40ab7abf58164a9e4463f5c74f97b27e7e28f95e87b8498156508f72294b7519"
+patch_hash = "sha256:24cc7cdb4c1fa95888aa5ccca8ce8d9e7f7ca6ebfe9e952cec71606955259fea"
 alias = []
 notes = [
-    "The MSC defines no HTTP endpoints, so there are no `[[alias]]` entries: sound packs are the `m.room.soundboard` state event, enabling packs is the `m.soundboard.rooms` account data event, and playing a sound is a transport data message, not an HTTP API. The play message is specified in the new 'Soundboards' client-server module prose because the spec has no schema mechanism for transport data messages.",
-    "The LiveKit binding (data message topic `m.soundboard.play`, sender taken from the SFU-reported participant) is written generically as 'a call that uses the LiveKit transport'; the spec does not yet contain a LiveKit transport section.",
-    "MSC4576 (which would relax the `video.canPublishData` token grant for servers) is not in the spec; the requirement that the service issuing LiveKit access tokens grant `canPublishData` to participants who may publish media is recorded as a SHOULD in the Soundboards module.",
-    "MSC4027 (custom emoji reactions) is not in the spec; the `emoji` field is described as following the same rules as an `m.reaction` annotation key, with the MSC4027 link retained for the custom-emoji case.",
-    "The suggested limits (1 MiB, 15 seconds, one sound per 400 ms, at most 3 at once per sender) and the listener-side soundboard volume are stated as suggestions in the module, matching the MSC's non-normative wording.",
-    "Design history (the audio-track and room-event alternatives, and the MSC2545 `usage` investigation) was not converted.",
-    "The MSC's unstable prefixes (`moe.crafty.room_soundboard`, `moe.crafty.soundboard_rooms`, `moe.crafty.soundboard`) apply to event types and a data-message topic only; no endpoint aliases are needed.",
+    "The MSC defines three new event types only: 'm.room.soundboard' (state event), 'm.soundboard.rooms' (account data) and the 'm.soundboard.play' LiveKit data-message topic. The play message is not a room event, account data event or API request, so it has no schema; its behaviour and wire format are described in a block on the MatrixRTC membership event (the event that identifies call participants).",
+    "The LiveKit transport itself is not in /work/spec, so the LiveKit data-message framing and the server-side 'video.canPublishData' grant change (MSC4576) have no schema representation and are covered only in the block's prose.",
+    "'AudioInfo' was factored out into a shared definition (core-event-schema/msgtype_infos/audio_info.yaml) referenced by both 'm.room.message$m.audio' and the new sound object, so that audio metadata has the same shape in both places.",
+    "The MSC gives no unstable names for individual fields, only for event types; no unstable field names were added. The unstable name for the play message topic ('moe.crafty.soundboard') is not listed in the unstable table because it belongs to no event, account data or API request.",
+    "Space packs, pack ordering, unknown-key preservation and security/rate-limit guidance are behaviour only; they appear in the blocks on 'm.room.soundboard' and on the MatrixRTC membership event rather than in schemas.",
+    "The MSC's shortcode grammar matches the existing 'm.room.image_pack' pattern, so nothing was added to that existing event.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T05:27:43Z"
+generated_at = "2026-12-28T11:27:10Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:d5a1cbb83bd06f702b031e4ca52b069e79004013f61248b49c0a51bf8feb400a"
-prompt = "sha256:8fdfb71a264f0ee2a73b2190b491d6d80733307c314ea2188b6f9b56d121c3d4"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[unstable]]
+unstable = "moe.crafty.room_soundboard"
+
+[unstable.anchor]
+event = "m.room.soundboard"
+pointer = ""
+
+[[unstable]]
+unstable = "moe.crafty.soundboard_rooms"
+
+[unstable.anchor]
+event = "m.soundboard.rooms"
+pointer = ""
+
+[[event_kind]]
+event = "m.room.soundboard"
+kind = "state"
+
+[[event_kind]]
+event = "m.soundboard.rooms"
+kind = "account-data"
+
+[[block]]
+text = """
+A room MAY contain any number of sound packs, each identified by a distinct
+`state_key` which is not shown to users. Sound packs are edited by whoever may
+send state events of this type in the room, by the usual power-level rules. An
+event with empty `content` deletes the pack.
+
+Clients SHOULD offer the sound packs of a room's canonical space, if the user
+is also in that space, recursively, as image packs are. Care SHOULD be taken to
+avoid cycles and to limit the length of the chain. In a call, clients SHOULD
+offer packs in this order: packs listed in
+[`m.soundboard.rooms`](#msoundboardrooms), packs in the room of the call, and
+packs in the room's canonical spaces.
+
+Unknown keys in the `sounds` and `pack` objects MUST be preserved by clients
+that edit a pack. Clients SHOULD apply the same size and duration limits to
+added sounds as receivers apply to received sounds."""
+
+[block.anchor]
+kind = "schema"
+event = "m.room.soundboard"
+pointer = ""
+
+[[block]]
+text = """
+By default a room's sound packs are offered only in calls in that room. Adding
+a pack to this account data event makes the pack available in every call.
+
+Clients SHOULD be aware that users may not be a member of a room referenced by
+this event, and MAY show appropriate UX around this."""
+
+[block.anchor]
+kind = "schema"
+event = "m.soundboard.rooms"
+pointer = ""
+
+[[block]]
+text = """
+##### Soundboards {#matrixrtc-soundboard}
+
+In a MatrixRTC call, a participant plays a sound of a sound pack by sending a
+play message to the other participants of the call. The message is a JSON
+object:
+
+```json
+{
+  "url": "mxc://example.org/abcdef",
+  "shortcode": "airhorn",
+  "emoji": "📯"
+}
+```
+
+- `url`: Required, string. The sound's `mxc://` URI.
+- `shortcode`: Optional, string. The sound's shortcode, for display. At most
+  100 bytes.
+- `emoji`: Optional, string. The sound's `emoji` from its pack, so that
+  receivers who cannot see the sender's pack can still show it, in the same
+  format as the `emoji` of the sound object.
+
+Receivers MUST ignore unknown keys. Messages over 1 KiB MUST be ignored. The
+sender plays the sound locally as well. The message names the media rather
+than carrying audio: every client downloads the file and plays it locally.
+
+The message is encrypted only if the transport encrypts it. The media itself is
+an ordinary, unencrypted upload, so the homeserver can see it regardless.
+
+The message carries no sender. A transport binding MUST deliver it only to the
+participants of the call, and MUST attribute each message to the call member
+who sent it, from that member's authenticated connection and not from the
+message itself. A client resolves that member to a Matrix user in the same way
+as it does for the member's media, and uses that user for per-user volume,
+per-user mute and rate limiting. A message that the transport cannot attribute
+to a call member MUST be ignored.
+
+###### LiveKit binding
+
+On a MatrixRTC call that uses the LiveKit transport, the play message is sent
+as a reliable LiveKit data message with the topic `m.soundboard.play`, whose
+payload is the message encoded as UTF-8 JSON. LiveKit does not deliver data
+messages back to their sender.
+
+The sender is the participant the SFU reports for the data message. Its
+identity comes from the sender's access token and is the same identity their
+audio and video tracks carry. A data message with no participant (for example
+one injected through the SFU's server API) MUST be ignored.
+
+Sending needs the `video.canPublishData` grant in the participant's LiveKit
+access token. A service issuing those tokens SHOULD grant `canPublishData` to
+participants who may publish media (`canPublish`). Receiving needs no extra
+grant. In a call that is not encrypted the message is plaintext. In an
+encrypted call a client MUST ignore a message that arrives unencrypted, since
+LiveKit passes such a packet through and it could have been injected with any
+sender attached.
+
+###### Receiving
+
+On a valid message a client fetches the media with its usual authenticated
+media request and plays it, mixed into the call's audio output. Receivers
+SHOULD:
+
+- accept only `mxc://` URIs, and fetch them from their own homeserver like any
+  other media, never from a URL in the message;
+- refuse files over a size limit (suggested: 1 MiB) and clips over a duration
+  limit after decoding (suggested: 15 seconds);
+- limit how fast one sender can trigger sounds (suggested: at most one per
+  400 ms, and at most 3 playing at once per sender);
+- drop sounds from senders the user has muted in the call, and while the user
+  is deafened or has the call's output muted;
+- treat undecodable media as an error to ignore, not to report to the sender.
+
+Clients SHOULD let a user set, for each other participant, a soundboard volume
+separate from that participant's voice volume, and apply the call's output
+volume as well."""
+
+[block.anchor]
+kind = "schema"
+event = "m.rtc.member"
+pointer = ""
