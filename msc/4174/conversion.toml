@@ -1,28 +1,129 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:2b88f728ce23ef733572d2263394b4795c1a450a015f1e54048c9b04416b869a"
+patch_hash = "sha256:6c8687a8869b91551c2571b62ccf0b721d5fdbffea2359e647544f8731e73d22"
 notes = [
-    "The MSC gives no `operationId` or formal request/response schema for the new endpoint; `POST /_matrix/client/v3/pushers/ack` was added as `ackPusher` with `app_id` and `ack_token` in the request body, matching the fields named by the MSC.",
-    "The MSC does not state which parameter the new error codes `M_EXPIRED_ACTIVATION_TOKEN` and `M_UNKNOWN_ACTIVATION_TOKEN` apply to beyond `app_id`, and describes `M_UNKNOWN_ACTIVATION_TOKEN` as also sometimes returned for expired tokens; this is recorded verbatim in the 400 response description and example errcodes rather than asserted normatively.",
-    "The MSC says `activated` must be present for `webpush` pushers in `GET /_matrix/client/v3/pushers`; the OpenAPI schema marks it as optional (description says required if kind is webpush), because the MSC does not state whether existing non-webpush pushers include the field.",
-    "The Web Push notification content (headers `TTL`/`Urgency`/`Authorization`, content of notifications, retry/`Retry-After` behaviour, and deletion of registration on 403/404/410) is prose only: the push-gateway API's notification schema is not reused because the MSC does not define a Web Push request schema.",
-    "The VAPID key format description was added to the `m.webpush` capability; the MSC only shows an example and states that the capability is available if `enabled` is true, with no explicit requirement for `vapid` beyond mentioning it as the public key.",
-    "No `x-addedInMatrixVersion` annotations or changelog entries were added, per instructions.",
-    "The MSC removes the Matrix Push Gateway from the Web Push flow, which is mentioned in the introductory prose only; the existing push gateway API itself is left unchanged because the MSC does not propose removing or changing it.",
-    "The caveat about `M_UNKNOWN_ACTIVATION_TOKEN` potentially being returned for expired tokens is included as stated, without resolving the apparent overlap with `M_EXPIRED_ACTIVATION_TOKEN`.",
+    "The MSC adds no new event types or account data, so there are no [[event_kind]] entries.",
+    "The prose `m.webpush` capability section (like the other capability sections in content/client-server-api/_index.md) is a block on the capability response schema. Its first line repeats the `m.webpush` capability heading; the block is placed by its `pointer` on the capability property, so the section is shown there.",
+    "Not expressed: the MSC says the homeserver may reject a `webpush` pusher if the push service response code is not the intended one, and recommends not posting to arbitrary private addresses or following redirects (SSRF); these are advisory security notes in the MSC with no single normative location, and have been left out.",
+    "`data.format`'s extended scope is a description edit on the existing property, with a block saying it is also available for `webpush`.",
+    "The MSC does not add unstable field names for `data.auth` or `activated`; the unstable identifier is only given for the pusher kind, the capability and the error codes.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T04:24:16Z"
+generated_at = "2026-12-28T11:05:13Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:e4dc86a3b3215d0cec1ec723fc671807d2987dd1c35305e6ef04e6969ddbcc44"
-prompt = "sha256:8fdfb71a264f0ee2a73b2190b491d6d80733307c314ea2188b6f9b56d121c3d4"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
 
 [[alias]]
 method = "POST"
 stable_path = "/_matrix/client/v3/pushers/ack"
 unstable_path = "/_matrix/client/unstable/org.matrix.msc4174/pushers/ack"
+
+[[unstable]]
+unstable = "org.matrix.msc4174.webpush"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "getCapabilities"
+pointer = "/responses/200/content/application~1json/schema/properties/capabilities/properties/m.webpush"
+
+[[block]]
+text = "`format` is also available if `kind` is `webpush`."
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "postPusher"
+pointer = "/requestBody/content/application~1json/schema/properties/data/properties/format"
+
+[[block]]
+text = """
+If the request creates a new pusher or modifies the `url` or `auth` values
+under `data`, the homeserver MUST respond with 201 and send a push
+notification to the push resource at `url`, encrypted with `pushkey` and
+`data.auth`, authenticated with the VAPID key, with a message containing
+`app_id` and `ack_token`. The `ack_token` MUST be a unique identifier
+conforming to the [opaque identifier grammar](/appendices/#opaque-identifiers);
+a UUIDv4 in hyphen form is recommended.
+
+The homeserver MUST expire the `ack_token` after 5 minutes; the registration
+remains inactivated until the client tries to register again, at which point
+the homeserver sends a new `ack_token`. Except for the validation
+notification, the homeserver MUST NOT send any notification to the pusher
+until it is activated with
+[`POST /_matrix/client/v3/pushers/ack`](#post_matrixclientv3pushersack).
+
+As specified by RFC 8030, the homeserver deletes the registration if it
+receives a 404, 410 or 403 response from the push service."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "postPusher"
+pointer = "/responses/201"
+
+[[block]]
+text = "`activated` MUST be present for `webpush` pushers."
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getPushers"
+pointer = "/responses/200/content/application~1json/schema/properties/pushers/items/properties/activated"
+
+[[block]]
+text = """
+### `m.webpush` capability
+
+This capability advertises support for `webpush` pushers (see
+[Push Notifications](/client-server-api/#push-notifications)) and provides
+the homeserver's VAPID public key.
+
+The capability is available to the user if `enabled` is present and is
+`true`. If `enabled` is not present or not `true`, the capability is not
+available.
+
+A client that supports this kind of pusher SHOULD use it if the server
+supports it too, and SHOULD NOT register another `http` pusher to avoid
+duplicate pushes."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getCapabilities"
+pointer = "/responses/200/content/application~1json/schema/properties/capabilities/properties/m.webpush"
+
+[[block]]
+text = """
+Push notifications from `webpush` pushers are sent as encrypted Web Push
+messages, as defined by [RFC 8030](https://www.rfc-editor.org/rfc/rfc8030),
+[RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) and
+[RFC 8292](https://www.rfc-editor.org/rfc/rfc8292), with no Push Gateway
+involved. The legacy version of Web Push (draft RFC 8291 and draft
+RFC 8292, using the `aesgcm` content encoding) MUST NOT be implemented."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/push.md"
+heading = "client-behaviour"
+prefix = """
+    }'
+
+
+#### Client behaviour
+
+"""
+exact = """
+Clients MUST configure a Pusher before they will receive push
+notifications. There is a single API endpoint for this, as described
+below."""
+suffix = """
+
+
+{{% http-api spec="client-serv"""
+start = 27380
