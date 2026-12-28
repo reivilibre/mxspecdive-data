@@ -1,167 +1,5 @@
-diff --git a/content/client-server-api/modules/end_to_end_encryption.md b/content/client-server-api/modules/end_to_end_encryption.md
-index 5a9b4e08..94328b68 100644
---- a/content/client-server-api/modules/end_to_end_encryption.md
-+++ b/content/client-server-api/modules/end_to_end_encryption.md
-@@ -2143,3 +2143,157 @@ that is an object with the `code` and `reason` properties from the
- `m.room_key.withheld` message.
- 
- {{% event event="m.room_key.withheld" %}}
-+
-+#### Dehydrated devices
-+
-+A dehydrated device is a device that can be stored on the user's account
-+and receive [Megolm](#mmegolmv1aes-sha2) sessions. In this way, if a user has
-+no devices logged in, they can rehydrate the device on the next login and
-+retrieve the [Megolm](#mmegolmv1aes-sha2) sessions. Rather than changing its
-+device ID when it rehydrates the device, the client keeps its device ID and
-+uploads its own device keys. The client separately rehydrates the
-+dehydrated device, fetches its to-device messages, and decrypts them to
-+retrieve the Megolm sessions.
-+
-+Each user has at most one dehydrated device.
-+
-+{{% boxes/note %}}
-+The dehydrated device is also deleted by the
-+[`POST /delete_devices`](#post_matrixclientv3delete_devices),
-+[`DELETE /devices/{deviceId}`](#delete_matrixclientv3devicesdeviceid), and
-+[`POST /logout/all`](#post_matrixclientv3logoutall) endpoints.
-+{{% /boxes/note %}}
-+
-+##### Dehydrated device keys
-+
-+The `device_keys` of a dehydrated device include a `dehydrated` property,
-+which is set to `true`. This property defaults to `false` for normal devices.
-+
-+Clients that support dehydrated devices MUST NOT encrypt to devices marked as
-+being a dehydrated device if they are not cross-signed. Clients should also
-+drop any to-device messages from a device marked as being a dehydrated device,
-+since dehydrated devices should not be sending messages.
-+
-+Clients can use this flag for other purposes, such as:
-+
-+* displaying dehydrated devices differently from normal devices, to avoid
-+  confusing users who do not expect to see another device;
-+* not sending key forwarding or verification requests to the dehydrated device,
-+  since it will not respond to them;
-+* not sending room keys to the dehydrated device if the user has a sufficient
-+  number of other devices, with the assumption that if the user logs in to a
-+  new device, they can get the room keys from one of their other devices and/or
-+  from key backup. This reduces the chances that the dehydrated device will run
-+  out of one-time keys, and reduces the number of events that the dehydrated
-+  device will need to decrypt.
-+
-+{{% boxes/note %}}
-+A user can only have one dehydrated device available at a time, so if more than
-+one device is marked as `dehydrated: true`, the client should display them all
-+as normal devices. Clients can also display a warning in such a situation.
-+
-+Clients that choose to hide dehydrated devices from the device list should
-+still indicate the presence of the dehydrated device, even if it is not listed
-+along with the normal devices. For example, a client could indicate that "The
-+dehydrated device feature is enabled".
-+{{% /boxes/note %}}
-+
-+Clients SHOULD ignore any to-device messages from a dehydrated device, since
-+dehydrated devices cannot send to-device messages.
-+
-+Clients that are aware of dehydrated devices MUST NOT send encrypted to-device
-+messages to a dehydrated device (that is, a device marked as `dehydrated: true`)
-+that is not properly [cross-signed](#cross-signing). This prevents a
-+server-controlled dehydrated device from receiving any sensitive information.
-+
-+Clients SHOULD periodically replace the dehydrated device, for example once per
-+week, to avoid to-device messages accumulating on the server and to reduce the
-+chances of running out of one-time keys.
-+
-+###### Dehydrated device data
-+
-+The data stored in the `device_data` property of a dehydrated device is a JSON
-+object with an `algorithm` property, whose value determines the other
-+properties in the object. The `m.dehydration.v2` algorithm is defined as
-+follows.
-+
-+The dehydrated device is stored as a concatenation of binary values.
-+Multi-byte numbers are stored in big-endian format. The version is set to
-+`0x80000000`.
-+
-+   ┌─────────────────────────────────────────────────────────┐
-+   │                       Dehydrated device pickle         │
-+   ├────────────────────────┬─────────────┬──────────────────┤
-+   │ Name                   │ Type        │ Size (bytes)     │
-+   ├────────────────────────┼─────────────┼──────────────────┤
-+   │ Version                │ u32         │ 4                │
-+   │ Curve25519 private key │ [u8; 32]    │ 32               │
-+   │ Ed25519 private key    │ [u8; 32]    │ 32               │
-+   │ Number of one-time keys│ u32         │ 4                │
-+   │ One-time keys          │ [OneTimeKey]│ N * 32           │
-+   │ Fallback key           │ OptFallback │ 1 or 33          │
-+   └────────────────────────┴─────────────┴──────────────────┘
-+
-+   ┌─────────────────────────────────────────────────────────┐
-+   │                       OneTimeKey                        │
-+   ├────────────────────────┬─────────────┬──────────────────┤
-+   │ Name                   │ Type        │ Size (bytes)     │
-+   ├────────────────────────┼─────────────┼──────────────────┤
-+   │ Curve25519 private key │ [u8; 32]    │ 32               │
-+   └────────────────────────┴─────────────┴──────────────────┘
-+
-+   ┌─────────────────────────────────────────────────────────┐
-+   │                       OptFallback                       │
-+   ├────────────────────────┬─────────────┬──────────────────┤
-+   │ Name                   │ Type        │ Size (bytes)     │
-+   ├────────────────────────┼─────────────┼──────────────────┤
-+   │ Fallback present       │ boolean     │ 1                │
-+   │ Fallback private key   │ [u8; 32]    │ 0 or 32          │
-+   └────────────────────────┴─────────────┴──────────────────┘
-+
-+The data is then encrypted and encoded as follows.
-+
-+The encryption key is randomly generated and stored/shared via [SSSS](/client-server-api/#secrets)
-+using the name `m.dehydrated_device`, encoded using unpadded base64.
-+
-+A 96-bit (12-byte) nonce is randomly generated each time a device is
-+dehydrated.
-+
-+The plaintext is encrypted with ChaCha20-Poly1305 as defined in
-+[RFC 8439](https://datatracker.ietf.org/doc/html/rfc8439) using the encryption
-+key and nonce.
-+
-+The ciphertext and nonce are then encoded as
-+[unpadded Base64](/appendices/#unpadded-base64) and inserted into the
-+`device_pickle` and `nonce` properties, respectively, of the `device_data` JSON
-+object. The `algorithm` property is set to `m.dehydration.v2`.
-+
-+```json
-+{
-+  "device_data": {
-+    "algorithm": "m.dehydration.v2",
-+    "device_pickle": "encrypted dehydrated device",
-+    "nonce": "random nonce"
-+  }
-+}
-+```
-+
-+###### Dehydrated device API
-+
-+{{% http-api spec="client-server" api="dehydrated_device" %}}
-+
-+##### Security considerations for dehydrated devices
-+
-+The security of the dehydrated device depends on the encryption key stored in
-+SSSS: if SSSS is encrypted using a weak passphrase or key, an attacker could
-+access it and rehydrate the device to read the user's encrypted messages.
-+
-+Some clients might choose to handle dehydrated devices specially, for example
-+hiding them from the list of a user's devices. Also, a new dehydrated device
-+could be created at any point by a client, which means that devices may appear
-+and disappear without any user action. So a malicious server could create a new
-+dehydrated device that it controls without users noticing.
-+
-+Clients that are aware of dehydrated devices MUST NOT send encrypted to-device
-+messages to a dehydrated device that is not properly cross-signed, as described
-+above.
 diff --git a/data/api/client-server/definitions/device_keys.yaml b/data/api/client-server/definitions/device_keys.yaml
-index c96cc30d..2c7d0aed 100644
+index c96cc30..2c7d0ae 100644
 --- a/data/api/client-server/definitions/device_keys.yaml
 +++ b/data/api/client-server/definitions/device_keys.yaml
 @@ -36,6 +36,11 @@ properties:
@@ -178,10 +16,10 @@ index c96cc30d..2c7d0aed 100644
      description: |-
 diff --git a/data/api/client-server/dehydrated_device.yaml b/data/api/client-server/dehydrated_device.yaml
 new file mode 100644
-index 00000000..cd4ffa88
+index 0000000..b752d92
 --- /dev/null
 +++ b/data/api/client-server/dehydrated_device.yaml
-@@ -0,0 +1,420 @@
+@@ -0,0 +1,438 @@
 +# Copyright 2024 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -213,6 +51,11 @@ index 00000000..cd4ffa88
 +
 +        The client MUST use the public Curve25519 identity key of the device,
 +        encoded as unpadded Base64, as the device ID.
++
++        Clients SHOULD periodically recreate a new dehydrated device to avoid
++        to-device messages from accumulating on the server and to reduce the
++        chances of running out of one-time keys. Creating a new dehydrated
++        device roughly once per week seems to be a reasonable frequency.
 +      operationId: putDehydratedDevice
 +      security:
 +        - accessTokenBearer: []
@@ -235,9 +78,10 @@ index 00000000..cd4ffa88
 +                    The data about the dehydrated device that will be used later
 +                    to rehydrate the device. This is a JSON object that has, at a
 +                    minimum, an `algorithm` property. The value of the `algorithm`
-+                    property determines the other properties in the object. See
-+                    [dehydrated device data](/client-server-api/#dehydrated-device-data) for the
-+                    `m.dehydration.v2` algorithm.
++                    property determines the other properties in the object. For
++                    the `m.dehydration.v2` algorithm, see the definition in the
++                    [Dehydrated device data](/client-server-api/#dehydrated-device-data)
++                    section.
 +                  properties:
 +                    algorithm:
 +                      type: string
@@ -382,6 +226,14 @@ index 00000000..cd4ffa88
 +                    description: |-
 +                      The data about the dehydrated device, as given in the
 +                      previous `PUT /dehydrated_device` call.
++                    properties:
++                      algorithm:
++                        type: string
++                        description: |-
++                          The algorithm used to dehydrate the device.
++                        example: m.dehydration.v2
++                    required:
++                      - algorithm
 +                required:
 +                  - device_id
 +                  - device_data
@@ -396,7 +248,8 @@ index 00000000..cd4ffa88
 +                    }
 +                  }
 +        "404":
-+          description: No dehydrated device is available.
++          description: |-
++            No dehydrated device is available. Errcode: `M_NOT_FOUND`.
 +          content:
 +            application/json:
 +              schema:
@@ -421,7 +274,7 @@ index 00000000..cd4ffa88
 +        Deletes the current user's dehydrated device.
 +
 +        Note that the dehydrated device is also replaced whenever a new device is
-+        uploaded using [`PUT /dehydrated_device`](/client-server-api/#put_matrixclientv1dehydrated_device),
++        uploaded using [`PUT /dehydrated_device`](/client-server-api/#put_matrixclientv1dehydrateddevice),
 +        so calling this endpoint is only necessary when the dehydrated device is
 +        to be removed and may not be replaced. For example, if a client resets the
 +        user's cross-signing keys but does not create a new dehydrated device, it
@@ -478,16 +331,17 @@ index 00000000..cd4ffa88
 +        [`/sync`](/client-server-api/#get_matrixclientv3sync) endpoint, the server should *not*
 +        delete any to-device messages delivered in previous batches. This should
 +        prevent the loss of messages in case the device performing the
-+        rehydration gets deleted.
++        rehydration gets deleted. In the case the rehydration process gets
++        aborted, another device will be able to restart the process.
 +
 +        For the last batch of messages, the server will omit the `next_batch`
 +        token, which signals to the client that it has received all to-device
 +        events and that it can delete the dehydrated device and create a new
 +        one.
 +
-+        Note that an empty `events` array in the response does **not** necessarily
-+        mean that all to-device messages have been returned: clients must
-+        continue to call the endpoint until `next_batch` is omitted in the
++        Note that an empty `events` array in the response does **not**
++        necessarily mean that all to-device messages have been returned: clients
++        must continue to call the endpoint until `next_batch` is omitted in the
 +        response.
 +
 +        If the given `device_id` is not the dehydrated device ID, the server
@@ -531,7 +385,9 @@ index 00000000..cd4ffa88
 +                      properties:
 +                        content:
 +                          type: object
-+                          description: The content of this event. The fields in this object will vary depending on the type of event.
++                          description: |-
++                            The content of this event. The fields in this object will
++                            vary depending on the type of event.
 +                        sender:
 +                          type: string
 +                          description: The Matrix user ID of the user who sent this event.
@@ -567,7 +423,7 @@ index 00000000..cd4ffa88
 +        "403":
 +          description: |-
 +            The given `device_id` is not the ID of the current user's dehydrated
-+            device.
++            device. Errcode: `M_FORBIDDEN`.
 +          content:
 +            application/json:
 +              schema:
