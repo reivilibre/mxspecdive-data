@@ -1,19 +1,205 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:a81647e2d88b12d3b9a94fa3cd1875395ebfb67055e7158d3cd33d11f0ff9ac6"
+patch_hash = "sha256:53fbda947dfa9ef40a61c2f51a551f3b918853618b9d8555adc68d64d825166e"
 alias = []
 notes = [
-    "MSC4198 proposes no new endpoints or events; it adds prose and extends existing OAuth 2.0 server metadata and account management URL parameter schemas, so no alias entries apply.",
-    "The unstable parameter names used while the MSC is in review (org.matrix.msc4198.login_hint for the device authorisation request and account management URL, and org.matrix.msc4198.login_hint_types_supported for the server metadata field) cannot be represented in the spec; only the stable names login_hint and org.matrix.login_hint_types_supported were documented. The authorisation code flow uses the OIDC login_hint parameter directly, for which the MSC defines no unstable prefix.",
-    "The MSC's security considerations and the non-normative examples of homeserver assistance were folded into the 'Login hints' section as notes and a non-normative list; the MSC's 'Potential issues' section is TBD and was left out.",
+    "The MSC adds no new endpoints or events: the `login_hint` parameter is added to the existing authorisation code flow, device authorisation flow and account management URL, and an optional server metadata field is added.",
+    'The login hint format (`login-hint = prefix ":" value`, with a prefix and value of one or more visible ASCII characters and `:` excluded from the prefix) and the `mxid` hint type are defined in a new prose section and the per-flow parameter descriptions in blocks. The format is also expressed as the `pattern` of the `login_hint` query parameter in `oauth2-account-management-url.yaml`.',
+    "The authorisation and device authorisation endpoints are not described in the specification's OpenAPI sources (they are defined by RFC 6749 and RFC 8628 and only referenced in prose), so `login_hint` on those endpoints appears only in the prose blocks.",
+    "The illustrative request and account management link examples the MSC gives are not reproduced.",
+    "Unstable names: the `org.matrix.msc4198.login_hint_types_supported` metadata field is the unstable name of the stable `org.matrix.login_hint_types_supported` field, and `org.matrix.msc4198.login_hint` is the unstable name of the `login_hint` parameter of the device authorisation request and account management URL. The MSC reuses `login_hint` unchanged for the authorisation code request.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T04:06:09Z"
+generated_at = "2026-12-28T10:56:58Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:d8f60db32ab5bbddf54db55c362e2d280aedd3b2ead93a347e402ac96faf96b6"
-prompt = "sha256:8fdfb71a264f0ee2a73b2190b491d6d80733307c314ea2188b6f9b56d121c3d4"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[unstable]]
+unstable = "org.matrix.msc4198.login_hint_types_supported"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "getAuthMetadata"
+pointer = "/responses/200/content/application~1json/schema/properties/org.matrix.login_hint_types_supported"
+
+[[block]]
+text = """
+#### Login hints
+
+There are times when a client already knows, or has asked for, the user's
+identity before redirecting them to the homeserver's account management
+interface to log in or manage their devices. The client can pass this
+information to the homeserver with a `login_hint` parameter, based on the
+optional `login_hint` parameter defined in
+[OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html).
+
+##### Format
+
+To allow for new types of hints in the future and to be able to identify and
+parse them easily, a login hint contains a prefix before the value, separated
+by a colon. The ABNF syntax is as follows:
+
+```nohighlight
+login-hint = prefix ":" value
+
+prefix = 1*prefix-char
+
+prefix-char = %x21-39 / %x3B-7E ; VCHAR excluding ":"
+
+value = 1*VCHAR
+```
+
+##### The `mxid` hint type
+
+This specification defines a login hint type which contains the user's
+[Matrix user ID](/appendices/#user-identifiers). Its prefix is `mxid` (all
+lowercase) and its value is a Matrix user ID.
+
+For example, a valid login hint value is `mxid:@example-user:example.com`.
+
+A client MAY start a login flow by asking the user for their Matrix user ID. It
+SHOULD then parse the domain, discover the homeserver and its
+[server metadata](#server-metadata-discovery), [register with the
+homeserver](#client-registration) and start the appropriate authorisation flow,
+all in one step.
+
+Alternatively, a login hint MAY also be used when the user is already logged in
+and the client already knows the user's Matrix user ID — for example, when
+requesting additional scopes, when redirecting to the homeserver's account
+management UI, or when provided to a new device through QR code login.
+
+In these cases, to improve the user experience, the Matrix user ID MAY be sent
+to the homeserver as a `login_hint` parameter, using the format above and the
+`mxid` hint type.
+
+##### Homeserver assistance
+
+The following are examples of what a homeserver could do to assist the user
+when a login hint is provided. None of them are required:
+
+- Prefill the username in the username and password form, or replace the
+  username field with a preview of the user's profile.
+- Filter the login methods presented to the ones available to the user.
+- Pass a suitable hint value to an upstream identity provider, configured on a
+  per-provider basis by the homeserver's administrator.
+- Log out an existing session with a different user, or switch to the correct
+  session if multiple concurrent sessions are supported, before showing the
+  consent screen or account management interface.
+
+##### Security considerations
+
+{{% boxes/note %}}
+Filtering the login methods available to a user based on a login hint may
+reveal too much information about the user's account and the methods they have
+available, allowing malicious actors to focus their efforts. However, other
+platforms have started being honest about the methods available to a user in
+their multi-step flows, deciding that the user experience benefit outweighs the
+security risks.
+{{% /boxes/note %}}
+
+{{% boxes/note %}}
+If a homeserver forwards a login hint to an upstream identity provider, care
+should be taken if the upstream provider expects personally identifiable
+information as the hint value, such as an email address, as providing it would
+leak that information during the login flow. It is only recommended to provide
+such a value in an enterprise SSO situation where the value is predictable and
+public, like a work email address.
+{{% /boxes/note %}}"""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "oauth-20-api"
+prefix = """
+h-token-grant) when it expires.
+"""
+exact = "5. [Revoke the tokens](#token-revocation) when the users wants to log out of the client."
+suffix = """
+
+
+#### Login flows
+
+Logging in a"""
+start = 68504
+
+[[block]]
+text = """
+| `login_hint` | Optional. A [login hint](#login-hints) indicating the account that the user intends to sign in with. |
+
+If the client includes a `login_hint` parameter, the homeserver MUST handle
+the parameter even if the `openid` scope is not requested. The homeserver
+SHOULD then assist the user to complete the login flow with the correct
+account.
+
+The client MUST be prepared to handle the case where the account that the user
+signs in to is not the account that was initially suggested, especially if the
+homeserver does not support the `login_hint` parameter or the user mistakenly
+uses the wrong credentials. The client MAY inform the user that a different
+account was used and present an option to try again."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "authorisation-code-flow"
+prefix = """
+r.ietf.org/doc/html/rfc7636). |
+"""
+exact = "| `code_challenge_method` | `S256`                                             |"
+suffix = """
+
+
+This authorisation request URL"""
+start = 71385
+
+[[block]]
+text = """
+| `login_hint` | Optional. A [login hint](#login-hints) indicating the account that the user intends to sign in with. |
+
+If the client includes a `login_hint` parameter, the homeserver SHOULD assist
+the user to complete the login flow with the correct account. As with the
+[authorisation code flow](#authorisation-code-flow), the client MUST be
+prepared to handle the user signing in to a different account than the one
+initially suggested."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "device-authorisation-flow"
+prefix = """
+t registration.               |
+"""
+exact = "| `scope`     | `urn:matrix:client:api:* urn:matrix:client:device:<device_id>` with the `device_id` generated previously. |"
+suffix = """
+
+
+Sample device authorisation re"""
+start = 77486
+
+[[block]]
+text = """
+The `login_hint` query parameter MAY be used to pass a [login hint](#login-hints)
+to the server, using the format defined above and a hint type advertised by the
+server in [`org.matrix.login_hint_types_supported`](#server-metadata-discovery).
+The server SHOULD assist the user to perform the action with the account it was
+intended for."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "account-management-url-parameters"
+prefix = """
+ount management URL parameters
+
+"""
+exact = "The account management URL MAY accept the following minimum query parameters."
+suffix = """
+
+
+{{% definition path="schemas/o"""
+start = 104180
