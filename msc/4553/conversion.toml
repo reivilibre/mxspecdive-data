@@ -1,20 +1,177 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:6703cbc3c78c2b5ed45ab603c212948f17478dc006a9bab09683f8bb20a5ad48"
+patch_hash = "sha256:284a0e57132a4ff8b65852e44b5886ce99828c178af72f61b5a0ac6b94b8d081"
 alias = []
 notes = [
-    "The MSC adds no new endpoints or events: it adds an `m.forwarded` object to the content of `m.room.message` and `m.sticker` events, so there are no unstable-path alias entries.",
-    """The MSC's "Unstable prefix" section is a pre-acceptance implementation detail and is not part of the accepted specification, so it was left out: implementations use `org.matrix.msc4553.forwarded` in place of `m.forwarded`, and clients SHOULD also treat `com.famedly.app.forwarded` (from MSC2723) as `m.forwarded` when reading but MUST NOT send it.""",
-    "The MSC references MSC2723 and MSC2730 as background only; it does not depend on them being in the spec.",
-    "The MSC does not give a formal JSON schema for `m.forwarded`; the definition's types and formats (e.g. `mx-event-id`, `mx-room-id`, `mx-user-id`, `mx-mxc-uri`) were inferred from the field meanings and the spec's existing conventions.",
+    "The MSC adds no endpoints and no new event types, so there are no `[[alias]]` or `[[event_kind]]` entries.",
+    "`m.forwarded` is added to `m.room.message` and `m.sticker` as a shared definition (`definitions/m.forwarded.yaml`) and an event-schema component (`event-schemas/schema/components/m.forwarded.yaml`). It is a content field, not an event type.",
+    "The MSC says `m.forwarded.content` is valid if it meets the content requirements for the enclosing event's type, but gives no schema for it; the component types it only as an object.",
+    "The MSC says a sender SHOULD set the top-level `msgtype` of a forwarded `m.emote` to `m.text`, but does not forbid `m.emote` at the top level; the schemas therefore do not restrict this.",
+    "The MSC's module prose, including the detailed plain-text and HTML fallback formats, is not added to `content/`: `content/` is not edited, so the behavioural rules are recorded as blocks.",
+    "The recommendation that senders check the event size limit (Potential issues) is not expressed as a schema limit; the existing 65536-byte event limit applies unchanged.",
+    "The MSC's fallback format and the note that the fallback is only a recommendation are described only as blocks; no schema restricts the values of `body`, `formatted_body` or `filename` for forwards.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T10:51:18Z"
+generated_at = "2026-12-28T10:54:58Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
-msc_text = "sha256:6c3abf620c8603a101069a99abcc93d2b4d26f1c8453697ee63b2671b3f71a62"
-prompt = "sha256:8fdfb71a264f0ee2a73b2190b491d6d80733307c314ea2188b6f9b56d121c3d4"
+msc_text = "sha256:cdec605ffa32d83446dc5cd1bce35738a766d1b64741ba3ac69b7e64a1bb0a0f"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[unstable]]
+unstable = "org.matrix.msc4553.forwarded"
+
+[unstable.anchor]
+event = "m.room.message"
+pointer = "/properties/content/properties/m.forwarded"
+
+[[unstable]]
+unstable = "org.matrix.msc4553.forwarded"
+
+[unstable.anchor]
+event = "m.sticker"
+pointer = "/properties/content/properties/m.forwarded"
+
+[[block]]
+text = """
+A forwarded message MUST include an `m.forwarded` object with `content`, the
+content of the original message. The object MAY also contain `event_id`,
+`room_id`, `room_name`, `room_avatar_url`, `sender` and `origin_server_ts`
+describing the original message, each optional independently of the others. An
+event is a forward if its content has an `m.forwarded` object.
+
+If the event the user selected to forward is itself a forward, the sender MUST
+copy its `m.forwarded` unchanged, so the new event points at the original
+message rather than at the intermediate forward. The only exception is a
+missing or invalid `content`, which the sender replaces as follows.
+Otherwise, the selected event is the original, and `m.forwarded` describes it.
+
+If the selected event is not a forward, or is a forward without a valid
+`m.forwarded.content`, the sender builds `content` from the selected event's
+content, decrypted if the event was encrypted:
+
+1. If the event has been edited, the sender MUST apply the latest edit
+   available to it, as it would for display.
+2. The sender MUST remove `m.forwarded` and its unstable equivalents, and strip
+   any legacy reply fallback from `body` and `formatted_body`.
+
+The sender MUST NOT modify `m.forwarded.content` in any other way.
+
+The sender MUST preserve the selected event's type, decrypted if encrypted; in
+an encrypted destination room this is the type inside the encrypted payload.
+The top-level content is a copy of `m.forwarded.content` without
+`m.relates_to`, `m.mentions`, `m.new_content` and `m.forwarded`, with a
+fallback applied and the new `m.forwarded` added.
+
+The sender MUST set its own top-level `m.mentions`, which stops legacy push
+rules from matching the fallback text. It MUST NOT mention the original sender
+just because the event attributes them. The sender MAY add its own
+`m.relates_to`, for example to send the forward as a reply or in a thread.
+
+Media fields are copied unchanged, even into an unencrypted room. For encrypted
+attachments this shares the decryption keys with the destination room without
+requiring the sender to upload the media again. Clients, bridges, bots and
+other consumers should support media decryption even if they do not support
+encrypted rooms.
+
+A supporting client renders a forward with attribution from `m.forwarded`. If
+`m.forwarded.content` is valid, the client MUST render it as the message content
+and MUST NOT render the top-level `body` or `formatted_body`. Otherwise, the
+client renders the top-level content.
+
+If `sender` is absent, the client SHOULD use a generic forward label instead of
+attributing the original message to the forwarding user. If either `room_id`
+or `event_id` is absent, the client cannot link to the original event.
+
+If `m.forwarded.content` is an `m.emote`, it MUST be rendered as an emote by
+`m.forwarded.sender` when that field is present. Otherwise, the client SHOULD
+use a generic actor label, such as "Sender" (rendering `waves` as "Sender
+waves"). It MUST NOT attribute the emote to the forwarding user.
+
+Relationships and mentions inside `m.forwarded.content` MUST NOT be treated as
+relationships or mentions in the destination room.
+
+Clients that do not support forwarded messages would show the top-level content
+as a message from the forwarding user, so the sender SHOULD write a fallback in
+the top-level `body` and `formatted_body`. For `m.room.message`, this applies
+when the message type's `body` holds message text or supports media captions.
+The fallback is a recommendation and senders MAY deviate from it, for example
+to localise the wording. Message types whose `body` is something else (such as
+the description of an `m.location`), and message types the sender does not
+recognise, SHOULD keep `body`, `format` and `formatted_body` as in
+`m.forwarded.content`.
+
+For message types that support media captions, the sender SHOULD set the
+top-level `filename` to the source's `filename`, or to its `body` if `filename`
+is absent. The fallback then becomes the media's caption.
+
+For a forwarded `m.emote`, the sender SHOULD set the top-level `msgtype` to
+`m.text`, prefix the quoted text with the original sender's display name (or
+user ID, if the forwarding client does not know it) or a generic actor label
+such as "Sender" if `m.forwarded.sender` is absent, and keep `m.emote` in
+`m.forwarded.content`. The sender MUST HTML-escape the sender ID, display name
+and link attributes.
+
+The recommended fallback is `Forwarded from {sender} - view original message:
+{permalink}` followed by the original text or caption, with the sender link and
+event permalink omitted where the corresponding metadata is absent, and
+"Forwarded message" used when `sender` is absent. The corresponding
+`formatted_body` wraps the original HTML in a `blockquote`.
+
+Everything in `m.forwarded` is a claim by the forwarding user, and
+`m.forwarded.content` need not match the source event. Forwarding a forward
+repeats the previous forwarder's claims unchecked. Clients MAY verify a forward
+against the source event if they can access it, but MUST NOT present an
+unverified forward as verified. Clients MUST sanitise HTML in both the fallback
+and `m.forwarded.content` as they do for message content.
+
+Clients SHOULD treat `com.famedly.app.forwarded` from earlier implementations
+as `m.forwarded` when reading, but MUST NOT send it. Such events have no
+`content` in the forwarded object, so they are rendered from the top-level
+content."""
+
+[block.anchor]
+kind = "schema"
+event = "m.room.message"
+pointer = "/properties/content/properties/m.forwarded"
+
+[[block]]
+text = """
+Forwarded messages cover `m.sticker` events as well as `m.room.message`
+events; all of the rules for `m.forwarded` described on `m.room.message` apply.
+For `m.sticker`, the sender SHOULD keep the original `body` and SHOULD NOT add
+a text or HTML fallback."""
+
+[block.anchor]
+kind = "schema"
+event = "m.sticker"
+pointer = "/properties/content/properties/m.forwarded"
+
+[[block]]
+text = """
+The original event must not be a forwarded message (an event whose content has
+an `m.forwarded` object) (i.e. you cannot edit a forward).
+
+Clients MUST NOT offer to edit a forward, and MUST ignore any edit whose target
+is a forward."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/event_replacements.md"
+heading = "validity-of-replacement-events"
+prefix = """
+
+   single original event).
+
+ * """
+exact = "The replacement event (once decrypted, if appropriate) must have an"
+suffix = """
+
+   `m.new_content` property.
+
+I"""
+start = 2114
