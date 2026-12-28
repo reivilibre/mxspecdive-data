@@ -1,34 +1,66 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:f6dc461fbb0d39956ff0e40e52fb23edd3b1b6dbd09eb4c354fcd0742e99ce1e"
+patch_hash = "sha256:678761bc010a9f2d41c27364517747fa0e9a8fd1a8750b69402a1132e93e30be"
+alias = []
 notes = [
-    "The MSC adds no new Matrix API endpoints or events: rich presences are stored in the user's `m.rpc` profile field (the ordinary profile field endpoints gain `m.rpc` in their schemas), and the local WebSocket transport between apps and clients (message types `add_presence` and `remove_presence`, AppIdentifierObject, ButtonDataObject, MediaURL, PresenceDataObject) is not a Matrix API and is therefore described in prose in the Rich Presences module rather than as OpenAPI paths or event schemas.",
-    "The MSC specifies PUT and DELETE under the existing `/_matrix/client/v3/profile/{userId}/m.rpc` prefix, which is outside the `/_matrix/client/v3/profile/{userId}/{keyName}` template because `m.rpc` is a fixed key; these are added as explicit `PUT` and `DELETE` operations in `data/api/client-server/profile.yaml`. No unstable path prefix is given for them in the MSC, so no aliases are recorded; the MSC's only unstable prefix is for the `m.rpc` field name and type identifiers, which is a field-name prefix and not a path.",
-    "The MSC's presence-type strings are given only as `m.rpc.activity` and `m.rpc.music`; the schema enums stay exactly as written. The MSC does not say which fields are strictly required on each presence type, so only fields that the MSC describes without 'Optional' (`id`, `type`, `expiry`, and `name`/`track`) are marked required; `buttons` maximum of 3 is expressed as `maxItems: 3` on the optional array.",
-    "The MSC states a maximum of 4 entries in the `m.rpc` array SHOULD be stored; this is left as prose rather than `maxItems: 4` since it is a SHOULD and servers MAY impose different limits.",
-    "The 32 KiB decoded `data:` URL limit and the restriction of `data:` URLs to the local transport (never written into the `m.rpc` profile field) cannot be expressed as JSON Schema given the existing `format: mx-mxc-uri` conventions; they are documented in the MediaURL description and in the module prose.",
-    "The local Unix socket path `/tmp/.[client_name]_[opaque_id]/presence.sock`, the `ws://localhost:{port}/presence` listener, the port range 44190–45190, the opaque identifier and the OpenID/button user-confirmation behaviour are not Matrix APIs; they are described in the Rich Presences module prose only.",
-    "The MSC's security considerations and its recommendation that the feature be off by default are carried into the module's Security considerations section verbatim in substance.",
-    "OpenID token request uses the existing `POST /_matrix/client/v3/user/{userId}/openid/request_token` endpoint; the link is written in prose since the MSC describes it as an existing endpoint, not a change.",
-    "No changelog entry or `x-addedInMatrixVersion` was added, as the MSC is not yet in a release.",
+    "The MSC extends the existing profile field endpoints (`PUT`/`GET`/`DELETE /_matrix/client/v3/profile/{userId}/{keyName}` and `GET /_matrix/client/v3/profile/{userId}`), which already accept arbitrary namespaced profile fields, rather than adding endpoints, so no aliases are given. The MSC shows PUT and DELETE paths ending in `/profile/{userId}/m.rpc`, but this is not the existing profile field endpoint shape (which takes the field name as `keyName` with the value in the request body) and is not used as a new endpoint; the schema treats `m.rpc` as a value of `keyName`. The MSC is silent on any unstable route prefix for the profile endpoints.",
+    """The MSC's `PUT` example body wraps the array in an object ({"m.rpc": [...]}), which contradicts the existing profile field endpoint convention where the request body is an object whose sole property is named after the `keyName` and whose value is the field value. The schema follows the existing convention; the inconsistency is noted in the request body description.""",
+    "The MSC also lists `data` (a PresenceDataObject) in the local WebSocket transport message format, which is not a Matrix HTTP API and is therefore not represented in the OpenAPI schemas. Only the data model used in the `m.rpc` profile field is expressed.",
+    "Requirements about the local WebSocket transport, the app-permission interface, button confirmation prompts and OpenID risks, default-off behaviour, and the OpenID `{openid_data}` substitution are client behaviour beyond the profile field schema and are left to prose; only the `request_openid` field description mentions the OpenID request.",
+    "The MSC specifies a 4-entry maximum only as SHOULD and a decoded `data:` URL size limit of 32 KiB against the profile size limit; these are described in the field descriptions rather than as schema `maxItems`/`maxLength` constraints because they are SHOULD limits or apply to decoded content.",
+    "The MSC gives no unstable names for fields or endpoints; the only unstable prefix is the replacement of `m.rpc` with `xyz.extera.msc4544.rpc` in field names and type identifiers (including the `m.rpc.activity` and `m.rpc.music` presence types) while unstable, which is not represented as an alias because no event or endpoint is added.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T05:35:04Z"
+generated_at = "2026-12-28T11:27:17Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:87f137916c6b983ccef70fa7c4b8bc2b925b4ee10ce45287c367d0f3d811181a"
-prompt = "sha256:8fdfb71a264f0ee2a73b2190b491d6d80733307c314ea2188b6f9b56d121c3d4"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
 
-[[alias]]
-method = "DELETE"
-stable_path = "/_matrix/client/v3/profile/{userId}/m.rpc"
-unstable_path = "/_matrix/client/unstable/org.matrix.msc4544/profile/{userId}/m.rpc"
+[[block]]
+text = """
+When `keyName` is `m.rpc`, the value is the complete array of currently active
+rich presence entries. Any prior value of `m.rpc` is entirely replaced.
 
-[[alias]]
-method = "PUT"
-stable_path = "/_matrix/client/v3/profile/{userId}/m.rpc"
-unstable_path = "/_matrix/client/unstable/org.matrix.msc4544/profile/{userId}/m.rpc"
+Clients SHOULD remove entries whose `expiry` timestamp has passed before
+sending a `PUT`. Clients SHOULD serialize writes: a new `PUT` MUST NOT be
+issued until the previous `PUT` has resolved, to avoid out-of-order updates
+from locally queued presence changes. Clients MUST send a `DELETE` request,
+rather than a `PUT` with an empty array, when no active presences remain after
+expiry filtering.
+
+Clients receive presence updates from local apps over the local presence
+transport, queue them, merge them into the current local state, and write the
+full array via `PUT`."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "setProfileField"
+pointer = ""
+
+[[block]]
+text = """
+Changes to `m.rpc` are not broadcast to other users, as profile fields have no
+push mechanism. Clients displaying another user's `m.rpc` field MUST re-fetch
+the profile:
+
+1. when the presence view is first opened (for example, a profile card is
+   displayed); and
+2. when the nearest `expiry` timestamp among the currently displayed entries
+   passes. After that point the displayed set is stale, the client MUST stop
+   displaying the expired entry as current, and the client MUST re-fetch to
+   obtain any successor entry.
+
+Clients MAY re-fetch more frequently and MAY use a shorter poll interval while
+the presence view is open."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getUserProfile"
+pointer = ""
