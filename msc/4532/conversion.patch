@@ -1,37 +1,59 @@
 diff --git a/data/api/client-server/presence.yaml b/data/api/client-server/presence.yaml
-index d2c3d668..e92f7c16 100644
+index d2c3d66..f3eb90b 100644
 --- a/data/api/client-server/presence.yaml
 +++ b/data/api/client-server/presence.yaml
-@@ -51,9 +51,13 @@ paths:
+@@ -24,6 +24,14 @@ paths:
+         the activity time is updated to reflect that activity; the client does
+         not need to specify the `last_active_ago` field. You cannot set the
+         presence state of another user.
++
++        The `online` and `unavailable` values for `presence` are deprecated in
++        favour of the `active`, `idle` and `busy` states.
++
++        The `status_msg` property is deprecated without replacement. Clients
++        that wish to set a persistent status SHOULD do so through the
++        [`m.presence.persistent`](/client-server-api/#mpresencepersistent)
++        account data event instead.
+       operationId: setPresence
+       security:
+         - accessTokenBearer: []
+@@ -51,9 +59,17 @@ paths:
                      - online
                      - offline
                      - unavailable
+-                  description: The new presence state.
 +                    - active
 +                    - idle
 +                    - busy
-                   description: The new presence state.
++                  description: |-
++                    The new presence state.
++
++                    `online` and `unavailable` are deprecated. Clients SHOULD use
++                    `active`, `idle` or `busy` instead (see [Presence](/client-server-api/#presence)).
                  status_msg:
                    type: string
 +                  deprecated: true
                    description: The status message to attach to this state.
                required:
                  - presence
-@@ -91,6 +95,22 @@ paths:
+@@ -91,6 +107,24 @@ paths:
            example: "@alice:example.com"
            schema:
              type: string
 +        - in: query
 +          name: revised_presence
 +          description: |-
-+            Controls whether the server returns the revised presence states
-+            (`active`, `idle`, `busy` and `offline`) instead of the legacy
-+            `online`, `unavailable` and `offline` states. If this is `true`,
-+            the server MUST return one of the revised presence states. If this
-+            is omitted or `false`, the server MAY return legacy presence
-+            states.
++            If set to `true`, the server MUST return one of the revised presence
++            states (`active`, `idle`, `busy` or `offline`) in the `presence`
++            field of the response.
 +
-+            This parameter is immediately deprecated, and is intended to be
-+            removed at the same time as the legacy presence states.
++            If omitted or set to `false`, the server MAY return the legacy
++            presence states (`online`, `unavailable` or `offline`) instead, and
++            SHOULD set `currently_active` to `true` if and only if the returned
++            state would be `online`.
++
++            This parameter is immediately deprecated and will be removed at the
++            same time as the legacy presence states.
 +          example: true
 +          deprecated: true
 +          schema:
@@ -39,28 +61,47 @@ index d2c3d668..e92f7c16 100644
        responses:
          "200":
            description: The presence state for this user.
-@@ -105,6 +125,9 @@ paths:
+@@ -105,17 +139,43 @@ paths:
                        - online
                        - offline
                        - unavailable
+-                    description: This user's presence.
 +                      - active
 +                      - idle
 +                      - busy
-                     description: This user's presence.
++                    description: |-
++                      This user's presence.
++
++                      `online` and `unavailable` are deprecated in favour of
++                      `active`, `idle` and `busy`.
                    last_active_ago:
                      type: integer
-@@ -114,8 +137,17 @@ paths:
+                     description: |-
+-                      The length of time in milliseconds since an action was performed
+-                      by this user.
++                      The length of time in milliseconds since the user's `presence`
++                      last updated from `active` to any other state, as measured by
++                      the server receiving the presence update.
                    status_msg:
                      description: The state message for this user if one was set.
                      type: ["string", "null"]
-+                    deprecated: true
 +                  status:
 +                    type: object
-+                    description: The status information for this user, if any.
++                    description: |-
++                      Extensible status information for this user.
++
++                      Servers MUST use the current value of the `status` property
++                      of the user's
++                      [`m.presence.persistent`](/client-server-api/#mpresencepersistent)
++                      account data event. For backwards compatibility, servers
++                      SHOULD continue to return `status_msg` with the same value as
++                      `status.msg`.
 +                    properties:
 +                      msg:
 +                        type: string
-+                        description: The status message for this user, if one was set.
++                        description: |-
++                          The status message for this user if one was set. Defaults to
++                          an empty string.
                    currently_active:
                      type: boolean
 +                    deprecated: true
@@ -68,10 +109,20 @@ index d2c3d668..e92f7c16 100644
                  required:
                    - presence
 diff --git a/data/api/client-server/sync.yaml b/data/api/client-server/sync.yaml
-index 9a38958d..c2780a16 100644
+index 9a38958..521d132 100644
 --- a/data/api/client-server/sync.yaml
 +++ b/data/api/client-server/sync.yaml
-@@ -104,6 +104,25 @@ paths:
+@@ -97,6 +97,9 @@ paths:
+             the parameter is set to "offline" then the client is not marked as
+             being online when it uses this API. When set to "unavailable", the
+             client is marked as being idle.
++
++            `online` and `unavailable` are deprecated. Clients SHOULD use
++            `active`, `idle` or `busy` instead (see [Presence](/client-server-api/#presence)).
+           example: offline
+           schema:
+             type: string
+@@ -104,6 +107,27 @@ paths:
                - offline
                - online
                - unavailable
@@ -81,15 +132,17 @@ index 9a38958d..c2780a16 100644
 +        - in: query
 +          name: revised_presence
 +          description: |-
-+            Controls whether the presence events in the response use the revised
-+            presence states (`active`, `idle`, `busy` and `offline`) rather than
-+            the legacy `online`, `unavailable` and `offline` states. If this is
-+            `true`, the server MUST return one of the revised presence states. If
-+            this is omitted or `false`, the server MAY return legacy presence
-+            states.
++            If set to `true`, the server MUST return one of the revised presence
++            states (`active`, `idle`, `busy` or `offline`) for the `presence`
++            field of `m.presence` events in the response.
 +
-+            This parameter is immediately deprecated, and is intended to be
-+            removed at the same time as the legacy presence states.
++            If omitted or set to `false`, the server MAY return the legacy
++            presence states (`online`, `unavailable` or `offline`) instead, and
++            SHOULD set `currently_active` to `true` if and only if the returned
++            state would be `online`.
++
++            This parameter is immediately deprecated and will be removed at the
++            same time as the legacy presence states.
 +          example: true
 +          deprecated: true
 +          schema:
@@ -98,29 +151,42 @@ index 9a38958d..c2780a16 100644
            name: timeout
            description: |-
 diff --git a/data/api/server-server/definitions/event-schemas/m.presence.yaml b/data/api/server-server/definitions/event-schemas/m.presence.yaml
-index c79729e0..180183c8 100644
+index c79729e..c04a6cb 100644
 --- a/data/api/server-server/definitions/event-schemas/m.presence.yaml
 +++ b/data/api/server-server/definitions/event-schemas/m.presence.yaml
-@@ -45,16 +45,26 @@ allOf:
+@@ -45,22 +45,46 @@ allOf:
                    example: "@john:matrix.org"
                  presence:
                    type: string
 -                  enum: ['offline', 'unavailable', 'online']
+-                  description: The presence of the user.
+-                  example: "online"
 +                  enum: ['offline', 'unavailable', 'online', 'active', 'idle', 'busy']
-                   description: The presence of the user.
-                   example: "online"
++                  description: |-
++                    The presence of the user. `online` and `unavailable` are
++                    deprecated in favour of `active`, `idle` and `busy`.
++                  example: "active"
                  status_msg:
                    type: string
+-                  description: An optional description to accompany the presence.
 +                  deprecated: true
-                   description: An optional description to accompany the presence.
++                  description: |-
++                    An optional description to accompany the presence.
++                    Deprecated in favour of the `msg` property of `status`.
                    example: "Making cupcakes"
 +                status:
 +                  type: object
-+                  description: The status information for this user, if any.
++                  description: |-
++                    Extensible status information for this user. Servers MUST use
++                    the current value of the `status` property of the user's
++                    `m.presence.persistent` account data event.
 +                  properties:
 +                    msg:
 +                      type: string
-+                      description: The status message for this user, if one was set.
++                      description: |-
++                        The status message for this user if one was set.
++                        Receiving servers SHOULD process `status_msg` in lieu of
++                        this property if it is not given.
 +                      example: "Making cupcakes"
                  last_active_ago:
                    type: integer
@@ -129,9 +195,19 @@ index c79729e0..180183c8 100644
                    description: |-
                      The number of milliseconds that have elapsed since the user
                      last did something.
++
++                    Deprecated: the receiving server derives `last_active_ago`
++                    itself and SHOULD ignore incoming values.
+                   example: 5000
+                 currently_active:
+                   type: boolean
++                  deprecated: true
+                   description: |-
+                     True if the user is likely to be interacting with their
+                     client. This may be indicated by the user having a
 diff --git a/data/event-schemas/examples/m.presence.persistent.yaml b/data/event-schemas/examples/m.presence.persistent.yaml
 new file mode 100644
-index 00000000..afec2d6c
+index 0000000..afec2d6
 --- /dev/null
 +++ b/data/event-schemas/examples/m.presence.persistent.yaml
 @@ -0,0 +1,10 @@
@@ -147,7 +223,7 @@ index 00000000..afec2d6c
 +}
 diff --git a/data/event-schemas/schema/m.presence.persistent.yaml b/data/event-schemas/schema/m.presence.persistent.yaml
 new file mode 100644
-index 00000000..5b2db6af
+index 0000000..1d2a72f
 --- /dev/null
 +++ b/data/event-schemas/schema/m.presence.persistent.yaml
 @@ -0,0 +1,36 @@
@@ -155,7 +231,7 @@ index 00000000..5b2db6af
 +    "$schema": "https://json-schema.org/draft/2020-12/schema",
 +    "type": "object",
 +    "title": "Persistent Presence Override Event",
-+    "description": "Allows the user to set a near-term persisting presence override state across all of their clients.",
++    "description": "Allows the user to set a near-term persisting presence override state across all of their clients.\n\nAny missing property MUST be assumed to use its default value. Clients MUST NOT modify these properties unless explicitly directed to by a user. Clients and servers MUST ignore values in `state_override` that they do not recognise, acting as if `state_override` were unset.\n\nAny update to this event triggers an immediate presence update for the user. For how this event interacts with a user's final presence state, see the presence information documented by the client-server API.",
 +    "allOf": [{
 +        "$ref": "core-event-schema/event.yaml"
 +    }],
@@ -166,7 +242,7 @@ index 00000000..5b2db6af
 +                "state_override": {
 +                    "type": "string",
 +                    "enum": ["active", "idle", "busy", "offline"],
-+                    "description": "The presence state to override the user's determined presence state with. States not recognised by a client or server are ignored, as if they were unset. Defaults to unset."
++                    "description": "The presence state to override the user's determined presence state with. Defaults to being unset, in which case it is ignored when determining the user's presence state."
 +                },
 +                "status": {
 +                    "type": "object",
@@ -174,7 +250,7 @@ index 00000000..5b2db6af
 +                    "properties": {
 +                        "msg": {
 +                            "type": "string",
-+                            "description": "The status message to broadcast with the user's presence. Clients SHOULD trim trailing and leading whitespace from this field. Defaults to an empty string."
++                            "description": "The status message to accompany the user's presence. Clients SHOULD trim trailing and leading whitespace from this field. Its value constraints are otherwise the same as `status_msg` in the User Presence Update type. Defaults to an empty string."
 +                        }
 +                    }
 +                }
@@ -188,34 +264,43 @@ index 00000000..5b2db6af
 +    "required": ["type", "content"]
 +}
 diff --git a/data/event-schemas/schema/m.presence.yaml b/data/event-schemas/schema/m.presence.yaml
-index 33c68e78..0718be0a 100644
+index 33c68e7..b99f87f 100644
 --- a/data/event-schemas/schema/m.presence.yaml
 +++ b/data/event-schemas/schema/m.presence.yaml
-@@ -27,15 +27,27 @@
+@@ -22,20 +22,32 @@
+                 },
+                 "last_active_ago": {
+                     "type": "number",
+-                    "description": "The last time since this used performed some action, in milliseconds."
++                    "description": "The number of milliseconds since the user's `presence` last updated from `active` to any other state, as measured by the recipient's server. Deprecated: clients SHOULD ignore this property while the user is `active`."
+                 },
                  "presence": {
                      "type": "string",
-                     "description": "The presence state for this user.",
+-                    "description": "The presence state for this user.",
 -                    "enum": ["online", "offline", "unavailable"]
++                    "description": "The presence state for this user. `online` and `unavailable` are deprecated in favour of `active`, `idle` and `busy`.",
 +                    "enum": ["online", "offline", "unavailable", "active", "idle", "busy"]
                  },
                  "currently_active": {
 -                    "type": boolean,
+-                    "description": "Whether the user is currently active"
 +                    "type": "boolean",
 +                    "deprecated": true,
-                     "description": "Whether the user is currently active"
++                    "description": "Whether the user is currently active. Deprecated."
                  },
                  "status_msg": {
                      "type": "string",
+-                    "description": "An optional description to accompany the presence."
 +                    "deprecated": true,
-                     "description": "An optional description to accompany the presence."
++                    "description": "An optional description to accompany the presence. Deprecated in favour of `status.msg`."
 +                },
 +                "status": {
 +                    "type": "object",
-+                    "description": "The status information for this user, if any.",
++                    "description": "Extensible status information for this user.",
 +                    "properties": {
 +                        "msg": {
 +                            "type": "string",
-+                            "description": "The status message for this user, if one was set."
++                            "description": "The status message for this user if one was set."
 +                        }
 +                    }
                  }
