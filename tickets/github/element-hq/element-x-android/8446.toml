@@ -1,0 +1,74 @@
+repository = "element-hq/element-x-android"
+number = 8446
+title = """Calls don't ring and stay silent once the cache files of the running app are deleted ("no such table: event_chunks")"""
+url = "https://github.com/element-hq/element-x-android/issues/8446"
+state = "open"
+labels = ["T-Defect"]
+author = "sukhorukovmail-collab"
+created_at = "2026-12-28T09:59:07Z"
+updated_at = "2026-12-28T09:59:07Z"
+body = """
+### Steps to reproduce
+
+I saw the failure in the app's log and worked out the chain below from the code of 26.12.3 and of Android 15. `develop` and the SDK's `main` were the same here on 2026-12-28.
+
+1. Element X stays in memory. It is exempt from battery restrictions, so that calls ring.
+2. Files in its cache are deleted while it runs. Android 13+ does this by itself: with less than 20 % of the storage free, `DeviceStorageMonitorService.checkHigh()` calls `freeAllAppCacheAboveQuota()` every 10 hours, and `installd` deletes single files, oldest first, from the cache of every app above its quota. The phone had 4 % free.
+3. `cache/sessions/<uuid>/matrix-sdk-event-cache.sqlite3` and `matrix-sdk-media.sqlite3` are gone. Nothing fails yet, because the open connections keep using the deleted files.
+4. At night `VacuumDatabaseWorker` calls `optimizeStores()`. In the SDK, `compact_store()` closes the connections and opens new ones, so SQLite creates empty files. Migrations only run in `open_with_config()`, so the tables are missing from now on.
+5. Call somebody, or answer a call.
+
+A quicker way that should end the same, not tried: while the app is running, clear its cache in Android's app info, then tap "Vacuum stores" in the developer options. By the code, reopening then fails with `unable to open database file`, because the directory is gone too, and the store stays closed.
+
+### Outcome
+
+#### What did you expect?
+
+Android may delete cache files at any time. Losing them should cost a re-sync, not the calls.
+
+#### What happened instead?
+
+Until the app was restarted, the room list sync kept failing and starting over, 785 times in under 3 minutes:
+
+```
+ERROR matrix_sdk_ui::sync_service: Error while processing room list in sync service: Some(RoomList(SlidingSync(EventCache(Storage(Backend(Sqlite(SqliteFailure(… "no such table: event_chunks" …
+ERROR matrix_sdk_base::media::store::media_service: Failed to run automatic media cache cleanup: no such table: media
+```
+
+No room event reached the app any more, so Element Call never saw its own membership:
+
+- Outgoing calls did not ring on the other side, because the notification is only sent once the own membership shows up.
+- Answered calls connected and stayed silent in both directions. The own microphone had no key (`MissingKey: key set not found`).
+
+Four calls in a row failed this way. Restarting the app fixed it, because the tables are created at startup.
+
+#### Possible fixes
+
+- Keep the event cache and media databases outside `cacheDir`, as is already done for the search index.
+- Or run the migrations whenever the SDK reopens a database, so that an empty file gets its tables back.
+
+### Your phone model
+
+Xiaomi 12 (2201123G)
+
+### Operating system version
+
+Android 15 (HyperOS 3)
+
+### Application version and app store
+
+Element X 26.12.3, gplay build
+
+### Homeserver
+
+Synapse 1.166.0 (ESS Community), private
+
+### Will you send logs?
+
+No
+
+### Will you submit a Pull Request?
+
+No"""
+
+[mentions]
