@@ -1,0 +1,495 @@
+diff --git a/data/api/client-server/definitions/m.per_message_profile.yaml b/data/api/client-server/definitions/m.per_message_profile.yaml
+index 59b7548..107714c 100644
+--- a/data/api/client-server/definitions/m.per_message_profile.yaml
++++ b/data/api/client-server/definitions/m.per_message_profile.yaml
+@@ -71,6 +71,14 @@ properties:
+       Set to `true` when the message contains a fallback for clients which do
+       not support per-message profiles. Clients MUST NOT assume a fallback is
+       present unless this is `true`.
++  m.profile:
++    type: string
++    format: mx-room-id
++    pattern: "^!"
++    description: |-
++      The room ID of the [profile room](/client-server-api/#profiles-as-rooms)
++      which holds the subprofile this per-message profile describes. If set,
++      the value MUST be the room ID of a valid profile room.
+ required:
+   - id
+ example: {
+diff --git a/data/api/client-server/definitions/subprofile.yaml b/data/api/client-server/definitions/subprofile.yaml
+new file mode 100644
+index 0000000..7d8bdf9
+--- /dev/null
++++ b/data/api/client-server/definitions/subprofile.yaml
+@@ -0,0 +1,53 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++type: object
++title: Subprofile
++description: |-
++  A subprofile advertised in the `subprofiles` field of a user profile (see [`GET /_matrix/client/v3/profile/{userId}`](/client-server-api/#get_matrixclientv3profileuserid)).
++  Subprofiles are identified by an `id` which is scoped to the user whose
++  profile advertises them.
++properties:
++  id:
++    type: string
++    description: |-
++      An opaque identifier for the subprofile. The identifier is scoped to the
++      Matrix ID whose profile advertises the subprofile, and is otherwise
++      global: the same `id` in different rooms from the same account refers to
++      the same subprofile, while the same `id` from different accounts refers
++      to different subprofiles.
++  displayname:
++    type: ["string", "null"]
++    description: The display name to show for the subprofile, if it has one.
++  avatar_url:
++    type: ["string", "null"]
++    format: mx-mxc-uri
++    description: |-
++      The URL of an avatar to show for the subprofile. Should be an `mxc://`
++      URI; clients ignore any avatar URL which is not an `mxc://` URI.
++  m.profile:
++    type: string
++    format: mx-room-id
++    pattern: "^!"
++    description: |-
++      The room ID of the [profile room](/client-server-api/#profiles-as-rooms)
++      which holds the subprofile. If set, the value MUST be the room ID of a
++      valid profile room.
++required:
++  - id
++example: {
++  "id": "cat",
++  "displayname": "Cat 🐈️",
++  "m.profile": "!cat_profile:maunium.net"
++}
+diff --git a/data/api/client-server/profile.yaml b/data/api/client-server/profile.yaml
+index 9c6bb82..b29eea8 100644
+--- a/data/api/client-server/profile.yaml
++++ b/data/api/client-server/profile.yaml
+@@ -56,7 +56,7 @@ paths:
+           example: "displayname"
+           schema:
+             type: string
+-            pattern: '^(avatar_url|displayname|m\.tz|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
++            pattern: '^(avatar_url|displayname|m\.tz|subprofiles|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
+       requestBody:
+         description: A JSON object containing the property whose name matches
+           the `keyName` specified in the URL. See `additionalProperties` for
+@@ -168,7 +168,7 @@ paths:
+           example: "displayname"
+           schema:
+             type: string
+-            pattern: '^(avatar_url|displayname|m\.tz|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
++            pattern: '^(avatar_url|displayname|m\.tz|subprofiles|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
+       responses:
+         "200":
+           description: The profile field value was retrieved.
+@@ -227,7 +227,7 @@ paths:
+           example: "displayname"
+           schema:
+             type: string
+-            pattern: '^(avatar_url|displayname|m\.tz|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
++            pattern: '^(avatar_url|displayname|m\.tz|subprofiles|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
+       responses:
+         "200":
+           description: The profile field was deleted or it doesn't exist.
+@@ -312,6 +312,13 @@ paths:
+                     x-addedInMatrixVersion: "1.16"
+                     type: string
+                     description: The user's time zone.
++                  subprofiles:
++                    type: array
++                    description: |-
++                      The [subprofiles](/client-server-api/#get_matrixclientv3profileuserid)
++                      which the user advertises in their profile.
++                    items:
++                      $ref: definitions/subprofile.yaml
+                 additionalProperties:
+                   x-addedInMatrixVersion: "1.16"
+                   description: Additional profile fields.
+@@ -482,6 +489,352 @@ paths:
+       tags:
+         - User data
+ 
++  "/v3/subprofile/{userId}/{subprofileId}":
++    get:
++      summary: Get all profile information for a user's subprofile.
++      description: |-
++        Get the complete profile for one of a user's
++        [subprofiles](/client-server-api/#get_matrixclientv3profileuserid).
++
++        Mirroring `GET /_matrix/client/v3/profile/{userId}`, but for the
++        subprofile identified by `subprofileId` in the profile of `userId`.
++      operationId: getUserSubprofile
++      parameters:
++        - in: path
++          name: userId
++          description: The user whose subprofile information to get.
++          required: true
++          example: "@alice:example.com"
++          schema:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++        - in: path
++          name: subprofileId
++          description: The identifier of the subprofile to get.
++          required: true
++          example: "cat"
++          schema:
++            type: string
++      responses:
++        "200":
++          description: The subprofile information for this user.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  avatar_url:
++                    type: string
++                    format: mx-mxc-uri
++                    description: The subprofile's avatar URL if they have set one, otherwise not present.
++                  displayname:
++                    type: string
++                    description: The subprofile's display name if they have set one, otherwise not
++                      present.
++                  m.profile:
++                    type: string
++                    format: mx-room-id
++                    pattern: "^!"
++                    description: The room ID of the profile room which holds the subprofile.
++                additionalProperties: true
++              examples:
++                response:
++                  value:
++                    {
++                      "displayname": "Cat 🐈️",
++                      "m.profile": "!cat_profile:maunium.net",
++                    }
++        "403":
++          description: The server is unwilling to disclose whether the subprofile
++            exists and/or has profile information.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value:
++                    {
++                      "errcode": "M_FORBIDDEN",
++                      "error": "Profile lookup is disabled on this homeserver",
++                    }
++        "404":
++          description: There is no profile information for this subprofile or the
++            subprofile does not exist.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value:
++                    { "errcode": "M_NOT_FOUND", "error": "Subprofile not found" }
++      tags:
++        - User data
++  "/v3/subprofile/{userId}/{subprofileId}/{keyName}":
++    get:
++      summary: Get a subprofile field for a user's subprofile.
++      description: |-
++        Get the value of a profile field for one of a user's
++        [subprofiles](/client-server-api/#get_matrixclientv3profileuserid).
++
++        Mirroring `GET /_matrix/client/v3/profile/{userId}/{keyName}`, but for
++        the subprofile identified by `subprofileId` in the profile of `userId`.
++      operationId: getSubprofileField
++      parameters:
++        - in: path
++          name: userId
++          description: The user whose subprofile field should be returned.
++          required: true
++          example: "@alice:example.com"
++          schema:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++        - in: path
++          name: subprofileId
++          description: The identifier of the subprofile.
++          required: true
++          example: "cat"
++          schema:
++            type: string
++        - in: path
++          name: keyName
++          description: The name of the subprofile field to retrieve.
++          required: true
++          example: "displayname"
++          schema:
++            type: string
++            pattern: '^(avatar_url|displayname|m\.tz|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
++      responses:
++        "200":
++          description: The subprofile field value was retrieved.
++          content:
++            application/json:
++              schema:
++                type: object
++                description: |
++                  An object with one property, whose key matches the `keyName` specified
++                  in the URL, and whose value is the current setting of that subprofile
++                  field.
++                additionalProperties: true
++              examples:
++                response:
++                  value: { "displayname": "Cat 🐈️" }
++        "403":
++          description: The server is unwilling to disclose whether the subprofile
++            exists and/or has the specified subprofile field.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value:
++                    {
++                      "errcode": "M_FORBIDDEN",
++                      "error": "Profile lookup is disabled on this homeserver",
++                    }
++        "404":
++          description: There is no subprofile field with this key for this
++            subprofile, or the subprofile does not exist.
++      tags:
++        - User data
++    put:
++      summary: Set a subprofile field for a user's subprofile.
++      description: |-
++        Set or update a profile field for one of a user's
++        [subprofiles](/client-server-api/#get_matrixclientv3profileuserid).
++
++        Mirroring `PUT /_matrix/client/v3/profile/{userId}/{keyName}`, but for
++        the subprofile identified by `subprofileId` in the profile of `userId`.
++      operationId: setSubprofileField
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: userId
++          description: The user whose subprofile field should be set.
++          required: true
++          example: "@alice:example.com"
++          schema:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++        - in: path
++          name: subprofileId
++          description: The identifier of the subprofile.
++          required: true
++          example: "cat"
++          schema:
++            type: string
++        - in: path
++          name: keyName
++          description: The name of the subprofile field to set.
++          required: true
++          example: "displayname"
++          schema:
++            type: string
++            pattern: '^(avatar_url|displayname|m\.tz|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
++      requestBody:
++        description: A JSON object containing the property whose name matches
++          the `keyName` specified in the URL. See `additionalProperties` for
++          further details.
++        required: true
++        content:
++          application/json:
++            schema:
++              type: object
++              minProperties: 1
++              description: |
++                An object which contains exactly one property. The key
++                of that property MUST match the `keyName` specified in the URL.
++
++                For `avatar_url`, the value MUST be an MXC URI string.
++
++                For `displayname`, the value MUST be a string.
++
++                For `m.tz`, the value MUST be a valid identifier from the  [IANA Time Zone Database](https://www.iana.org/time-zones).
++                Servers MAY choose to validate the value. Clients MUST expect unknown or invalid
++                values.
++
++                For custom keys, any JSON type is allowed. Servers MAY not validate
++                these values, but clients SHOULD follow the format defined for that key.
++              additionalProperties: true
++              example: { "displayname": "Cat 🐈️" }
++      responses:
++        "200":
++          description: The subprofile field was set.
++          content:
++            application/json:
++              schema:
++                type: object # empty JSON object
++              examples:
++                response:
++                  value: {}
++        "400":
++          description: |
++            The input was invalid in some way.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                bad_json:
++                  value:
++                    {
++                      "errcode": "M_BAD_JSON",
++                      "error": "Malformed JSON payload.",
++                    }
++        "403":
++          description: The server is unwilling to perform the operation, either
++            due to insufficient permissions or because profile modifications
++            are disabled.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                forbidden:
++                  value:
++                    {
++                      "errcode": "M_FORBIDDEN",
++                      "error": "Profile modification is not permitted.",
++                    }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - User data
++    delete:
++      summary: Remove a subprofile field from a user's subprofile.
++      description: |-
++        Remove a specific field from one of a user's
++        [subprofiles](/client-server-api/#get_matrixclientv3profileuserid).
++
++        Mirroring `DELETE /_matrix/client/v3/profile/{userId}/{keyName}`, but for
++        the subprofile identified by `subprofileId` in the profile of `userId`.
++      operationId: deleteSubprofileField
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: path
++          name: userId
++          description: The user whose subprofile field should be deleted.
++          required: true
++          example: "@alice:example.com"
++          schema:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++        - in: path
++          name: subprofileId
++          description: The identifier of the subprofile.
++          required: true
++          example: "cat"
++          schema:
++            type: string
++        - in: path
++          name: keyName
++          description: The name of the subprofile field to delete.
++          required: true
++          example: "displayname"
++          schema:
++            type: string
++            pattern: '^(avatar_url|displayname|m\.tz|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
++      responses:
++        "200":
++          description: The subprofile field was deleted or it doesn't exist.
++          content:
++            application/json:
++              schema:
++                type: object
++              examples:
++                response:
++                  value: {}
++        "400":
++          description: The request is malformed, contains invalid JSON, or
++            specifies an invalid key.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                bad_json:
++                  value:
++                    { "errcode": "M_BAD_JSON", "error": "Malformed request." }
++                invalid_key:
++                  value:
++                    {
++                      "errcode": "M_INVALID_PARAM",
++                      "error": "Invalid profile key.",
++                    }
++        "403":
++          description: The user is not authorised to delete this subprofile field.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                forbidden:
++                  value:
++                    {
++                      "errcode": "M_FORBIDDEN",
++                      "error": "Profile deletion is not permitted.",
++                    }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - User data
++
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+diff --git a/data/api/server-server/query.yaml b/data/api/server-server/query.yaml
+index 4176373..1b31226 100644
+--- a/data/api/server-server/query.yaml
++++ b/data/api/server-server/query.yaml
+@@ -146,6 +146,14 @@ paths:
+             servers MAY allow users to set additional key/value pairs.
+           schema:
+             type: string
++        - in: query
++          name: subprofile_id
++          description: |-
++            If specified, the server will query the matching
++            [subprofile](/client-server-api/#get_matrixclientv3profileuserid) instead of the main profile
++            for the user.
++          schema:
++            type: string
+       responses:
+         "200":
+           description: |-
