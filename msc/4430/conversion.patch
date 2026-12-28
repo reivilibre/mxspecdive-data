@@ -1,130 +1,5 @@
-diff --git a/content/rooms/v12.md b/content/rooms/v12.md
-index a98c82db..85945157 100644
---- a/content/rooms/v12.md
-+++ b/content/rooms/v12.md
-@@ -123,12 +123,19 @@ The rules are as follows:
- 4. If the `content` of the `m.room.create` event in the room state has the
-    property `m.federate` set to `false`, and the `sender` domain of the event
-    does not match the `sender` domain of the create event, reject.
-+
-+   {{% boxes/note %}}
-+   In rooms using Member Keys, the `sender` field no longer has a domain, so
-+   this rule is no longer enforceable. Instead, `m.federate` behaves the same as
-+   server ACLs: when `m.federate` is `false`, the server MUST reject *all*
-+   inbound federation traffic for that room.
-+   {{% /boxes/note %}}
- 5.  If type is `m.room.member`:
-     1.  If there is no `state_key` property, or no `membership` property in
-         `content`, reject.
-     2.  If `content` has a `join_authorised_via_users_server`
-         key:
--        1.  If the event is not validly signed by the homeserver of the user ID denoted
-+        1.  If the event is not validly signed by the Member Key denoted
-             by the key, reject.
-     3.  If `membership` is `join`:
-         1.  If the only previous event is an `m.room.create` and the
-diff --git a/content/server-server-api.md b/content/server-server-api.md
-index 85da017f..1e747975 100644
---- a/content/server-server-api.md
-+++ b/content/server-server-api.md
-@@ -476,6 +476,7 @@ server must ensure that the event:
- 7. {{% added-in v="1.18" %}} Is [validated](#validating-policy-server-signatures)
-    by the Policy Server, if the room is [using a Policy Server](#determining-if-a-policy-server-is-enabled-in-a-room),
-    otherwise it is "soft failed".
-+8.  Is signed by a Member Key with a verified link, otherwise it is "soft failed".
- 
- Further details of these checks, and how to handle failures, are
- described below.
-@@ -636,6 +637,12 @@ responses only if the requests include events referencing the soft
- failed events.
- {{% /boxes/note %}}
- 
-+{{% boxes/note %}}
-+Events received by Member Keys with unverified links are automatically
-+soft-failed. See [Querying Member Keys](#querying-member-keys) for more
-+information.
-+{{% /boxes/note %}}
-+
- Example
- 
- As an example consider the event graph:
-@@ -886,6 +893,7 @@ The joining server is expected to add or replace the `origin`,
- `origin_server_ts`, and `event_id` on the templated event received by the
- resident server. The joining server MUST also verify that the `type`, `room_id`,
- `sender`, `state_key` and `content.membership` fields have the expected values.
-+Here `sender` and `state_key` are Member Keys rather than user IDs.
- This event is then signed by the joining server.
- 
- To complete the join handshake, the joining server submits this new event
-@@ -1202,6 +1210,53 @@ more specific queries that can be made.
- 
- {{% http-api spec="server-server" api="query" %}}
- 
-+## Querying Member Keys
-+
-+In rooms using Member Keys, room members are no longer represented as user IDs.
-+Instead, each room member is identified by a Member Key: the Ed25519 public key
-+scoped per-user, per-room. A Member Key is of the form `@public-key`, where the
-+key is the [unpadded URL-safe base64](/appendices/#unpadded-base64) encoded public
-+key. The Member Key SHOULD NOT change if the user leaves and re-joins the room.
-+
-+The `sender` of events is a Member Key, and events are signed by the Member Key.
-+Signatures on events use the signing entity `sender` and the signing key identifier
-+`ed25519:1`.
-+
-+Member Keys can present linkage information in the `m.room.member` event:
-+
-+- `localpart`: the claimed localpart for this Member Key. This can be redacted for
-+  GDPR erasure or moderation.
-+- `domain`: the claimed domain for this Member Key. This is not redactable, as it
-+  provides routing information.
-+
-+The `m.room.member` event is additionally signed by the server signing key for the
-+`content.domain` specified. This link can be verified by asking `content.domain`
-+for their current server signing key and checking that the `m.room.member` event has
-+a valid signature from that server signing key.
-+
-+Links MUST be periodically re-checked to allow for server signing keys to be
-+rotated, or domains to be reused. A previously verified link can therefore revert
-+to unverified. Events received by Member Keys with unverified links are
-+automatically soft-failed.
-+
-+Linkage information for membership events where `sender != state_key` MUST be
-+ignored unless the `state_key` has also signed the event. The lack of a signature
-+from the `state_key` does not affect event validity; it only affects whether the
-+linkage information should be processed.
-+
-+The invited server SHOULD sign the event under `signatures.state_key` when received
-+via [`PUT /_matrix/federation/v1/invite/{roomId}/{eventId}`](/server-server-api/#put_matrixfederationv1inviteroomideventid).
-+
-+The sending server will not know the Member Key for a user ID it is inviting or
-+otherwise referring to. The following endpoint allows servers to query a Member Key
-+for a particular user ID.
-+
-+{{% http-api spec="server-server" api="member_key" %}}
-+
-+The response can be easily cached, as the Member Key does not change for a given
-+user ID and room ID. This is intentionally not a bulk endpoint, to discourage
-+account crawling.
-+
- ## OpenID
- 
- Third-party services can exchange an access token previously generated
-@@ -1362,6 +1417,12 @@ The following endpoints MAY be protected:
- -   [`/_matrix/policy/v1/sign`](#post_matrixpolicyv1sign) - {{< added-in v="1.18" >}}
-     Protected if the server is tracking the DAG and chooses to enforce the ACL.
- 
-+{{% boxes/note %}}
-+The `allow` and `deny` fields of the `m.room.server_acl` event only apply to
-+verified links. This prevents attackers from claiming a trusted domain in
-+`content.domain` of an `m.room.member` event to bypass server ACLs.
-+{{% /boxes/note %}}
-+
- 
- ## Policy Servers
- 
 diff --git a/data/api/server-server/examples/pdu_v4_join_membership.json b/data/api/server-server/examples/pdu_v4_join_membership.json
-index 23f69e81..8eef6abe 100644
+index 23f69e8..8eef6ab 100644
 --- a/data/api/server-server/examples/pdu_v4_join_membership.json
 +++ b/data/api/server-server/examples/pdu_v4_join_membership.json
 @@ -17,9 +17,9 @@
@@ -140,7 +15,7 @@ index 23f69e81..8eef6abe 100644
      }
  }
 diff --git a/data/api/server-server/invites-v1.yaml b/data/api/server-server/invites-v1.yaml
-index 2b97923c..1951b9a3 100644
+index 2b97923..1f4c66a 100644
 --- a/data/api/server-server/invites-v1.yaml
 +++ b/data/api/server-server/invites-v1.yaml
 @@ -44,8 +44,8 @@ paths:
@@ -163,12 +38,12 @@ index 2b97923c..1951b9a3 100644
                          "origin": "example.org",
                          "origin_server_ts": 1549041175876,
 -                        "sender": "@someone:example.org",
-+                        "sender": "@YCI-hDtoUxpf8Cng3TSsxJXv1zKVbNgjw8vaBVaLXXU",
++                        "sender": "@l8Hft5qXKn1vfHrg3p4-W8gELQVo8N13JkluMfmn2sQ",
                          "unsigned": {
                            "invite_room_state": {"$ref": "./examples/invite_or_knock_state.json"}
                          },
 diff --git a/data/api/server-server/invites-v2.yaml b/data/api/server-server/invites-v2.yaml
-index b145f339..3e44595e 100644
+index b145f33..814d27e 100644
 --- a/data/api/server-server/invites-v2.yaml
 +++ b/data/api/server-server/invites-v2.yaml
 @@ -48,8 +48,8 @@ paths:
@@ -191,12 +66,12 @@ index b145f339..3e44595e 100644
                        "origin": "example.org",
                        "origin_server_ts": 1549041175876,
 -                      "sender": "@someone:example.org",
-+                      "sender": "@YCI-hDtoUxpf8Cng3TSsxJXv1zKVbNgjw8vaBVaLXXU",
++                      "sender": "@l8Hft5qXKn1vfHrg3p4-W8gELQVo8N13JkluMfmn2sQ",
                        "unsigned": {
                          "invite_room_state": {"$ref": "./examples/invite_or_knock_state.json"}
                        },
 diff --git a/data/api/server-server/joins-v1.yaml b/data/api/server-server/joins-v1.yaml
-index 243135ef..b3beeb35 100644
+index 243135e..b3beeb3 100644
 --- a/data/api/server-server/joins-v1.yaml
 +++ b/data/api/server-server/joins-v1.yaml
 @@ -17,7 +17,7 @@ info:
@@ -280,7 +155,7 @@ index 243135ef..b3beeb35 100644
                      }
                    }
 diff --git a/data/api/server-server/joins-v2.yaml b/data/api/server-server/joins-v2.yaml
-index 264cbedf..a7340fc8 100644
+index 264cbed..42ab834 100644
 --- a/data/api/server-server/joins-v2.yaml
 +++ b/data/api/server-server/joins-v2.yaml
 @@ -36,7 +36,7 @@ paths:
@@ -319,7 +194,7 @@ index 264cbedf..a7340fc8 100644
                          user is responding to an invite, this is not required.
  
 -                        An arbitrary user ID belonging to the resident server in
-+                        An arbitrary Member Key of a member of the resident server in
++                        An arbitrary Member Key belonging to the resident server in
                          the room being joined that is able to issue invites to other
                          users. This is used in later validation of the auth rules for
                          the `m.room.member` event.
@@ -347,7 +222,7 @@ index 264cbedf..a7340fc8 100644
              }
          required: true
 diff --git a/data/api/server-server/knocks.yaml b/data/api/server-server/knocks.yaml
-index 1cc530ff..53a35f61 100644
+index 1cc530f..53a35f6 100644
 --- a/data/api/server-server/knocks.yaml
 +++ b/data/api/server-server/knocks.yaml
 @@ -16,7 +16,7 @@ info:
@@ -462,7 +337,7 @@ index 1cc530ff..53a35f61 100644
                    "membership": "knock"
                }
 diff --git a/data/api/server-server/leaving-v1.yaml b/data/api/server-server/leaving-v1.yaml
-index 4dac411e..a3bbffc1 100644
+index 4dac411..a3bbffc 100644
 --- a/data/api/server-server/leaving-v1.yaml
 +++ b/data/api/server-server/leaving-v1.yaml
 @@ -17,7 +17,7 @@ info:
@@ -533,7 +408,7 @@ index 4dac411e..a3bbffc1 100644
                          "membership": "leave"
                        }
 diff --git a/data/api/server-server/leaving-v2.yaml b/data/api/server-server/leaving-v2.yaml
-index 6447b4bc..59764547 100644
+index 6447b4b..5976454 100644
 --- a/data/api/server-server/leaving-v2.yaml
 +++ b/data/api/server-server/leaving-v2.yaml
 @@ -36,7 +36,7 @@ paths:
@@ -582,10 +457,10 @@ index 6447b4bc..59764547 100644
                },
 diff --git a/data/api/server-server/member_key.yaml b/data/api/server-server/member_key.yaml
 new file mode 100644
-index 00000000..101e357b
+index 0000000..a2ee8c1
 --- /dev/null
 +++ b/data/api/server-server/member_key.yaml
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,108 @@
 +# Copyright 2025 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -610,6 +485,12 @@ index 00000000..101e357b
 +      description: |-
 +        Queries the receiving homeserver for the Member Key of the given user in the
 +        given room.
++
++        In rooms using Member Keys, room members are identified by Member Keys rather
++        than user IDs. A Member Key is the unpadded URL-safe base64 encoding of the
++        public part of an Ed25519 key, prefixed with `@`, for example
++        `@l8Hft5qXKn1vfHrg3p4-W8gELQVo8N13JkluMfmn2sQ`. It is scoped per user and per
++        room, and SHOULD NOT change if the user leaves and re-joins the room.
 +
 +        If the user ID is known to the server, a Member Key for that user in that room
 +        should be created and returned.
@@ -689,7 +570,7 @@ index 00000000..101e357b
 +    signedRequest:
 +      $ref: definitions/security.yaml#/signedRequest
 diff --git a/data/event-schemas/examples/m.room.member$join_authorised_via_users_server.yaml b/data/event-schemas/examples/m.room.member$join_authorised_via_users_server.yaml
-index eb8c84bc..f4b7b739 100644
+index eb8c84b..f4b7b73 100644
 --- a/data/event-schemas/examples/m.room.member$join_authorised_via_users_server.yaml
 +++ b/data/event-schemas/examples/m.room.member$join_authorised_via_users_server.yaml
 @@ -4,7 +4,7 @@
@@ -702,7 +583,7 @@ index eb8c84bc..f4b7b739 100644
    "unsigned": {
      "age": 1234
 diff --git a/data/event-schemas/examples/m.room.member.yaml b/data/event-schemas/examples/m.room.member.yaml
-index 85e9a9eb..0ca0fbc9 100644
+index 85e9a9e..0ca0fbc 100644
 --- a/data/event-schemas/examples/m.room.member.yaml
 +++ b/data/event-schemas/examples/m.room.member.yaml
 @@ -1,12 +1,14 @@
@@ -724,59 +605,56 @@ index 85e9a9eb..0ca0fbc9 100644
    }
  }
 diff --git a/data/event-schemas/schema/m.room.member.yaml b/data/event-schemas/schema/m.room.member.yaml
-index 7be9c1c8..e59e5911 100644
+index 7be9c1c..546ac24 100644
 --- a/data/event-schemas/schema/m.room.member.yaml
 +++ b/data/event-schemas/schema/m.room.member.yaml
-@@ -34,6 +34,12 @@ description: |-
+@@ -34,6 +34,11 @@ description: |-
    the `sender` and `state_key` may not match - this may be interpreted as the `sender` affecting
    the membership state of the `state_key` user.
  
-+  The `state_key` and `sender` are Member Keys rather than user IDs. The `content` can include
-+  linkage information: a claimed `localpart` and `domain` for the Member Key. The event is
-+  additionally signed by the server signing key for the claimed `domain`. Linkage information
-+  where `sender` does not match `state_key` MUST be ignored unless the `state_key` has also
-+  signed the event.
++  In rooms using Member Keys, the `sender` and `state_key` of membership events are Member Keys
++  rather than user IDs. The `content` may additionally include linkage information: a claimed
++  `localpart` and `domain` for the Member Key. The event is signed by the Member Key and is
++  additionally signed by the server signing key for the claimed `domain`.
 +
    The `membership` for a given user can change over time. The table below represents the various changes
    over time and how clients and servers must interpret those changes. Previous membership can be retrieved
    from the `prev_content` object on an event. If not present, the user's previous membership must be assumed
-@@ -60,6 +66,19 @@ properties:
+@@ -60,6 +65,25 @@ properties:
          type:
            - "string"
            - "null"
 +      localpart:
 +        description: |-
-+          The claimed localpart for this Member Key. This can be redacted by the
-+          homeserver for GDPR erasure or moderation purposes.
++          The claimed localpart for this Member Key. This may be redacted for GDPR
++          erasure or moderation purposes.
++
++          This is part of the linkage information for the Member Key. In all cases where
++          `sender` does not match the `state_key`, any linkage information MUST be ignored
++          unless the `state_key` has also signed the event.
 +        type: string
 +      domain:
 +        description: |-
-+          The claimed domain for this Member Key. This is not redactable, as it
-+          provides routing information.
++          The claimed domain for this Member Key. This is not redactable, as it provides
++          routing information. The `m.room.member` event is additionally signed by the
++          server signing key for this domain.
 +
-+          The `m.room.member` event is additionally signed by the server signing key
-+          for this domain.
++          This is part of the linkage information for the Member Key. In all cases where
++          `sender` does not match the `state_key`, any linkage information MUST be ignored
++          unless the `state_key` has also signed the event.
 +        type: string
        membership:
          description: The membership state of the user.
          enum:
-@@ -126,9 +145,16 @@ properties:
-     type: object
-   state_key:
-     description: |-
--      The `user_id` this membership event relates to. In all cases except for when `membership` is
--      `join`, the user ID sending the event does not need to match the user ID in the `state_key`,
--      unlike other events. Regular authorisation rules still apply.
-+      The Member Key this membership event relates to. The `state_key` of an
-+      `m.room.member` event is a Member Key, rather than a user ID.
+@@ -129,6 +153,11 @@ properties:
+       The `user_id` this membership event relates to. In all cases except for when `membership` is
+       `join`, the user ID sending the event does not need to match the user ID in the `state_key`,
+       unlike other events. Regular authorisation rules still apply.
 +
-+      In all cases except for when `membership` is `join`, the Member Key sending the event does not
-+      need to match the Member Key in the `state_key`, unlike other events. Regular authorisation
-+      rules still apply.
-+
-+      In all cases where `sender` does not match the `state_key`, any linkage information
-+      (`localpart` and `domain` in `content`) MUST be ignored unless the `state_key` has also
-+      signed the event.
++      In rooms using Member Keys, the `state_key` is a Member Key rather than a user ID. In all
++      cases where `sender` does not match the `state_key`, any linkage information (`localpart`
++      and `domain` in `content`) MUST be ignored unless the `state_key` has also signed the
++      event.
      type: string
      format: mx-user-id
      pattern: "^@"
