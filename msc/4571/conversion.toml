@@ -1,20 +1,194 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:a215d641ddea11caaf431afdf3d310d1ee26294b4be12471983933810bfdbb64"
+patch_hash = "sha256:79b24a5154099e51006aa7b3b0d2a11f87508b24581afb876134bb9baf286aee"
 alias = []
 notes = [
-    "The MSC proposes no new endpoints or events, so there are no `[[alias]]` entries.",
-    "The MSC does not say how a client determines whether data is 'not fully available at message send time' (when the sha256 hash may be omitted for v3). The `EncryptedFile` schema keeps `hashes` required because the MSC does not specify a way to distinguish such files.",
-    "The unstable value `com.beeper.floe.v1` is not included in the spec.",
-    "The clarification that `size` under `info` is the unencrypted file length was applied to the shared image/thumbnail/video/file/audio info schema descriptions, not only to the image example.",
+    'The MSC only changes the prose of the "Sending encrypted attachments" section and the `EncryptedFile` schema; the prose changes (two schemes, the AES-CTR subsection, the FLOE subsection and example, the reworded example caption) are expressed as blocks on `content/client-server-api/modules/end_to_end_encryption.md`.',
+    "The unstable version value `com.beeper.floe.v1` replaces `v3` in the `v` property of the shared `EncryptedFile` definition; it cannot be recorded as an [[unstable]] entry for an event or endpoint.",
+    "The MSC does not say whether the `info.size` clarification applies to `avatar_info` (room avatars), so it was left unchanged.",
+    "The MSC does not say how a client should choose between `v2` and `v3` for a given file, beyond the SHOULD NOT to use `v3` for normal files before decryption is widely supported; this is recorded in the block text only.",
+    "The MSC says the `hashes` -> `sha256` hash is not required for streaming data (v3) but MUST still be included for normal uploads; the schema makes `hashes` optional for `v3` and keeps `hashes` and `sha256` required for `v2`.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T05:37:00Z"
+generated_at = "2026-12-28T11:33:19Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:b7613fd3c2340a37d5bcf5ac2949772b938fdb6d693a9c238a060990b6c46e53"
-prompt = "sha256:8fdfb71a264f0ee2a73b2190b491d6d80733307c314ea2188b6f9b56d121c3d4"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[block]]
+text = """
+Two attachment encryption schemes are defined: `v2`, which uses AES-CTR, and
+`v3`, which uses [FLOE](https://github.com/Snowflake-Labs/floe-specification/blob/main/spec/README.md).
+The `key` and `iv` fields are used by the `v2` scheme, while the `floe_key`
+and `floe_header` fields are used by the `v3` scheme.
+
+###### Sending AES-CTR-encrypted attachments
+
+The `v2` encryption scheme uses AES-CTR."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
+heading = "sending-encrypted-attachments"
+prefix = """
+ Sending encrypted attachments
+
+"""
+exact = """
+When encryption is enabled in a room, files should be uploaded encrypted
+on the homeserver."""
+suffix = """
+
+
+In order to achieve this, the """
+start = 18416
+
+[[block]]
+text = """
+###### Sending FLOE-encrypted attachments
+
+The `v3` encryption scheme uses
+[FLOE](https://github.com/Snowflake-Labs/floe-specification/blob/main/spec/README.md).
+The keys are placed in `file` objects in the same way as with the `v2` scheme,
+but the fields are different. The `v` field is `v3`. The `key` and `iv` fields
+are not used. Instead, the `floe_key` and `floe_header` fields contain the FLOE
+key and header respectively, encoded as unpadded standard base64.
+
+Additional authenticated data (AAD) is not used by this scheme. Clients MUST
+use an empty value as the AAD. Only the `FLOE_BODY` part of the FLOE ciphertext
+is uploaded to the media repository.
+
+The `hashes` -> `sha256` field is used as before, covering the entire
+`FLOE_BODY`. However, the hash is not required for data that is not fully
+available at message send time, such as a video stream. Clients MUST still
+include the hash for normal file uploads. If the hash is present, it MUST be
+verified when downloading the file.
+
+FLOE has one parameter which can take different values: `ENC_SEG_LEN`. This
+specification restricts that parameter to 4 KiB, i.e. `4096`, because it
+determines how large a chunk the receiving client has to buffer in memory. All
+other parameters are hardcoded to the values in the FLOE specification:
+`AEAD` is `AES-GCM-256`, `KDF` is `HKDF-EXPAND-SHA-384`, and `FLOE_IV_LEN` is
+32.
+
+As per the FLOE specification, clients MUST verify that the parameters embedded
+in the header received over the wire match these hardcoded parameters,
+including `ENC_SEG_LEN` being `4096`.
+
+The new encryption scheme is not backwards-compatible. Old clients are unable
+to view attachments encrypted with it. Clients SHOULD NOT use this scheme for
+sending normal files before decryption is widely supported.
+
+Unlike the AES-CTR scheme, the FLOE ciphertext length is not equal to the
+plaintext length. The `size` field under `info` is defined to be the
+unencrypted file length, so it is less than the ciphertext length when using
+FLOE. The field remains informational and has no additional behaviour (for
+instance, it is not used to truncate the file after decryption). For AES-CTR,
+the ciphertext and plaintext have the same length, so the distinction does not
+matter.
+
+Omitting the full-file hash means a server with the FLOE key and header could
+substitute the file in an undetectable manner. This is considered acceptable
+for the streaming use cases. FLOE still ensures that an attacker without the
+key cannot modify the ciphertext, so only room members who received the key can
+modify it. Omitting the hash when there is no technical reason to do so is
+forbidden.
+
+Example `m.room.message` event containing a FLOE-encrypted image:
+
+```json
+{
+  "content": {
+    "body": "cat.jpg",
+    "file": {
+      "floe_header": "AAAAABAAAAAAIEAEdNga2y5bl1DLr4SWyc5LqujDxTe11MvN0/xV0PaNbDEf641UUqBZ19mMpJnNOIXK3dge5cevhV/a7rwfS6E",
+      "floe_key": "igAFh5gtEMIC+jDZ1pY9u1sOgsEAnqsbbPu3+vqjFO0",
+      "hashes": {
+        "sha256": "Yb1ZnFrVyRHQYKz4MIRyJG9vFIrjdCrBGCXR9wBmlLo"
+      },
+      "url": "mxc://maunium.net/NnLIbFTdLrekiiodajhUGtCA",
+      "v": "v3"
+    },
+    "info": {
+      "h": 640,
+      "mimetype": "image/jpeg",
+      "size": 22104,
+      "w": 479
+    },
+    "m.mentions": {},
+    "msgtype": "m.image"
+  },
+  "event_id": "$143273582443PhrSn:example.org",
+  "origin_server_ts": 1432735824653,
+  "room_id": "!jEsUZKDJdhlrceRyVU:example.org",
+  "sender": "@example:example.org",
+  "type": "m.room.message",
+  "unsigned": {
+      "age": 1234
+  }
+}
+```"""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
+heading = "sending-encrypted-attachments"
+prefix = """
+efore using the file contents.
+
+"""
+exact = """
+A client should send the data as an encrypted `m.room.message` event,
+using either `m.file` as the msgtype, or the appropriate msgtype for the
+file type. The key is sent using the [JSON Web
+Key](https://tools.ietf.org/html/rfc7517#appendix-A.3) format, with a
+[W3C extension](https://w3c.github.io/webcrypto/#iana-section-jwk)."""
+suffix = """
+
+
+###### Extensions to `m.room.m"""
+start = 19750
+
+[[block]]
+text = "##### Extensions to `m.room.message` msgtypes"
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
+heading = "extensions-to-mroommessage-msgtypes"
+prefix = """
+/webcrypto/#iana-section-jwk).
+
+"""
+exact = "###### Extensions to `m.room.message` msgtypes"
+suffix = """
+
+
+This module adds `file` and `t"""
+start = 20079
+
+[[block]]
+text = "Example `m.room.message` event containing an AES-CTR-encrypted image:"
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
+heading = "extensions-to-mroommessage-msgtypes"
+prefix = """
+nd `thumbnail_url` properties.
+
+"""
+exact = "Example `m.room.message` event containing an encrypted image:"
+suffix = """
+
+
+```json
+{
+  "content": {
+    """"
+start = 20391
