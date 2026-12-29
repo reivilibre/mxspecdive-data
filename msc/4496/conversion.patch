@@ -1,9 +1,9 @@
 diff --git a/data/api/client-server/calendar.yaml b/data/api/client-server/calendar.yaml
 new file mode 100644
-index 00000000..1f77a16d
+index 0000000..d4edc08
 --- /dev/null
 +++ b/data/api/client-server/calendar.yaml
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,205 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -30,6 +30,19 @@ index 00000000..1f77a16d
 +        access is governed by the target user's
 +        [`m.calendar.availability_policy`](/client-server-api/#mcalendaravailability_policy)
 +        grant policy.
++
++        The target user's homeserver evaluates the caller's tier:
++
++        * Tier 0: no availability information is shared, and the query is
++          rejected with `403 M_FORBIDDEN`.
++        * Tier 1: opaque busy intervals are returned, without event titles.
++        * Tier 2: busy intervals are returned with event titles.
++
++        Events with `transparency: "transparent"` MUST NOT appear as `BUSY`.
++
++        Homeservers MUST enforce tier evaluation server-side, and rate limiting
++        MUST be applied to this endpoint to prevent timing-based calendar
++        enumeration.
 +      operationId: queryUserAvailability
 +      security:
 +        - accessTokenBearer: []
@@ -197,7 +210,7 @@ index 00000000..1f77a16d
 +    accessTokenBearer:
 +      $ref: definitions/security.yaml#/accessTokenBearer
 diff --git a/data/api/client-server/profile.yaml b/data/api/client-server/profile.yaml
-index 61b27200..8f5283e7 100644
+index 61b2720..5818004 100644
 --- a/data/api/client-server/profile.yaml
 +++ b/data/api/client-server/profile.yaml
 @@ -50,13 +50,14 @@ paths:
@@ -223,32 +236,14 @@ index 61b27200..8f5283e7 100644
  
 +                For `m.calendar.working_hours`, the value MUST be an object with a
 +                `windows` array following the schema of the
-+                [`m.calendar.availability_window`](/client-server-api/#mcalendaravailability_window) event
-+                content. Servers MAY choose to validate the value. Clients MUST expect
-+                unknown or invalid values.
++                [`m.calendar.availability_window`](/client-server-api/#mcalendaravailability_window)
++                state event. Servers and clients SHOULD treat that state event as
++                authoritative if both exist.
 +
                  For custom keys, any JSON type is allowed. Servers MAY not validate
                  these values, but clients SHOULD follow the format defined for that key.
                additionalProperties: true
-@@ -168,7 +175,7 @@ paths:
-           example: "displayname"
-           schema:
-             type: string
--            pattern: '^(avatar_url|displayname|m\.tz|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
-+            pattern: '^(avatar_url|displayname|m\.tz|m\.calendar\.working_hours|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
-       responses:
-         "200":
-           description: The profile field value was retrieved.
-@@ -227,7 +234,7 @@ paths:
-           example: "displayname"
-           schema:
-             type: string
--            pattern: '^(avatar_url|displayname|m\.tz|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
-+            pattern: '^(avatar_url|displayname|m\.tz|m\.calendar\.working_hours|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$'
-       responses:
-         "200":
-           description: The profile field was deleted or it doesn't exist.
-@@ -312,6 +319,56 @@ paths:
+@@ -312,6 +319,59 @@ paths:
                      x-addedInMatrixVersion: "1.16"
                      type: string
                      description: The user's time zone.
@@ -258,7 +253,10 @@ index 61b27200..8f5283e7 100644
 +                      The user's general working hours, in the same format as the
 +                      `content` of an
 +                      [`m.calendar.availability_window`](/client-server-api/#mcalendaravailability_window)
-+                      state event.
++                      state event. This is a lightweight indicator for clients
++                      that want to know the user's working hours without a
++                      calendar room; where both exist, the state event is
++                      authoritative.
 +                    properties:
 +                      windows:
 +                        type: array
@@ -307,10 +305,10 @@ index 61b27200..8f5283e7 100644
                    description: Additional profile fields.
 diff --git a/data/api/server-server/calendar.yaml b/data/api/server-server/calendar.yaml
 new file mode 100644
-index 00000000..17914529
+index 0000000..923ecc7
 --- /dev/null
 +++ b/data/api/server-server/calendar.yaml
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,194 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -337,6 +335,16 @@ index 00000000..17914529
 +        [`POST /_matrix/client/v1/user/{userId}/availability`](/client-server-api/#queryUserAvailability)
 +        endpoint. The requesting homeserver proxies a client's availability
 +        query to the target user's homeserver.
++
++        The target homeserver applies tier evaluation before responding,
++        keeping schedule data within the user's own server by default:
++
++        * Tier 0: no availability information is shared, and the query is
++          rejected with `403 M_FORBIDDEN`.
++        * Tier 1: opaque busy intervals are returned, without event titles.
++        * Tier 2: busy intervals are returned with event titles.
++
++        Events with `transparency: "transparent"` MUST NOT appear as `BUSY`.
 +      operationId: queryUserAvailability
 +      security:
 +        - signedRequest: []
@@ -477,6 +485,8 @@ index 00000000..17914529
 +            application/json:
 +              schema:
 +                $ref: ../client-server/definitions/errors/rate_limited.yaml
++      tags:
++        - User data
 +servers:
 +  - url: "{protocol}://{hostname}{basePath}"
 +    variables:
@@ -494,7 +504,7 @@ index 00000000..17914529
 +    signedRequest:
 +      $ref: definitions/security.yaml#/signedRequest
 diff --git a/data/api/server-server/query.yaml b/data/api/server-server/query.yaml
-index 41763734..50a86dfa 100644
+index 4176373..50a86df 100644
 --- a/data/api/server-server/query.yaml
 +++ b/data/api/server-server/query.yaml
 @@ -142,8 +142,9 @@ paths:
@@ -566,7 +576,7 @@ index 41763734..50a86dfa 100644
                examples:
 diff --git a/data/event-schemas/examples/m.calendar.availability_policy.yaml b/data/event-schemas/examples/m.calendar.availability_policy.yaml
 new file mode 100644
-index 00000000..af937941
+index 0000000..af93794
 --- /dev/null
 +++ b/data/event-schemas/examples/m.calendar.availability_policy.yaml
 @@ -0,0 +1,12 @@
@@ -584,7 +594,7 @@ index 00000000..af937941
 +}
 diff --git a/data/event-schemas/examples/m.calendar.availability_window.yaml b/data/event-schemas/examples/m.calendar.availability_window.yaml
 new file mode 100644
-index 00000000..9774ee31
+index 0000000..9774ee3
 --- /dev/null
 +++ b/data/event-schemas/examples/m.calendar.availability_window.yaml
 @@ -0,0 +1,15 @@
@@ -605,7 +615,7 @@ index 00000000..9774ee31
 +}
 diff --git a/data/event-schemas/examples/m.calendar.event$all_day.yaml b/data/event-schemas/examples/m.calendar.event$all_day.yaml
 new file mode 100644
-index 00000000..abd49bf7
+index 0000000..abd49bf
 --- /dev/null
 +++ b/data/event-schemas/examples/m.calendar.event$all_day.yaml
 @@ -0,0 +1,21 @@
@@ -632,7 +642,7 @@ index 00000000..abd49bf7
 +}
 diff --git a/data/event-schemas/examples/m.calendar.event$override.yaml b/data/event-schemas/examples/m.calendar.event$override.yaml
 new file mode 100644
-index 00000000..5a00d1e9
+index 0000000..5a00d1e
 --- /dev/null
 +++ b/data/event-schemas/examples/m.calendar.event$override.yaml
 @@ -0,0 +1,33 @@
@@ -671,7 +681,7 @@ index 00000000..5a00d1e9
 +}
 diff --git a/data/event-schemas/examples/m.calendar.event.yaml b/data/event-schemas/examples/m.calendar.event.yaml
 new file mode 100644
-index 00000000..70741f9f
+index 0000000..70741f9
 --- /dev/null
 +++ b/data/event-schemas/examples/m.calendar.event.yaml
 @@ -0,0 +1,51 @@
@@ -728,7 +738,7 @@ index 00000000..70741f9f
 +}
 diff --git a/data/event-schemas/examples/m.calendar.info.yaml b/data/event-schemas/examples/m.calendar.info.yaml
 new file mode 100644
-index 00000000..8924b36b
+index 0000000..8924b36
 --- /dev/null
 +++ b/data/event-schemas/examples/m.calendar.info.yaml
 @@ -0,0 +1,17 @@
@@ -751,7 +761,7 @@ index 00000000..8924b36b
 +}
 diff --git a/data/event-schemas/examples/m.calendar.invite.yaml b/data/event-schemas/examples/m.calendar.invite.yaml
 new file mode 100644
-index 00000000..5c4c187c
+index 0000000..5c4c187
 --- /dev/null
 +++ b/data/event-schemas/examples/m.calendar.invite.yaml
 @@ -0,0 +1,24 @@
@@ -781,7 +791,7 @@ index 00000000..5c4c187c
 +}
 diff --git a/data/event-schemas/examples/m.calendar.rsvp.yaml b/data/event-schemas/examples/m.calendar.rsvp.yaml
 new file mode 100644
-index 00000000..ef097781
+index 0000000..ef09778
 --- /dev/null
 +++ b/data/event-schemas/examples/m.calendar.rsvp.yaml
 @@ -0,0 +1,22 @@
@@ -809,7 +819,7 @@ index 00000000..ef097781
 +}
 diff --git a/data/event-schemas/schema/calendar/conference.yaml b/data/event-schemas/schema/calendar/conference.yaml
 new file mode 100644
-index 00000000..50c000b6
+index 0000000..50c000b
 --- /dev/null
 +++ b/data/event-schemas/schema/calendar/conference.yaml
 @@ -0,0 +1,47 @@
@@ -862,7 +872,7 @@ index 00000000..50c000b6
 +  - room_id
 diff --git a/data/event-schemas/schema/calendar/location.yaml b/data/event-schemas/schema/calendar/location.yaml
 new file mode 100644
-index 00000000..08776a6f
+index 0000000..08776a6
 --- /dev/null
 +++ b/data/event-schemas/schema/calendar/location.yaml
 @@ -0,0 +1,27 @@
@@ -895,7 +905,7 @@ index 00000000..08776a6f
 +  - name
 diff --git a/data/event-schemas/schema/calendar/recurrence.yaml b/data/event-schemas/schema/calendar/recurrence.yaml
 new file mode 100644
-index 00000000..d56e12cc
+index 0000000..d56e12c
 --- /dev/null
 +++ b/data/event-schemas/schema/calendar/recurrence.yaml
 @@ -0,0 +1,49 @@
@@ -950,7 +960,7 @@ index 00000000..d56e12cc
 +      type: string
 diff --git a/data/event-schemas/schema/calendar/time.yaml b/data/event-schemas/schema/calendar/time.yaml
 new file mode 100644
-index 00000000..a0c8ebde
+index 0000000..a0c8ebd
 --- /dev/null
 +++ b/data/event-schemas/schema/calendar/time.yaml
 @@ -0,0 +1,31 @@
@@ -987,7 +997,7 @@ index 00000000..a0c8ebde
 +    example: "2026-12-25"
 diff --git a/data/event-schemas/schema/m.calendar.availability_policy.yaml b/data/event-schemas/schema/m.calendar.availability_policy.yaml
 new file mode 100644
-index 00000000..61864329
+index 0000000..6186432
 --- /dev/null
 +++ b/data/event-schemas/schema/m.calendar.availability_policy.yaml
 @@ -0,0 +1,69 @@
@@ -1062,7 +1072,7 @@ index 00000000..61864329
 +type: object
 diff --git a/data/event-schemas/schema/m.calendar.availability_window.yaml b/data/event-schemas/schema/m.calendar.availability_window.yaml
 new file mode 100644
-index 00000000..f8c97765
+index 0000000..f8c9776
 --- /dev/null
 +++ b/data/event-schemas/schema/m.calendar.availability_window.yaml
 @@ -0,0 +1,69 @@
@@ -1137,7 +1147,7 @@ index 00000000..f8c97765
 +type: object
 diff --git a/data/event-schemas/schema/m.calendar.event.yaml b/data/event-schemas/schema/m.calendar.event.yaml
 new file mode 100644
-index 00000000..6412eb01
+index 0000000..6339e8e
 --- /dev/null
 +++ b/data/event-schemas/schema/m.calendar.event.yaml
 @@ -0,0 +1,124 @@
@@ -1147,7 +1157,7 @@ index 00000000..6412eb01
 +allOf:
 +  - $ref: core-event-schema/room_event.yaml
 +description: |-
-+  A calendar event, sent into a [calendar room](/client-server-api/#calendar-rooms)
++  A calendar event, sent into a [calendar room](/client-server-api/#types)
 +  as a timeline message event.
 +properties:
 +  content:
@@ -1267,7 +1277,7 @@ index 00000000..6412eb01
 +type: object
 diff --git a/data/event-schemas/schema/m.calendar.info.yaml b/data/event-schemas/schema/m.calendar.info.yaml
 new file mode 100644
-index 00000000..1cdd6650
+index 0000000..ef7d935
 --- /dev/null
 +++ b/data/event-schemas/schema/m.calendar.info.yaml
 @@ -0,0 +1,60 @@
@@ -1277,8 +1287,8 @@ index 00000000..1cdd6650
 +allOf:
 +  - $ref: core-event-schema/state_event.yaml
 +description: |-
-+  Calendar metadata for a [calendar room](/client-server-api/#calendar-rooms)
-+  (a room with the `m.calendar` [room type](/client-server-api/#types)).
++  Metadata about a calendar, sent into a
++  [calendar room](/client-server-api/#types) as a state event.
 +properties:
 +  content:
 +    properties:
@@ -1333,7 +1343,7 @@ index 00000000..1cdd6650
 +type: object
 diff --git a/data/event-schemas/schema/m.calendar.invite.yaml b/data/event-schemas/schema/m.calendar.invite.yaml
 new file mode 100644
-index 00000000..117d4945
+index 0000000..117d494
 --- /dev/null
 +++ b/data/event-schemas/schema/m.calendar.invite.yaml
 @@ -0,0 +1,73 @@
@@ -1412,7 +1422,7 @@ index 00000000..117d4945
 +type: object
 diff --git a/data/event-schemas/schema/m.calendar.rsvp.yaml b/data/event-schemas/schema/m.calendar.rsvp.yaml
 new file mode 100644
-index 00000000..da7cb00f
+index 0000000..da7cb00
 --- /dev/null
 +++ b/data/event-schemas/schema/m.calendar.rsvp.yaml
 @@ -0,0 +1,70 @@
