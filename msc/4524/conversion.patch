@@ -1,146 +1,9 @@
-diff --git a/content/server-server-api.md b/content/server-server-api.md
-index 85da017f..5dca0d40 100644
---- a/content/server-server-api.md
-+++ b/content/server-server-api.md
-@@ -1522,6 +1522,132 @@ returns an error, the event SHOULD NOT be sent to clients and servers.
- 
- {{% http-api spec="server-server" api="room_policy" %}}
- 
-+## Federation Ping and Pong
-+
-+In order to assist in troubleshooting federation problems, a pair of endpoints is
-+provided which allow two servers to test that they can each reach the other.
-+Server A sends a "ping" to server B, and server B follows this up with a "pong" to
-+server A. This mechanism is intended for manual, diagnostic use only and is
-+optional.
-+
-+{{% boxes/warning %}}
-+Servers MUST NOT use this endpoint to determine the "aliveness" of a remote server
-+for routine operation. This means pings should NOT be used to determine if a
-+destination has been resolved correctly, or if it is online before attempting to
-+send it further requests. It MUST be a product of manual initiation ONLY.
-+{{% /boxes/warning %}}
-+
-+{{% http-api spec="server-server" api="ping" %}}
-+
-+{{% http-api spec="server-server" api="pong" %}}
-+
-+### Running a ping
-+
-+To initiate a ping, a server first generates a nonce. This is a unique random string
-+that will identify a ping request. A server SHOULD NOT re-transmit the same nonce.
-+
-+Server A then sends a ping to server B:
-+
-+```
-+POST /_matrix/federation/v1/ping
-+Authorization: X-Matrix ...
-+Content-Type: application/json
-+Host: b.example
-+
-+{"nonce": "f47930a1-50d1-43e4-8d63-555940988a7d"}
-+```
-+
-+Server B then receives the ping, and verifies the authentication signature. If
-+signature authentication fails, server B responds with `401 M_UNAUTHORIZED`. Server A
-+SHOULD then retry the request (keeping the same nonce) without authentication. This
-+enables server B to perform further diagnostics, potentially revealing why the
-+signature could not be verified. There should be feedback to the user initiating the
-+ping on server A that it degraded to an unauthenticated ping.
-+
-+If the signature check succeeds (or there is none), and this nonce is new (i.e. not a
-+retransmission), server B returns the nonce to server A (potentially with `details`):
-+
-+```
-+HTTP/1.1 200 OK
-+Content-Type: application/json
-+
-+{"nonce": "eb473ab3-98a8-408e-a055-c6e1090e9066"}
-+```
-+
-+Server B then follows this up with a request to server A, confirming the connection:
-+
-+```
-+POST /_matrix/federation/v1/pong
-+Authorization: X-Matrix ...
-+Content-Type: application/json
-+Host: a.example
-+
-+{
-+  "nonce": "eb473ab3-98a8-408e-a055-c6e1090e9066"
-+}
-+```
-+
-+{{% boxes/note %}}
-+The order of operations here is important: server A may not be ready to receive a
-+pong from server B until it has received a confirmation that it should expect one
-+(i.e. a `200 OK` response to `/ping`).
-+{{% /boxes/note %}}
-+
-+Upon receipt, server A sees if it is expecting any answers with the remote's `nonce`.
-+If it is not, `404 M_NOT_FOUND` is returned. Upon receiving a `M_NOT_FOUND`, the
-+ponging server SHOULD retry the request at least once after a short delay, in case
-+server A was not yet ready to receive the pong.
-+
-+If a non-200 response is received even after retries, the failed pong request(s) MAY
-+be logged for manual investigation, however are ultimately discarded with no way to
-+provide that feedback to the pong target.
-+
-+Otherwise, servers A and B are confirmed to have established functional bi-directional
-+federation communication.
-+
-+### Fallback behaviour
-+
-+Servers that do not implement (or do not enable) this functionality will return
-+`404 M_UNRECOGNIZED`. Servers that want to initiate pings and encounter this condition
-+MAY then fall back to alternative troubleshooting methods (such as discovery of the
-+remote server, requesting its signing keys, and requesting its version information).
-+This ensures backwards compatibility is maintained, and the endpoints remain optional.
-+
-+Receiving a response that is not `M_UNRECOGNIZED` to the ping endpoint indicates that
-+it is implemented and supported, and consequently behaviour should not degrade.
-+
-+### Security considerations for pings
-+
-+Servers MAY receive pings when they are not anticipating engaging in troubleshooting.
-+Servers SHOULD provide deployments with the ability to disable the endpoints when not
-+in use.
-+
-+Unauthenticated pings can be abused to make the receiving server attempt to perform
-+requests to arbitrary servers. This both enables amplification attacks (an attacker
-+can ask several remotes in parallel to pong a single origin) and denial of service
-+(an attacker can ask the server to pong too many remotes at once, some of which may
-+be invalid, leading to situations like socket exhaustion). As such, servers SHOULD
-+apply stricter rate-limiting to unauthenticated requests, and SHOULD additionally
-+rate-limit unauthenticated pings based on the client IP address.
-+
-+To combat the amplification attack, servers receiving ping requests SHOULD apply an
-+arbitrary delay before issuing a pong.
-+
-+Servers MAY apply further validation to unauthenticated requests, by utilising reverse
-+DNS. Doing so, a server receiving an unauthenticated ping MAY perform a reverse DNS
-+lookup on the incoming IP address, and compare the result against the claimed `origin`.
-+DNSSEC is recommended in this scenario, but is out of scope of this specification.
-+Mismatched origins (or no rDNS record) MAY result in the ping request being rejected
-+with a `403 M_FORBIDDEN` or otherwise, but SHOULD log a warning regardless.
-+
-+Servers SHOULD cache questions and answers to prevent retransmissions causing
-+additional requests.
-+
-+Servers implementing the ping/pong mechanism will inherently reveal their public IP
-+address when issuing ping/pong requests. This is a natural consequence of federation,
-+but is highlighted as many deployments forget their origin IP is revealed when
-+federating, even if their reverse proxy is on a different host.
-+
- ## Signing Events
- 
- Signing events is complicated by the fact that servers can choose to
 diff --git a/data/api/server-server/ping.yaml b/data/api/server-server/ping.yaml
 new file mode 100644
-index 00000000..7780d133
+index 0000000..c88a4a8
 --- /dev/null
 +++ b/data/api/server-server/ping.yaml
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,298 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -165,13 +28,42 @@ index 00000000..7780d133
 +      description: |-
 +        Sends a "ping" to the receiving server, asking it to respond with a "pong"
 +        request to the sending server. This endpoint is part of a mechanism for
-+        troubleshooting federation problems; see
-+        [Federation Ping and Pong](/server-server-api/#federation-ping-and-pong).
++        troubleshooting federation problems: a pair of servers which can successfully
++        exchange a ping and a pong are confirmed to have functioning bi-directional
++        federation communication. The mechanism is intended for manual, diagnostic use
++        only, and the endpoint is optional.
++
++        {{% boxes/warning %}}
++        Servers MUST NOT use this endpoint to determine the "aliveness" of a remote
++        server for routine operation. Pings MUST NOT be used to determine whether a
++        destination has been resolved correctly, or whether it is online before
++        attempting to send it further requests. They MUST be a product of manual
++        initiation only.
++        {{% /boxes/warning %}}
 +
 +        This endpoint is optionally authenticated. If a request is sent without an
 +        `Authorization: X-Matrix` header, the server name of the sending server MUST
 +        be provided in the `origin` field of the request body. If the request is
 +        authenticated, `origin` SHOULD be omitted and is ignored if provided.
++
++        To initiate a ping, the sending server generates a `nonce` that uniquely
++        identifies the ping request. A server SHOULD NOT re-transmit the same nonce.
++        The sending server then authenticates the request with an `Authorization:
++        X-Matrix` header.
++
++        On receiving a ping, the receiving server verifies the authentication
++        signature. If the signature cannot be verified, the receiving server responds
++        with `401 M_UNAUTHORIZED`. The sending server SHOULD then retry the request,
++        keeping the same `nonce`, without authentication: this enables the receiving
++        server to perform further diagnostics, potentially revealing why the signature
++        could not be verified. The sending server SHOULD provide feedback to the user
++        who initiated the ping that it degraded to an unauthenticated ping.
++
++        If the signature check succeeds, or the request is unauthenticated, and the
++        `nonce` is new (i.e. the request is not a retransmission), the receiving server
++        returns the `nonce` to the sending server, potentially with `details`, and
++        then follows this up with a request to the [`/pong` endpoint](/server-server-api/#post_matrixfederationv1pong)
++        on the sending server to confirm the connection.
 +
 +        All requests, authenticated or not, SHOULD be rate-limited. Authenticated
 +        requests MAY use a less strict bucket, while unauthenticated requests SHOULD
@@ -183,6 +75,35 @@ index 00000000..7780d133
 +        that the remote server can back off or fall back to other troubleshooting
 +        methods. The server MAY choose to return another, more distinct error code
 +        instead (such as `403 M_FORBIDDEN`).
++
++        Servers that want to initiate pings and receive `404 M_UNRECOGNIZED` MAY fall
++        back to other troubleshooting methods, such as discovering the remote server,
++        requesting its signing keys, and requesting its version information. Receiving
++        any response other than `M_UNRECOGNIZED` indicates that the endpoint is
++        implemented and supported, and consequently behaviour SHOULD NOT degrade.
++
++        {{% boxes/note %}}
++        Unauthenticated pings can be abused to make the receiving server attempt to
++        perform requests to arbitrary servers. Servers SHOULD apply stricter
++        rate-limiting to unauthenticated requests, and SHOULD additionally rate-limit
++        unauthenticated pings based on the client IP address. To combat amplification
++        attacks, servers SHOULD apply an arbitrary delay before issuing a pong.
++        Servers SHOULD cache questions and answers to prevent retransmissions causing
++        additional requests.
++
++        Servers implementing the ping/pong mechanism will inherently reveal their
++        public IP address when issuing ping/pong requests. This is a natural
++        consequence of federation, but is highlighted as many deployments forget that
++        their origin IP is revealed when federating, even if their reverse proxy is on
++        a different host.
++        {{% /boxes/note %}}
++
++        Servers MAY apply further validation to unauthenticated requests, by utilising
++        reverse DNS. A server receiving an unauthenticated ping MAY perform a reverse
++        DNS lookup on the incoming IP address, and compare the result against the
++        claimed `origin`. Mismatched origins (or no rDNS record) MAY result in the ping
++        request being rejected with `403 M_FORBIDDEN` or otherwise, but the server
++        SHOULD log a warning regardless.
 +      operationId: sendPing
 +      security:
 +        - {}
@@ -343,7 +264,8 @@ index 00000000..7780d133
 +                    "error": "The nonce is already in use by an in-flight pong request"
 +                  }
 +        "429":
-+          description: The request was rate-limited.
++          description: |-
++            The request was rate-limited. The server SHOULD return a `Retry-After` header.
 +          headers:
 +            Retry-After:
 +              description: |-
@@ -382,10 +304,10 @@ index 00000000..7780d133
 +      $ref: definitions/security.yaml#/signedRequest
 diff --git a/data/api/server-server/pong.yaml b/data/api/server-server/pong.yaml
 new file mode 100644
-index 00000000..c8a90bff
+index 0000000..d4dbb87
 --- /dev/null
 +++ b/data/api/server-server/pong.yaml
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,139 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -411,13 +333,36 @@ index 00000000..c8a90bff
 +        Sends a "pong" to the receiving server, confirming that a previously received
 +        [ping](/server-server-api/#post_matrixfederationv1ping) was received and that the
 +        connection between the two servers is functional. This endpoint is part of a
-+        mechanism for troubleshooting federation problems; see
-+        [Federation Ping and Pong](/server-server-api/#federation-ping-and-pong).
++        mechanism for troubleshooting federation problems, and the endpoint is optional.
++
++        The [`/ping` endpoint](/server-server-api/#post_matrixfederationv1ping) receives
++        a ping from the remote server and returns the `nonce` to it; the receiving server
++        must then follow up with a request to this endpoint, sending the same `nonce`.
++
++        {{% boxes/note %}}
++        The order of operations here is important: the server which sent the ping to the
++        remote server may not be ready to receive a pong until it has received a
++        confirmation that it should expect one (i.e. a `200 OK` response to the `/ping`
++        request).
++        {{% /boxes/note %}}
 +
 +        This endpoint is always authenticated. There is no unauthenticated fallback: if
 +        authentication fails, the standard `401 M_UNAUTHORIZED` error is returned.
 +
-+        This endpoint is NOT rate-limited, as it does not create any new data or requests.
++        Upon receipt, the receiving server checks whether it is expecting any answers
++        with the remote's `nonce`. If it is not, `404 M_NOT_FOUND` is returned. Upon
++        receiving a `404 M_NOT_FOUND`, the ponging server SHOULD retry the request at
++        least once after a short delay, in case the receiving server was not yet ready
++        to receive the pong. If a non-200 response is received even after retries, the
++        failed pong request(s) MAY be logged for manual investigation, but are
++        ultimately discarded with no way to provide that feedback to the pong target.
++
++        Otherwise, the two servers are confirmed to have established functional
++        bi-directional federation communication.
++
++        This endpoint is NOT rate-limited, as it is solely listening for an incoming
++        request with a specific key, and does not create any new data or requests.
++        Rate-limiting on the pong endpoint would not meaningfully mitigate any abuse.
 +      operationId: sendPong
 +      security:
 +        - signedRequest: []
