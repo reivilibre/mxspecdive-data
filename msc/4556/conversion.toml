@@ -1,22 +1,23 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:3077d00720468a8710490d63b850a81d5930f512f2578a80dfb0a56e573c686f"
+patch_hash = "sha256:9f678da620a36c325592aa11d3106ed67441c8d2df0a0ff3dea2c259a245bf7f"
 notes = [
-    "The limit of 16384 total key IDs per request cannot be encoded as a schema constraint on the open-ended `server_keys` object, so it is described in the schema text alongside the encoded `maxProperties: 4096` limit on unique server names.",
-    "No concrete rate-limiting algorithm or threshold is given by the MSC, so none is invented; the new endpoint is marked as rate-limited through its `429` response and as authenticated through its `security` requirement.",
-    "The mitigation suggestions in the MSC's Alternatives section are not normative and are not included; the deprecation note records only the MUST/SHOULD/MAY statements.",
-    "The MSC gives an unstable path prefix for the new endpoint only, and adds no event types or fields, so there are no `[[unstable]]` or `[[event_kind]]` entries.",
+    'The new v3 query endpoint lives in its own file, data/api/server-server/keys_query_v3.yaml (operationId bulkPerspectivesKeyQueryV3), because its server basePath is /_matrix/key/v3 while keys_query.yaml uses /_matrix/key/v2. The http-api shortcode for api="keys_query" in content/server-server-api.md does not include the new file, so the endpoint does not render on the site page until content/ is edited; prose changes to content/ are outside this conversion.',
+    "The MSC gives only a total key-ID limit of 16384 per request across all servers, not a per-server limit. JSON Schema can express only the 4096 server-name limit (maxProperties on server_keys); the total-key-ID limit is stated in the server_keys description and served by the optional 413 M_TOO_LARGE response.",
+    "The MSC leaves the new endpoint's behaviour for an unauthenticated requester unspecified, and gives no specific rate-limit policy. The v3 endpoint declares signedRequest security and a 429 response, but no authentication error response is defined.",
+    "The MSC gives no unstable names for events or fields, only an unstable path prefix (host org.continuwuity.msc4556, not org.matrix.msc4556).",
+    "The 404 M_UNRECOGNIZED response that a requesting server receives from a notary server is recorded in the v3 endpoint's description (and a 404 response on the v2 endpoint documents the fallback). The MSC does not say how a notary server signals an unsupported request beyond that, so no further response is added.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T13:05:08Z"
+generated_at = "2026-12-29T11:43:33Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:841f6fe0ad917c826ccee62eb4df2717e6639719e995e85f41cb32661631c9fc"
-prompt = "sha256:ef74d29cb7c71f80c0b59c0c5f836a4deafc00316b37d3b387c2a55b0bd02dd1"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
 
 [[alias]]
 method = "POST"
@@ -25,52 +26,13 @@ unstable_path = "/_matrix/key/unstable/org.continuwuity.msc4556/query"
 
 [[block]]
 text = """
-Requesting servers MUST NOT ask for more than 4096 unique server names (the
-keys of `server_keys`), nor for more than 16384 total key IDs in a single
-request.
-
-A notary server MAY reject a request which exceeds these limits, as well as
-any request at its discretion, with a `413` response and the `M_TOO_LARGE`
-error code."""
-
-[block.anchor]
-kind = "schema"
-api = "server-server"
-operation_id = "bulkPerspectivesKeyQueryV3"
-pointer = "/requestBody/content/application~1json/schema/properties/server_keys"
-
-[[block]]
-text = """
-When receiving a `413 M_TOO_LARGE` response, requesting servers MUST NOT retry
-the request unmodified. They MAY retry with a smaller payload, for example by
-asking for half as many keys or by splitting the query into two chunks.
-
-When receiving a `404 M_UNRECOGNIZED` response, requesting servers SHOULD retry
-the same request against `POST /_matrix/key/v2/query`."""
-
-[block.anchor]
-kind = "schema"
-api = "server-server"
-operation_id = "bulkPerspectivesKeyQueryV3"
-pointer = "/responses/413"
-
-[[block]]
-text = """
-Notary servers MAY rate-limit requests based on their complexity, potentially
-taking into account the number of requests required to contact origin servers,
-rather than the rate of requests alone."""
-
-[block.anchor]
-kind = "schema"
-api = "server-server"
-operation_id = "bulkPerspectivesKeyQueryV3"
-pointer = "/responses/429"
-
-[[block]]
-text = """
-This endpoint is deprecated. Notary servers SHOULD continue to support it as
-long as it is in the specification, however they MAY apply mitigation
-techniques to prevent service overload."""
+This endpoint is deprecated in favour of
+[`POST /_matrix/key/v3/query`](/server-server-api/#post_matrixkeyv3query).
+Notary servers SHOULD continue to support it for as long as it remains in
+the specification, but MAY apply mitigation techniques to prevent service
+overload, such as locally throttling how many lookups they are willing to
+perform over a period of time, or only answering the first few lookups of
+a request."""
 
 [block.anchor]
 kind = "schema"
@@ -80,10 +42,23 @@ pointer = ""
 
 [[block]]
 text = """
-The bulk query endpoint `POST /_matrix/key/v3/query`
-is authenticated and may be rate-limited. The previous version,
-`POST /_matrix/key/v2/query`, is
-deprecated."""
+Servers should query another server's keys through the
+[`POST /_matrix/key/v3/query`](/server-server-api/#post_matrixkeyv3query)
+endpoint where it is supported. If a notary server responds with
+`404 M_UNRECOGNIZED`, the requesting server SHOULD retry the same query
+against [`POST /_matrix/key/v2/query`](/server-server-api/#post_matrixkeyv2query).
+
+The v3 endpoint is authenticated and may be rate-limited. A notary
+server MAY rate-limit requests by their complexity rather than their
+count, for example by how many requested keys require contacting the
+origin server: requests which are entirely served from the notary
+server's cache may be cheap to serve. Requesting servers MUST NOT ask
+for more than 4096 unique server names or for more than 16384 key IDs in
+total in a single request. Notary servers MAY reject such a request with
+`413 M_TOO_LARGE`, and a requesting server which receives that error
+MUST NOT retry the request unmodified, though it MAY retry with a
+smaller payload, for example by asking for half as many keys or
+splitting the query into several requests."""
 
 [block.anchor]
 kind = "text"
@@ -94,8 +69,12 @@ prefix = """
 the results.
 
 """
-exact = "Notary servers can return keys for servers that are offline or having"
+exact = """
+Notary servers can return keys for servers that are offline or having
+issues serving their own keys by using cached responses. Keys can be
+queried from multiple servers to mitigate against DNS spoofing."""
 suffix = """
 
-issues serving their own keys b"""
+
+{{% http-api spec="server-serv"""
 start = 13214

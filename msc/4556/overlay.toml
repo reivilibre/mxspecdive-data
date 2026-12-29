@@ -1,6 +1,6 @@
 msc = 4556
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:3077d00720468a8710490d63b850a81d5930f512f2578a80dfb0a56e573c686f"
+patch_hash = "sha256:9f678da620a36c325592aa11d3106ed67441c8d2df0a0ff3dea2c259a245bf7f"
 
 [[change]]
 change = "endpoint-added"
@@ -12,7 +12,7 @@ route = "/api/key/v3/query"
 file = "data/api/server-server/keys_query_v3.yaml"
 operation_json = '''
 {
-  "description": "Query for keys from multiple servers in a batch format. The receiving\n(notary) server must sign the keys returned by the queried servers.\n\nUnlike [`POST /_matrix/key/v2/query`](/server-server-api/#post_matrixkeyv2query),\nthis endpoint is authenticated and may be rate-limited.",
+  "description": "Query for keys from multiple servers in a batch format. The receiving\n(notary) server must sign the keys returned by the queried servers.\n\nUnlike [`POST /_matrix/key/v2/query`](/server-server-api/#post_matrixkeyv2query),\nthis endpoint is authenticated and may be rate-limited by the notary\nserver.\n\nThe notary server MAY rate-limit requests according to their\ncomplexity: for example, according to the number of requested keys which\nrequire contacting the origin server, rather than the number of\nrequests. Requests entirely served from the notary server's cache may\ntherefore be served more freely.\n\nNotary servers MAY reject requests which exceed the documented limits\non the number of server names or key IDs with\n`413 M_TOO_LARGE`. Requesting servers MUST NOT retry such a request\nunmodified, but MAY retry with a smaller request, for example by asking\nfor half as many keys, or by splitting the query into several requests.\n\nIf the notary server does not implement this endpoint, it responds with\n`404 M_UNRECOGNIZED`. Requesting servers SHOULD respond by retrying the\nsame query against [`POST /_matrix/key/v2/query`](/server-server-api/#post_matrixkeyv2query).",
   "operationId": "bulkPerspectivesKeyQueryV3",
   "requestBody": {
     "content": {
@@ -46,7 +46,7 @@ operation_json = '''
                 "description": "The server names to query.",
                 "type": "object"
               },
-              "description": "The query criteria. The outer `string` key on the object is the\nserver name (eg: `matrix.org`). The inner `string` key is the\nKey ID to query for the particular server. If no key IDs are given\nto be queried, the notary server should query for all keys. If no\nservers are given, the notary server must return an empty `server_keys`\narray in the response.\n\nThe notary server may return multiple keys regardless of the Key IDs\ngiven.\n\nRequesting servers MUST NOT ask for more than 4096 unique server\nnames, and MUST NOT ask for more than 16384 total key IDs in a\nsingle request.",
+              "description": "The query criteria. The outer `string` key on the object is the\nserver name (eg: `matrix.org`). The inner `string` key is the\nKey ID to query for the particular server. If no key IDs are given\nto be queried, the notary server should query for all keys. If no\nservers are given, the notary server must return an empty `server_keys`\narray in the response.\n\nThe notary server may return multiple keys regardless of the Key IDs\ngiven.\n\nRequesting servers MUST NOT ask for more than 4096 unique server\nnames (the keys of this object), and MUST NOT ask for more than\n16384 key IDs in total in a single request.",
               "maxProperties": 4096,
               "type": "object"
             }
@@ -247,7 +247,7 @@ operation_json = '''
           }
         }
       },
-      "description": "The request asked for too many server names or key IDs. A [standard\nerror response](/server-server-api/#standard-error-response) will be\nreturned with the `errcode` `M_TOO_LARGE`."
+      "description": "The request asked for more than 4096 unique server names or more\nthan 16384 key IDs in total. A [standard error\nresponse](/server-server-api/#standard-error-response) will be\nreturned with the `errcode` `M_TOO_LARGE`. The requesting server\nMUST NOT retry the request unmodified."
     },
     "429": {
       "content": {
@@ -324,11 +324,45 @@ operation_id = "bulkPerspectivesKeyQuery"
 pointer = "/deprecated"
 
 [[change]]
-change = "schema-changed"
-old_json = '"Query for keys from multiple servers in a batch format. The receiving (notary)\nserver must sign the keys returned by the queried servers."'
-new_json = '"Query for keys from multiple servers in a batch format. The receiving (notary)\nserver must sign the keys returned by the queried servers.\n\n{{% boxes/note %}}\nDeprecated in favour of\n[`POST /_matrix/key/v3/query`](/server-server-api/#post_matrixkeyv3query).\nNotary servers SHOULD continue to support this endpoint, but MAY apply\nmitigation techniques to prevent service overload.\n{{% /boxes/note %}}"'
+change = "schema-added"
+new_json = '''
+{
+  "content": {
+    "application/json": {
+      "examples": {
+        "response": {
+          "value": {
+            "errcode": "M_UNRECOGNIZED",
+            "error": "Unrecognized request"
+          }
+        }
+      },
+      "schema": {
+        "description": "A Matrix-level Error",
+        "properties": {
+          "errcode": {
+            "description": "An error code.",
+            "example": "M_UNKNOWN",
+            "type": "string"
+          },
+          "error": {
+            "description": "A human-readable error message.",
+            "example": "An unknown error occurred",
+            "type": "string"
+          }
+        },
+        "required": [
+          "errcode"
+        ],
+        "title": "Error",
+        "type": "object"
+      }
+    }
+  },
+  "description": "The notary server does not implement the [v3 version of this\nendpoint](/server-server-api/#post_matrixkeyv3query). A [standard\nerror response](/server-server-api/#standard-error-response) will be\nreturned with the `errcode` `M_UNRECOGNIZED`. The requesting server\nshould retry the same query against the v3 endpoint."
+}'''
 
 [change.anchor]
 api = "server-server"
 operation_id = "bulkPerspectivesKeyQuery"
-pointer = "/description"
+pointer = "/responses/404"

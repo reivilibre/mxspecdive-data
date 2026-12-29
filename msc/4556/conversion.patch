@@ -1,8 +1,8 @@
 diff --git a/data/api/server-server/keys_query.yaml b/data/api/server-server/keys_query.yaml
-index 02d31568..d356ba90 100644
+index 02d3156..9379f56 100644
 --- a/data/api/server-server/keys_query.yaml
 +++ b/data/api/server-server/keys_query.yaml
-@@ -54,10 +54,18 @@ paths:
+@@ -54,6 +54,7 @@ paths:
                  $ref: definitions/keys_query_response.yaml
    /query:
      post:
@@ -10,23 +10,37 @@ index 02d31568..d356ba90 100644
        summary: Query for several server's keys
        description: |-
          Query for keys from multiple servers in a batch format. The receiving (notary)
-         server must sign the keys returned by the queried servers.
-+
-+        {{% boxes/note %}}
-+        Deprecated in favour of
-+        [`POST /_matrix/key/v3/query`](/server-server-api/#post_matrixkeyv3query).
-+        Notary servers SHOULD continue to support this endpoint, but MAY apply
-+        mitigation techniques to prevent service overload.
-+        {{% /boxes/note %}}
-       operationId: bulkPerspectivesKeyQuery
-       requestBody:
-         content:
+@@ -116,6 +117,24 @@ paths:
+             application/json:
+               schema:
+                 $ref: definitions/keys_query_response.yaml
++        "404":
++          description: |-
++            The notary server does not implement the [v3 version of this
++            endpoint](/server-server-api/#post_matrixkeyv3query). A [standard
++            error response](/server-server-api/#standard-error-response) will be
++            returned with the `errcode` `M_UNRECOGNIZED`. The requesting server
++            should retry the same query against the v3 endpoint.
++          content:
++            application/json:
++              schema:
++                # XXX: We should move error definitions into a more generic place.
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_UNRECOGNIZED",
++                    "error": "Unrecognized request"
++                  }
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
 diff --git a/data/api/server-server/keys_query_v3.yaml b/data/api/server-server/keys_query_v3.yaml
 new file mode 100644
-index 00000000..5d3ae5d1
+index 0000000..37b7e03
 --- /dev/null
 +++ b/data/api/server-server/keys_query_v3.yaml
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,153 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -53,7 +67,24 @@ index 00000000..5d3ae5d1
 +        (notary) server must sign the keys returned by the queried servers.
 +
 +        Unlike [`POST /_matrix/key/v2/query`](/server-server-api/#post_matrixkeyv2query),
-+        this endpoint is authenticated and may be rate-limited.
++        this endpoint is authenticated and may be rate-limited by the notary
++        server.
++
++        The notary server MAY rate-limit requests according to their
++        complexity: for example, according to the number of requested keys which
++        require contacting the origin server, rather than the number of
++        requests. Requests entirely served from the notary server's cache may
++        therefore be served more freely.
++
++        Notary servers MAY reject requests which exceed the documented limits
++        on the number of server names or key IDs with
++        `413 M_TOO_LARGE`. Requesting servers MUST NOT retry such a request
++        unmodified, but MAY retry with a smaller request, for example by asking
++        for half as many keys, or by splitting the query into several requests.
++
++        If the notary server does not implement this endpoint, it responds with
++        `404 M_UNRECOGNIZED`. Requesting servers SHOULD respond by retrying the
++        same query against [`POST /_matrix/key/v2/query`](/server-server-api/#post_matrixkeyv2query).
 +      operationId: bulkPerspectivesKeyQueryV3
 +      security:
 +        - signedRequest: []
@@ -86,8 +117,8 @@ index 00000000..5d3ae5d1
 +                    given.
 +
 +                    Requesting servers MUST NOT ask for more than 4096 unique server
-+                    names, and MUST NOT ask for more than 16384 total key IDs in a
-+                    single request.
++                    names (the keys of this object), and MUST NOT ask for more than
++                    16384 key IDs in total in a single request.
 +                  maxProperties: 4096
 +                  additionalProperties:
 +                    type: object
@@ -121,9 +152,11 @@ index 00000000..5d3ae5d1
 +                $ref: definitions/keys_query_response.yaml
 +        "413":
 +          description: |-
-+            The request asked for too many server names or key IDs. A [standard
-+            error response](/server-server-api/#standard-error-response) will be
-+            returned with the `errcode` `M_TOO_LARGE`.
++            The request asked for more than 4096 unique server names or more
++            than 16384 key IDs in total. A [standard error
++            response](/server-server-api/#standard-error-response) will be
++            returned with the `errcode` `M_TOO_LARGE`. The requesting server
++            MUST NOT retry the request unmodified.
 +          content:
 +            application/json:
 +              schema:
