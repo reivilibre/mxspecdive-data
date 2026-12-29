@@ -1,8 +1,8 @@
 diff --git a/data/api/client-server/definitions/client_event_without_room_id.yaml b/data/api/client-server/definitions/client_event_without_room_id.yaml
-index 37c7a065..a02c7f5d 100644
+index 37c7a06..ee2ac2e 100644
 --- a/data/api/client-server/definitions/client_event_without_room_id.yaml
 +++ b/data/api/client-server/definitions/client_event_without_room_id.yaml
-@@ -203,3 +203,24 @@ properties:
+@@ -203,3 +203,28 @@ properties:
          maximum: 3600000
          example: 258113
          x-addedInMatrixVersion: "1.20"
@@ -11,16 +11,20 @@ index 37c7a065..a02c7f5d 100644
 +          The bundled aggregations for this event, keyed by relationship type. Only
 +          events which have related events are included.
 +        type: object
++        title: BundledAggregations
 +        properties:
 +          m.thread.name:
 +            description: |-
 +              The current name of the thread rooted at this event, if it has one.
-+            title: ThreadNameAggregation
++
++              Only included when the root has at least one valid naming event
++              (see [Thread names](/client-server-api/#thread-names)).
 +            type: object
++            title: ThreadNameAggregation
 +            properties:
 +              latest_event:
 +                description: |-
-+                  The most recent valid [thread naming event](/client-server-api/#thread-names)
++                  The most recent valid [thread naming event](/client-server-api/#mthreadname)
 +                  relating to this event, in event-graph order. In encrypted rooms this
 +                  is an `m.room.encrypted` event.
 +                type: object
@@ -28,7 +32,7 @@ index 37c7a065..a02c7f5d 100644
 +            required:
 +              - latest_event
 diff --git a/data/event-schemas/examples/m.room.power_levels.yaml b/data/event-schemas/examples/m.room.power_levels.yaml
-index ad741e88..41df7f38 100644
+index ad741e8..41df7f3 100644
 --- a/data/event-schemas/examples/m.room.power_levels.yaml
 +++ b/data/event-schemas/examples/m.room.power_levels.yaml
 @@ -13,6 +13,7 @@
@@ -41,7 +45,7 @@ index ad741e88..41df7f38 100644
      },
 diff --git a/data/event-schemas/examples/m.thread.name.yaml b/data/event-schemas/examples/m.thread.name.yaml
 new file mode 100644
-index 00000000..bea62c00
+index 0000000..bea62c0
 --- /dev/null
 +++ b/data/event-schemas/examples/m.thread.name.yaml
 @@ -0,0 +1,11 @@
@@ -57,25 +61,26 @@ index 00000000..bea62c00
 +  }
 +}
 diff --git a/data/event-schemas/schema/m.room.power_levels.yaml b/data/event-schemas/schema/m.room.power_levels.yaml
-index 22a6aa06..db22fcde 100644
+index 22a6aa0..3645da0 100644
 --- a/data/event-schemas/schema/m.room.power_levels.yaml
 +++ b/data/event-schemas/schema/m.room.power_levels.yaml
-@@ -86,6 +86,9 @@ properties:
+@@ -86,6 +86,10 @@ properties:
              The default level required to send state events. Can be overridden
              by the `events` key. Defaults to 50 if unspecified.
          type: integer
 +      thread_name:
-+        description: The level required to name a thread. Defaults to 50 if unspecified.
++        description: |-
++          The level required to name a thread. Defaults to 50 if unspecified.
 +        type: integer
        users:
          patternProperties:
            "^@":
 diff --git a/data/event-schemas/schema/m.thread.name.yaml b/data/event-schemas/schema/m.thread.name.yaml
 new file mode 100644
-index 00000000..c7509c74
+index 0000000..6c70024
 --- /dev/null
 +++ b/data/event-schemas/schema/m.thread.name.yaml
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,66 @@
 +---
 +$schema: https://json-schema.org/draft/2020-12/schema
 +
@@ -86,10 +91,27 @@ index 00000000..c7509c74
 +
 +  Unlike most other events, `m.thread.name` relates to the thread's root event
 +  using a `rel_type` of `m.thread.name` rather than `m.thread`, so it is not a
-+  reply and does not count as part of the thread.
++  reply and does not count as part of the thread. It does not bump the thread's
++  reply count or latest event, and does not affect thread read receipts or
++  unread counts.
 +
-+  In encrypted rooms the name is encrypted, but the `m.relates_to` property
-+  stays unencrypted so servers can validate and bundle the event.
++  The event has no `body` fallback on purpose: a rename is metadata, not a
++  message, and clients that do not understand it should show nothing rather than
++  a line of text.
++
++  A name is normalised by trimming leading and trailing whitespace; whitespace
++  within the name is kept as sent. Clients SHOULD limit names to 100 characters
++  and MAY truncate longer names when displaying them. An empty name clears the
++  name. A name that is empty after normalisation, or a `name` that is missing or
++  not a string, means the thread has no name.
++
++  A naming event is valid if its sender is either the sender of the thread root
++  or a user whose power level is at least the `thread_name` level. Invalid
++  naming events MUST be ignored.
++
++  In encrypted rooms the name is encrypted, while the `m.relates_to` property
++  stays unencrypted so servers can validate and bundle the event. An
++  `m.relates_to` inside the encrypted payload is ignored.
 +type: object
 +properties:
 +  content:
