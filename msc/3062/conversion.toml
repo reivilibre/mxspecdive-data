@@ -1,150 +1,90 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:e89ee42e2cb2c0f7c1374522de21823eada16e615c12bc5451f65e2627a93cfd"
+patch_hash = "sha256:995bff270746131dcedf0cc94b25f62b08581695b15f342f58677b11064054c5"
 alias = []
 notes = [
-    "The MSC adds no new endpoints and no new top-level event types. `m.bot_verification.v1` is a variant of `m.key.verification.start`, added as `data/event-schemas/schema/m.key.verification.start$m.bot_verification.v1.yaml` with a matching example. The `url` property is marked as required and given `format: uri`; JSON Schema cannot require the HTTPS scheme.",
-    "The HTTPS POST from the human's client to the bot's URL is a client-to-third-party exchange, so it is described in a block rather than as a client-server endpoint.",
-    "The MSC does not specify what the client does after opening the URL in the `Location` header of a `303` response, or what it does on a `404` or `400` response, nor the media type of the HTTPS request and response. Those gaps are left as they are.",
-    "The MSC gives an unstable name only for the method (`org.matrix.msc3062.bot_verification`); it names no unstable fields or events.",
+    "The MSC adds a new verification method `m.bot_verification.v1` (unstable name `org.matrix.msc3062.bot_verification`). It does not add any fields or endpoints: it only requires clients to advertise the method in the `methods` arrays of `m.key.verification.request` and `m.key.verification.ready`, which already accept arbitrary strings. The only schema change is a new `m.key.verification.start` variant for this method, in the same form as the existing `m.key.verification.start$m.sas.v1.yaml` and `m.key.verification.start$m.reciprocate.v1.yaml`, plus its example.",
+    "The HTTPS exchange between the human's client and the bot's verification server (the POST body with `transaction_id`, `nonce`, `from_device` and `keys`, the `200`/`400`/`404`/`303` response codes and the `303` `Location` redirect) is an interaction with an external service, not a Matrix API, so it is described in a block rather than as an OpenAPI endpoint. The MSC does not define the response body for those status codes, so none is given.",
+    "The MAC calculation for this method is prose-only (HKDF with the nonce as salt, `MATRIX_KEY_VERIFICATION_MAC|…` info string, and the `m.key_mismatch` cancel behaviour); the MSC adds no new fields or codes to `m.key.verification.mac` or `m.key.verification.cancel`, so those schemas are unchanged.",
+    "The MSC gives no unstable names for the new `url` property (only the unstable method name), so there are no `[[unstable]]` field entries. The new variant is an existing event type (`m.key.verification.start`), so it has no `[[unstable]]` entry for the event type itself.",
+    "The MSC only says that the bot must respond with an HTTPS `url`; the `url` property is declared with format `uri` following the existing convention, and the HTTPS requirement is stated in the block.",
+    "The MSC is silent on how the human's client locates the server that serves the `keys` map, how the nonce is encoded, and whether `keys` includes the bot's keys or only the human's; these gaps are not filled in.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T13:00:41Z"
+generated_at = "2026-12-29T11:42:13Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:d5c150f3dbd1169157a22536152b0ff78cf811cdf3eaa305a28878546d42690a"
-prompt = "sha256:ef74d29cb7c71f80c0b59c0c5f836a4deafc00316b37d3b387c2a55b0bd02dd1"
-
-[[unstable]]
-unstable = "org.matrix.msc3062.bot_verification"
-
-[unstable.anchor]
-event = "m.key.verification.start$m.bot_verification.v1"
-pointer = "/properties/content/properties/method/enum/0"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
 
 [[event_kind]]
 event = "m.key.verification.start$m.bot_verification.v1"
-kind = "to-device"
+kind = "message"
 
 [[block]]
 text = """
-The verification method `m.bot_verification.v1` verifies a bot's keys to a
-human using HTTPS. The human initiates the verification, and the bot responds
-with `m.key.verification.ready` followed immediately by
-`m.key.verification.start`, rather than the human selecting a method."""
+The `m.bot_verification.v1` verification method lets a human verify a bot's keys
+over HTTPS rather than in person. The human initiates the verification by sending
+an `m.key.verification.request` that includes `m.bot_verification.v1` in its
+`methods` property. The bot responds with an `m.key.verification.ready` event
+offering `m.bot_verification.v1` as the only method, and then immediately sends
+an `m.key.verification.start` event with `m.bot_verification.v1` as the `method`
+and a `url` property giving the HTTPS URL that can be used to verify the bot.
+
+The human's client displays the URL so that the human can confirm it looks
+legitimate, for example that it belongs to a domain the human trusts to be
+associated with the bot's operators. If the human accepts the URL, the client
+sends a `POST` request to it with a JSON body containing:
+
+-   `transaction_id`: the transaction ID from the `m.key.verification.start`
+    event.
+-   `nonce`: a random nonce.
+-   `from_device`: the device ID of the human's device.
+-   `keys`: a map of key ID to public key for each key the client wants to
+    attest to.
+
+The server responds with an HTTP status code of:
+
+-   `200` if the keys match the expected values.
+-   `404` if the `transaction_id` is unknown.
+-   `400` if the keys do not match the expected values.
+-   `303` if the server wants the human to perform additional steps to verify
+    their identity, with the `Location` header pointing to a URL that the
+    human's client opens in a browser. The bot should ensure that the identity
+    established this way matches the expected identity, or record that the
+    identity is associated with the human's Matrix ID.
+
+On success, the bot sends a `m.key.verification.mac` message in the same format
+as for SAS verification, with the MAC keys derived using HKDF with the `nonce`
+given in the HTTPS request as the salt and an info parameter composed by
+concatenating the string `MATRIX_KEY_VERIFICATION_MAC` followed by `|`, the
+Matrix ID of the human followed by `|`, the device ID of the human followed by
+`|`, the Matrix ID of the bot followed by `|`, the `transaction_id` followed by
+`|`, and the key ID of the key being MAC-ed, or `KEY_IDS` if the item being
+MAC-ed is the list of key IDs. The bot also sends a `m.key.verification.done`
+message.
+
+The human's client calculates the MAC keys and verifies that the MACs for the
+keys given in the `m.key.verification.mac` message match the expected values.
+If they do, it marks the keys as verified and sends a `m.key.verification.done`
+message. Otherwise, the client displays an error to the human and sends a
+`m.key.verification.cancel` message with `m.key_mismatch` as the `reason`."""
 
 [block.anchor]
 kind = "text"
 document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
 heading = "key-verification-framework"
 prefix = """
-rification. When Alice or Bob
-  """
-exact = "selects a verification method, their device begins the verification by"
-suffix = """
-
-  sending an [`m.key.verificati"""
-start = 26374
-
-[[block]]
-text = """
-##### Bot verification
-
-With the `m.bot_verification.v1` method, a human can verify the keys of a bot
-over HTTPS: it is not practical to meet a bot in person. The human's client
-advertises support for the method by using the name `m.bot_verification.v1`
-in the `methods` field of `m.key.verification.request`, and the bot does the
-same in `m.key.verification.ready`, offering `m.bot_verification.v1` as the
-only method. Only the bot's keys are verified; the method does not verify the
-human to the bot, except through any additional steps described below.
-
-The process between the human and the bot is:
-
-1. The human sends the `m.key.verification.request` including
-   `m.bot_verification.v1` in its `methods`.
-
-2. The bot responds with `m.key.verification.ready` and immediately sends an
-   `m.key.verification.start` message with `method` set to
-   `m.bot_verification.v1` and a `url` property giving an HTTPS URL that can
-   be used to verify the bot.
-
-3. The human's client displays the URL to the human, so that the human can
-   check that it looks legitimate, for example because it belongs to a domain
-   they trust to be associated with the bot's operators. If the human accepts
-   the URL, the client sends an HTTPS POST request to it with a JSON body
-   containing:
-
-   - `transaction_id`: the transaction ID from the
-     `m.key.verification.start` message.
-   - `nonce`: a random nonce.
-   - `from_device`: the device ID which the human is using.
-   - `keys`: a map of key ID to public key for each key that the client wants
-     to attest to.
-
-4. The server at the URL responds with an HTTP status code of:
-
-   - `200` if the keys match the expected values;
-   - `404` if the `transaction_id` is unknown;
-   - `400` if the keys do not match the expected values;
-   - `303` if the server wants the human to perform additional steps to
-     verify their identity, as described below.
-
-5. If the keys are accepted, the bot sends an `m.key.verification.mac`
-   message to the human's client, in the same format as for SAS verification.
-   The MAC keys are produced using HKDF with the salt equal to the `nonce`
-   given in the HTTPS request, and the `info` parameter is the concatenation
-   of the following items, each followed by `|`:
-
-   - the string `MATRIX_KEY_VERIFICATION_MAC`,
-   - the Matrix ID of the human,
-   - the device ID of the human,
-   - the Matrix ID of the bot,
-   - the `transaction_id`,
-   - the key ID of the key being MAC-ed, or the string `KEY_IDS` if the item
-     being MAC-ed is the list of key IDs.
-
-6. The bot sends an `m.key.verification.done` message.
-
-7. The human's client calculates the MAC keys and verifies that the MACs for
-   the keys in the `m.key.verification.mac` message match the expected
-   values. If they do, the client marks the keys as verified and sends an
-   `m.key.verification.done` message. Otherwise, the client displays an error
-   to the human and sends an `m.key.verification.cancel` message with
-   `m.key_mismatch` as the `reason`.
-
-###### Verifying the human
-
-The steps above let the human verify the bot, but not the bot verify the
-human. A bot can only verify a human if the human has an account that the bot
-can use, for example an account with the organisation that operates the bot.
-
-To do this, the bot's server responds to the HTTPS request with a status code
-of `303` and a `Location` header pointing to a URL. The human's client opens
-the URL in a browser so that the human can perform whatever steps are needed
-to verify their identity. The bot's server should check that the identity
-produced matches the expected identity, or record that it is associated with
-the human's Matrix ID.
-
-{{% event event="m.key.verification.start$m.bot_verification.v1" title="`m.key.verification.start` with `method: m.bot_verification.v1`" %}}
-
-Because this method verifies only the bot's keys, the `next_method` property
-of `m.key.verification.start` is not used."""
-
-[block.anchor]
-kind = "text"
-document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
-heading = "verification-messages-specific-to-qr-codes"
-prefix = """
- messages specific to QR codes
+rmed using
+to-device messages.
 
 """
-exact = '{{% event event="m.key.verification.start$m.reciprocate.v1" title="`m.key.verification.start` with `method: m.reciprocate.v1`" %}}'
+exact = "A key verification session is identified by an ID that is established by the"
 suffix = """
 
-
-#### Sharing keys between devi"""
-start = 67886
+first message sent in that sess"""
+start = 24845
