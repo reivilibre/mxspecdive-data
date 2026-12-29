@@ -1,6 +1,6 @@
 diff --git a/data/api/client-server/definitions/ephemeral_event_batch.yaml b/data/api/client-server/definitions/ephemeral_event_batch.yaml
 new file mode 100644
-index 00000000..7817ec06
+index 0000000..7817ec0
 --- /dev/null
 +++ b/data/api/client-server/definitions/ephemeral_event_batch.yaml
 @@ -0,0 +1,23 @@
@@ -29,10 +29,10 @@ index 00000000..7817ec06
 +title: EphemeralEventBatch
 diff --git a/data/api/client-server/definitions/ephemeral_room_event.yaml b/data/api/client-server/definitions/ephemeral_room_event.yaml
 new file mode 100644
-index 00000000..edfca440
+index 0000000..e8354dc
 --- /dev/null
 +++ b/data/api/client-server/definitions/ephemeral_room_event.yaml
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,41 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -50,7 +50,7 @@ index 00000000..edfca440
 +title: EphemeralRoomEvent
 +description: |-
 +  The format used for user-defined ephemeral events when they are returned from
-+  `/sync`.
++  `/sync`, including their `sender` and `origin_server_ts`.
 +type: object
 +properties:
 +  content:
@@ -74,14 +74,12 @@ index 00000000..edfca440
 +required:
 +  - type
 +  - content
-+  - sender
-+  - origin_server_ts
 diff --git a/data/api/client-server/ephemeral_events.yaml b/data/api/client-server/ephemeral_events.yaml
 new file mode 100644
-index 00000000..70280b78
+index 0000000..53b4605
 --- /dev/null
 +++ b/data/api/client-server/ephemeral_events.yaml
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,142 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -105,22 +103,25 @@ index 00000000..70280b78
 +      summary: Send an ephemeral event to the given room.
 +      description: |-
 +        This endpoint is used to send an ephemeral event, sometimes also called an
-+        ephemeral data unit (EDU), to a room. Ephemeral events are not recorded in the
-+        room's timeline or state and are delivered to clients through the `ephemeral`
-+        section of [sync](/client-server-api/#get_matrixclientv3sync) responses.
++        ephemeral data unit (EDU), with a user-defined event type to a room.
++        Ephemeral events are not recorded in the room's timeline or state, and
++        are delivered to clients through the `ephemeral` section of
++        [`/sync`](/client-server-api/#get_matrixclientv3sync) responses.
 +
-+        The body of the request SHOULD be the content object of the event; the fields
-+        in this object will vary depending on the type of event.
++        This endpoint acts in almost the same manner as
++        [`PUT /rooms/{roomId}/send/{eventType}/{txnId}`](/client-server-api/#put_matrixclientv3roomsroomidsendeventtypetxnid).
++        The body of the request should be the content object of the event; the
++        fields in this object will vary depending on the type of event.
 +
-+        Built-in ephemeral event types whose names start with `m.` MUST NOT be sent
-+        with this endpoint; they have their own endpoints instead. Attempting to send
-+        one results in a `400` response.
++        The server MUST reject requests to send an event type starting with `m.`,
++        as built-in event types have their own endpoints. The server MUST also check
++        that the user is a member of the room and has permission to send the event
++        type, as determined by the `ephemeral` and `ephemeral_default` properties
++        of the room's [`m.room.power_levels`](/client-server-api/#mroompower_levels)
++        event.
 +
-+        Servers MUST check that the user has permission to send the event type, as
-+        defined by the `ephemeral` and `ephemeral_default` properties of the room's
-+        [`m.room.power_levels`](/client-server-api/#mroompower_levels) event, and that
-+        the user is a member of the room. If either check fails, the server returns a
-+        `403` response.
++        Since ephemeral events have no event ID, the response is an empty JSON
++        object.
 +      operationId: sendEphemeralEvent
 +      security:
 +        - accessTokenBearer: []
@@ -181,7 +182,7 @@ index 00000000..70280b78
 +            The request is invalid. A [standard error response](/client-server-api/#standard-error-response)
 +            will be returned. As well as the normal common error codes, other reasons for rejection include:
 +
-+            - `M_UNKNOWN`: The event type is a built-in `m.` event type and so cannot be sent with this endpoint.
++            - `M_UNKNOWN`: The event type is a built-in `m.` event type and cannot be sent with this endpoint.
 +          content:
 +            application/json:
 +              schema:
@@ -222,7 +223,7 @@ index 00000000..70280b78
 +    accessTokenBearer:
 +      $ref: definitions/security.yaml#/accessTokenBearer
 diff --git a/data/api/client-server/sync.yaml b/data/api/client-server/sync.yaml
-index 9a38958d..ea209aa1 100644
+index 9a38958..ea209aa 100644
 --- a/data/api/client-server/sync.yaml
 +++ b/data/api/client-server/sync.yaml
 @@ -302,7 +302,7 @@ paths:
@@ -235,10 +236,10 @@ index 9a38958d..ea209aa1 100644
                                  title: Account Data
                                  type: object
 diff --git a/data/api/server-server/definitions/edu.yaml b/data/api/server-server/definitions/edu.yaml
-index 1680bd60..2fb12c0a 100644
+index 1680bd6..c933339 100644
 --- a/data/api/server-server/definitions/edu.yaml
 +++ b/data/api/server-server/definitions/edu.yaml
-@@ -23,4 +23,33 @@ properties:
+@@ -23,4 +23,25 @@ properties:
    content:
      type: object
      description: The content of the ephemeral message.
@@ -246,47 +247,56 @@ index 1680bd60..2fb12c0a 100644
 +    type: string
 +    format: mx-room-id
 +    pattern: "^!"
-+    description: |-
-+      The fully qualified ID of the room the event was sent in. Present for
-+      user-defined ephemeral events.
++    description: The fully qualified ID of the room the event was sent in.
 +    example: "!636q39766251:example.com"
 +  sender:
 +    type: string
 +    format: mx-user-id
 +    pattern: "^@"
-+    description: |-
-+      The fully qualified ID of the user that sent the event. Present for
-+      user-defined ephemeral events.
++    description: The fully qualified ID of the user that sent the event.
 +    example: "@printbot:example.com"
 +  origin:
 +    type: string
-+    description: |-
-+      The `server_name` of the homeserver that created this event. Present for
-+      user-defined ephemeral events.
++    description: The `server_name` of the homeserver that created this event.
 +    example: "example.com"
 +  origin_server_ts:
 +    type: integer
 +    format: int64
-+    description: |-
-+      Timestamp in milliseconds on the origin homeserver when this event was
-+      created. Present for user-defined ephemeral events.
++    description: Timestamp in milliseconds on the origin homeserver when this event was created.
 +    example: 1432735830211
  required: ['edu_type', 'content']
+diff --git a/data/api/server-server/transactions.yaml b/data/api/server-server/transactions.yaml
+index 4837755..0e94834 100644
+--- a/data/api/server-server/transactions.yaml
++++ b/data/api/server-server/transactions.yaml
+@@ -53,6 +53,10 @@ paths:
+                       description: |-
+                         List of ephemeral messages. May be omitted if there are no ephemeral
+                         messages to be sent. Must not include more than 100 EDUs.
++
++                        User-defined ephemeral events are sent as EDUs with their own
++                        `edu_type`, and additionally include the `room_id`, `sender`,
++                        `origin`, and `origin_server_ts` properties.
+                       items:
+                         $ref: definitions/edu_with_example.yaml
+               type: object
 diff --git a/data/event-schemas/schema/m.room.power_levels.yaml b/data/event-schemas/schema/m.room.power_levels.yaml
-index 22a6aa06..2a04e577 100644
+index 22a6aa0..227939b 100644
 --- a/data/event-schemas/schema/m.room.power_levels.yaml
 +++ b/data/event-schemas/schema/m.room.power_levels.yaml
-@@ -20,6 +20,9 @@ description: |-
+@@ -20,6 +20,11 @@ description: |-
    event. If the event type is not supplied, it defaults to `events_default`
    for message events and `state_default` for state events.
  
-+  The level required to send an ephemeral event is governed by `ephemeral`
-+  and `ephemeral_default` in the same way.
++  The level required to send an ephemeral event is governed in the same way
++  by `ephemeral` and `ephemeral_default`: if the event type is listed in
++  `ephemeral`, the user must have at least the level specified, and otherwise
++  the event requires the `ephemeral_default` level, which defaults to 50.
 +
    If there is no `state_default` in the `m.room.power_levels` event, or
    there is no `m.room.power_levels` event, the `state_default` is 50.
    If there is no `events_default` in the `m.room.power_levels` event,
-@@ -53,6 +56,20 @@ properties:
+@@ -53,6 +58,20 @@ properties:
        ban:
          description: The level required to ban a user. Defaults to 50 if unspecified.
          type: integer
@@ -295,7 +305,7 @@ index 22a6aa06..2a04e577 100644
 +          type: integer
 +        description: |-
 +          The level required to send specific ephemeral event types. This is a mapping from
-+          ephemeral event type to power level required. Defaults to an empty mapping if
++          ephemeral event type to the power level required. Defaults to an empty mapping if
 +          unspecified.
 +        title: Ephemeral event power levels
 +        type: object

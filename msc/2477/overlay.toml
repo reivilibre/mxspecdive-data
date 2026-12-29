@@ -1,6 +1,6 @@
 msc = 2477
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:37323259a6c73222d2f7c787ea241f4a1d747919eade80f59f64ed75a6731697"
+patch_hash = "sha256:5182caa9de914d64f812610b7704635c28844ea34a65413b4c1ec2a6688deab0"
 
 [[change]]
 change = "endpoint-added"
@@ -12,7 +12,7 @@ route = "/api/client/v1/rooms/_roomId_/ephemeral/_eventType_/_txnId_"
 file = "data/api/client-server/ephemeral_events.yaml"
 operation_json = '''
 {
-  "description": "This endpoint is used to send an ephemeral event, sometimes also called an\nephemeral data unit (EDU), to a room. Ephemeral events are not recorded in the\nroom's timeline or state and are delivered to clients through the `ephemeral`\nsection of [sync](/client-server-api/#get_matrixclientv3sync) responses.\n\nThe body of the request SHOULD be the content object of the event; the fields\nin this object will vary depending on the type of event.\n\nBuilt-in ephemeral event types whose names start with `m.` MUST NOT be sent\nwith this endpoint; they have their own endpoints instead. Attempting to send\none results in a `400` response.\n\nServers MUST check that the user has permission to send the event type, as\ndefined by the `ephemeral` and `ephemeral_default` properties of the room's\n[`m.room.power_levels`](/client-server-api/#mroompower_levels) event, and that\nthe user is a member of the room. If either check fails, the server returns a\n`403` response.",
+  "description": "This endpoint is used to send an ephemeral event, sometimes also called an\nephemeral data unit (EDU), with a user-defined event type to a room.\nEphemeral events are not recorded in the room's timeline or state, and\nare delivered to clients through the `ephemeral` section of\n[`/sync`](/client-server-api/#get_matrixclientv3sync) responses.\n\nThis endpoint acts in almost the same manner as\n[`PUT /rooms/{roomId}/send/{eventType}/{txnId}`](/client-server-api/#put_matrixclientv3roomsroomidsendeventtypetxnid).\nThe body of the request should be the content object of the event; the\nfields in this object will vary depending on the type of event.\n\nThe server MUST reject requests to send an event type starting with `m.`,\nas built-in event types have their own endpoints. The server MUST also check\nthat the user is a member of the room and has permission to send the event\ntype, as determined by the `ephemeral` and `ephemeral_default` properties\nof the room's [`m.room.power_levels`](/client-server-api/#mroompower_levels)\nevent.\n\nSince ephemeral events have no event ID, the response is an empty JSON\nobject.",
   "operationId": "sendEphemeralEvent",
   "parameters": [
     {
@@ -112,7 +112,7 @@ operation_json = '''
           }
         }
       },
-      "description": "The request is invalid. A [standard error response](/client-server-api/#standard-error-response)\nwill be returned. As well as the normal common error codes, other reasons for rejection include:\n\n- `M_UNKNOWN`: The event type is a built-in `m.` event type and so cannot be sent with this endpoint."
+      "description": "The request is invalid. A [standard error response](/client-server-api/#standard-error-response)\nwill be returned. As well as the normal common error codes, other reasons for rejection include:\n\n- `M_UNKNOWN`: The event type is a built-in `m.` event type and cannot be sent with this endpoint."
     },
     "403": {
       "content": {
@@ -253,7 +253,7 @@ new_json = '''
     "type": "object"
   },
   {
-    "description": "The format used for user-defined ephemeral events when they are returned from\n`/sync`.",
+    "description": "The format used for user-defined ephemeral events when they are returned from\n`/sync`, including their `sender` and `origin_server_ts`.",
     "properties": {
       "content": {
         "description": "The content of the ephemeral event.",
@@ -279,9 +279,7 @@ new_json = '''
     },
     "required": [
       "type",
-      "content",
-      "sender",
-      "origin_server_ts"
+      "content"
     ],
     "title": "EphemeralRoomEvent",
     "type": "object"
@@ -363,13 +361,23 @@ operation_id = "sync"
 pointer = "/responses/200/content/application~1json/schema/properties/rooms/properties/join/patternProperties/^!/properties/ephemeral/allOf/0/title"
 
 [[change]]
+change = "schema-changed"
+old_json = '"List of ephemeral messages. May be omitted if there are no ephemeral\nmessages to be sent. Must not include more than 100 EDUs."'
+new_json = '"List of ephemeral messages. May be omitted if there are no ephemeral\nmessages to be sent. Must not include more than 100 EDUs.\n\nUser-defined ephemeral events are sent as EDUs with their own\n`edu_type`, and additionally include the `room_id`, `sender`,\n`origin`, and `origin_server_ts` properties."'
+
+[change.anchor]
+api = "server-server"
+operation_id = "sendTransaction"
+pointer = "/requestBody/content/application~1json/schema/allOf/1/properties/edus/description"
+
+[[change]]
 change = "schema-added"
-new_json = '''
+new_json = """
 {
-  "description": "The `server_name` of the homeserver that created this event. Present for\nuser-defined ephemeral events.",
+  "description": "The `server_name` of the homeserver that created this event.",
   "example": "example.com",
   "type": "string"
-}'''
+}"""
 
 [change.anchor]
 api = "server-server"
@@ -378,13 +386,13 @@ pointer = "/requestBody/content/application~1json/schema/allOf/1/properties/edus
 
 [[change]]
 change = "schema-added"
-new_json = '''
+new_json = """
 {
-  "description": "Timestamp in milliseconds on the origin homeserver when this event was\ncreated. Present for user-defined ephemeral events.",
+  "description": "Timestamp in milliseconds on the origin homeserver when this event was created.",
   "example": 1432735830211,
   "format": "int64",
   "type": "integer"
-}'''
+}"""
 
 [change.anchor]
 api = "server-server"
@@ -393,14 +401,14 @@ pointer = "/requestBody/content/application~1json/schema/allOf/1/properties/edus
 
 [[change]]
 change = "schema-added"
-new_json = '''
+new_json = """
 {
-  "description": "The fully qualified ID of the room the event was sent in. Present for\nuser-defined ephemeral events.",
+  "description": "The fully qualified ID of the room the event was sent in.",
   "example": "!636q39766251:example.com",
   "format": "mx-room-id",
   "pattern": "^!",
   "type": "string"
-}'''
+}"""
 
 [change.anchor]
 api = "server-server"
@@ -409,14 +417,14 @@ pointer = "/requestBody/content/application~1json/schema/allOf/1/properties/edus
 
 [[change]]
 change = "schema-added"
-new_json = '''
+new_json = """
 {
-  "description": "The fully qualified ID of the user that sent the event. Present for\nuser-defined ephemeral events.",
+  "description": "The fully qualified ID of the user that sent the event.",
   "example": "@printbot:example.com",
   "format": "mx-user-id",
   "pattern": "^@",
   "type": "string"
-}'''
+}"""
 
 [change.anchor]
 api = "server-server"
@@ -426,7 +434,7 @@ pointer = "/requestBody/content/application~1json/schema/allOf/1/properties/edus
 [[change]]
 change = "schema-changed"
 old_json = '''"This event specifies the minimum level a user must have in order to perform a\ncertain action. It also specifies the levels of each user in the room.\n\nIf a `user_id` is in the `users` list, then that `user_id` has the\nassociated power level. Otherwise they have the default level\n`users_default`. If `users_default` is not supplied, it is assumed to be\n0. If the room contains no `m.room.power_levels` event, the room's creator has\na power level of 100, and all other users have a power level of 0.\n\nExcept for membership events and redactions, the level required to\nsend a certain event is governed purely by `events`, `state_default`\nand `events_default`. If an event type is specified in `events`, then\nthe user must have at least the level specified in order to send that\nevent. If the event type is not supplied, it defaults to `events_default`\nfor message events and `state_default` for state events.\n\nIf there is no `state_default` in the `m.room.power_levels` event, or\nthere is no `m.room.power_levels` event, the `state_default` is 50.\nIf there is no `events_default` in the `m.room.power_levels` event,\nor there is no `m.room.power_levels` event, the `events_default` is 0.\n\nMembership events are not subject to `events`, `events_default`, or\n`state_default`. Instead, the power level required to invite a user\nto the room, kick a user from the room, or ban a user from the room\nis defined by `invite`, `kick`, and `ban`, respectively. The levels\nfor `kick` and `ban` default to 50 if they are not specified in the\n`m.room.power_levels` event, or if the room contains no\n`m.room.power_levels` event. `invite` defaults to 0 in either case.\nOther membership values are handled during event authorisation. See\nthe authorisation rules in [room versions](/rooms) for further details.\n\nFor redactions of a user's own events, the required power level is\ndetermined by the `m.room.redaction` event power level, as per `events`\nand `events_default`. The power level required to redact an event sent\nby another user is _additionally_ governed by `redact`. The level for\n`redact` defaults to 50 if it is not specified in the `m.room.power_levels`\nevent, or if the room contains no `m.room.power_levels` event.\n\n**Note:**\n\nThe allowed range for power level values is `[-(2**53)+1, (2**53)-1]`,\nas required by the [Canonical JSON specification](/appendices/#canonical-json)."'''
-new_json = '''"This event specifies the minimum level a user must have in order to perform a\ncertain action. It also specifies the levels of each user in the room.\n\nIf a `user_id` is in the `users` list, then that `user_id` has the\nassociated power level. Otherwise they have the default level\n`users_default`. If `users_default` is not supplied, it is assumed to be\n0. If the room contains no `m.room.power_levels` event, the room's creator has\na power level of 100, and all other users have a power level of 0.\n\nExcept for membership events and redactions, the level required to\nsend a certain event is governed purely by `events`, `state_default`\nand `events_default`. If an event type is specified in `events`, then\nthe user must have at least the level specified in order to send that\nevent. If the event type is not supplied, it defaults to `events_default`\nfor message events and `state_default` for state events.\n\nThe level required to send an ephemeral event is governed by `ephemeral`\nand `ephemeral_default` in the same way.\n\nIf there is no `state_default` in the `m.room.power_levels` event, or\nthere is no `m.room.power_levels` event, the `state_default` is 50.\nIf there is no `events_default` in the `m.room.power_levels` event,\nor there is no `m.room.power_levels` event, the `events_default` is 0.\n\nMembership events are not subject to `events`, `events_default`, or\n`state_default`. Instead, the power level required to invite a user\nto the room, kick a user from the room, or ban a user from the room\nis defined by `invite`, `kick`, and `ban`, respectively. The levels\nfor `kick` and `ban` default to 50 if they are not specified in the\n`m.room.power_levels` event, or if the room contains no\n`m.room.power_levels` event. `invite` defaults to 0 in either case.\nOther membership values are handled during event authorisation. See\nthe authorisation rules in [room versions](/rooms) for further details.\n\nFor redactions of a user's own events, the required power level is\ndetermined by the `m.room.redaction` event power level, as per `events`\nand `events_default`. The power level required to redact an event sent\nby another user is _additionally_ governed by `redact`. The level for\n`redact` defaults to 50 if it is not specified in the `m.room.power_levels`\nevent, or if the room contains no `m.room.power_levels` event.\n\n**Note:**\n\nThe allowed range for power level values is `[-(2**53)+1, (2**53)-1]`,\nas required by the [Canonical JSON specification](/appendices/#canonical-json)."'''
+new_json = '''"This event specifies the minimum level a user must have in order to perform a\ncertain action. It also specifies the levels of each user in the room.\n\nIf a `user_id` is in the `users` list, then that `user_id` has the\nassociated power level. Otherwise they have the default level\n`users_default`. If `users_default` is not supplied, it is assumed to be\n0. If the room contains no `m.room.power_levels` event, the room's creator has\na power level of 100, and all other users have a power level of 0.\n\nExcept for membership events and redactions, the level required to\nsend a certain event is governed purely by `events`, `state_default`\nand `events_default`. If an event type is specified in `events`, then\nthe user must have at least the level specified in order to send that\nevent. If the event type is not supplied, it defaults to `events_default`\nfor message events and `state_default` for state events.\n\nThe level required to send an ephemeral event is governed in the same way\nby `ephemeral` and `ephemeral_default`: if the event type is listed in\n`ephemeral`, the user must have at least the level specified, and otherwise\nthe event requires the `ephemeral_default` level, which defaults to 50.\n\nIf there is no `state_default` in the `m.room.power_levels` event, or\nthere is no `m.room.power_levels` event, the `state_default` is 50.\nIf there is no `events_default` in the `m.room.power_levels` event,\nor there is no `m.room.power_levels` event, the `events_default` is 0.\n\nMembership events are not subject to `events`, `events_default`, or\n`state_default`. Instead, the power level required to invite a user\nto the room, kick a user from the room, or ban a user from the room\nis defined by `invite`, `kick`, and `ban`, respectively. The levels\nfor `kick` and `ban` default to 50 if they are not specified in the\n`m.room.power_levels` event, or if the room contains no\n`m.room.power_levels` event. `invite` defaults to 0 in either case.\nOther membership values are handled during event authorisation. See\nthe authorisation rules in [room versions](/rooms) for further details.\n\nFor redactions of a user's own events, the required power level is\ndetermined by the `m.room.redaction` event power level, as per `events`\nand `events_default`. The power level required to redact an event sent\nby another user is _additionally_ governed by `redact`. The level for\n`redact` defaults to 50 if it is not specified in the `m.room.power_levels`\nevent, or if the room contains no `m.room.power_levels` event.\n\n**Note:**\n\nThe allowed range for power level values is `[-(2**53)+1, (2**53)-1]`,\nas required by the [Canonical JSON specification](/appendices/#canonical-json)."'''
 
 [change.anchor]
 event = "m.room.power_levels"
@@ -439,7 +447,7 @@ new_json = '''
   "additionalProperties": {
     "type": "integer"
   },
-  "description": "The level required to send specific ephemeral event types. This is a mapping from\nephemeral event type to power level required. Defaults to an empty mapping if\nunspecified.",
+  "description": "The level required to send specific ephemeral event types. This is a mapping from\nephemeral event type to the power level required. Defaults to an empty mapping if\nunspecified.",
   "title": "Ephemeral event power levels",
   "type": "object"
 }'''
