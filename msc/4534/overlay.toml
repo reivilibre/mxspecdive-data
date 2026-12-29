@@ -1,6 +1,6 @@
 msc = 4534
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:7c614f932b282bf7e01fa5cf714b9eb0d8765a3d3e5879093cda2bf978353ad8"
+patch_hash = "sha256:2aa54c6d5caaa168bd32c8d8d9bdc91d4553bc62a398e3ecab555687a5772bec"
 
 [[change]]
 change = "event-added"
@@ -191,15 +191,15 @@ schema_json = '''
       "type": "object"
     }
   ],
-  "description": "The rules of the room, along with an optional indication of whether users\nmust accept them before participating in the room.\n\nIf the room has no `m.room.rules` event, or if the `rules` key is absent,\nthe room has no rules.\n\nClients SHOULD show `m.room.rules` events in the timeline, with a message\nalong the lines of \"Alice updated the room's rules (_view_).\"\n\nClients SHOULD increment the `version` field when saving changes to the\nrules, even if `require_acceptance` is `false`. Clients MAY offer an option\nto skip incrementing `version`, to keep users from being notified about\nminor edits.\n\nWhen deleting the rules by removing the `rules` key, clients MUST retain the\n`version` field to ensure users are notified if the rules are reinstated in\nthe future. Clients do not need to increment the `version` field when\nremoving the rules, but MUST do so when reinstating them.\n\nThe redaction algorithm is not modified to preserve the `version` field, so\nclients SHOULD NOT redact `m.room.rules` state events.",
+  "description": "The rules of the room, along with an optional indication of whether users\nmust accept them before participating in the room.\n\nIf the room has no `m.room.rules` event, or if the `rules` key is absent,\nthe room has no rules and clients should behave as if no `m.room.rules`\nevent exists.\n\nClients SHOULD show `m.room.rules` events in the timeline, with a message\nalong the lines of \"Alice updated the room's rules (_view_).\"\n\nWhen a client receives a new `m.room.rules` state event, including upon\njoining a room, it MUST check whether `require_acceptance` is `true`. If so,\nit MUST check the `last_accepted_version` of the room's\n[`m.room.rules.accepted`](#mroomrulesaccepted) room account data event. If\nthat account data event is not set, or `last_accepted_version` is less than\nthe `version` of the newly received state event, the client MUST show the\n`rules` content of the state event in an appropriate UI element, such as a\nmodal dialog. To dismiss this dialog, the user MUST either indicate that\nthey have read and understood the rules, or leave the room entirely.\n\nClients MAY allow the user to switch to another room without accepting the\nrules and return later, but in all cases clients MUST NOT allow the user to\ninteract meaningfully with the room, with the exception of leaving the room,\nuntil the user indicates that they have read and understood the rules, until\nan updated `m.room.rules.accepted` account data event is received over sync,\nor until the `m.room.rules` event is changed to delegate to a room where\nthey have already accepted the rules.\n\nOnce the user indicates that they have read and understood the rules, the\nclient MUST set the `last_accepted_version` field of the\n`m.room.rules.accepted` room account data to the `version` of the newly\nreceived state event, and allow the user to begin participating in the room\nnormally.\n\nClients SHOULD increment the `version` field when saving changes to the\nrules, even if `require_acceptance` is `false`. Clients MAY offer an option\nto skip incrementing `version`, to keep users from being notified about\nminor edits.\n\nWhen deleting the rules by removing the `rules` key, clients MUST retain the\n`version` field to ensure users are notified if the rules are reinstated in\nthe future. Clients do not need to increment the `version` field when\nremoving the rules, but MUST do so when reinstating them.\n\nThe redaction algorithm is not modified to preserve the `version` field, so\nclients SHOULD NOT redact `m.room.rules` state events.\n\nIf `delegate_to.room` is set to a room ID and the user is joined to that\nroom, clients MUST use that room's `m.room.rules` state event and\n`m.room.rules.accepted` account data event instead of the current room's.\nOtherwise, if the field is unset, or the user is not joined to the room,\nthe current room's data should be used as normal.\n\nClients that provide a UI for editing rules SHOULD clearly indicate, for\nrooms with delegation enabled, that the delegated room's rules may be shown\nto users instead of the room's own rules, and SHOULD automatically copy a\nroom's rules to all known rooms that delegate to it when its rules are\nupdated, to avoid them diverging undesirably.\n\nClients SHOULD use a room's parent spaces as suggested or autofill options\nwhen choosing a room to delegate to. Clients MAY automatically send an\n`m.room.rules` state event delegating to the parent room when a user creates\na new room in a space.",
   "properties": {
     "content": {
       "properties": {
         "delegate_to": {
-          "description": "An object specifying another room whose rules should be used instead\nof this room's. If not present, delegation is disabled.",
+          "description": "An object specifying a room whose rules should be used instead of\nthis room's. If not present, delegation is disabled.",
           "properties": {
             "room": {
-              "description": "A room ID to delegate rules to. If the user is joined to this\nroom, clients MUST use that room's `m.room.rules` state event and\n`m.room.rules.accepted` account data event instead of the current\nroom's; otherwise the current room's data should be used as\nnormal.",
+              "description": "The room ID to delegate rules to. If the user is joined to this\nroom, clients MUST use that room's `m.room.rules` state event and\n`m.room.rules.accepted` account data event instead of the current\nroom's; otherwise the current room's data should be used as\nnormal.",
               "format": "mx-room-id",
               "pattern": "^!",
               "type": "string"
@@ -211,7 +211,7 @@ schema_json = '''
           "type": "object"
         },
         "require_acceptance": {
-          "description": "If `true`, clients MUST show the user the rules when they first join\nthe room, and MUST NOT allow them to interact with the room until\nthey accept them. Defaults to `false` if not present.",
+          "description": "If `true`, clients MUST show the user the rules when they first join\nthe room, and MUST NOT allow them to interact meaningfully with the\nroom until they accept them. Defaults to `false` if not present.",
           "type": "boolean"
         },
         "rules": {
@@ -219,7 +219,7 @@ schema_json = '''
           "type": "object"
         },
         "version": {
-          "description": "A monotonically increasing integer used to track the version of the\nrules the user has accepted in\n[`m.room.rules.accepted`](/client-server-api/#mroomrulesaccepted)\nroom account data.",
+          "description": "A monotonically increasing integer, used to track the version of the\nrules the user has accepted in the `m.room.rules.accepted` room\naccount data event.",
           "type": "integer"
         }
       },
@@ -273,12 +273,12 @@ schema_json = '''
       "type": "object"
     }
   ],
-  "description": "The last version of the current room's rules that the user has accepted.\n\nThis is stored as room account data. When a user indicates that they have\nread and understood the rules, the client MUST set `last_accepted_version`\nto the `version` of the `m.room.rules` state event most recently received.\nThe user's other clients will receive this change over\n[`/sync`](/client-server-api/#get_matrixclientv3sync) and unlock the room in\ntheir UIs accordingly.",
+  "description": "The last version of the current room's rules that the user has accepted.\nThis event appears in the user's room account data for the room the\n`m.room.rules` event is applicable for.\n\nWhen a user indicates that they have read and understood the rules, the\nclient MUST set `last_accepted_version` to the `version` of the\n`m.room.rules` state event most recently received. The user's other clients\nwill receive this change over [`/sync`](#get_matrixclientv3sync) and unlock\nthe room in their UIs accordingly.",
   "properties": {
     "content": {
       "properties": {
         "last_accepted_version": {
-          "description": "The last accepted version of the rules.",
+          "description": "The last accepted version of the rules, matching the `version` field of\nthe most recently accepted `m.room.rules` state event.",
           "type": "integer"
         }
       },
