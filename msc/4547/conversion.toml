@@ -1,23 +1,179 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:8a314929941a6eb7bcc30a514b5dfc58d95450b98f12a31c0d2f707963013710"
+patch_hash = "sha256:ba3a81cadfee962ab27bd90f82f005900bc580f58334af6d7b561b1e20a4f860"
 alias = []
 notes = [
-    "MSC4547 adds no new endpoints: it adds the optional `expect_revision_id` query parameter to the existing `PUT /_matrix/client/v3/user/{userId}/account_data/{type}` and `PUT /_matrix/client/v3/user/{userId}/rooms/{roomId}/account_data/{type}` endpoints, and adds the `M_REVISION_ID_MISMATCH` errcode to them. There are therefore no aliases to list.",
-    "The `m.revision_id` field is not a named event type: it is an optional top-level field in arbitrary account data content, so no event schema or `{{% event %}}` shortcode was added. The field is described in the prose of `content/client-server-api/modules/account_data.md` instead.",
-    "The MSC uses beeper-prefixed unstable names (`com.beeper.revision_id`, `com.beeper.expect_revision_id`, `COM.BEEPER.REVISION_ID_MISMATCH`, `com.beeper.current_content`); these were not expressed in the spec, which documents only the stable names.",
-    "The MSC says servers are 'encouraged' to include `current_content` in the 409 response; the prose records this as SHOULD, matching that strength.",
-    "The MSC says the server 'must execute this compare-and-swap atomically'; this was recorded as a MUST in the server behaviour prose.",
-    "The MSC's Security considerations (avoiding excessive locking across users) were left out as implementation advice rather than a specification requirement.",
-    "The MSC's Alternatives and Potential issues sections were not converted, as they do not describe required or recommended client/server behaviour beyond what is already in the Proposal.",
+    "`m.revision_id` is defined by the MSC only as an optional top-level field of arbitrary account data content and has no event schema of its own; it is therefore described in the prose blocks, and its unstable name `com.beeper.revision_id` has no `[[unstable]]` pointer to point at.",
+    "`M_REVISION_ID_MISMATCH` and the `current_content` response field are described in the failing endpoints' own 409 responses and in prose blocks; there is no shared error-code schema under `data/` to add the error code to.",
+    "The MSC's unstable prefix section names `com.beeper.revision_id`, `com.beeper.expect_revision_id`, `COM.BEEPER.REVISION_ID_MISMATCH` and `com.beeper.current_content`, which do not use an `org.matrix.msc` prefix; they are recorded as given.",
+    "The unstable name for the error code does not appear in the schemas (only as the `errcode` value in the 409 description/example), so it has no schema property entry.",
+    "The MSC's security consideration about avoiding excessive locking across users is recorded as a prose block; it is not expressible as a schema change.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T11:20:52Z"
+generated_at = "2026-12-29T11:06:35Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:62b2a0a609bd9b119fff073bc635284d7f7b335fd1dcfb3c2f7b7b15533df0f9"
-prompt = "sha256:8fdfb71a264f0ee2a73b2190b491d6d80733307c314ea2188b6f9b56d121c3d4"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[unstable]]
+unstable = "com.beeper.expect_revision_id"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "setAccountData"
+pointer = "/parameters/2"
+
+[[unstable]]
+unstable = "com.beeper.current_content"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "setAccountData"
+pointer = "/responses/409/content/application~1json/schema/allOf/1/properties/current_content"
+
+[[unstable]]
+unstable = "com.beeper.expect_revision_id"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "setAccountDataPerRoom"
+pointer = "/parameters/3"
+
+[[unstable]]
+unstable = "com.beeper.current_content"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "setAccountDataPerRoom"
+pointer = "/responses/409/content/application~1json/schema/allOf/1/properties/current_content"
+
+[[block]]
+text = """
+`M_REVISION_ID_MISMATCH`
+: The `expect_revision_id` query parameter of an account data update did not
+match the `m.revision_id` of the currently persisted account data content.
+The response MAY include the currently persisted content under the
+`current_content` field. See [Revision IDs and compare-and-swap
+updates](#revision-ids-and-compare-and-swap-updates)."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "other-error-codes"
+prefix = """
+ a user ID which is not valid.
+
+"""
+exact = """
+`M_MISSING_PARAM`
+: A required parameter was missing from the request."""
+suffix = """
+
+
+`M_ROOM_IN_USE`
+: Sent when th"""
+start = 9206
+
+[[block]]
+text = """
+Clients may include an `m.revision_id` field at the top level of the account
+data content. Its value is an opaque ASCII string identifying a revision of
+the content; clients should choose it so that collisions are unlikely, for
+example a random UUID, a timestamp formatted as a string, or a hash of the
+content. Where the account data is encrypted, the revision ID MUST be stored
+outside of the encrypted payload.
+
+Clients that want to update account data atomically can pass the
+`expect_revision_id` query parameter to
+[`PUT /user/{userId}/account_data/{type}`](#put_matrixclientv3useruseridaccount_datatype)
+or
+[`PUT /user/{userId}/rooms/{roomId}/account_data/{type}`](#put_matrixclientv3useruseridroomsroomidaccount_datatype).
+If omitted, the endpoint behaves as usual and accepts arbitrary content. If
+provided, the server compares the value with the `m.revision_id` of the
+currently persisted content for the same type (and room, for room account
+data) before writing, and responds with a 409 error if they do not match.
+
+On a mismatch, the server responds with the errcode
+`M_REVISION_ID_MISMATCH`. The response MAY include the currently persisted
+content of the account data under the `current_content` field. When a client
+receives such a 409 response, it is encouraged to persist `current_content`
+locally, or to re-fetch the latest account data content if the server omitted
+it, before retrying the write."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/account_data.md"
+heading = "client-behaviour"
+prefix = """
+re for.
+
+#### Client Behaviour
+
+"""
+exact = '{{% http-api spec="client-server" api="account-data" %}}'
+suffix = """
+
+
+#### Server Behaviour
+
+Servers"""
+start = 925
+
+[[block]]
+text = """
+When an `expect_revision_id` query parameter is provided to
+[`PUT /user/{userId}/account_data/{type}`](#put_matrixclientv3useruseridaccount_datatype)
+or
+[`PUT /user/{userId}/rooms/{roomId}/account_data/{type}`](#put_matrixclientv3useruseridroomsroomidaccount_datatype),
+the server MUST look up the currently persisted account data content for the
+same type (and room, for room account data) before writing, and compare its
+`m.revision_id` field with the value. The server MUST perform the comparison
+and the write atomically, so that concurrent writes cannot both satisfy the
+condition while conflicting with each other.
+
+- If no account data exists yet, or the currently persisted content lacks an
+  `m.revision_id` field, any provided value of `expect_revision_id` is treated
+  as a match.
+- If `m.revision_id` is present in the currently persisted content but is not
+  a string, it is treated as if the field were not set.
+- If `expect_revision_id` is set but empty, the write succeeds only if there
+  is no pre-existing account data, the currently persisted content lacks an
+  `m.revision_id` field, or the persisted revision ID is empty.
+- Otherwise, the write succeeds only if the revision IDs match exactly.
+
+Even when `expect_revision_id` is provided, the server does not require the
+new content to contain an `m.revision_id` field. On a mismatch, the server
+MUST respond with HTTP status 409 and the errcode `M_REVISION_ID_MISMATCH`,
+and SHOULD include the currently persisted account data content under the
+`current_content` field.
+
+Server implementations MUST ensure that atomic compare-and-swap updates avoid
+excessive locking across users, so that updates cannot be used to cause a
+denial of service through lock contention.
+
+Clients that are not aware of compare-and-swap account data can drop existing
+revision IDs and thus remove any guarantees of being up-to-date for
+subsequent writes. This behaviour is preferred for compatibility with
+revision-unaware clients, which should still be able to update account data
+even if another client previously added a revision ID."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/account_data.md"
+heading = "server-behaviour"
+prefix = """
+tion
+list.
+{{% /boxes/note %}}
+
+"""
+exact = "Servers must allow clients to read the above event types as normal."
+suffix = """
+
+"""
+start = 1398
