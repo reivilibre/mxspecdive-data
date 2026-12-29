@@ -1,24 +1,22 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:6a37be07e49bcd5ed200b5815508da5e0710ffecb7e8547dead1786aeb37ac00"
+patch_hash = "sha256:22e4be05f79a4cf2cbf6e4b7cc2518bfddac1c035252ef4ea126a24253959b11"
 notes = [
-    "The error codes M_FEDPROXY_DESTINATION_DENIED, M_FEDPROXY_PATH_NOT_ALLOWED and M_FEDPROXY_CONNECTION_FAILED are documented in the fed_proxy endpoint's response descriptions, not added to the error code lists in the Client-Server API prose.",
-    "The registration file example in the application-service API prose is not extended with proxy_prefix and proxy_url; the schema changes are the source of truth.",
-    "The MSC does not say what happens if a proxied request contains a `..` or `.` path segment on the proxying path (only on fed_proxy's `path` parameter), and does not order the path/prefix check relative to the destination check; both are left as in the MSC.",
-    "The MSC's `path` example (/_matrix/federation/v1/{proxy}/foo/bar/) does not literally match its stated prefix rule (/_matrix/federation/{proxy_prefix}/); the stated rule is used.",
-    "`proxy_prefix` and `proxy_url` are optional but MUST be specified together; this pairing constraint cannot be expressed in JSON Schema and is stated in their descriptions.",
-    "No unstable field names are given for the new fed_proxy fields or parameters; only the endpoint path and the error codes have unstable identifiers.",
+    "The `proxy_prefix` and `proxy_url` registration-file properties are described in the application service registration schema, not an event schema, so their unstable names (`io.element.msc4512.proxy_prefix` and `io.element.msc4512.proxy_url`) are noted here rather than as `[[unstable]]` entries.",
+    "The MSC's example registration file places `proxy_prefix` and `proxy_url` inside `namespaces`, but its text says they are top-level properties; the schema follows the text.",
+    "The MSC does not say how the new error codes `M_FEDPROXY_DESTINATION_DENIED`, `M_FEDPROXY_PATH_NOT_ALLOWED` and `M_FEDPROXY_CONNECTION_FAILED` should be listed in the client-server error code tables, so they are only referenced from the new endpoint's descriptions.",
+    "The `X-Matrix-User-Identifier` and `X-Matrix-Origin` header names have no schema home, so they are only described in the blocks and in the endpoint description.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T13:06:21Z"
+generated_at = "2026-12-29T11:47:38Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:f9d80bcd5f8cfd62c82cc04dc33153e342211c4a7e762e1e6ad3dc45840a4f44"
-prompt = "sha256:ef74d29cb7c71f80c0b59c0c5f836a4deafc00316b37d3b387c2a55b0bd02dd1"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
 
 [[alias]]
 method = "POST"
@@ -27,32 +25,47 @@ unstable_path = "/_matrix/client/unstable/io.element.msc4512/appservice/fed_prox
 
 [[block]]
 text = """
-When both `proxy_prefix` and `proxy_url` are set in an application service's
-registration file, the homeserver proxies matching Client-Server and
-Server-Server API requests to the application service, and allows the
-application service to trigger Server-Server API requests under its own
-prefix.
+When the homeserver proxies a Client-Server or Server-Server request to an
+application service under its `proxy_prefix`, it MUST strip any hop-by-hop
+headers, as defined by [RFC 2616](https://datatracker.ietf.org/doc/html/rfc2616#section-13.5.1),
+both before forwarding the request and before streaming the response back to
+the requester. The homeserver MUST also strip the `Authorization` header from
+the incoming request and authenticate the proxied request with the application
+service's `hs_token`. The identity of the requester is supplied to the
+application service in the `X-Matrix-User-Identifier` header for Client-Server
+requests, and in the `X-Matrix-Origin` header for Server-Server requests."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/application-service-api.md"
+heading = "authorisation"
+prefix = """
+sts to the
+application service. """
+exact = "Application services MUST verify that the provided"
+suffix = """
+
+`Bearer` token matches their kn"""
+start = 4608
+
+[[block]]
+text = """
+An application service MAY set the top-level `proxy_prefix` and `proxy_url`
+properties to have the homeserver proxy matching Client-Server and
+Server-Server API requests to it, and to let it trigger Server-Server API
+requests under its own `proxy_prefix`. The two properties are optional, but
+MUST always be specified together.
 
 For now, authentication is REQUIRED for any Client-Server and Server-Server
-requests under the `proxy_prefix`. A future proposal may introduce a way for
-application services to define when authentication isn't required.
+requests under the `proxy_prefix`.
 
-For any authenticated Server-Server API request under
-`/_matrix/federation/(unstable/[^/]+|v[^/]+)/{proxy_prefix}/.*`, the server
-first authorises the request as usual. If authorisation succeeds, the server
-proxies the request to the same path anchored on `proxy_url` and streams the
-response back to the requesting server.
-
-Any "hop-by-hop" headers as defined by
-[RFC 2616](https://datatracker.ietf.org/doc/html/rfc2616#section-13.5.1) MUST
-be stripped both before forwarding the request to the service and before
-streaming the response back to the requesting server.
-
-Additionally, the `Authorization` header MUST be stripped from the incoming
-request. Instead, the server authenticates the proxied request with the
-application service's `hs_token` and supplies the server name of the
-requesting server to the application service in a new request header
-`X-Matrix-Origin`."""
+For any authenticated Client-Server request under
+`/_matrix/client/(unstable/[^/]+|v[^/]+)/{proxy_prefix}/.*`, and any
+authenticated Server-Server request under
+`/_matrix/federation/(unstable/[^/]+|v[^/]+)/{proxy_prefix}/.*`, the homeserver
+first authorises the request as usual. If authorisation succeeds, it proxies
+the request to the same path anchored on `proxy_url` and streams the response
+back to the requester."""
 
 [block.anchor]
 kind = "text"
@@ -70,47 +83,47 @@ start = 2282
 
 [[block]]
 text = """
-For any authenticated Client-Server request under
-`/_matrix/client/(unstable/[^/]+|v[^/]+)/{proxy_prefix}/.*`, where
-`proxy_prefix` and `proxy_url` are set in an application service's
-registration file, the server first authorises the request as usual. If
-authorisation succeeds, the server proxies the request to the same path
-anchored on `proxy_url` and streams the response back to the requesting
-client.
-
-Any "hop-by-hop" headers as defined by
-[RFC 2616](https://datatracker.ietf.org/doc/html/rfc2616#section-13.5.1) MUST
-be stripped both before forwarding the request to the service and before
-streaming the response back to the requesting client.
-
-Additionally, the `Authorization` header MUST be stripped from the incoming
-request. Instead, the server authenticates the proxied request with the
-application service's `hs_token` and supplies the User ID of the requesting
-client to the application service in a new request header
-`X-Matrix-User-Identifier`."""
+An application service which has a `proxy_prefix` can use the
+`POST /_matrix/client/v1/appservice/fed_proxy` endpoint to send a
+Server-Server API request to another server under its own `proxy_prefix`."""
 
 [block.anchor]
 kind = "text"
-document = "spec:content/client-server-api/_index.md"
-heading = "api-standards"
+document = "spec:content/application-service-api.md"
+heading = "pinging"
 prefix = """
-ded outside test environments.
+ging
+
+{{% added-in v="1.7" %}}
 
 """
-exact = "Clients are authenticated using opaque `access_token` strings (see [Client"
+exact = "This is the client-server API companion endpoint for the"
 suffix = """
 
-Authentication](#client-authent"""
-start = 962
+[pinging](#pinging) mechanism d"""
+start = 22671
 
 [[block]]
 text = """
-Application services that provide both Client-Server and Server-Server endpoints
-may need to call their Server-Server endpoint(s) on a different server when
-processing Client-Server requests. This endpoint allows them to do so."""
+Requests to a server which fall under an application service's `proxy_prefix`
+are first authorised as usual and then proxied to that application service,
+with any hop-by-hop headers (as defined by RFC 2616) and the `Authorization`
+header stripped. The proxied request is authenticated with the application
+service's `hs_token`, and the server name of the requesting server is supplied
+to the application service in the `X-Matrix-Origin` header."""
 
 [block.anchor]
-kind = "schema"
-api = "client-server"
-operation_id = "sendAppserviceFederationRequest"
-pointer = ""
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "request-authentication"
+prefix = """
+on
+
+### Request Authentication
+
+"""
+exact = "Every HTTP request made by a homeserver is authenticated using public"
+suffix = """
+
+key digital signatures. The req"""
+start = 13521

@@ -1,37 +1,38 @@
 diff --git a/data/api/application-service/definitions/registration.yaml b/data/api/application-service/definitions/registration.yaml
-index 559cbe13..f91593aa 100644
+index 559cbe1..a0425b0 100644
 --- a/data/api/application-service/definitions/registration.yaml
 +++ b/data/api/application-service/definitions/registration.yaml
-@@ -76,6 +76,23 @@ properties:
+@@ -76,6 +76,24 @@ properties:
      description: The external protocols which the application service provides (e.g. IRC).
      items:
        type: string
 +  proxy_prefix:
 +    type: string
 +    description: |-
-+      The path prefix of the Client-Server and Server-Server API requests that
-+      the homeserver proxies to this application service. The homeserver proxies
-+      requests under `/_matrix/client/(unstable/[^/]+|v[^/]+)/{proxy_prefix}/...`
-+      and `/_matrix/federation/(unstable/[^/]+|v[^/]+)/{proxy_prefix}/...` to the
++      The path prefix of the Client-Server and Server-Server API requests
++      that the homeserver proxies to this application service. The homeserver
++      proxies requests under
++      `/_matrix/client/(unstable/[^/]+|v[^/]+)/{proxy_prefix}/...` and
++      `/_matrix/federation/(unstable/[^/]+|v[^/]+)/{proxy_prefix}/...` to the
 +      application service.
 +
-+      MAY be specified only together with `proxy_url`.
++      MUST always be specified together with `proxy_url`.
 +  proxy_url:
 +    type: string
 +    description: |-
-+      The URL that the homeserver sends proxied requests to, used as the base of
-+      the path the request was made to.
++      The URL that the homeserver sends proxied requests to, used as the base
++      of the path the request was made to.
 +
-+      MAY be specified only together with `proxy_prefix`.
++      MUST always be specified together with `proxy_prefix`.
  required:
    - id
    - url
 diff --git a/data/api/client-server/appservice_fed_proxy.yaml b/data/api/client-server/appservice_fed_proxy.yaml
 new file mode 100644
-index 00000000..5091ee1f
+index 0000000..1c7b737
 --- /dev/null
 +++ b/data/api/client-server/appservice_fed_proxy.yaml
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,196 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -50,33 +51,44 @@ index 00000000..5091ee1f
 +  title: Matrix Client-Server Application Service Federation Proxy API
 +  version: 1.0.0
 +paths:
-+  /appservice/fed_proxy:
++  "/appservice/fed_proxy":
 +    post:
-+      summary: Send a federation request on behalf of the homeserver.
++      summary: Send a Server-Server API request under the application service's
++        `proxy_prefix` on behalf of the application service.
 +      description: |-
-+        Allows an application service to trigger Server-Server API requests
++        Application services that provide both Client-Server and Server-Server
++        endpoints may need to call their Server-Server endpoint(s) on a
++        different server when processing Client-Server requests. This endpoint
++        allows the application service to trigger a Server-Server API request
 +        under its own `proxy_prefix`.
 +
 +        This endpoint can only be called by application services. If the
 +        requesting client is not an application service, the server MUST
 +        respond with HTTP 403 / `M_FORBIDDEN`.
 +
-+        If `path` does not have a prefix of
-+        `/_matrix/federation/{proxy_prefix}/`, where `proxy_prefix` is the
-+        identically named property from the application service's registration
-+        file, or if `path` contains any segments of `.` or `..`, the server MUST
-+        reject the request with HTTP 403 / `M_FEDPROXY_PATH_NOT_ALLOWED`.
++        If any of the required parameters are missing, the server MUST reject
++        the request with HTTP 400 / `M_MISSING_PARAM`. If any of the parameters
++        contain invalid values, the server MUST reject the request with HTTP
++        400 / `M_INVALID_PARAM`.
 +
 +        If `destination` points to a remote server that the server generally
 +        denies federating with, or if `destination` is the server's own server
 +        name, the server MUST reject the request with HTTP 403 /
 +        `M_FEDPROXY_DESTINATION_DENIED`.
 +
-+        If the server is unable to deliver the request to the destination, it
-+        MUST fail with HTTP 502 / `M_FEDPROXY_CONNECTION_FAILED`.
++        If `path` does not have a prefix of
++        `/_matrix/federation/{proxy_prefix}/`, where `proxy_prefix` is the
++        identically named property from the application service's registration
++        file, or if `path` contains any segments of `.` or `..`, the server
++        MUST reject the request with HTTP 403 / `M_FEDPROXY_PATH_NOT_ALLOWED`.
 +
-+        Otherwise, the server signs and sends the respective federation request.
-+      operationId: sendAppserviceFederationRequest
++        Otherwise, the server signs and sends the respective federation
++        request. If the server is unable to deliver the request to the
++        destination, it MUST fail with HTTP 502 /
++        `M_FEDPROXY_CONNECTION_FAILED`. If the server can deliver the request,
++        it relays the response status code and body back to the application
++        service.
++      operationId: sendFederationRequest
 +      requestBody:
 +        content:
 +          application/json:
@@ -101,15 +113,15 @@ index 00000000..5091ee1f
 +                path:
 +                  type: string
 +                  description: The request path.
-+                  example: /_matrix/federation/v1/foo/bar
++                  example: /_matrix/federation/v1/foo/bar/
 +                query:
 +                  type: object
++                  additionalProperties:
++                    type: string
 +                  description: |-
 +                    A flat JSON object denoting the query parameter pairs to
 +                    supply on the request, if any. All values in `query` MUST be
 +                    strings.
-+                  additionalProperties:
-+                    type: string
 +                  example: {
 +                    "foo": "bar"
 +                  }
@@ -130,7 +142,8 @@ index 00000000..5091ee1f
 +        - appserviceAccessTokenBearer: []
 +      responses:
 +        "200":
-+          description: The federation request was delivered.
++          description: The federation request was delivered, and its response
++            relayed back to the application service.
 +          content:
 +            application/json:
 +              schema:
@@ -142,7 +155,9 @@ index 00000000..5091ee1f
 +                    example: 200
 +                  content:
 +                    type: object
-+                    description: A JSON object representing the body of the federation response.
++                    description: |-
++                      A JSON object representing the body of the federation
++                      response.
 +                    example: {}
 +                required:
 +                  - status
@@ -180,7 +195,7 @@ index 00000000..5091ee1f
 +                response:
 +                  value: {
 +                    "errcode": "M_FORBIDDEN",
-+                    "error": "Not an application service"
++                    "error": "Requester is not an application service"
 +                  }
 +        "502":
 +          description: |-
