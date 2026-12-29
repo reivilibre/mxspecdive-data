@@ -1,24 +1,22 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:3bb7c7cf9072c360cb92cca62f5e5a36a58d18ac43b1225525552f6d7fa44e96"
+patch_hash = "sha256:325c20a93fbddd34a6395e7e41ce493c0116220ef75edad78a77559469a4d931"
 alias = []
 notes = [
-    "No new endpoints or events are added, so there are no aliases or event_kind entries.",
-    "The MSC's unstable prefix (org.matrix.msc4293.redact_events) is recorded for the redact_events field on m.room.member, /kick and /ban.",
-    "The behaviour of redact_events (scopes, permission checks, soft failure, fallback) is described in blocks attached to the m.room.member redact_events field, to the Redactions prose paragraph about redacted_because, and to the kick/ban paragraphs.",
-    "The MSC's note that redact_events may itself be redacted on older room versions, and the suggestions for moderation bots and UX, are recorded as a block rather than as normative schema rules.",
-    "The Redactions prose mentions servers including a copy of the m.room.redaction event under `unsigned` as `redacted_because`; the MSC reuses that field with an m.room.member event as its value. The schema description of `redacted_because` is left unchanged and a block explains this.",
+    "The MSC adds no endpoints or events of its own, only a new optional `redact_events` field on existing schemas (the `m.room.member` event content and the `/kick` and `/ban` request bodies), so there are no aliases or event kinds to record.",
+    "The fallback behaviour section is not converted: it concerns implementations which have not yet adopted the flag and senders optionally issuing best-effort `m.room.redaction` events, and adds no normative requirement on the specification's behaviour.",
+    "The limitation that `redact_events` is itself redacted if the membership event is redacted in existing room versions (deferred to a future proposal) is not a specification change and gets no block.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T12:37:20Z"
+generated_at = "2026-12-29T11:28:36Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:b59e60fba5f351464af0763a5b2301ce0b7d24e941f5ab38a6f20d96c485c879"
-prompt = "sha256:ef74d29cb7c71f80c0b59c0c5f836a4deafc00316b37d3b387c2a55b0bd02dd1"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
 
 [[unstable]]
 unstable = "org.matrix.msc4293.redact_events"
@@ -45,37 +43,38 @@ pointer = "/requestBody/content/application~1json/schema/properties/redact_event
 
 [[block]]
 text = """
-When `redact_events` is `true` on a `leave` membership event where the `sender` is
-not the target user (a kick), or on a `ban` membership event, clients and servers
-MUST treat the target user's events as redacted, without sending any
-`m.room.redaction` events. Only events sent by the target user after their previous
-membership event (or all of them if they have no earlier membership event) are
-affected: an earlier `leave` event implies `redact_events: false`.
-
-Before applying this effect, the sender of the membership event MUST have power
-level to redact the target user's events: at least the `redact` level and, if set,
-the `events["m.room.redaction"]` level. Otherwise the flag is ignored.
-
-Servers redact matching events in their local view, including events received
-later or soft failed, and when serving redacted events populate `unsigned.redacted_because`
-with the membership event. Clients redact matching events in their local cache.
-
-The flag has no effect on any other membership state, such as joins, knocks,
-invites and voluntary leaves."""
+When a client receives an `m.room.member` event with `redact_events` set to `true` on a `leave`
+(kick) or `ban` membership change, it applies the [redaction algorithm](/rooms) to the events
+sent by the target user which it has cached, up to the point of the user's previous membership
+event. No `m.room.redaction` events are sent. Events sent before the user's previous membership
+event are not redacted, and the flag has no effect on any other membership state."""
 
 [block.anchor]
-kind = "schema"
-event = "m.room.member"
-pointer = "/properties/content/properties/redact_events"
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "redactions"
+prefix = """
+vent from a remote
+homeserver.
+
+"""
+exact = """
+When a client receives an `m.room.redaction` event, it SHOULD change
+the affected event in the same way a server does."""
+suffix = """
+
+
+{{% boxes/note %}}
+Redacted ev"""
+start = 145703
 
 [[block]]
 text = """
-When an event was redacted by an `m.room.member` event with `redact_events: true`,
-servers include that membership event as `unsigned.redacted_because` instead of an
-`m.room.redaction` event. The `type` of `redacted_because` therefore distinguishes
-the two cases. Because the `m.room.redaction` reason and the membership event's
-`reason` are carried the same way, clients can continue to display a human-readable
-reason from `redacted_because`."""
+When a server performs these redactions because of a `redact_events` flag on a `m.room.member`
+event, it does so locally without sending any `m.room.redaction` events. When serving events
+redacted in this way, the `unsigned` `redacted_because` field is the `m.room.member` event that
+caused the redaction rather than an `m.room.redaction` event; its `content` includes the
+`reason` of the kick or ban, if any."""
 
 [block.anchor]
 kind = "text"
@@ -84,55 +83,124 @@ heading = "redactions"
 prefix = """
 ing
 content from the databases. """
-exact = "Servers should include a copy of the"
+exact = """
+Servers should include a copy of the
+`m.room.redaction` event under `unsigned` as `redacted_because`
+when serving the redacted event to clients."""
 suffix = """
 
-`m.room.redaction` event under """
+
+The exact algorithm to apply a"""
 start = 145335
 
 [[block]]
 text = """
-When `redact_events` is `true`, the resulting `m.room.member` event triggers the
-behaviour described for the `redact_events` field: the target user's events are
-redacted as if a redaction had been sent. The flag is optional and defaults to
-`false`."""
+Before a client or server applies the effects of a `redact_events` flag, it MUST ensure that the
+sender of the kick or ban has the power level required to redact the target user's events: a
+power level greater than or equal to the `redact` level and the `events["m.room.redaction"]`
+level (if set). If the sender does not have permission to redact an event normally, the flag is
+ignored and no redaction effect is applied. A `redact_events` value of `false` behaves as though
+the field were not specified."""
 
 [block.anchor]
-kind = "schema"
-api = "client-server"
-operation_id = "kick"
-pointer = "/requestBody/content/application~1json/schema"
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "redactions"
+prefix = """
+vent from a remote
+homeserver.
+
+"""
+exact = """
+When a client receives an `m.room.redaction` event, it SHOULD change
+the affected event in the same way a server does."""
+suffix = """
+
+
+{{% boxes/note %}}
+Redacted ev"""
+start = 145703
 
 [[block]]
 text = """
-When `redact_events` is `true`, the resulting `m.room.member` event triggers the
-behaviour described for the `redact_events` field: the target user's events are
-redacted as if a redaction had been sent. The flag is optional and defaults to
-`false`."""
+The `/kick` endpoint accepts an optional `redact_events` boolean, which is copied to the
+resulting `m.room.member` event. When it is `true`, clients and servers redact the target user's
+events as described in [Redactions](#redactions). The flag has no effect on a voluntary leave."""
 
 [block.anchor]
-kind = "schema"
-api = "client-server"
-operation_id = "ban"
-pointer = "/requestBody/content/application~1json/schema"
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "leaving-rooms"
+prefix = """
+ins, is re-invited, or knocks.
+
+"""
+exact = """
+A user may wish to force another user to leave a room. This can be done
+by 'kicking' the other user. To do so, the user performing the kick MUST
+have the required power level. Once a user has been kicked, the
+behaviour is the same as if they had left of their own accord. In
+particular, the user is free to re-join if the room is not
+"invite-only"."""
+suffix = """
+
+
+{{% http-api spec="client-serv"""
+start = 169546
 
 [[block]]
 text = """
-A soft-failed event sent by a user whose current membership is `ban` or `leave`
-with `redact_events: true` is still redacted when served, according to the
-redaction rules for `m.room.member`."""
+The `/ban` endpoint accepts an optional `redact_events` boolean, which is copied to the
+resulting `m.room.member` event. When it is `true`, clients and servers redact the target user's
+events as described in [Redactions](#redactions)."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "banning-users-in-a-room"
+prefix = """
+
+{
+  "membership": "ban"
+}
+```
+
+"""
+exact = """
+A user must be explicitly unbanned before they can re-join the room or be re-invited,
+either with a request to
+[`/rooms/<room_id>/unban`](/client-server-api/#post_matrixclientv3roomsroomidunban) 
+or by setting the membership state directly."""
+suffix = """
+
+
+{{% http-api spec="client-serv"""
+start = 170933
+
+[[block]]
+text = """
+Events delivered after a kick or ban are still redacted by servers if the user's current
+membership event has `redact_events` set to `true`: a server receiving such an event redacts it
+locally, including when it soft fails the event because it no longer passes the authorisation
+rules under the current state of the room."""
 
 [block.anchor]
 kind = "text"
 document = "spec:content/server-server-api.md"
 heading = "soft-failure"
 prefix = """
-rward extremities of the
-room). """
-exact = "Soft failed events are otherwise handled as usual."
+t) it should be
+"soft failed".
+
+"""
+exact = """
+When an event is "soft failed" it should not be relayed to the client
+nor be referenced by new events created by the homeserver (i.e. they
+should not be added to the server's list of forward extremities of the
+room). Soft failed events are otherwise handled as usual."""
 suffix = """
 
 
 {{% boxes/note %}}
 Soft failed"""
-start = 27619
+start = 27402
