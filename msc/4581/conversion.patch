@@ -1,9 +1,9 @@
 diff --git a/data/api/client-server/definitions/m.media_annotations.yaml b/data/api/client-server/definitions/m.media_annotations.yaml
 new file mode 100644
-index 00000000..a412b8b1
+index 0000000..170ddd7
 --- /dev/null
 +++ b/data/api/client-server/definitions/m.media_annotations.yaml
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,90 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -21,15 +21,21 @@ index 00000000..a412b8b1
 +type: object
 +title: m.media_annotations
 +description: |-
-+  A map from [`mxc://` URI](/client-server-api/#matrix-content-mxc-uris) to a
-+  Media Annotations object containing annotations for that media. This
-+  property is optional and is contained within the event's `content` alongside
-+  other fields for the relevant event type, or at the top level of a profile
-+  property object. It is defined for all current and future event types that
-+  can contain a reference to media.
++  A Media Map: an object mapping each [`mxc://`
++  URI](/client-server-api/#matrix-content-mxc-uris) to a Media Annotations
++  object for that media. It is scoped to media explicitly referenced anywhere
++  within the event's `content` that contains it.
 +
-+  A Media Annotations object is keyed by namespaced identifiers representing
-+  media annotation types. Each value is defined by the annotation type.
++  This property is optional. It is defined on the content of all current and
++  future event types that can contain a reference to media, including state
++  events such as [`m.room.member`](/client-server-api/#mroommember) (which may
++  contain `avatar_url`). It only has an effect when media is actually used, so
++  the list of such event types is not fixed.
++
++  The same property name is also defined as a [room
++  profile](/client-server-api/#profiles) property, where it contains a Media
++  Map applicable whenever a media URI is taken directly from that user's
++  profile.
 +propertyNames:
 +  type: string
 +  format: mx-mxc-uri
@@ -38,20 +44,58 @@ index 00000000..a412b8b1
 +  title: MediaAnnotations
 +  type: object
 +  description: |-
-+    An object mapping namespaced media annotation type identifiers to
-+    annotation values for a single piece of media.
++    A Media Annotations object, keyed by namespaced identifiers representing
++    media annotation types. Each value is defined by that media annotation
++    type.
 +  additionalProperties: true
 +  properties:
 +    m.alt:
 +      title: MediaAltAnnotation
 +      type: object
 +      description: |-
-+        The alt text for the media. It wraps an `m.text` content block.
++        Wraps an `m.text` content block, as defined by
++        [MSC1767](https://github.com/matrix-org/matrix-spec-proposals/pull/1767),
++        containing alt text for the media it pertains to.
++
++        An alt text may describe media of any type, not just images, in the
++        manner described by [HTML 5 section
++        4.8.1.1](https://dev.w3.org/html5/spec-LC/embedded-content-1.html#alt).
++        For example, the alt text of a video could describe the events in the
++        video, and the alt text of an audio recording could describe the sound
++        or contain a transcript of speech.
++
++        If an `m.alt` media annotation is absent, malformed, or contains no
++        suitable text representation, the client MAY fall back to attempting
++        to source or generate alt text via some other mechanism, but a client
++        SHOULD NOT do this if the alt text is merely empty. Per [HTML 5
++        section
++        4.8.1.1.6](https://dev.w3.org/html5/spec-LC/embedded-content-1.html#a-graphical-representation-of-some-of-the-surrounding-text),
++        an empty alt text is an explicit statement that a description is not
++        required.
++
++        `m.alt` annotations with a value of `{}`, `{"m.text": []}`, and
++        `{"m.text": [{"body": ""}]}` MUST all lead to identical behaviour.
++
++        Clients SHOULD NOT accept `text/html` or other rich text formats in alt
++        text. As in
++        [MSC3552](https://github.com/matrix-org/matrix-spec-proposals/pull/3552),
++        `m.text` is used purely for forwards-compatibility.
++
++        The `alt` attribute on `<img>` elements in HTML-formatted text takes
++        precedence over `m.alt`. Clients SHOULD still use `m.alt` if the
++        attribute is not present.
++
++        The `m.alt` media annotation takes precedence over any other possible
++        source of alt text unless specified otherwise.
++
++        Alt texts are not used solely by screen readers: interface for easily
++        inspecting the alt text of media SHOULD be accessible to everyone. As
++        specified by HTML, alt text SHOULD NOT be rendered as a tooltip.
 +      properties:
 +        m.text:
 +          $ref: ../../../event-schemas/schema/components/m_text_content_block.yaml
 diff --git a/data/api/client-server/profile.yaml b/data/api/client-server/profile.yaml
-index 61b27200..8e5e4fc7 100644
+index 61b2720..237e176 100644
 --- a/data/api/client-server/profile.yaml
 +++ b/data/api/client-server/profile.yaml
 @@ -50,13 +50,13 @@ paths:
@@ -70,16 +114,17 @@ index 61b27200..8e5e4fc7 100644
        requestBody:
          description: A JSON object containing the property whose name matches
            the `keyName` specified in the URL. See `additionalProperties` for
-@@ -73,6 +73,8 @@ paths:
- 
-                 For `avatar_url`, the value MUST be an MXC URI string.
- 
-+                For `m.media_annotations`, the value MUST be an [`m.media_annotations`](/client-server-api/#mmedia_annotations) object.
-+
+@@ -76,6 +76,9 @@ paths:
                  For `displayname`, the value MUST be a string.
  
                  For `m.tz`, the value MUST be a valid identifier from the  [IANA Time Zone Database](https://www.iana.org/time-zones).
-@@ -168,7 +170,7 @@ paths:
++
++                For `m.media_annotations`, the value MUST be an [`m.media_annotations`](/client-server-api/#mmedia_annotations) object.
++
+                 Servers MAY choose to validate the value. Clients MUST expect unknown or invalid
+                 values.
+ 
+@@ -168,7 +171,7 @@ paths:
            example: "displayname"
            schema:
              type: string
@@ -88,7 +133,7 @@ index 61b27200..8e5e4fc7 100644
        responses:
          "200":
            description: The profile field value was retrieved.
-@@ -227,7 +229,7 @@ paths:
+@@ -227,7 +230,7 @@ paths:
            example: "displayname"
            schema:
              type: string
@@ -97,7 +142,7 @@ index 61b27200..8e5e4fc7 100644
        responses:
          "200":
            description: The profile field was deleted or it doesn't exist.
-@@ -312,6 +314,8 @@ paths:
+@@ -312,6 +315,8 @@ paths:
                      x-addedInMatrixVersion: "1.16"
                      type: string
                      description: The user's time zone.
@@ -107,7 +152,7 @@ index 61b27200..8e5e4fc7 100644
                    x-addedInMatrixVersion: "1.16"
                    description: Additional profile fields.
 diff --git a/data/event-schemas/examples/m.room.message$m.image.yaml b/data/event-schemas/examples/m.room.message$m.image.yaml
-index 3a9cd0bc..aa11c3dc 100644
+index 3a9cd0b..aa11c3d 100644
 --- a/data/event-schemas/examples/m.room.message$m.image.yaml
 +++ b/data/event-schemas/examples/m.room.message$m.image.yaml
 @@ -11,6 +11,13 @@
@@ -126,7 +171,7 @@ index 3a9cd0bc..aa11c3dc 100644
    }
  }
 diff --git a/data/event-schemas/examples/m.sticker.yaml b/data/event-schemas/examples/m.sticker.yaml
-index c06d8c08..e7e93db2 100644
+index c06d8c0..e7e93db 100644
 --- a/data/event-schemas/examples/m.sticker.yaml
 +++ b/data/event-schemas/examples/m.sticker.yaml
 @@ -17,6 +17,13 @@
@@ -145,7 +190,7 @@ index c06d8c08..e7e93db2 100644
    }
  }
 diff --git a/data/event-schemas/schema/m.presence.yaml b/data/event-schemas/schema/m.presence.yaml
-index 33c68e78..f32cbb0e 100644
+index 33c68e7..f32cbb0 100644
 --- a/data/event-schemas/schema/m.presence.yaml
 +++ b/data/event-schemas/schema/m.presence.yaml
 @@ -16,6 +16,9 @@
@@ -159,20 +204,20 @@ index 33c68e78..f32cbb0e 100644
                      "type": "string",
                      "description": "The current display name for this user, if any."
 diff --git a/data/event-schemas/schema/m.room.avatar.yaml b/data/event-schemas/schema/m.room.avatar.yaml
-index c641314f..45b73cee 100644
+index c641314..11e56be 100644
 --- a/data/event-schemas/schema/m.room.avatar.yaml
 +++ b/data/event-schemas/schema/m.room.avatar.yaml
-@@ -18,6 +18,8 @@ properties:
-         type: string
-         format: mx-mxc-uri
-         pattern: "^mxc:\\/\\/"
+@@ -11,6 +11,8 @@ properties:
+         allOf:
+           - $ref: core-event-schema/msgtype_infos/avatar_info.yaml
+         description: Metadata about the image referred to in `url`.
 +      m.media_annotations:
 +        $ref: ../../api/client-server/definitions/m.media_annotations.yaml
-     type: object
-   state_key:
-     description: A zero-length string.
+       url:
+         description: |-
+           The URL to the image. If this property is not present, the room has no avatar. This can be useful
 diff --git a/data/event-schemas/schema/m.room.image_pack.yaml b/data/event-schemas/schema/m.room.image_pack.yaml
-index dc9adea8..b4352a9d 100644
+index dc9adea..b4352a9 100644
 --- a/data/event-schemas/schema/m.room.image_pack.yaml
 +++ b/data/event-schemas/schema/m.room.image_pack.yaml
 @@ -40,6 +40,7 @@ properties:
@@ -193,7 +238,7 @@ index dc9adea8..b4352a9d 100644
        - images
    state_key:
 diff --git a/data/event-schemas/schema/m.room.member.yaml b/data/event-schemas/schema/m.room.member.yaml
-index 7be9c1c8..58c30427 100644
+index 7be9c1c..58c3042 100644
 --- a/data/event-schemas/schema/m.room.member.yaml
 +++ b/data/event-schemas/schema/m.room.member.yaml
 @@ -55,6 +55,8 @@ properties:
@@ -206,7 +251,7 @@ index 7be9c1c8..58c30427 100644
          description: 'The display name for this user, if any.'
          type:
 diff --git a/data/event-schemas/schema/m.room.message$m.audio.yaml b/data/event-schemas/schema/m.room.message$m.audio.yaml
-index 462933c9..1f137441 100644
+index 462933c..1f13744 100644
 --- a/data/event-schemas/schema/m.room.message$m.audio.yaml
 +++ b/data/event-schemas/schema/m.room.message$m.audio.yaml
 @@ -45,6 +45,8 @@ properties:
@@ -219,7 +264,7 @@ index 462933c9..1f137441 100644
          enum:
            - m.audio
 diff --git a/data/event-schemas/schema/m.room.message$m.emote.yaml b/data/event-schemas/schema/m.room.message$m.emote.yaml
-index a6f18763..13263997 100644
+index a6f1876..1326399 100644
 --- a/data/event-schemas/schema/m.room.message$m.emote.yaml
 +++ b/data/event-schemas/schema/m.room.message$m.emote.yaml
 @@ -10,6 +10,8 @@ properties:
@@ -232,7 +277,7 @@ index a6f18763..13263997 100644
          enum:
            - m.emote
 diff --git a/data/event-schemas/schema/m.room.message$m.file.yaml b/data/event-schemas/schema/m.room.message$m.file.yaml
-index ca9a6ceb..865eb721 100644
+index ca9a6ce..865eb72 100644
 --- a/data/event-schemas/schema/m.room.message$m.file.yaml
 +++ b/data/event-schemas/schema/m.room.message$m.file.yaml
 @@ -58,6 +58,8 @@ properties:
@@ -245,7 +290,7 @@ index ca9a6ceb..865eb721 100644
          enum:
            - m.file
 diff --git a/data/event-schemas/schema/m.room.message$m.image.yaml b/data/event-schemas/schema/m.room.message$m.image.yaml
-index f36d5f7d..94308797 100644
+index f36d5f7..9430879 100644
 --- a/data/event-schemas/schema/m.room.message$m.image.yaml
 +++ b/data/event-schemas/schema/m.room.message$m.image.yaml
 @@ -35,6 +35,8 @@ properties:
@@ -258,7 +303,7 @@ index f36d5f7d..94308797 100644
          enum:
            - m.image
 diff --git a/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml b/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
-index 9fc7e276..2ac9d435 100644
+index 9fc7e27..2ac9d43 100644
 --- a/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
 +++ b/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
 @@ -52,6 +52,8 @@ properties:
@@ -271,7 +316,7 @@ index 9fc7e276..2ac9d435 100644
          enum:
            - m.key.verification.request
 diff --git a/data/event-schemas/schema/m.room.message$m.location.yaml b/data/event-schemas/schema/m.room.message$m.location.yaml
-index 507f6a7f..1ae5926f 100644
+index 507f6a7..1ae5926 100644
 --- a/data/event-schemas/schema/m.room.message$m.location.yaml
 +++ b/data/event-schemas/schema/m.room.message$m.location.yaml
 @@ -15,6 +15,8 @@ properties:
@@ -284,7 +329,7 @@ index 507f6a7f..1ae5926f 100644
          enum:
            - m.location
 diff --git a/data/event-schemas/schema/m.room.message$m.notice.yaml b/data/event-schemas/schema/m.room.message$m.notice.yaml
-index 5ca72d98..f75d96c5 100644
+index 5ca72d9..f75d96c 100644
 --- a/data/event-schemas/schema/m.room.message$m.notice.yaml
 +++ b/data/event-schemas/schema/m.room.message$m.notice.yaml
 @@ -10,6 +10,8 @@ properties:
@@ -297,7 +342,7 @@ index 5ca72d98..f75d96c5 100644
          enum:
            - m.notice
 diff --git a/data/event-schemas/schema/m.room.message$m.server_notice.yaml b/data/event-schemas/schema/m.room.message$m.server_notice.yaml
-index 9dcf4356..d6a5c9db 100644
+index 9dcf435..d6a5c9d 100644
 --- a/data/event-schemas/schema/m.room.message$m.server_notice.yaml
 +++ b/data/event-schemas/schema/m.room.message$m.server_notice.yaml
 @@ -10,6 +10,8 @@ properties:
@@ -310,7 +355,7 @@ index 9dcf4356..d6a5c9db 100644
          enum:
            - m.server_notice
 diff --git a/data/event-schemas/schema/m.room.message$m.text.yaml b/data/event-schemas/schema/m.room.message$m.text.yaml
-index e0279e9e..8d6ac49d 100644
+index e0279e9..8d6ac49 100644
 --- a/data/event-schemas/schema/m.room.message$m.text.yaml
 +++ b/data/event-schemas/schema/m.room.message$m.text.yaml
 @@ -10,6 +10,8 @@ properties:
@@ -323,7 +368,7 @@ index e0279e9e..8d6ac49d 100644
          enum:
            - m.text
 diff --git a/data/event-schemas/schema/m.room.message$m.video.yaml b/data/event-schemas/schema/m.room.message$m.video.yaml
-index 0f3c5159..cd66ebd9 100644
+index 0f3c515..cd66ebd 100644
 --- a/data/event-schemas/schema/m.room.message$m.video.yaml
 +++ b/data/event-schemas/schema/m.room.message$m.video.yaml
 @@ -68,6 +68,8 @@ properties:
@@ -336,7 +381,7 @@ index 0f3c5159..cd66ebd9 100644
          enum:
            - m.video
 diff --git a/data/event-schemas/schema/m.room.message.yaml b/data/event-schemas/schema/m.room.message.yaml
-index 561286a3..81c9270a 100644
+index 561286a..81c9270 100644
 --- a/data/event-schemas/schema/m.room.message.yaml
 +++ b/data/event-schemas/schema/m.room.message.yaml
 @@ -10,6 +10,8 @@ properties:
@@ -349,7 +394,7 @@ index 561286a3..81c9270a 100644
          description: 'The type of message, e.g. `m.image`, `m.text`'
          type: string
 diff --git a/data/event-schemas/schema/m.sticker.yaml b/data/event-schemas/schema/m.sticker.yaml
-index 696ff65f..0abae2eb 100644
+index 696ff65..0abae2e 100644
 --- a/data/event-schemas/schema/m.sticker.yaml
 +++ b/data/event-schemas/schema/m.sticker.yaml
 @@ -13,6 +13,7 @@ properties:
