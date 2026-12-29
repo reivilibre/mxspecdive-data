@@ -1,9 +1,9 @@
 diff --git a/data/api/client-server/definitions/widget_action.yaml b/data/api/client-server/definitions/widget_action.yaml
 new file mode 100644
-index 00000000..8c94d4e8
+index 0000000..c1fa1cb
 --- /dev/null
 +++ b/data/api/client-server/definitions/widget_action.yaml
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,80 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -18,14 +18,21 @@ index 00000000..8c94d4e8
 +# See the License for the specific language governing permissions and
 +# limitations under the License.
 +
-+# An action as exchanged between a widget and its host, as described by the
-+# widget API. The shape of `request` and `response` is defined by `action`
-+# together with `source`.
++# An action as exchanged between a widget and its host using
++# `window.postMessage`. The shape of `request` and `response` is defined by
++# `action` together with `source`.
 +
 +type: object
 +title: WidgetAction
 +description: |-
-+  A request or response exchanged between a widget and its host.
++  A request or response exchanged between a widget and its host. Actions are
++  not symmetric: the set of actions with `source: "host"` does not need to
++  match the set with `source: "widget"`, and the same `action` can mean
++  different things depending on `source`.
++
++  Every request MUST be answered with exactly one response, even if it is
++  just an ack (`response: {}`). Consequently, exactly two JSON objects are
++  sent per `request_id`: one by the host and one by the widget.
 +properties:
 +  source:
 +    type: string
@@ -33,19 +40,21 @@ index 00000000..8c94d4e8
 +      - widget
 +      - host
 +    description: |-
-+      The side that sent the action: `widget` or `host`. A response carries
-+      the same `source` as its request.
++      The side that sent the action. A response carries the same `source` as
++      its request.
++
++      Together with `action`, it defines the shape of `request` and
++      `response`.
 +    example: widget
 +  action:
 +    type: string
 +    description: |-
 +      The namespaced name of the action, of the form `<namespace>.<name>`.
 +
-+      Together with `source` it defines the shape of `request` and
-+      `response`. `m` is used as the namespace for actions defined by the
-+      specification; actions only defined in an MSC use the unstable prefix
-+      of that MSC (for example `org.matrix.msc4412`). The name uses
-+      `snake_case` and does not contain `.` or `:`.
++      `m` is the namespace of actions defined by the specification; actions
++      only defined in an MSC use the unstable prefix of the defining MSC (for
++      example `org.matrix.msc4412`). The name uses `snake_case` and does not
++      contain `.` or `:`.
 +    example: m.notify_ready
 +  request_id:
 +    type: string
@@ -58,8 +67,8 @@ index 00000000..8c94d4e8
 +    description: |-
 +      The request data. Its shape is defined by `action` and `source`.
 +
-+      A response does not need to repeat the request, but MAY do so, for
-+      example to help with debugging.
++      A response does not need to repeat the request, but MAY do so (this is
++      helpful for debugging).
 +  response:
 +    type: object
 +    description: |-
@@ -77,10 +86,10 @@ index 00000000..8c94d4e8
 +  - request_id
 diff --git a/data/api/client-server/definitions/widget_capability.yaml b/data/api/client-server/definitions/widget_capability.yaml
 new file mode 100644
-index 00000000..7c324528
+index 0000000..1132040
 --- /dev/null
 +++ b/data/api/client-server/definitions/widget_capability.yaml
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,33 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -110,15 +119,16 @@ index 00000000..7c324528
 +  `capability_data`.
 +
 +  `source`, `name` and `modifier` are clearly enumerated strings and do not
-+  contain `.` or `:`. The `capability_data` is everything after the second
-+  `:` and can contain any character, including `.` and `:`.
++  contain `.` or `:`. The `capability_data` is everything after the second `:`
++  and can contain any character, including `.` and `:`. Existing formats are
++  event types (`m.room.message#m.text`) and room IDs (`!roomid:server.org`).
 +example: "host:m.forward_event.timeline:m.room.message#m.text"
 diff --git a/data/api/client-server/definitions/widget_error.yaml b/data/api/client-server/definitions/widget_error.yaml
 new file mode 100644
-index 00000000..8b435b9c
+index 0000000..5f9142b
 --- /dev/null
 +++ b/data/api/client-server/definitions/widget_error.yaml
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,58 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -144,28 +154,32 @@ index 00000000..8b435b9c
 +    type: string
 +    description: |-
 +      A namespaced, machine readable string that identifies the kind of
-+      error. Required.
++      error.
 +
-+      The following codes can be returned for every action, in both
++      The following error codes can be returned for every action, in both
 +      directions:
 +
-+      * `m.unknown_action`: the receiver does not know or does not support
-+        the `action`.
-+      * `m.missing_capability`: the capability required for the action has
-+        not been granted.
++      * `m.unknown_action`: the receiver does not know or does not support the
++        `action`.
++      * `m.missing_capability`: the capability required for the action has not
++        been granted.
 +      * `m.invalid_request`: the `request` is missing required properties or
 +        contains invalid values.
 +      * `m.unknown`: the request failed for any other reason.
 +
 +      MSCs that define actions can define additional error codes with
-+      additional properties for their actions. A receiver that does not
-+      recognise a `code` MUST treat it like `m.unknown`.
++      additional properties for their actions. For example, an action that
++      results in a request to the homeserver could define an error that
++      carries the error response of the homeserver.
++
++      A receiver that does not recognise a `code` MUST treat it like
++      `m.unknown`.
 +    example: m.missing_capability
 +  message:
 +    type: string
 +    description: |-
-+      A human readable description intended for developers. Required. It
-+      MUST NOT be parsed.
++      A human readable description intended for developers. It MUST NOT be
++      parsed.
 +    example: "Missing capability: widget:m.send_event.timeline:m.room.message"
 +additionalProperties:
 +  description: |-
@@ -175,34 +189,28 @@ index 00000000..8b435b9c
 +  - message
 diff --git a/data/api/client-server/widget.yaml b/data/api/client-server/widget.yaml
 new file mode 100644
-index 00000000..fe588af6
+index 0000000..0ae1a61
 --- /dev/null
 +++ b/data/api/client-server/widget.yaml
-@@ -0,0 +1,235 @@
-+# Copyright 2026 The Matrix.org Foundation C.I.C.
-+#
-+# Licensed under the Apache License, Version 2.0 (the "License");
-+# you may not use this file except in compliance with the License.
-+# You may obtain a copy of the License at
-+#
-+#     http://www.apache.org/licenses/LICENSE-2.0
-+#
-+# Unless required by applicable law or agreed to in writing, software
-+# distributed under the License is distributed on an "AS IS" BASIS,
-+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+# See the License for the specific language governing permissions and
-+# limitations under the License.
+@@ -0,0 +1,252 @@
 +openapi: 3.1.0
 +info:
 +  title: Matrix Client-Server Widget API
 +  version: 1.0.0
 +paths:
-+  /widget/notify_ready:
++  "/widget/notify_ready":
 +    post:
 +      summary: Notify the host that the widget is ready to be displayed.
 +      description: |-
-+        An action sent by a widget, with an empty `request` object, once it
-+        is ready to be displayed. The response is an empty acknowledgement.
++        A core action, sent by a widget, with an empty `request` object, once
++        it is ready to be displayed. The response is an empty acknowledgement.
++
++        A widget that uses the widget API MUST send this action. The host
++        ALWAYS shows a loading state in place of the widget until it has
++        received this action. The client should time out and show an error if
++        the widget fails to send this action (recommended: 15 seconds).
++
++        This action does not require a capability.
 +      operationId: notifyWidgetReady
 +      parameters: []
 +      requestBody:
@@ -234,13 +242,21 @@ index 00000000..fe588af6
 +                  }
 +      tags:
 +        - Widget API
-+  /widget/request_capabilities:
++  "/widget/request_capabilities":
 +    post:
 +      summary: Request capabilities from the host.
 +      description: |-
-+        An action sent by a widget, with a list of capability strings, to
-+        request initial or additional capabilities from the host. The response
-+        is an empty acknowledgement.
++        A core action, sent by a widget, with a list of capability strings, to
++        request initial or additional capabilities from the host. A widget can
++        only ever request more capabilities; it cannot remove them.
++
++        The host acks immediately with an empty response. The ack only
++        acknowledges that the capabilities were requested; it does not imply
++        that any of them are granted. The host is in full control of which
++        capabilities it grants and when, and tells the widget with
++        `m.update_capabilities`.
++
++        This action does not require a capability.
 +      operationId: requestWidgetCapabilities
 +      parameters: []
 +      requestBody:
@@ -316,13 +332,28 @@ index 00000000..fe588af6
 +                  }
 +      tags:
 +        - Widget API
-+  /widget/update_capabilities:
++  "/widget/update_capabilities":
 +    post:
 +      summary: Tell the widget which capabilities it is granted.
 +      description: |-
-+        An action sent by the host, with the full list of capability strings
-+        the widget currently has, to tell the widget which capabilities it is
-+        granted. The response is an empty acknowledgement.
++        A core action, sent by the host, with the full list of capability
++        strings the widget currently has, to tell the widget which capabilities
++        it is granted. The response is an empty acknowledgement.
++
++        `allowed` is always the full list of capabilities the widget currently
++        has, not only the changes: granting sends an update that contains the
++        previously allowed capabilities and the new ones, and relinquishing
++        sends an update with a reduced `allowed` list.
++
++        From then on both sides MUST behave according to the list of allowed
++        capabilities: the widget and the host stop sending actions that are
++        not allowed, and the host answers any action that is not allowed with
++        an `m.missing_capability` error.
++
++        This action does not require a capability.
++
++        The host MUST NOT send an action before it has received the first
++        action from the widget.
 +      operationId: updateWidgetCapabilities
 +      parameters: []
 +      requestBody:
@@ -416,7 +447,7 @@ index 00000000..fe588af6
 +      $ref: definitions/security.yaml#/accessTokenBearer
 diff --git a/data/event-schemas/examples/m.widget.yaml b/data/event-schemas/examples/m.widget.yaml
 new file mode 100644
-index 00000000..344d7860
+index 0000000..344d786
 --- /dev/null
 +++ b/data/event-schemas/examples/m.widget.yaml
 @@ -0,0 +1,11 @@
@@ -433,10 +464,10 @@ index 00000000..344d7860
 +}
 diff --git a/data/event-schemas/schema/m.widget.yaml b/data/event-schemas/schema/m.widget.yaml
 new file mode 100644
-index 00000000..4b65921c
+index 0000000..9eb8a9d
 --- /dev/null
 +++ b/data/event-schemas/schema/m.widget.yaml
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,44 @@
 +---
 +$schema: https://json-schema.org/draft/2020-12/schema
 +
@@ -464,6 +495,8 @@ index 00000000..4b65921c
 +          waits for `m.notify_ready` before showing the widget. When `false`
 +          or missing, the host does not set up listeners and shows the iframe
 +          immediately.
++
++          This replaces `waitForIframeLoad`.
 +        type: boolean
 +        example: true
 +    required:
