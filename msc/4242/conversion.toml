@@ -1,23 +1,287 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:963b9c7108745cae4e095009a6db10e9b4b3522632c826b6d7f50895e0d9177f"
+patch_hash = "sha256:04afd933cdccdab9e0c98fe6270185665a72831fc7dcf3e3d3ae0fa008bad579"
 alias = []
 notes = [
-    "No new endpoints are proposed, so there are no unstable path aliases. The unstable prefix is only used for the `/get_missing_events` flag (`org.matrix.msc4242.state_dag`) and the room version (`org.matrix.msc4242.12`), neither of which maps to an endpoint alias.",
-    "No release version number is given for the unstable markers; the new room version has been written as room version 13 and the `added-in`/`changed-in` matrix-version markers were left out as the MSC is not in a release yet.",
-    "The MSC says `/state`, `/state_ids` and `/event_auth` are obsoleted for rooms implementing state DAGs, but does not say to remove them from the specification; they were left unchanged.",
-    "The MSC says `depth` can be calculated and trusted in state DAG rooms, and that future MSCs will use this; no spec change was made for it.",
-    "The `auth_events` field is omitted from the new state DAG PDU definition; the MSC says auth events are calculated from `prev_state_events`, so the calculated auth events remain an internal server concept rather than an event field.",
-    "The MSC gives only a prose outline of the `/send_join` response for state DAG rooms; the schema additions (`state_dag`, `timeline`, `partial_state_event_ids`, `partial_auth_chain_ids`, `timeline_limit` query parameter) follow that prose, and no fully-valid example was added because the existing `required` properties (`auth_chain`, `state`) conflict with the state DAG response shape.",
-    "The MSC says clients require no changes, so no Client-Server API changes were made.",
+    "State DAGs are introduced by a new room version (proposed as v13, unstable `org.matrix.msc4242.12`). Room versions are prose under `content/rooms/`, which is out of scope, so no room version page, event format fragment or feature-matrix row is added. The room's event format is expressed as the new server-server PDU definition `pdu_v13` (with component `prev_events_state_events_v13` and example), which nothing under `content/` includes yet. The room's auth rules (no `prev_state_events` on the create event; the new `prev_state_events` rule; the removal of the `auth_events` checks) and the state resolution change are room-version prose: they are described in blocks on the v12 prose rather than modifying v12 or creating a v13 page.",
+    "The MSC only gives an unstable name for the `/get_missing_events` flag (`org.matrix.msc4242.state_dag`), recorded in `[[unstable]]`. It says the `/send_join` response keys and `prev_state_events` need no unstable prefix because the room version namespaces them.",
+    "`/get_missing_events` (`backfill.yaml`) and v2 `/send_join` (`joins-v2.yaml`) are existing endpoints: the MSC's changes are made in their request/response schemas and descriptions (including the deterministic ordering of `/get_missing_events` responses). The v1 `/send_join` endpoint is left untouched as the MSC only describes `/send_join` generally.",
+    "The MSC says `/state`, `/state_ids` and `/event_auth` are obsoleted by state DAGs but does not say whether the endpoints are removed or how they should respond in state DAG rooms; they are left in place and the obsolescence is recorded in a block.",
+    "The 20-element limit on `prev_state_events` (matching `prev_events`) is stated in the PDU component description; the 100-element limit on `earliest_events`/`latest_events` when `state_dag` is true is stated in the `/get_missing_events` request description and the new 400 response.",
+    "The MSC's note that any event in the state DAG should be a forward extremity (so only non-state message events are soft-failed) and that servers must treat state events learned from `/backfill` as normal state DAG events are recorded as blocks on the soft-failure and backfill prose respectively.",
+    "The security consideration that a faulty `/get_missing_events` response MUST cause the `/send` transaction to fail is recorded in the state DAG prose block.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T06:19:47Z"
+generated_at = "2026-12-29T10:56:38Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:65f501e05d9ea554673c8ddf5327d456474a03771e0b415ddd1572080d241c9b"
-prompt = "sha256:8fdfb71a264f0ee2a73b2190b491d6d80733307c314ea2188b6f9b56d121c3d4"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[block]]
+text = """
+### State DAGs
+
+Some [room versions](/rooms) replace the `auth_events` field with a
+`prev_state_events` field, forming a "state DAG": a partial ordering on the state
+events in the room, parallel to the room DAG formed by `prev_events`. Every event
+includes `prev_state_events`, even non-state events, in which case it continually
+broadcasts the sending server's current forward extremities of the state events in
+the room.
+
+`prev_state_events` functions in the same way as `prev_events`: it is a list of
+event IDs of the current forward extremities of the set of state events in the room.
+Servers MUST NOT reference an event in `prev_state_events` which is not in fact a
+state event, and events which do so are rejected. Servers MUST limit the number of
+`prev_state_events` to 20 elements, matching the `prev_events` behaviour.
+
+Servers MUST NOT derive room state from the `prev_events` key, and should instead
+use `prev_state_events`. Room state calculated from the `prev_events` ordering is
+not trustworthy, as it relies on untrusted responses to `/state` and `/state_ids`.
+The `auth_events` for an event are calculated from its `prev_state_events`: the
+state resolution of `prev_state_events` gives the auth state before the event, and
+the relevant auth events from that state are stored in a calculated `auth_events`
+field used for state resolution and the auth rules. This unifies steps 4 and 5 of
+the [checks performed on receipt of a PDU](#checks-performed-on-receipt-of-a-pdu).
+
+Servers MUST be able to walk from any given state event back via
+`prev_state_events` to the `m.room.create` event of the room. For any event received
+over federation via `/send`, the sending server MUST be able to provide the complete
+paths via `/get_missing_events`; if a faulty response to `/get_missing_events` means
+the paths cannot be verified, the receiving server MUST reject the `/send`
+transaction from that server.
+
+Once an event is rejected in one of these rooms it can never become unrejected:
+the state it is checked against is derived from the state DAG, which is fully
+verifiable back to the create event."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "pdus"
+prefix = """
+ts to
+send to the destination.
+
+"""
+exact = """
+The `prev_events` field of a PDU identifies the "parents" of the event,
+and thus establishes a partial ordering on events within the room by
+linking them into a Directed Acyclic Graph (DAG). The sending server
+should populate this field with all of the events in the room for which
+it has not yet seen a child - thus demonstrating that the event comes
+after all other known events."""
+suffix = """
+
+
+For example, consider a room w"""
+start = 19673
+
+[[block]]
+text = """
+In room versions which implement [state DAGs](#state-dags), a server that receives
+an event whose `prev_state_events` it does not know MUST walk back up the state DAG
+to the `m.room.create` event via `/get_missing_events` with `state_dag: true`,
+following `prev_state_events` instead of `prev_events`. `/state`, `/state_ids` and
+`/event_auth` are obsoleted by this: servers cannot rely on their responses to
+obtain room state in these room versions.
+
+Servers MUST treat unseen state events learned from `/backfill` as normal state DAG
+events, updating the room's forward extremities and recalculating the current state
+from the backfill results."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "backfilling-and-retrieving-missing-events"
+prefix = """
+d makes a `/backfill` request.
+
+"""
+exact = """
+Similar to backfilling a room's history, a server may not have all the
+events in the graph. That server may use the `/get_missing_events` API
+to acquire the events it is missing."""
+suffix = """
+
+
+{{% http-api spec="server-serv"""
+start = 33071
+
+[[block]]
+text = """
+In room versions which implement [state DAGs](#state-dags), the `/send_join`
+response carries the entire state DAG in a `state_dag` field rather than
+`auth_chain`, `state` and `servers_in_room`. The joining server MUST verify that it
+has all paths from the `prev_state_events` of the join event to the create event of
+the room; if it does not, it has not joined the room successfully and the resident
+server is faulty, so it should join via a different server.
+
+If `omit_members` is `true`, the response still includes the entire state DAG, along
+with `timeline` (the most recent events, up to the `timeline_limit` query parameter,
+a non-zero integer capped at 64, subject to history visibility rules),
+`partial_state_event_ids` (what the join-helper server claims to be the current
+state, omitting members other than the senders of the `timeline` events and
+non-member state events, and omitting the join event itself) and
+`partial_auth_chain_ids` (a map of event ID to calculated auth event IDs).
+
+The joining server should then verify that the state DAG is connected, calculate the
+current state from `partial_state_event_ids` with its join event as the state DAG's
+forward extremity, and verify the partial state event IDs and the timeline events
+with steps 1 to 4 of the PDU checks only. It should persist the state and timeline
+and unblock the Client-Server API `/join` request, then, in the background, verify
+the entire state DAG with all steps of the PDU checks and replace the claimed auth
+chain with its calculated counterpart. If the state DAG is valid, the server destroys
+the state associated with the room and replaces it with the verified state,
+invalidating client caches, and re-verifies the timeline events and any live events
+received in the interim; if it is invalid, it destroys the state associated with the
+room and invalidates client caches."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "joining-rooms"
+prefix = """
+the `PUT /send_join`
+endpoint.
+
+"""
+exact = """
+The resident homeserver then adds its signature to this event and
+accepts it into the room's event graph. The joining server receives
+the full set of state for the newly-joined room as well as the freshly
+signed membership event. The resident server must also send the event
+to other servers participating in the room."""
+suffix = """
+
+
+{{% http-api spec="server-serv"""
+start = 39837
+
+[[block]]
+text = """
+In room versions which implement [state DAGs](#state-dags), a `leave` membership
+event for a user whose server is not in the room (e.g. rescinding an invite) MUST
+include the target user's current membership event in `prev_state_events`. That
+server cannot calculate the `auth_events` for the event as it does not have the
+state DAG, so this reference is the only way it can tell that the event supersedes
+the membership it currently holds. Other membership events MUST NOT include it
+unless it is already a state forward extremity, else it would be a redundant edge."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "leaving-rooms-rejecting-invites"
+prefix = """
+her
+than rejecting the invite.
+
+"""
+exact = """
+Similar to the [Joining Rooms](#joining-rooms) handshake, the server
+which wishes to leave the room starts with sending a `/make_leave`
+request to a resident server. In the case of rejecting invites, the
+resident server may be the server which sent the invite. After receiving
+a template event from `/make_leave`, the leaving server signs the event
+and replaces the `event_id` with its own. This is then sent to the
+resident server via `/send_leave`. The resident server will then send
+the event to other servers in the room."""
+suffix = """
+
+
+{{% http-api spec="server-serv"""
+start = 44325
+
+[[block]]
+text = """
+In room versions which implement [state DAGs](#state-dags), events in the state DAG
+should be part of the forward extremities of the room. This means that only
+non-state message events are subject to soft failure."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/server-server-api.md"
+heading = "soft-failure"
+prefix = """
+t) it should be
+"soft failed".
+
+"""
+exact = """
+When an event is "soft failed" it should not be relayed to the client
+nor be referenced by new events created by the homeserver (i.e. they
+should not be added to the server's list of forward extremities of the
+room). Soft failed events are otherwise handled as usual."""
+suffix = """
+
+
+{{% boxes/note %}}
+Soft failed"""
+start = 27402
+
+[[block]]
+text = """
+In room versions which implement [state DAGs](/server-server-api/#state-dags), the
+room state *S(E)* before *E* is the resolution of the set of states after the
+`prev_state_events` of *E* rather than its `prev_events`."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/rooms/v12.md"
+heading = "state-resolution"
+prefix = """
+aced by the `event_id` of *E*.
+
+"""
+exact = """
+The room state *S(E)* before *E* is the *resolution* of the set of
+states {*S′(E*<sub>1</sub>*)*, *S′(E*<sub>2</sub>*)*, …}
+after the `prev_event`s {*E*<sub>1</sub>, *E*<sub>2</sub>, …} of *E*."""
+suffix = """
+
+The resolution of a set of stat"""
+start = 13707
+
+[[block]]
+text = """
+In [state DAG](/server-server-api/#state-dags) room versions, the rules change as follows:
+
+- In rule 1 (`m.room.create`), a new sub-rule rejects an event which has any
+  `prev_state_events`.
+- A new rule 2 considers the event's `prev_state_events`: reject if any entry does not
+  belong in the same room, if any entry does not have a `state_key`, or if any entry was
+  itself rejected under the checks performed on receipt of a PDU.
+- The `auth_events` field is not present on events in these room versions. The event's
+  calculated `auth_events` (derived from its `prev_state_events`) are checked instead:
+  only the check that no entry was rejected under the checks performed on receipt of a
+  PDU remains; the duplicate, auth events selection and `room_id` checks are removed."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/rooms/v12.md"
+heading = "authorisation-rules"
+prefix = """
+gil `!` instead of `$`, reject.
+"""
+exact = """
+3.  Considering the event's `auth_events`:
+    1.  If there are duplicate entries for a given `type` and `state_key` pair,
+        reject.
+    2.  {{% changed-in v=12 %}} If there are entries whose `type` and `state_key`
+        don't match those specified by the [auth events selection](/server-server-api#auth-events-selection)
+        algorithm described in the server specification, reject.
+
+        **Note**: In this room version, `m.room.create` MUST NOT be selected.
+    3.  If there are entries which were themselves rejected under the [checks
+        performed on receipt of a
+        PDU](/server-server-api/#checks-performed-on-receipt-of-a-pdu), reject.
+    5.  If any event in `auth_events` has a `room_id` which does not match that of
+        the event being authorised, reject."""
+suffix = """
+
+4. If the `content` of the `m.r"""
+start = 4498
