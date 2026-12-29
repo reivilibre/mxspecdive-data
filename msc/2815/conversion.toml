@@ -1,22 +1,134 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:5ea71804df90a414bea44df6561823780763e262616f27146ee3ca7d6f75ba81"
+patch_hash = "sha256:1614f2986c381224c680cc95e2586694d6a61c288a4aaaa925059bf052326903"
 alias = []
 notes = [
-    "The MSC extends the existing `GET /_matrix/client/v3/rooms/{roomId}/event/{eventId}` endpoint rather than adding a new one, so there are no unstable-path aliases to record. The unstable names given by the MSC (`fi.mau.msc2815.include_unredacted_content`, `fi.mau.msc2815.content_keep_ms`, and the `FI.MAU.MSC2815` error-code prefix) are review-time implementation details and are not carried in the stable specification text.",
-    "The MSC does not specify the HTTP status code for the `M_UNREDACTED_CONTENT_DELETED` and `M_UNREDACTED_CONTENT_NOT_RECEIVED` errors. They are documented under the endpoint's `404` response alongside `M_NOT_FOUND`, which is a choice, not something the MSC states.",
-    "The MSC says the server may include an `m.content_keep_ms` key in the `M_UNREDACTED_CONTENT_DELETED` error, but does not say whether the value is in milliseconds; the specification describes it as milliseconds, which is an assumption.",
-    "The MSC's guidance that clients may show a button to re-fetch redacted content, and the note that servers may let implementation-specific server admins bypass the power-level checks, are recorded in prose only. The MSC offers no standard way for clients to detect the server-admin bypass, so no schema change was made for it.",
-    "The MSC states the unstable feature flag `fi.mau.msc2815` should be advertised in `unstable_features` in `/versions`; no change was made to the `/versions` documentation because the flag is only relevant while the MSC is unreleased.",
-    """Added `M_UNREDACTED_CONTENT_DELETED` and `M_UNREDACTED_CONTENT_NOT_RECEIVED` to the client-server API's "Other error codes" list, following the existing convention for endpoint-specific error codes.""",
+    "The MSC allows server administrators to bypass the power level checks, but notes that this is implementation-specific and gives no standard mechanism for clients to detect it, so no schema change or block captures it.",
+    "The MSC gives no HTTP status for the M_UNREDACTED_CONTENT_DELETED and M_UNREDACTED_CONTENT_NOT_RECEIVED errors; they are described alongside the existing 404 response of getOneRoomEvent.",
+    "The MSC says servers should advertise the fi.mau.msc2815 unstable_features flag, but the /versions endpoint already accepts arbitrary namespaced flags, so no unstable entry is given for it.",
+    "The MSC adds no new endpoints or events.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T11:01:39Z"
+generated_at = "2026-12-29T11:00:20Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:1b5bb0866328b3619cdeddd9687e46595baa05b677a51982c27ba197cd4b4642"
-prompt = "sha256:8fdfb71a264f0ee2a73b2190b491d6d80733307c314ea2188b6f9b56d121c3d4"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[unstable]]
+unstable = "fi.mau.msc2815.include_unredacted_content"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "getOneRoomEvent"
+pointer = "/parameters/2"
+
+[[block]]
+text = """
+If `include_unredacted_content` was set to `true` and the requester has the
+necessary privileges to view the unredacted content, but the server does not
+have it, the server returns an error with the `M_UNREDACTED_CONTENT_DELETED`
+code (if the content has been deleted from the database) or the
+`M_UNREDACTED_CONTENT_NOT_RECEIVED` code (if the server never received the
+unredacted content)."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getOneRoomEvent"
+pointer = "/responses/404"
+
+[[block]]
+text = """
+The requester does not have a sufficient power level to view the unredacted
+content of a redacted event. Errcode: `M_FORBIDDEN`."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getOneRoomEvent"
+pointer = "/responses/403"
+
+[[block]]
+text = """
+#### Viewing redacted content
+
+Servers are not required to delete the content of a redacted event
+immediately, or at all. Room moderators may request the unredacted content
+of a redacted event from the server by setting the `include_unredacted_content`
+query parameter to `true` when calling the
+[`GET /rooms/{roomId}/event/{eventId}`](#get_matrixclientv3roomsroomideventeventid)
+endpoint.
+
+Servers MUST check that the requester has a power level higher than or equal
+to the `redact` power level in the room before returning unredacted content.
+If the requester does not have permission to view the event in general, the
+server returns an `M_NOT_FOUND` error as before. If the requester does not
+have a sufficient power level to view redacted content, the server returns an
+error with the `M_FORBIDDEN` code. If the requester has the necessary
+privileges but the server does not have the unredacted content, the server
+returns an error with the `M_UNREDACTED_CONTENT_DELETED` code (if the content
+has been deleted from the database) or the
+`M_UNREDACTED_CONTENT_NOT_RECEIVED` code (if the server never received the
+unredacted content).
+
+If the event has not been redacted, it is always returned normally and the
+parameter does not affect the response.
+
+Clients should still always remove content when receiving a redaction event,
+but if the user has sufficient power, the client may show a button to re-fetch
+and display the redacted event content."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "redactions"
+prefix = """
+vent from a remote
+homeserver.
+
+"""
+exact = """
+When a client receives an `m.room.redaction` event, it SHOULD change
+the affected event in the same way a server does."""
+suffix = """
+
+
+{{% boxes/note %}}
+Redacted ev"""
+start = 145703
+
+[[block]]
+text = """
+`M_UNREDACTED_CONTENT_DELETED`
+: The server has deleted the unredacted content of a redacted event from
+its database, and therefore cannot return it. The error response may
+optionally include a `m.content_keep_ms` key specifying how long the
+server keeps unredacted content for, in milliseconds.
+
+`M_UNREDACTED_CONTENT_NOT_RECEIVED`
+: The server never received the unredacted content of a redacted event,
+for example because the event was redacted before it reached the server."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "other-error-codes"
+prefix = """
+Usually due to login failures.
+
+"""
+exact = """
+`M_UNSUPPORTED_ROOM_VERSION`
+: The client's request to create a room used a room version that the
+server does not support."""
+suffix = """
+
+
+`M_USER_DEACTIVATED`
+: The use"""
+start = 10307
