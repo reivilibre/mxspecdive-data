@@ -1,21 +1,197 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:d98f44946cc0279eaa61c46f9b17a46908682eb6d76d1c35826a4823ed532f27"
+patch_hash = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 alias = []
 notes = [
-    'MSC4590 introduces no new endpoints, events, fields, or schemas; it only amends client behaviour described in the "Sharing keys between users" section (end_to_end_encryption.md), which is already in the spec from MSC4268. No new stable or unstable paths exist, so there are no alias entries.',
-    'The MSC defers to MSC4268 for the sending side, the recording and display of the forwarder, and the restriction of imported keys to the room. Its only sending-side addition is that a client which accepts a knock by inviting the knocker MUST share history as for any other invite; this was added to the new "Server-initiated joins" section rather than to the "Construction and sharing of the key bundle" list.',
-    """The "Accepting the bundle" rule is expressed as an extension of MSC4268's "recently accepted an invite" rule in "Receiving a key bundle event", with the acceptance time being when the client observes the join. The 24-hour window remains the RECOMMENDED value from MSC4268.""",
-    "No new capability flag was proposed. The MSC's design deliberately relies only on existing mechanisms (signed m.room.member events, unsigned.prev_content, and GET /rooms/{roomId}/messages), and explicitly forbids using unsigned, server-asserted fields such as unsigned.prev_sender to identify the inviter.",
-    "The MSC's arguments against alternatives (including m.key_bundle_claim, requesting keys from other members, and MSC3061's approach) were not added to the specification, as they are rationale rather than normative requirements.",
+    'The MSC changes only the acceptance rules for the existing `m.room_key_bundle` to-device event and the existing `shared_history` / `m.room_key` behaviour. These rules live as prose in content/client-server-api/modules/end_to_end_encryption.md ("Sharing keys between users"), so the conversion is a set of [[block]]s on that prose; no files under data/ are changed.',
+    """The MSC's "Unstable prefix" section says it introduces no new event types, fields or endpoints, and gives no unstable names, so there are no [[alias]], [[event_kind]] or [[unstable]] entries.""",
+    "The MSC refers to the inviter's `invite` membership event via `unsigned.prev_content.membership` and to `GET /rooms/{roomId}/messages`, both already in the spec; no schema change is needed for them.",
+    'The MSC leaves the bound on the `/messages` lookup ("a few pages") and the deferred-download behaviour implementation-defined, so the block text keeps that wording and no bound is invented.',
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T05:50:43Z"
+generated_at = "2026-12-29T10:49:14Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:4024b33c9e4a390f174f5c3c203f73795df6049cb1f4c48cd15e5e6b1c2d335a"
-prompt = "sha256:8fdfb71a264f0ee2a73b2190b491d6d80733307c314ea2188b6f9b56d121c3d4"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[block]]
+text = """
+##### Server-initiated joins
+
+Sometimes Bob's membership of the room moves from `invite` (or `knock`) to
+`join` without any action performed by Bob's own client. This happens when Bob's
+homeserver accepts an invite (or a knock) on his behalf (for example when the
+homeserver automatically accepts invites), or when another of Bob's own devices
+joins the room.
+
+Such a transition is a **server-initiated join**. The **inviter** of a
+server-initiated join is the `sender` of the user's own `invite` membership
+event that the join replaced.
+
+The sending side is unchanged from the case above: Alice's client builds,
+uploads and sends the key bundle when it sends the invite, whether or not it
+expects Bob's homeserver to accept the invite automatically. No other member of
+the room is expected to share room history with Bob, and Alice does not need to
+be online after sending the invite.
+
+A client that accepts a knock by inviting the knocker MUST share room history
+exactly as for any other invite.
+
+###### Detecting a server-initiated join
+
+A client detects a server-initiated join when a [`/sync`](#get_matrixclientv3sync)
+response moves a room to the joined state and the client did not request that
+join itself. This covers three situations:
+
+* the room was previously `invited` or `knocked`;
+* the room was previously `left` or unknown, and the user's own `join` event in
+  the response has `unsigned.prev_content.membership` equal to `invite`, or the
+  response contains the user's own `invite` event;
+* the room was previously unknown to the client, for example on the first sync
+  after the homeserver joined the user. In this case the client SHOULD
+  additionally require the join event to be recent (for example, an
+  `origin_server_ts` less than 24 hours old). Otherwise, an initial sync of an
+  existing account would treat every old join as a candidate.
+
+###### Identifying the inviter
+
+The client identifies the inviter from the user's own `invite` membership event,
+which is a signed room event. It uses the first of the following sources that is
+available:
+
+1. the invite the client stored when it saw the room in the `invited` state;
+2. the user's own `invite` event, if it is part of the same sync response, for
+   example in the timeline;
+3. otherwise, the room history: the client paginates backwards through
+   `m.room.member` events using
+   [`GET /rooms/{roomId}/messages`](#get_matrixclientv3roomsroomidmessages) with
+   a filter on `types: ["m.room.member"]`, and inspects the user's own
+   membership events, newest first:
+   * a `join` is skipped, as it is the current join or a profile change made
+     while joined;
+   * the first `invite` found gives the inviter;
+   * any other membership found before an `invite` means that the join did not
+     replace an invite.
+
+   The client SHOULD bound this lookup, for example to a few pages.
+
+The user's own membership events are always visible to them, so this lookup
+works in every room where history sharing applies. If the client cannot find
+the inviter, it does not treat the join as an invite acceptance, and it imports
+no bundle.
+
+The client MUST NOT use unsigned, server-asserted fields such as
+`unsigned.prev_sender` to identify the inviter.
+
+###### Accepting the bundle for server-initiated joins
+
+A client MUST treat a server-initiated join whose inviter is Alice as Bob having
+accepted an invite to the room from Alice.
+
+The time of acceptance is when the client observes the join, not the event's
+`origin_server_ts`. The window described above runs from that moment.
+
+All other rules above still apply:
+
+* bundles are only accepted from the inviter;
+* only keys for that room are imported;
+* the forwarder is recorded and shown to the user.
+
+###### Bundles received before the join
+
+A client can receive the inviter's `m.room_key_bundle` before it observes the
+join, even before it knows about the room. In that case the client MUST store
+the bundle details as above. It MUST NOT discard them because the room is
+unknown or not joined.
+
+When the client later observes a server-initiated join and identifies the same
+inviter, it MUST import the stored bundle. It MUST NOT wait for a new bundle. It
+SHOULD keep the pending state across restarts, so that an interrupted import is
+resumed.
+
+###### When to download
+
+Once the inviter has been identified, the client SHOULD download and import the
+bundle as soon as it observes the join, as it would after accepting an invite
+itself. A client MAY instead defer the download until the history is needed,
+for example when the user opens the room or when it hits an undecryptable event
+that predates the join. A client that defers MUST still import the bundle
+before the acceptance window ends.
+
+A device that imported the bundle SHOULD back up the imported keys to the
+user's [key backup](#server-side-key-backups), if one is enabled. The user's
+other devices can then obtain the keys from the backup."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
+heading = "construction-and-sharing-of-the-key-bundle"
+prefix = """
+`](#mroom_key_bundle) message.
+
+"""
+exact = """
+Alice's client MUST NOT send the `m.room.key_bundle` message to devices that have not
+been correctly cross-signed by their owner, due to the risk of sharing
+significant amounts of encrypted content with an attacker-controlled device."""
+suffix = """
+
+
+{{% definition path="api/clien"""
+start = 84305
+
+[[block]]
+text = """
+A server-initiated join whose inviter is Alice (see
+   [Server-initiated joins](#server-initiated-joins)) is treated the same way,
+   with the 24-hour window running from the moment the client observes the
+   join."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
+heading = "receiving-a-key-bundle-event"
+prefix = """
+ there are two possibilities:
+
+ """
+exact = """
+* If Bob has recently accepted an invite to the room from Alice, the client
+   SHOULD immediately download and decrypt the key bundle and start processing
+   it. Note, however, that this process must be resilient to Bob's client being
+   restarted before the download/import completes."""
+suffix = """
+
+
+   The definition of "recently"""
+start = 84789
+
+[[block]]
+text = """
+Bob's client MUST NOT discard the stored details merely because the room is
+   unknown or not joined. When it later observes a server-initiated join from
+   Alice it MUST import the stored bundle without waiting for a new one."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
+heading = "receiving-a-key-bundle-event"
+prefix = """
+a
+   recommended time limit.)
+
+ """
+exact = """
+* Otherwise, Bob's client SHOULD store the details of the key bundle but not
+   download it immediately. If he later accepts an invite to the room from
+   Alice, his client downloads and processes the bundle at that point."""
+suffix = """
+
+
+   Delaying the download in th"""
+start = 85408
