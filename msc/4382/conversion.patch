@@ -1,113 +1,5 @@
-diff --git a/content/client-server-api/_index.md b/content/client-server-api/_index.md
-index a82855b9..d781ef1c 100644
---- a/content/client-server-api/_index.md
-+++ b/content/client-server-api/_index.md
-@@ -3176,6 +3176,30 @@ An example of the capability API's response for this capability is:
- }
- ```
- 
-+### `m.peppered_hash_verification` capability
-+
-+This capability has a single flag, `enabled`, which indicates whether the
-+server supports verifying reported encrypted content using the
-+`verification_hash` property of [`m.room.encrypted`](#mroomencrypted) events.
-+
-+When `enabled` is `true`, clients may include the `plaintext` property in the
-+body of [`POST /_matrix/client/v3/rooms/{roomId}/report/{eventId}`](#post_matrixclientv3roomsroomidreporteventid)
-+requests, allowing the server to verify the reported plaintext. When
-+`enabled` is `false`, or when the capability is not present, clients SHOULD
-+omit this property.
-+
-+An example of the capability API's response for this capability is:
-+
-+```json
-+{
-+  "capabilities": {
-+    "m.peppered_hash_verification": {
-+      "enabled": true
-+    }
-+  }
-+}
-+```
-+
- ## Filtering
- 
- Filters can be created on the server and can be passed as a parameter to
-diff --git a/content/client-server-api/modules/end_to_end_encryption.md b/content/client-server-api/modules/end_to_end_encryption.md
-index 5a9b4e08..99ca4c96 100644
---- a/content/client-server-api/modules/end_to_end_encryption.md
-+++ b/content/client-server-api/modules/end_to_end_encryption.md
-@@ -1941,6 +1941,28 @@ whose plaintext body is of the form:
- We include the room ID in the encrypted message, because otherwise the homeserver
- would be able to change the room a message was sent in.
- 
-+The `content` of an `m.room.encrypted` event using Megolm MAY additionally
-+include a `verification_hash` property, which allows servers to verify the
-+plaintext of reported events without decrypting them. It is constructed as the
-+base64 encoding of the SHA-256 hash of the
-+[canonical JSON](/appendices/#canonical-json) of the plaintext event
-+concatenated with the `ciphertext`:
-+
-+```
-+verification_hash = base64(SHA-256(canonical_json(plaintext) || ciphertext))
-+```
-+
-+Here, `plaintext` is the plaintext event body of the form shown above, encoded
-+as canonical JSON, and `ciphertext` is the value of `content.ciphertext`. The
-+hash is included in the signed `content` object of the event, so the
-+`verification_hash` cannot be forged without the sender's signing key.
-+
-+The `verification_hash` is optional, to allow clients which do not support it
-+to continue to send encrypted events. Clients which support it SHOULD include
-+it on encrypted events they send. See
-+[verifying reported encrypted content](#verifying-reported-encrypted-content)
-+for how servers use this property.
-+
- Clients must guard against replay attacks by keeping track of the
- ratchet indices of Megolm sessions. They should reject messages with a
- ratchet index that they have already decrypted. Care should be taken in
-diff --git a/content/client-server-api/modules/report_content.md b/content/client-server-api/modules/report_content.md
-index ab0e011b..ce39de1b 100644
---- a/content/client-server-api/modules/report_content.md
-+++ b/content/client-server-api/modules/report_content.md
-@@ -35,3 +35,35 @@ based on whether or not the reporting user is joined to any rooms that the
- reported user is joined to. This is because users can be exposed to harmful
- content without being joined to a room. For instance, through user
- directories or invites.
-+
-+##### Verifying reported encrypted content
-+
-+When reporting an encrypted event, clients may include the `plaintext`
-+property in the body of the
-+[`POST /_matrix/client/v3/rooms/{roomId}/report/{eventId}`](#post_matrixclientv3roomsroomidreporteventid)
-+request. The `plaintext` property contains the full plaintext event structure
-+that was fed into the encryption algorithm, as specified in the
-+[`m.megolm.v1.aes-sha2`](#mmegolmv1aes-sha2) documentation. This is the same
-+structure that clients decrypt when receiving encrypted events.
-+
-+Servers supporting this feature, advertised via the
-+[`m.peppered_hash_verification`](#mpeppered_hash_verification-capability)
-+capability, can then verify that the reported plaintext matches the event as
-+it was originally sent, without needing the decryption keys. The
-+`verification_hash` property in the `content` of the reported
-+[`m.room.encrypted`](#mroomencrypted) event is compared against a hash computed
-+from the reported `plaintext` and the stored `ciphertext`:
-+
-+```
-+computed = base64(SHA-256(canonical_json(plaintext) || ciphertext))
-+```
-+
-+If `computed` equals the event's `verification_hash`, the reported plaintext
-+is authentic. Otherwise, the report is false. Servers MAY use this
-+verification as part of how they handle reported content; as described above,
-+servers are otherwise free to handle the reported content however they
-+desire.
-+
-+If the reported event does not contain a `verification_hash`, for example
-+because the sender's client did not support this feature, servers fall back to
-+existing mechanisms for handling reports.
 diff --git a/data/api/client-server/capabilities.yaml b/data/api/client-server/capabilities.yaml
-index 234c433b..2080f9fb 100644
+index 234c433..2080f9f 100644
 --- a/data/api/client-server/capabilities.yaml
 +++ b/data/api/client-server/capabilities.yaml
 @@ -179,6 +179,17 @@ paths:
@@ -129,10 +21,10 @@ index 234c433b..2080f9fb 100644
                          x-addedInMatrixVersion: "1.18"
                          type: object
 diff --git a/data/api/client-server/report_content.yaml b/data/api/client-server/report_content.yaml
-index c4c7e42d..7c4db76f 100644
+index c4c7e42..753a9c7 100644
 --- a/data/api/client-server/report_content.yaml
 +++ b/data/api/client-server/report_content.yaml
-@@ -134,12 +134,55 @@ paths:
+@@ -134,12 +134,61 @@ paths:
              schema:
                type: object
                example: {
@@ -164,7 +56,13 @@ index c4c7e42d..7c4db76f 100644
 +                    event carrying a `verification_hash`, this allows the
 +                    server to verify the reported plaintext against the
 +                    event's `verification_hash`, without needing to decrypt
-+                    the event.
++                    the event. A server verifies the reported plaintext by
++                    computing the same hash from the reported `plaintext` and
++                    the stored `ciphertext`; if it equals the event's
++                    `verification_hash`, the plaintext is authentic, otherwise
++                    the report is false. See
++                    [verifying reported encrypted content](/client-server-api/#verifying-reported-encrypted-content)
++                    for more detail.
 +
 +                    The plaintext has the following properties:
 +
@@ -190,10 +88,10 @@ index c4c7e42d..7c4db76f 100644
        security:
          - accessTokenBearer: []
 diff --git a/data/event-schemas/schema/m.room.encrypted.yaml b/data/event-schemas/schema/m.room.encrypted.yaml
-index e48bf630..15aa3aa5 100644
+index e48bf63..1382e36 100644
 --- a/data/event-schemas/schema/m.room.encrypted.yaml
 +++ b/data/event-schemas/schema/m.room.encrypted.yaml
-@@ -80,6 +80,31 @@ properties:
+@@ -80,6 +80,33 @@ properties:
          description: |-
            The ID of the session used to encrypt the message. Required with
            Megolm.
@@ -212,13 +110,15 @@ index e48bf630..15aa3aa5 100644
 +          verification_hash = base64(SHA-256(canonical_json(plaintext) || ciphertext))
 +          ```
 +
-+          For a Megolm-encrypted event, `plaintext` is the plaintext body
++          For a Megolm-encrypted event, `plaintext` is the plaintext event body
 +          described in [`m.megolm.v1.aes-sha2`](/client-server-api/#mmegolmv1aes-sha2),
 +          namely an event with `type`, `content`, and `room_id` properties.
 +
 +          This property is optional, to allow clients which do not support it
 +          to continue to send encrypted events. Clients which support it SHOULD
-+          include it on encrypted events they send. See
++          include it on encrypted events they send. Servers use the hash of a
++          reported plaintext to verify that plaintext without decrypting the
++          event. See
 +          [verifying reported encrypted content](/client-server-api/#verifying-reported-encrypted-content)
 +          for how servers use this property.
 +        example: "+djHtqXk08IwN5cQ..."

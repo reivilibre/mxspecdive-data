@@ -1,22 +1,178 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:25af7b7b27e988e0e3b178a7e1a4ad9b502b4187191638efb8a4b346653497d0"
+patch_hash = "sha256:8e65491f6c7251a3f66b31dc9c90f6c230bc78a0ef13f6c953fdbcc8a0396921"
 alias = []
 notes = [
-    "The MSC does not specify the exact encoding (padded or unpadded base64) for `verification_hash`, so the spec text keeps the MSC's `base64(...)` notation and does not say which variant is used.",
-    "The MSC does not define any error response or behaviour for an invalid `plaintext` (e.g. when the hash does not match); the prose only says the server compares hashes and notes servers are otherwise free to handle reports, so no new error codes or statuses were added.",
-    "The MSC does not say which encryption algorithms support `verification_hash`; the schema property is added to `m.room.encrypted` content generally, while the prose describes the hash for Megolm events since the plaintext structure it names (`type`, `content`, `room_id`) is the Megolm one.",
-    "The MSC describes the `m.peppered_hash_verification` capability but does not define its type or whether it has any properties beyond `enabled`; it is modelled as a standard boolean capability like the other `enabled`-flag capabilities.",
-    "The MSC's unstable field names (`org.matrix.msc4382.verification_hash`, `org.matrix.msc4382.plaintext`, `org.matrix.msc4382.peppered_hash_verification`) are not repeated in the specification prose; only the stable names are documented.",
-    "The MSC gives a `plaintext` example in the report request; the OpenAPI request schema only states the `type`, `content` and `room_id` properties the MSC shows and does not constrain the inner event content schema.",
+    "The MSC does not say whether `reason` becomes optional in the report body; the schema leaves `reason` optional (the report body has no `required` list) and adds the `plaintext` object.",
+    "The `plaintext` object's `type`, `content` and `room_id` fields are taken from the MSC's example; they are marked required, which the MSC does not discuss.",
+    "The unstable prefix section gives unstable names only for the three items below; the `type`, `content` and `room_id` fields of `plaintext` have no unstable names, so they have no `unstable` entries.",
+    "The MSC does not state whether `verification_hash` also applies to Olm-encrypted events, nor how a server behaves when verification fails beyond the report being false; no further schema changes are made.",
+    "No new endpoints or events are added by this MSC, so there are no `alias` or `event_kind` entries.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T11:24:40Z"
+generated_at = "2026-12-29T11:07:51Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:b9271c70a4684748cbb558ca4d994a5aa98cd6b63501df77f332b4689316df4a"
-prompt = "sha256:8fdfb71a264f0ee2a73b2190b491d6d80733307c314ea2188b6f9b56d121c3d4"
+prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+
+[[unstable]]
+unstable = "org.matrix.msc4382.verification_hash"
+
+[unstable.anchor]
+event = "m.room.encrypted"
+pointer = "/properties/content/properties/verification_hash"
+
+[[unstable]]
+unstable = "org.matrix.msc4382.peppered_hash_verification"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "getCapabilities"
+pointer = "/responses/200/content/application~1json/schema/properties/capabilities/properties/m.peppered_hash_verification"
+
+[[unstable]]
+unstable = "org.matrix.msc4382.plaintext"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "reportEvent"
+pointer = "/requestBody/content/application~1json/schema/properties/plaintext"
+
+[[block]]
+text = """
+The `content` of an `m.room.encrypted` event using Megolm MAY additionally
+include a `verification_hash` property, which allows servers to verify the
+plaintext of reported events without decrypting them. It is constructed as the
+base64 encoding of the SHA-256 hash of the
+[canonical JSON](/appendices/#canonical-json) of the plaintext event
+concatenated with the `ciphertext`:
+
+```
+verification_hash = base64(SHA-256(canonical_json(plaintext) || ciphertext))
+```
+
+Here, `plaintext` is the plaintext event body of the form shown above, encoded
+as canonical JSON, and `ciphertext` is the value of `content.ciphertext` for a
+Megolm event. The hash is included in the signed `content` object of the event,
+so it cannot be forged without the sender's signing key. Because each message
+has a unique `ciphertext` as a pepper, the same plaintext produces different
+hashes in different messages, preventing pre-computation of hashes of common
+phrases and pattern matching across messages.
+
+The `verification_hash` is optional, to allow clients which do not support it
+to continue to send encrypted events. Clients which support it SHOULD include
+it on encrypted events they send. See
+[verifying reported encrypted content](#verifying-reported-encrypted-content)
+for how servers use this property."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
+heading = "mmegolmv1aes-sha2"
+prefix = """
+oom_id": "<the room_id>"
+}
+```
+
+"""
+exact = """
+We include the room ID in the encrypted message, because otherwise the homeserver
+would be able to change the room a message was sent in."""
+suffix = """
+
+
+Clients must guard against rep"""
+start = 96967
+
+[[block]]
+text = """
+##### Verifying reported encrypted content
+
+When reporting an encrypted event, clients may include the `plaintext`
+property in the body of the
+[`POST /_matrix/client/v3/rooms/{roomId}/report/{eventId}`](#post_matrixclientv3roomsroomidreporteventid)
+request. The `plaintext` property contains the full plaintext event structure
+that was fed into the encryption algorithm, as specified in the
+[`m.megolm.v1.aes-sha2`](#mmegolmv1aes-sha2) documentation. This is the same
+structure that clients decrypt when receiving encrypted events.
+
+A server verifies the reported plaintext by computing
+
+```
+computed = base64(SHA-256(canonical_json(plaintext) || ciphertext))
+```
+
+from the reported `plaintext` and the stored `ciphertext` of the reported
+[`m.room.encrypted`](#mroomencrypted) event, and comparing the result with the
+event's `verification_hash`. If they are equal, the reported plaintext is
+authentic; otherwise, the report is false. Verification requires no decryption
+keys or access to the encryption session: the server needs only the stored
+ciphertext and `verification_hash`, so it can be done with a local database
+fetch and a single SHA-256 computation. Servers MAY use this verification as
+part of how they handle reported content; as described above, servers are
+otherwise free to handle the reported content however they desire.
+
+If the reported event does not contain a `verification_hash`, for example
+because the sender's client did not support this feature, servers fall back to
+existing mechanisms for handling reports."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/report_content.md"
+heading = "server-behaviour"
+prefix = "oom. For instance, through room "
+exact = "directories or invites."
+suffix = """
+
+
+{{% added-in v="1.14" %}} Simi"""
+start = 1223
+
+[[block]]
+text = """
+### `m.peppered_hash_verification` capability
+
+This capability has a single flag, `enabled`, which indicates whether the
+server supports verifying reported encrypted content using the
+`verification_hash` property of [`m.room.encrypted`](#mroomencrypted) events.
+
+When `enabled` is `true`, clients may include the `plaintext` property in the
+body of [`POST /_matrix/client/v3/rooms/{roomId}/report/{eventId}`](#post_matrixclientv3roomsroomidreporteventid)
+requests, allowing the server to verify the reported plaintext. When
+`enabled` is `false`, or when the capability is not present, clients SHOULD
+omit this property.
+
+An example of the capability API's response for this capability is:
+
+```json
+{
+  "capabilities": {
+    "m.peppered_hash_verification": {
+      "enabled": true
+    }
+  }
+}
+```"""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "mdelayed_events-capability"
+prefix = """
+etting either
+property to `0`.
+
+"""
+exact = """
+When the capability is not listed, clients MUST treat delayed events as disabled
+on the homeserver."""
+suffix = """
+
+
+An example of the capability A"""
+start = 125147
