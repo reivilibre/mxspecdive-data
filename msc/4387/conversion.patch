@@ -1,5 +1,5 @@
 diff --git a/data/api/client-server/authed-content-repo.yaml b/data/api/client-server/authed-content-repo.yaml
-index 4e3ede86..5252b90c 100644
+index 4e3ede8..56d2bdb 100644
 --- a/data/api/client-server/authed-content-repo.yaml
 +++ b/data/api/client-server/authed-content-repo.yaml
 @@ -77,6 +77,8 @@ paths:
@@ -30,14 +30,30 @@ index 4e3ede86..5252b90c 100644
            content:
              application/json:
                schema:
-@@ -527,6 +534,25 @@ components:
-         format: int64
-         default: 20000
-   responses:
+@@ -304,6 +311,15 @@ paths:
+                     "errcode": "M_UNKNOWN",
+                     "error": "Cannot generate thumbnails for the requested content"
+                   }
++                safety:
++                  value: {
++                    "errcode": "M_SAFETY",
++                    "error": "You can't send messages right now because of an anti-spam measure. Try again in 5 minutes.",
++                    "harms": [
++                      "m.spam"
++                    ],
++                    "expiry": 1765312137979
++                  }
+         "413":
+           description: The local content is too large for the server to thumbnail.
+           content:
+@@ -533,6 +549,25 @@ components:
+         application/json:
+           schema:
+             $ref: definitions/errors/rate_limited.yaml
 +    safetyError:
 +      description: |-
-+        The server refused to serve the request because safety tooling determined
-+        that harm would be or is being caused. A [standard error response](/client-server-api/#standard-error-response)
++        The request was refused because the server has determined that harm
++        will be or is being caused. A [standard error response](/client-server-api/#standard-error-response)
 +        will be returned with the `errcode` `M_SAFETY`.
 +      content:
 +        application/json:
@@ -53,31 +69,31 @@ index 4e3ede86..5252b90c 100644
 +                ],
 +                "expiry": null
 +              }
-     rateLimited:
-       description: This request was rate-limited.
-       content:
+     notYetUploaded:
+       description: |-
+         The content is not yet available. A [standard error response](/client-server-api/#standard-error-response)
 diff --git a/data/api/client-server/content-repo.yaml b/data/api/client-server/content-repo.yaml
-index 82bd3c2c..f3e049b8 100644
+index 82bd3c2..c3ed194 100644
 --- a/data/api/client-server/content-repo.yaml
 +++ b/data/api/client-server/content-repo.yaml
-@@ -50,6 +50,8 @@ paths:
-                   value: {
-                     "content_uri": "mxc://example.com/AQwafuaFswefuhsfAFAgsw"
+@@ -66,6 +66,8 @@ paths:
+                     "errcode": "M_FORBIDDEN",
+                     "error": "Cannot upload this content"
                    }
 +        "400":
 +          $ref: '#/components/responses/safetyError'
-         "403":
-           description: |-
-             The user does not have permission to upload the content. Some reasons for this error include:
-@@ -103,6 +105,8 @@ paths:
-               examples:
-                 response:
-                   value: {}
+         "413":
+           $ref: '#/components/responses/uploadTooLarge'
+         "429":
+@@ -124,6 +126,8 @@ paths:
+                     "errcode": "M_FORBIDDEN",
+                     "error": "Cannot upload this content"
+                   }
 +        "400":
 +          $ref: '#/components/responses/safetyError'
-         "403":
+         "404":
            description: |-
-             The user does not have permission to upload the content. Some reasons for this error include:
+             The user has provided an invalid MXC ID. Some reasons for this error include:
 @@ -296,6 +300,8 @@ paths:
            $ref: '#/components/responses/downloadRedirect'
          "308":
@@ -106,14 +122,30 @@ index 82bd3c2c..f3e049b8 100644
            content:
              application/json:
                schema:
-@@ -790,6 +801,25 @@ components:
-             example: <bytes>
-       required: true
-   responses:
+@@ -527,6 +538,15 @@ paths:
+                     "errcode": "M_UNKNOWN",
+                     "error": "Cannot generate thumbnails for the requested content"
+                   }
++                safety:
++                  value: {
++                    "errcode": "M_SAFETY",
++                    "error": "You can't send messages right now because of an anti-spam measure. Try again in 5 minutes.",
++                    "harms": [
++                      "m.spam"
++                    ],
++                    "expiry": 1765312137979
++                  }
+         "413":
+           description: The local content is too large for the server to thumbnail.
+           content:
+@@ -808,6 +828,25 @@ components:
+         application/json:
+           schema:
+             $ref: definitions/errors/rate_limited.yaml
 +    safetyError:
 +      description: |-
-+        The server refused to serve the request because safety tooling determined
-+        that harm would be or is being caused. A [standard error response](/client-server-api/#standard-error-response)
++        The request was refused because the server has determined that harm
++        will be or is being caused. A [standard error response](/client-server-api/#standard-error-response)
 +        will be returned with the `errcode` `M_SAFETY`.
 +      content:
 +        application/json:
@@ -129,15 +161,15 @@ index 82bd3c2c..f3e049b8 100644
 +                ],
 +                "expiry": 1765312137979
 +              }
-     uploadTooLarge:
-       description: The uploaded content is too large for the server.
-       content:
+     notYetUploaded:
+       description: |-
+         The content is not yet available. A [standard error response](/client-server-api/#standard-error-response)
 diff --git a/data/api/client-server/definitions/errors/safety.yaml b/data/api/client-server/definitions/errors/safety.yaml
 new file mode 100644
-index 00000000..6409a030
+index 0000000..fe8c651
 --- /dev/null
 +++ b/data/api/client-server/definitions/errors/safety.yaml
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,58 @@
 +# Copyright 2026 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -156,8 +188,9 @@ index 00000000..6409a030
 +  - type: object
 +    title: SafetyError
 +    description: |-
-+      The request was refused by safety tooling because the server has
-+      determined that harm will be or is being caused.
++      The request was refused because the server has determined that harm
++      will be or is being caused. A [standard error response](/client-server-api/#standard-error-response)
++      will be returned with the `errcode` `M_SAFETY`.
 +    properties:
 +      errcode:
 +        type: string
@@ -173,13 +206,13 @@ index 00000000..6409a030
 +        type: array
 +        description: |-
 +          The harms which the server determined the request would cause or is
-+          causing, taken from the harms taxonomy. MAY be empty if there is no
-+          articulable harm.
++          causing. The allowable values are defined by the harms taxonomy.
++          MAY be absent or empty if there is no articulable harm.
 +        items:
 +          type: string
 +          description: |-
-+            A harm from the harms taxonomy, such as `m.child_safety.csam` or
-+            `m.spam`.
++            A harm from the harms taxonomy, such as `m.child_safety.csam`
++            or `m.spam`.
 +        example:
 +          - m.child_safety.csam
 +      expiry:
@@ -187,8 +220,8 @@ index 00000000..6409a030
 +        format: int64
 +        description: |-
 +          The approximate Unix timestamp, in milliseconds, at which the user can
-+          retry the request and probably get a different response. Clients SHOULD
-+          NOT assume that the timestamp is precise.
++          retry the request and probably get a different response. Clients
++          SHOULD NOT assume that the timestamp is precise.
 +
 +          If the same input is unlikely to succeed in a reasonable timeframe upon
 +          retry, the server should elide `expiry` or set it to `null` to indicate
@@ -196,7 +229,7 @@ index 00000000..6409a030
 +        example: 1765312137979
 +    required: ["errcode", "error"]
 diff --git a/data/api/client-server/list_public_rooms.yaml b/data/api/client-server/list_public_rooms.yaml
-index dbd0e088..a87100bc 100644
+index dbd0e08..a87100b 100644
 --- a/data/api/client-server/list_public_rooms.yaml
 +++ b/data/api/client-server/list_public_rooms.yaml
 @@ -270,6 +270,25 @@ paths:
@@ -226,19 +259,19 @@ index dbd0e088..a87100bc 100644
          - Room discovery
  servers:
 diff --git a/data/api/client-server/room_send.yaml b/data/api/client-server/room_send.yaml
-index 40a9d4f9..5e87a582 100644
+index 40a9d4f..9a48302 100644
 --- a/data/api/client-server/room_send.yaml
 +++ b/data/api/client-server/room_send.yaml
 @@ -126,6 +126,7 @@ paths:
              will be returned. As well as the normal common error codes, other reasons for rejection include:
  
              - `M_DUPLICATE_ANNOTATION`: The request is an attempt to send a [duplicate annotation](/client-server-api/#avoiding-duplicate-annotations).
-+            - `M_SAFETY`: The server refused to send the event because safety tooling determined that it would cause harm. See the [`M_SAFETY` error code](/client-server-api/#m_safety).
++            - `M_SAFETY`: The server refused to send the event because safety tooling determined that it would cause harm.
            content:
              application/json:
                schema:
 diff --git a/data/api/client-server/room_state.yaml b/data/api/client-server/room_state.yaml
-index f2d42e92..3d16da1a 100644
+index f2d42e9..0ca1bb1 100644
 --- a/data/api/client-server/room_state.yaml
 +++ b/data/api/client-server/room_state.yaml
 @@ -108,6 +108,9 @@ paths:
@@ -247,12 +280,27 @@ index f2d42e92..3d16da1a 100644
                do not point to the room ID for which the state event is to be sent to.
 +
 +            * `M_SAFETY`: The server refused to send the event because safety tooling
-+              determined that it would cause harm. See the [`M_SAFETY` error code](/client-server-api/#m_safety).
++              determined that it would cause harm.
            content:
              application/json:
                schema:
+@@ -118,6 +121,14 @@ paths:
+                     "errcode": "M_BAD_ALIAS",
+                     "error": "The alias '#hello:example.org' does not point to this room."
+                   }
++                safety:
++                  value: {
++                    "errcode": "M_SAFETY",
++                    "error": "That message appears to be trying to mention 3000 people, which is too many.",
++                    "harms": [
++                      "m.spam"
++                    ]
++                  }
+         "403":
+           description: |-
+             The sender doesn't have permission to send the event into the room.
 diff --git a/data/api/server-server/public_rooms.yaml b/data/api/server-server/public_rooms.yaml
-index eb07c918..072bccbf 100644
+index eb07c91..072bccb 100644
 --- a/data/api/server-server/public_rooms.yaml
 +++ b/data/api/server-server/public_rooms.yaml
 @@ -161,6 +161,25 @@ paths:
