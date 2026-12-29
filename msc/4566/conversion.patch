@@ -1,0 +1,319 @@
+diff --git a/data/event-schemas/examples/m.rtc.decline.yaml b/data/event-schemas/examples/m.rtc.decline.yaml
+index 979b1de..c6c5ce2 100644
+--- a/data/event-schemas/examples/m.rtc.decline.yaml
++++ b/data/event-schemas/examples/m.rtc.decline.yaml
+@@ -9,7 +9,13 @@
+       "rel_type": "m.reference",
+       "event_id": "$1"
+     },
+-    "sticky_key": "$1"
++    "sticky_key": "$1",
++    "decline_reason": {
++      "code": "busy",
++      "reason": "486 Busy Here",
++      "sip_status": 486,
++      "q850_cause": 17
++    }
+   },
+   "unsigned": {
+     "age": 1234,
+diff --git a/data/event-schemas/examples/m.rtc.invite_progress.yaml b/data/event-schemas/examples/m.rtc.invite_progress.yaml
+new file mode 100644
+index 0000000..905934b
+--- /dev/null
++++ b/data/event-schemas/examples/m.rtc.invite_progress.yaml
+@@ -0,0 +1,22 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.rtc.invite_progress",
++  "sticky": {
++    "duration_ms": 90000
++  },
++  "content": {
++    "m.relates_to": {
++      "rel_type": "m.reference",
++      "event_id": "$1"
++    },
++    "member_id": "xyzABCDEF0123",
++    "sticky_key": "$1|xyzABCDEF0123",
++    "state": "ringing",
++    "reason": "180 Ringing",
++    "sip_status": 180
++  },
++  "unsigned": {
++    "age": 1234,
++    "sticky_duration_remaining_ms": 58000
++  }
++}
+diff --git a/data/event-schemas/schema/m.rtc.decline.yaml b/data/event-schemas/schema/m.rtc.decline.yaml
+index 1596be1..5dee5aa 100644
+--- a/data/event-schemas/schema/m.rtc.decline.yaml
++++ b/data/event-schemas/schema/m.rtc.decline.yaml
+@@ -9,6 +9,15 @@ description: |-
+ 
+   It is sent as a [sticky event](/client-server-api/#sticky-events) and MUST be
+   encrypted if the room is encrypted.
++
++  A decline is a final answer from the user as a whole: it inactivates the
++  invite for that user on every device. Receivers MUST ignore this event unless
++  its sender is targeted by the referenced invite.
++
++  A native Matrix client does not decline with `busy` merely because its user is
++  in another call. A device standing in for an endpoint that is the user's only
++  way to be reached SHOULD decline a failed call with the matching
++  `decline_reason`.
+ properties:
+   content:
+     properties:
+@@ -40,6 +49,40 @@ properties:
+ 
+           MUST be equal to the event ID of the `m.rtc.invite` event that is
+           being declined.
++      decline_reason:
++        type: object
++        title: DeclineReason
++        description: |-
++          Why the invite was declined. Absent means `declined`.
++        properties:
++          code:
++            type: string
++            enum:
++              - declined
++              - busy
++              - no_answer
++              - unreachable
++            description: |-
++              The outcome of the call: one of the call outcome codes `declined`,
++              `busy`, `no_answer` or `unreachable`. Receivers treat an unknown code
++              as `declined`.
++          reason:
++            type: string
++            description: |-
++              A human-readable explanation, for logs and diagnostics rather than for
++              display.
++          sip_status:
++            type: integer
++            description: |-
++              The SIP status code that led to this outcome, when the event is sent
++              on behalf of a SIP or PSTN endpoint. Informational only.
++          q850_cause:
++            type: integer
++            description: |-
++              The Q.850 cause value that led to this outcome, when the event is
++              sent on behalf of a PSTN endpoint. Informational only.
++        required:
++          - code
+     required:
+       - m.relates_to
+       - sticky_key
+diff --git a/data/event-schemas/schema/m.rtc.invite.yaml b/data/event-schemas/schema/m.rtc.invite.yaml
+index 258e185..8fc0bcf 100644
+--- a/data/event-schemas/schema/m.rtc.invite.yaml
++++ b/data/event-schemas/schema/m.rtc.invite.yaml
+@@ -9,6 +9,13 @@ description: |-
+ 
+   It is sent as a [sticky event](/client-server-api/#sticky-events) and MUST be
+   encrypted if the room is encrypted.
++
++  An invite is withdrawn by sending another `m.rtc.invite` event with the same
++  `sticky_key`, an `m.reference` relation to the invite being withdrawn and an
++  otherwise empty content: an `m.rtc.invite` event whose `content` has no
++  properties other than `sticky_key`, `m.relates_to` and `withdraw_reason` is a
++  withdrawal. The loser of crossing invites withdraws with a `withdraw_reason`
++  code of `glare`.
+ properties:
+   content:
+     properties:
+@@ -44,6 +51,61 @@ properties:
+           [ephemeral map algorithm](/client-server-api/#building-ephemeral-state-like-maps).
+ 
+           MUST be equal to `slot_id`.
++      m.relates_to:
++        type: object
++        title: RelatesTo
++        description: |-
++          Present when the invite is being withdrawn: an
++          [`m.reference`](/client-server-api/#reference-relations) relation to the
++          `m.rtc.invite` event being withdrawn.
++        properties:
++          rel_type:
++            type: string
++            enum:
++              - m.reference
++          event_id:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++            description: |-
++              The event ID of the `m.rtc.invite` event being withdrawn.
++        required:
++          - rel_type
++          - event_id
++      withdraw_reason:
++        type: object
++        title: WithdrawReason
++        description: |-
++          Present when the invite is being withdrawn: why it was withdrawn.
++          Absent means `cancelled`.
++        properties:
++          code:
++            type: string
++            enum:
++              - cancelled
++              - glare
++            description: |-
++              The reason the invite was withdrawn: `cancelled` if the inviter gave
++              up before anyone answered, or `glare` if the invite lost the
++              resolution of crossing invites to another. Receivers treat an unknown
++              code as `cancelled`.
++          reason:
++            type: string
++            description: |-
++              A human-readable explanation, for logs and diagnostics rather than for
++              display.
++          sip_status:
++            type: integer
++            description: |-
++              The SIP status code that led to this outcome, when the event is sent
++              on behalf of a SIP or PSTN endpoint. Informational only.
++          q850_cause:
++            type: integer
++            description: |-
++              The Q.850 cause value that led to this outcome, when the event is
++              sent on behalf of a PSTN endpoint. Informational only.
++        required:
++          - code
+     required:
+       - slot_id
+       - sender_ts
+diff --git a/data/event-schemas/schema/m.rtc.invite_progress.yaml b/data/event-schemas/schema/m.rtc.invite_progress.yaml
+new file mode 100644
+index 0000000..3edfe4e
+--- /dev/null
++++ b/data/event-schemas/schema/m.rtc.invite_progress.yaml
+@@ -0,0 +1,125 @@
++---
++$schema: https://json-schema.org/draft/2020-12/schema
++
++allOf:
++  - $ref: core-event-schema/room_event.yaml
++description: |-
++  This event is used to report the progress of an
++  [`m.rtc.invite`](/client-server-api/#mrtcinvite) event on a single one of the
++  recipient's devices: that it is ringing, that it has been answered, or that it
++  has failed.
++
++  It is sent as a [sticky event](/client-server-api/#sticky-events) and MUST be
++  encrypted if the room is encrypted. The sticky duration SHOULD NOT be smaller
++  than the `lifetime` of the invite it reports on, and the sticky duration of an
++  `answer` SHOULD NOT be smaller than that of the reporting device's
++  [`m.rtc.member`](/client-server-api/#mrtcmember) event.
++
++  Progress only moves forward: `ringing` may be followed by `answer` or by one of
++  the failure states, and a device SHOULD send each state at most once per invite.
++  Devices SHOULD NOT report progress on invites that are inactive for their user.
++
++  Receivers MUST ignore this event unless its sender is targeted by the
++  referenced invite.
++
++  Devices that alert for an invite MAY report `ringing`. Devices that stand in for
++  an endpoint, such as a bridge dialling a phone, SHOULD report each state as they
++  learn of it, and a device standing in for the user's only way to be reached
++  SHOULD conclude a failed call with an `m.rtc.decline` carrying the matching
++  `decline_reason` rather than only a failure state here. A device that reports
++  `ringing` MUST also report `answer`.
++properties:
++  content:
++    properties:
++      m.relates_to:
++        type: object
++        title: RelatesTo
++        description: |-
++          An [`m.reference`](/client-server-api/#reference-relations) relation to
++          the `m.rtc.invite` event whose progress is being reported.
++        properties:
++          rel_type:
++            type: string
++            enum:
++              - m.reference
++          event_id:
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
++            description: |-
++              The event ID of the `m.rtc.invite` event whose progress is being
++              reported.
++        required:
++          - rel_type
++          - event_id
++      member_id:
++        type: string
++        description: |-
++          The `member.id` that the sending device uses, or will use, for its
++          [`m.rtc.member`](/client-server-api/#mrtcmember) event in the invite's
++          slot. A device that never joins still picks one; it only has to be
++          unique among the user's devices, exactly as `member.id` has to be.
++      sticky_key:
++        type: string
++        description: |-
++          The key to use in the
++          [ephemeral map algorithm](/client-server-api/#building-ephemeral-state-like-maps).
++
++          MUST be equal to the event ID of the `m.rtc.invite` event, followed by
++          `|`, followed by `member_id`.
++      state:
++        type: string
++        enum:
++          - ringing
++          - answer
++          - busy
++          - no_answer
++          - unreachable
++        description: |-
++          The progress of the invite on the sending device. One of:
++
++          * `ringing`: The device is alerting the user, or the endpoint it stands in
++            for is.
++          * `answer`: The user has explicitly answered the invite on this device, or
++            the endpoint it stands in for has. This separates early media from
++            answering: the invite is answered at the `origin_server_ts` of the
++            `answer` report if there is one, else of the answering join. A device
++            that reports `answer` inactivates the invite exactly as any other answer
++            does.
++          * `busy`, `no_answer`, `unreachable`: The device, or the endpoint it stands
++            in for, will not answer this invite, for the corresponding reason. Unlike
++            a decline, this is per device: the user's other devices may still be
++            ringing, and such a report never changes whether the invite is active.
++
++          Receivers MUST ignore this event unless its sender is targeted by the
++          referenced invite. States other than `answer` never change whether an
++          invite is active.
++      reason:
++        type: string
++        description: |-
++          A human-readable explanation, for logs and diagnostics rather than for
++          display. Only meaningful with a failure state.
++      sip_status:
++        type: integer
++        description: |-
++          The SIP status code that led to this outcome, when the event is sent on
++          behalf of a SIP or PSTN endpoint. Informational only. Only meaningful with
++          a failure state.
++      q850_cause:
++        type: integer
++        description: |-
++          The Q.850 cause value that led to this outcome, when the event is sent on
++          behalf of a PSTN endpoint. Informational only. Only meaningful with a
++          failure state.
++    required:
++      - m.relates_to
++      - member_id
++      - sticky_key
++      - state
++    type: object
++  type:
++    enum:
++      - m.rtc.invite_progress
++    type: string
++title: MatrixRTC invite progress
++type: object
