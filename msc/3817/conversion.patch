@@ -1,0 +1,295 @@
+diff --git a/data/api/client-server/definitions/widget_capabilities.yaml b/data/api/client-server/definitions/widget_capabilities.yaml
+index d248357..4b0227a 100644
+--- a/data/api/client-server/definitions/widget_capabilities.yaml
++++ b/data/api/client-server/definitions/widget_capabilities.yaml
+@@ -70,6 +70,13 @@ properties:
+     example: {
+       "m.receive.state_event:m.room.topic": true
+     }
++  m.create_room:
++    type: boolean
++    description: |-
++      Capability granting the widget permission to create new rooms with the
++      `create_room` action. The value is a boolean indicating whether the
++      capability was granted.
++    example: true
+   m.timeline:
+     type: object
+     description: |-
+diff --git a/data/api/client-server/widget.yaml b/data/api/client-server/widget.yaml
+index 098e86d..d773e35 100644
+--- a/data/api/client-server/widget.yaml
++++ b/data/api/client-server/widget.yaml
+@@ -403,6 +403,272 @@ paths:
+                   }
+       tags:
+         - Widgets
++  "/widget/fromWidget/create_room":
++    post:
++      summary: Create a new room on behalf of the widget's user.
++      description: |-
++        This action is sent by a widget to the client over the widget's
++        `postMessage` channel (the `fromWidget` API), not over HTTP: the client
++        handles the request and responds in the same channel. It is described
++        here as an endpoint for the purpose of documenting its request and
++        response shape.
++
++        The widget requests that the client create a new room with the given
++        configuration. The keys of `data` mirror the request body of the
++        [`POST /_matrix/client/v3/createRoom`](/client-server-api/#post_matrixclientv3createroom)
++        endpoint and are all optional.
++
++        The widget MUST have been granted the `m.create_room` capability in
++        order for the request to be accepted; otherwise the client MUST respond
++        with an error. The events given in `initial_state`, the users and
++        third-party IDs given in `invite` and `invite_3pid`, and any other events
++        implied by the request are not bound by the `m.send.event` and
++        `m.send.state_event` capabilities of the widget: the creator of the room
++        is assumed to have full control of it during this initialisation.
++
++        The client SHOULD NOT modify the data of the request. The widget is
++        responsible for producing valid events; the client MUST pass any error
++        from the homeserver back to the widget using the standard error response
++        of the widget API.
++      operationId: widgetFromWidgetCreateRoom
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              title: WidgetFromWidgetCreateRoomRequest
++              description: The `fromWidget` request, including the standard widget API envelope.
++              properties:
++                api:
++                  type: string
++                  enum:
++                    - fromWidget
++                  description: The direction of the request.
++                widgetId:
++                  type: string
++                  description: The ID of the widget making the request.
++                requestid:
++                  type: string
++                  description: The request identifier, echoed in the response.
++                action:
++                  type: string
++                  enum:
++                    - create_room
++                  description: The action being performed.
++                data:
++                  type: object
++                  description: The desired room configuration.
++                  properties:
++                    visibility:
++                      type: string
++                      enum:
++                        - public
++                        - private
++                      description: |-
++                        The room's visibility in the server's
++                        [published room directory](/client-server-api/#published-room-directory).
++                        Defaults to `private`.
++                    room_alias_name:
++                      type: string
++                      description: |-
++                        The desired room alias **local part**. If this is included, a
++                        room alias will be created and mapped to the newly created
++                        room.
++                    name:
++                      type: string
++                      description: |-
++                        If this is included, an `m.room.name` event will be sent into
++                        the room to indicate the name for the room.
++                    topic:
++                      type: string
++                      description: |-
++                        If this is included, an `m.room.topic` event will be sent into
++                        the room to indicate the topic for the room.
++                    invite:
++                      type: array
++                      description: |-
++                        A list of user IDs to invite to the room.
++                      items:
++                        type: string
++                        format: mx-user-id
++                        pattern: "^@"
++                    invite_3pid:
++                      type: array
++                      description: |-
++                        A list of objects representing third-party IDs to invite into
++                        the room.
++                      items:
++                        $ref: definitions/invite_3pid.yaml
++                    room_version:
++                      type: string
++                      description: |-
++                        The room version to set for the room. If not provided, the
++                        homeserver is to use its configured default.
++                      example: "1"
++                    creation_content:
++                      type: object
++                      description: |-
++                        Extra keys, such as `m.federate`, to be added to the content
++                        of the `m.room.create` event.
++                    initial_state:
++                      type: array
++                      description: |-
++                        A list of state events to set in the new room. Each event is
++                        an object with `type`, `state_key` and `content` keys.
++                      items:
++                        type: object
++                        properties:
++                          type:
++                            type: string
++                            description: The type of event to send.
++                          state_key:
++                            type: string
++                            description: |-
++                              The state_key of the state event. Defaults to an empty
++                              string.
++                          content:
++                            type: object
++                            description: The content of the event.
++                        required:
++                          - type
++                          - content
++                    preset:
++                      type: string
++                      enum:
++                        - private_chat
++                        - public_chat
++                        - trusted_private_chat
++                      description: |-
++                        Convenience parameter for setting various default state
++                        events based on a preset.
++                    is_direct:
++                      type: boolean
++                      description: |-
++                        This flag makes the server set the `is_direct` flag on the
++                        `m.room.member` events sent to the users in `invite` and
++                        `invite_3pid`.
++                    power_level_content_override:
++                      type: object
++                      description: |-
++                        The power level content to override in the default power
++                        level event. Defaults to overriding nothing.
++              required:
++                - api
++                - widgetId
++                - requestid
++                - action
++                - data
++            example: {
++              "api": "fromWidget",
++              "widgetId": "20200827_WidgetExample",
++              "requestid": "generated-id-1234",
++              "action": "create_room",
++              "data": {
++                "creation_content": {
++                  "m.federate": false
++                },
++                "initial_state": [],
++                "invite": [],
++                "invite_3pid": [],
++                "is_direct": false,
++                "name": "The Grand Duke Pub",
++                "power_level_content_override": {},
++                "preset": "public_chat",
++                "room_alias_name": "thepub",
++                "room_version": "1",
++                "topic": "All about happy hour",
++                "visibility": "public"
++              }
++            }
++        required: true
++      responses:
++        "200":
++          description: |-
++            The room was created. The response repeats the request and adds a
++            `response` object.
++          content:
++            application/json:
++              schema:
++                type: object
++                title: WidgetFromWidgetCreateRoomResponse
++                properties:
++                  api:
++                    type: string
++                    enum:
++                      - fromWidget
++                    description: The direction of the request.
++                  widgetId:
++                    type: string
++                    description: The ID of the widget making the request.
++                  requestid:
++                    type: string
++                    description: The request identifier.
++                  action:
++                    type: string
++                    enum:
++                      - create_room
++                    description: The action being performed.
++                  data:
++                    type: object
++                    description: The data for the request, repeated from the request.
++                  response:
++                    type: object
++                    description: The response to the request.
++                    properties:
++                      room_id:
++                        type: string
++                        format: mx-room-id
++                        pattern: "^!"
++                        description: The ID of the newly created room.
++                    required:
++                      - room_id
++                required:
++                  - response
++              examples:
++                response:
++                  value: {
++                    "api": "fromWidget",
++                    "widgetId": "20200827_WidgetExample",
++                    "requestid": "generated-id-1234",
++                    "action": "create_room",
++                    "data": {
++                      "creation_content": {
++                        "m.federate": false
++                      },
++                      "initial_state": [],
++                      "invite": [],
++                      "invite_3pid": [],
++                      "is_direct": false,
++                      "name": "The Grand Duke Pub",
++                      "power_level_content_override": {},
++                      "preset": "public_chat",
++                      "room_alias_name": "thepub",
++                      "room_version": "1",
++                      "topic": "All about happy hour",
++                      "visibility": "public"
++                    },
++                    "response": {
++                      "room_id": "!room:example.org"
++                    }
++                  }
++        "403":
++          description: |-
++            The widget was not granted the `m.create_room` capability. A standard
++            widget API error response is returned.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "Widget does not have permission to create rooms"
++                  }
++      tags:
++        - Widgets
+   "/widget/toWidget/send_event":
+     post:
+       summary: Deliver an event to a widget that has been approved to receive it.
