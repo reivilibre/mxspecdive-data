@@ -1,0 +1,54 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7666
+title = "Room::is_direct incorrectly returns false after accepting DM invite due to race with /sync"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7666"
+state = "open"
+labels = []
+author = "hughns"
+created_at = "2026-12-29T12:58:17Z"
+updated_at = "2026-12-30T10:31:52Z"
+body = """
+This issue is a regression since 0.12.0 introduced by #5043. That the problem might exist was [identified](https://github.com/matrix-org/matrix-rust-sdk/pull/5043#discussion_r2166440122) during the original PR review, but was not addressed. It was also discussed on #5284 [here](https://github.com/matrix-org/matrix-rust-sdk/pull/5284#discussion_r2167078167). As far as I can see there wasn't a tracking issue created.
+
+This behaviour was re-discovered by observation in a federated test rig.
+
+### Steps to reproduce
+
+1. Alice (server A) creates a DM with Bob (server B): `is_direct: true` on the invite.
+2. Bob's client receives the invite; `Room::is_direct()` is `true` for the invited room.
+3. Bob accepts (`Room::join` → `Client::join_room_by_id`). The `/join` over federation takes a while; Bob's `/sync` delivers the room as Joined before the `/join` response.
+
+### Expected outcome
+
+Bob's client sends `PUT /user/{bob}/account_data/m.direct` with the room, so the room stays a DM after the join.
+
+### Actual outcome
+
+There is no `m.direct` update.
+
+### Another scenario causes the same loss
+
+The test rig observed that Element X Android drops the join future when sync shows the room as joined (the join screen is torn down), and `finish_join_room` sends the PUT only after fetching `/members`, so the update is cancelled with it. Once joined, `is_direct()` reads only `dm_targets` from `m.direct`, so the room is never treated as a DM for Bob.
+
+### Reproduction as failing unit tests
+
+Branch [alchembot/matrix-rust-sdk `repro/alchemy-407`](https://github.com/alchembot/matrix-rust-sdk/tree/repro/alchemy-407) contains two tests:
+
+1. `test_join_room_by_id_marks_dm_even_if_sync_sees_the_join_first` in `crates/matrix-sdk/tests/integration/client.rs` [772dafe](https://github.com/Alchembot/matrix-rust-sdk/commit/772dafed3) syncs an invite with `is_direct: true`, delays the `/join` mock by 500 ms, syncs the room as Joined while the request is in flight, then checks an `m.direct` PUT was sent. I believe this is the regression test that the for the original discussion thread asked for.
+
+2. `test_join_room_by_id_marks_dm_even_if_the_join_future_is_dropped` [480802d](https://github.com/alchembot/matrix-rust-sdk/commit/480802d13549ce9ef9931b53e244ada0a9c4bcde), delays the `/members` mock by 500 ms, drops the join future after 200 ms and expects the PUT within a second.
+
+```
+cargo test -p matrix-sdk --features testing --test integration -- client::test_join_room_by_id_marks_dm
+...
+INFO join_room_by_id{room_id="!SVkFJHzfwvuaIEawgC:localhost"}: matrix_sdk::client: Completing room join ... pre_join_room_info=Some(PreJoinRoomInfo { inviter: None })
+thread 'client::test_join_room_by_id_marks_dm_even_if_sync_sees_the_join_first' panicked at crates/matrix-sdk/tests/integration/client.rs:247:5:
+accepting a DM invite did not add the room to m.direct
+thread 'client::test_join_room_by_id_marks_dm_even_if_the_join_future_is_dropped' panicked at crates/matrix-sdk/tests/integration/client.rs:297:5:
+dropping the join future lost the m.direct update
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 464 filtered out
+```
+"""
+
+[mentions]
+events = ["m.direct"]
