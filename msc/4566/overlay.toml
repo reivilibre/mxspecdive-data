@@ -1,7 +1,7 @@
 msc = 4566
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:b9f8bb86ed7401854f090b533260bc131821a0c6f643c379afef8c3816017d38"
-requires_hash = "sha256:dba4d03a2fe59c587856baf2bdd3e7a264077119e7b1b52caf790de1b25f6000"
+patch_hash = "sha256:d066cecaaf60665575c7023774407c28688a0262d6563fe0e91f9606cda143f6"
+requires_hash = "sha256:7e4660437455bf6ea6e5aca366d6ca01b98f0c9997180131df5879da8874527f"
 
 [[change]]
 change = "event-added"
@@ -99,7 +99,7 @@ schema_json = '''
       "title": "RoomEvent"
     }
   ],
-  "description": "This event is used to report the progress of an\n[`m.rtc.invite`](/client-server-api/#mrtcinvite) event on a single one of the\nrecipient's devices: that it is ringing, that it has been answered, or that it\nhas failed.\n\nIt is sent as a [sticky event](/client-server-api/#sticky-events) and MUST be\nencrypted if the room is encrypted. The sticky duration SHOULD NOT be smaller\nthan the `lifetime` of the invite it reports on, and the sticky duration of an\n`answer` SHOULD NOT be smaller than that of the reporting device's\n[`m.rtc.member`](/client-server-api/#mrtcmember) event.\n\nProgress only moves forward: `ringing` may be followed by `answer` or by one of\nthe failure states, and a device SHOULD send each state at most once per invite.\nDevices SHOULD NOT report progress on invites that are inactive for their user.\n\nReceivers MUST ignore this event unless its sender is targeted by the\nreferenced invite.\n\nDevices that alert for an invite MAY report `ringing`. Devices that stand in for\nan endpoint, such as a bridge dialling a phone, SHOULD report each state as they\nlearn of it, and a device standing in for the user's only way to be reached\nSHOULD conclude a failed call with an `m.rtc.decline` carrying the matching\n`decline_reason` rather than only a failure state here. A device that reports\n`ringing` MUST also report `answer`.",
+  "description": "This event is used to report the progress of an\n[`m.rtc.invite`](/client-server-api/#mrtcinvite) event on a single one of the\nrecipient's devices: that it is ringing, that it has been answered, or that it\nhas failed.\n\nIt is sent as a [sticky event](/client-server-api/#sticky-events) and MUST be\nencrypted if the room is encrypted. The sticky duration SHOULD NOT be smaller\nthan the `lifetime` of the invite it reports on, and the sticky duration of an\n`answer` SHOULD NOT be smaller than that of the reporting device's\n[`m.rtc.member`](/client-server-api/#mrtcmember) event, so that the two\noutlive each other together.\n\nInviting clients that present progress MUST implement the\n[ephemeral map algorithm](/client-server-api/#building-ephemeral-state-like-maps)\nfor `m.rtc.invite_progress` events.\n\nProgress only moves forward: `ringing` may be followed by `answer` or by one of\nthe failure states, and a device SHOULD send each state at most once per invite.\nDevices SHOULD NOT report progress on invites that are inactive for their user.\n\nReceivers MUST ignore this event unless its sender is targeted by the\nreferenced invite.\n\nDevices that alert for an invite MAY report `ringing`. Devices that stand in for\nan endpoint, such as a bridge dialling a phone, SHOULD report each state as they\nlearn of it, and a device standing in for the user's only way to be reached\nSHOULD conclude a failed call with an `m.rtc.decline` carrying the matching\n`decline_reason` rather than only a failure state here. A device that reports\n`ringing` MUST also report `answer`.",
   "properties": {
     "content": {
       "properties": {
@@ -143,7 +143,7 @@ schema_json = '''
           "type": "integer"
         },
         "state": {
-          "description": "The progress of the invite on the sending device. One of:\n\n* `ringing`: The device is alerting the user, or the endpoint it stands in\n  for is.\n* `answer`: The user has explicitly answered the invite on this device, or\n  the endpoint it stands in for has. This separates early media from\n  answering: the invite is answered at the `origin_server_ts` of the\n  `answer` report if there is one, else of the answering join. A device\n  that reports `answer` inactivates the invite exactly as any other answer\n  does.\n* `busy`, `no_answer`, `unreachable`: The device, or the endpoint it stands\n  in for, will not answer this invite, for the corresponding reason. Unlike\n  a decline, this is per device: the user's other devices may still be\n  ringing, and such a report never changes whether the invite is active.\n\nReceivers MUST ignore this event unless its sender is targeted by the\nreferenced invite. States other than `answer` never change whether an\ninvite is active.",
+          "description": "The progress of the invite on the sending device. One of:\n\n* `ringing`: The device is alerting the user, or the endpoint it stands\n  in for is.\n* `answer`: The user has explicitly answered the invite on this device, or\n  the endpoint it stands in for has. This separates early media from\n  answering: the invite is answered at the `origin_server_ts` of the\n  `answer` report if there is one, else of the answering join. A device\n  that reports `answer` inactivates the invite exactly as any other answer\n  does.\n* `busy`, `no_answer`, `unreachable`: The device, or the endpoint it stands\n  in for, will not answer this invite, for the corresponding reason. Unlike\n  a decline, this is per device: the user's other devices may still be\n  ringing, and such a report never changes whether the invite is active.\n\nStates other than `answer` never change whether an invite is active.",
           "enum": [
             "ringing",
             "answer",
@@ -154,7 +154,7 @@ schema_json = '''
           "type": "string"
         },
         "sticky_key": {
-          "description": "The key to use in the\n[ephemeral map algorithm](/client-server-api/#building-ephemeral-state-like-maps).\n\nMUST be equal to the event ID of the `m.rtc.invite` event, followed by\n`|`, followed by `member_id`.",
+          "description": "The key to use in the\n[ephemeral map algorithm](/client-server-api/#building-ephemeral-state-like-maps).\n\nMUST be equal to the event ID of the `m.rtc.invite` event, followed by\n`|`, followed by `member_id`. As the ephemeral map is keyed by sender,\ntype and sticky key, this gives each of the user's devices its own\nentry, and a later report from a device replaces only that device's\nearlier one.",
           "type": "string"
         }
       },
@@ -179,8 +179,8 @@ schema_json = '''
 
 [[change]]
 change = "schema-changed"
-old_json = '"This event is used to decline an [`m.rtc.invite`](/client-server-api/#mrtcinvite)\nevent.\n\nIt is sent as a [sticky event](/client-server-api/#sticky-events) and MUST be\nencrypted if the room is encrypted."'
-new_json = '''"This event is used to decline an [`m.rtc.invite`](/client-server-api/#mrtcinvite)\nevent.\n\nIt is sent as a [sticky event](/client-server-api/#sticky-events) and MUST be\nencrypted if the room is encrypted.\n\nA decline is a final answer from the user as a whole: it inactivates the\ninvite for that user on every device. Receivers MUST ignore this event unless\nits sender is targeted by the referenced invite.\n\nA native Matrix client does not decline with `busy` merely because its user is\nin another call. A device standing in for an endpoint that is the user's only\nway to be reached SHOULD decline a failed call with the matching\n`decline_reason`."'''
+old_json = '"This event is used to decline an [`m.rtc.invite`](/client-server-api/#mrtcinvite)\nevent.\n\nIt is sent as a [sticky event](/client-server-api/#sticky-events) and MUST be\nencrypted if the room is encrypted.\n\nClients MUST implement the\n[ephemeral map algorithm](/client-server-api/#building-ephemeral-state-like-maps)\nto construct a state-like store of `m.rtc.decline` events."'
+new_json = '''"This event is used to decline an [`m.rtc.invite`](/client-server-api/#mrtcinvite)\nevent.\n\nIt is sent as a [sticky event](/client-server-api/#sticky-events) and MUST be\nencrypted if the room is encrypted.\n\nClients MUST implement the\n[ephemeral map algorithm](/client-server-api/#building-ephemeral-state-like-maps)\nto construct a state-like store of `m.rtc.decline` events.\n\nA decline is a final answer from the user as a whole: it inactivates the\ninvite for that user on every device. Receivers MUST ignore this event unless\nits sender is targeted by the referenced invite.\n\nA native Matrix client does not decline with `busy` merely because its user is\nin another call. A device standing in for an endpoint that is the user's only\nway to be reached SHOULD decline a failed call with the matching\n`decline_reason`."'''
 
 [change.anchor]
 event = "m.rtc.decline"
@@ -193,7 +193,7 @@ new_json = '''
   "description": "Why the invite was declined. Absent means `declined`.",
   "properties": {
     "code": {
-      "description": "The outcome of the call: one of the call outcome codes `declined`,\n`busy`, `no_answer` or `unreachable`. Receivers treat an unknown code\nas `declined`.",
+      "description": "The outcome of the call: one of the call outcome codes `declined`,\n`busy`, `no_answer` or `unreachable`. Receivers MUST treat an\nunknown code as `declined`.",
       "enum": [
         "declined",
         "busy",
@@ -207,11 +207,11 @@ new_json = '''
       "type": "integer"
     },
     "reason": {
-      "description": "A human-readable explanation, for logs and diagnostics rather than for\ndisplay.",
+      "description": "A human-readable explanation, for logs and diagnostics rather than\nfor display.",
       "type": "string"
     },
     "sip_status": {
-      "description": "The SIP status code that led to this outcome, when the event is sent\non behalf of a SIP or PSTN endpoint. Informational only.",
+      "description": "The SIP status code that led to this outcome, when the event is\nsent on behalf of a SIP or PSTN endpoint. Informational only.",
       "type": "integer"
     }
   },
@@ -228,8 +228,8 @@ pointer = "/properties/content/properties/decline_reason"
 
 [[change]]
 change = "schema-changed"
-old_json = '"This event is used to invite users to join a\n[MatrixRTC](/client-server-api/#matrixrtc) slot.\n\nIt is sent as a [sticky event](/client-server-api/#sticky-events) and MUST be\nencrypted if the room is encrypted."'
-new_json = '"This event is used to invite users to join a\n[MatrixRTC](/client-server-api/#matrixrtc) slot.\n\nIt is sent as a [sticky event](/client-server-api/#sticky-events) and MUST be\nencrypted if the room is encrypted.\n\nAn invite is withdrawn by sending another `m.rtc.invite` event with the same\n`sticky_key`, an `m.reference` relation to the invite being withdrawn and an\notherwise empty content: an `m.rtc.invite` event whose `content` has no\nproperties other than `sticky_key`, `m.relates_to` and `withdraw_reason` is a\nwithdrawal. The loser of crossing invites withdraws with a `withdraw_reason`\ncode of `glare`."'
+old_json = '"This event is used to invite users to join a\n[MatrixRTC](/client-server-api/#matrixrtc) slot.\n\nIt is sent as a [sticky event](/client-server-api/#sticky-events) and MUST be\nencrypted if the room is encrypted.\n\nClients MUST implement the\n[ephemeral map algorithm](/client-server-api/#building-ephemeral-state-like-maps)\nto construct a state-like store of `m.rtc.invite` events, and SHOULD consider\nonly those invites which are [active](/client-server-api/#invite-activeness)."'
+new_json = '"This event is used to invite users to join a\n[MatrixRTC](/client-server-api/#matrixrtc) slot.\n\nIt is sent as a [sticky event](/client-server-api/#sticky-events) and MUST be\nencrypted if the room is encrypted.\n\nClients MUST implement the\n[ephemeral map algorithm](/client-server-api/#building-ephemeral-state-like-maps)\nto construct a state-like store of `m.rtc.invite` events, and SHOULD consider\nonly those invites which are [active](/client-server-api/#invite-activeness).\n\nAn invite is withdrawn by sending another `m.rtc.invite` event with the same\n`sticky_key`, an `m.reference` relation to the invite being withdrawn and an\notherwise empty `content`: an `m.rtc.invite` event whose `content` has no\nproperties other than `sticky_key`, `m.relates_to` and `withdraw_reason` is a\nwithdrawal. The loser of crossing invites withdraws with a `withdraw_reason`\ncode of `glare`."'
 
 [change.anchor]
 event = "m.rtc.invite"
@@ -239,7 +239,7 @@ pointer = "/description"
 change = "schema-added"
 new_json = '''
 {
-  "description": "Present when the invite is being withdrawn: an\n[`m.reference`](/client-server-api/#reference-relations) relation to the\n`m.rtc.invite` event being withdrawn.",
+  "description": "Present when the invite is being withdrawn: an\n[`m.reference`](/client-server-api/#reference-relations) relation to\nthe `m.rtc.invite` event being withdrawn.",
   "properties": {
     "event_id": {
       "description": "The event ID of the `m.rtc.invite` event being withdrawn.",
@@ -273,7 +273,7 @@ new_json = '''
   "description": "Present when the invite is being withdrawn: why it was withdrawn.\nAbsent means `cancelled`.",
   "properties": {
     "code": {
-      "description": "The reason the invite was withdrawn: `cancelled` if the inviter gave\nup before anyone answered, or `glare` if the invite lost the\nresolution of crossing invites to another. Receivers treat an unknown\ncode as `cancelled`.",
+      "description": "The reason the invite was withdrawn: `cancelled` if the inviter\ngave up before anyone answered, or `glare` if the invite lost the\nresolution of crossing invites to another. Receivers MUST treat an\nunknown code as `cancelled`.",
       "enum": [
         "cancelled",
         "glare"
@@ -285,11 +285,11 @@ new_json = '''
       "type": "integer"
     },
     "reason": {
-      "description": "A human-readable explanation, for logs and diagnostics rather than for\ndisplay.",
+      "description": "A human-readable explanation, for logs and diagnostics rather than\nfor display.",
       "type": "string"
     },
     "sip_status": {
-      "description": "The SIP status code that led to this outcome, when the event is sent\non behalf of a SIP or PSTN endpoint. Informational only.",
+      "description": "The SIP status code that led to this outcome, when the event is\nsent on behalf of a SIP or PSTN endpoint. Informational only.",
       "type": "integer"
     }
   },
