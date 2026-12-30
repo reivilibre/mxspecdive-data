@@ -1,0 +1,287 @@
+diff --git a/data/api/client-server/definitions/widget_capabilities.yaml b/data/api/client-server/definitions/widget_capabilities.yaml
+index d248357..543f650 100644
+--- a/data/api/client-server/definitions/widget_capabilities.yaml
++++ b/data/api/client-server/definitions/widget_capabilities.yaml
+@@ -50,9 +50,9 @@ properties:
+     type: object
+     description: |-
+       Capability granting the widget permission to receive message events of a
+-      given type with the `send_event` and `read_events` actions. The object key
+-      takes the same form as for `m.send.event`. The value is a boolean indicating
+-      whether the capability was granted.
++      given type with the `send_event`, `read_events` and `read_relations`
++      actions. The object key takes the same form as for `m.send.event`. The
++      value is a boolean indicating whether the capability was granted.
+     additionalProperties:
+       type: boolean
+     example: {
+@@ -62,9 +62,10 @@ properties:
+     type: object
+     description: |-
+       Capability granting the widget permission to receive state events of a
+-      given type with the `send_event`, `update_state` and `read_events` actions.
+-      The object key takes the same form as for `m.send.state_event`. The value is
+-      a boolean indicating whether the capability was granted.
++      given type with the `send_event`, `update_state`, `read_events` and
++      `read_relations` actions. The object key takes the same form as for
++      `m.send.state_event`. The value is a boolean indicating whether the
++      capability was granted.
+     additionalProperties:
+       type: boolean
+     example: {
+diff --git a/data/api/client-server/widget.yaml b/data/api/client-server/widget.yaml
+index 098e86d..37d7856 100644
+--- a/data/api/client-server/widget.yaml
++++ b/data/api/client-server/widget.yaml
+@@ -403,6 +403,251 @@ paths:
+                   }
+       tags:
+         - Widgets
++  "/widget/fromWidget/read_relations":
++    post:
++      summary: Read the relations of an event.
++      description: |-
++        This action is sent by a widget to the client over the widget's
++        `postMessage` channel (the `fromWidget` API), not over HTTP. It is
++        described here as an endpoint for the purpose of documenting its request
++        and response shape.
++
++        The widget requests the events which relate to a given parent event,
++        using the same semantics as the
++        [`GET /rooms/{roomId}/relations/{eventId}`](/client-server-api/#get_matrixclientv1roomsroomidrelationseventid)
++        Client-Server API endpoint (and its variants with a `relType` and
++        `eventType`).
++
++        The widget MUST have been granted the matching `m.receive.event` or
++        `m.receive.state_event` capability for the type of each related event in
++        order to receive it; related events the widget does not have the
++        capability for are silently dropped from `response.chunk`. The list may
++        therefore contain fewer events than `limit`.
++
++        `event_id` is required and identifies the parent event whose relations
++        are returned. `room_id` names the room to look in; when omitted, the
++        client looks in the room the user is currently viewing.
++
++        `rel_type` and `event_type` filter the related events by relationship
++        type and event type respectively; when either is omitted, all values are
++        returned.
++
++        `limit`, `from` and `to` work as for the relations endpoint, and
++        `direction` specifies the direction to search for relations, with the
++        same semantics as the `dir` parameter of that endpoint.
++
++        If the widget does not have the appropriate permission, or an error
++        occurs anywhere along the send path, a standard widget API error
++        response is returned.
++      operationId: widgetFromWidgetReadRelations
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              title: WidgetFromWidgetReadRelationsRequest
++              description: The `fromWidget` request, including the standard widget API envelope.
++              properties:
++                api:
++                  type: string
++                  enum:
++                    - fromWidget
++                  description: The direction of the request.
++                widgetId:
++                  type: string
++                  description: The ID of the widget making the request.
++                requestid:
++                  type: string
++                  description: The request identifier, echoed in the response.
++                action:
++                  type: string
++                  enum:
++                    - read_relations
++                  description: The action being performed.
++                data:
++                  type: object
++                  description: The data for the request.
++                  properties:
++                    room_id:
++                      type: string
++                      format: mx-room-id
++                      pattern: "^!"
++                      description: |-
++                        The room in which to look for relations. If omitted, the
++                        room the user is currently viewing is used.
++                    event_id:
++                      type: string
++                      format: mx-event-id
++                      pattern: "^\\$"
++                      description: The ID of the parent event whose relations are requested.
++                    rel_type:
++                      type: string
++                      description: |-
++                        The relationship type of the related events to search for.
++                        If omitted, all relationship types are returned.
++                    event_type:
++                      type: string
++                      description: |-
++                        The event type of the related events to search for. If
++                        omitted, all event types are returned.
++                    limit:
++                      type: integer
++                      description: |-
++                        The maximum number of related events to return in a single
++                        `chunk`.
++                    from:
++                      type: string
++                      description: |-
++                        The pagination token to start returning results from. Can be
++                        a `next_batch` or `prev_batch` token from a previous request.
++                    to:
++                      type: string
++                      description: |-
++                        The pagination token to stop returning results at. Can be a
++                        `next_batch` or `prev_batch` token from a previous request.
++                    direction:
++                      type: string
++                      enum:
++                        - b
++                        - f
++                      description: |-
++                        The direction to search for relations in. Uses the same
++                        semantics as the `dir` parameter of the relations endpoint.
++                  required:
++                    - event_id
++              required:
++                - api
++                - widgetId
++                - requestid
++                - action
++                - data
++            example: {
++              "api": "fromWidget",
++              "widgetId": "20200827_WidgetExample",
++              "requestid": "generated-id-1234",
++              "action": "read_relations",
++              "data": {
++                "room_id": "!room:example.org",
++                "event_id": "$example",
++                "rel_type": "m.reference",
++                "event_type": "m.room.message",
++                "limit": 50,
++                "from": "from_token",
++                "to": "to_token",
++                "direction": "b"
++              }
++            }
++        required: true
++      responses:
++        "200":
++          description: |-
++            The related events. The response repeats the request and adds a
++            `response` object.
++          content:
++            application/json:
++              schema:
++                type: object
++                title: WidgetFromWidgetReadRelationsResponse
++                properties:
++                  api:
++                    type: string
++                    enum:
++                      - fromWidget
++                    description: The direction of the request.
++                  widgetId:
++                    type: string
++                    description: The ID of the widget making the request.
++                  requestid:
++                    type: string
++                    description: The request identifier.
++                  action:
++                    type: string
++                    enum:
++                      - read_relations
++                    description: The action being performed.
++                  data:
++                    type: object
++                    description: The data for the request, repeated from the request.
++                  response:
++                    type: object
++                    description: The response to the request.
++                    properties:
++                      chunk:
++                        type: array
++                        description: |-
++                          The events related to the parent event which match the
++                          filters and the widget's capabilities.
++                        items:
++                          $ref: definitions/client_event.yaml
++                      next_batch:
++                        type: string
++                        description: |-
++                          A pagination token to use in the `from` or `to` field to
++                          get the next page of events. If absent, there are no more
++                          events to receive.
++                      prev_batch:
++                        type: string
++                        description: |-
++                          A pagination token to use in the `from` or `to` field to
++                          get the previous page of events. If absent, there are no
++                          more events to receive.
++                    required:
++                      - chunk
++                required:
++                  - response
++              examples:
++                response:
++                  value: {
++                    "api": "fromWidget",
++                    "widgetId": "20200827_WidgetExample",
++                    "requestid": "generated-id-1234",
++                    "action": "read_relations",
++                    "data": {
++                      "event_id": "$example"
++                    },
++                    "response": {
++                      "chunk": [
++                        {
++                          "type": "m.room.message",
++                          "sender": "@alice:example.org",
++                          "event_id": "$example2",
++                          "room_id": "!room:example.org",
++                          "origin_server_ts": 1574383781154,
++                          "content": {
++                            "msgtype": "m.text",
++                            "body": "Hello world!",
++                            "m.relates_to": {
++                              "rel_type": "m.reference",
++                              "event_id": "$example"
++                            }
++                          },
++                          "unsigned": {
++                            "age": 12345
++                          }
++                        }
++                      ],
++                      "next_batch": "next_batch_token",
++                      "prev_batch": "prev_batch_token"
++                    }
++                  }
++        "403":
++          description: |-
++            The widget was not granted the capability required to read the
++            requested events. A standard widget API error response is returned.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "Widget does not have permission to read these events"
++                  }
++      tags:
++        - Widgets
+   "/widget/toWidget/send_event":
+     post:
+       summary: Deliver an event to a widget that has been approved to receive it.
