@@ -1,0 +1,70 @@
+repository = "element-hq/element-x-android"
+number = 8464
+title = "Notifications stop until the process restarts when a VPN is active (isNetworkBlocked is never updated)"
+url = "https://github.com/element-hq/element-x-android/issues/8464"
+state = "open"
+labels = ["T-Defect"]
+author = "thisisryanswift"
+created_at = "2026-12-29T14:51:18Z"
+updated_at = "2026-12-29T14:51:18Z"
+body = """
+### Steps to reproduce
+
+1. Use a VPN that applies to Element X (Tailscale here), with UnifiedPush (ntfy).
+2. Leave battery usage on "Optimized", so Android blocks the app's network in the background.
+3. Let the Element X process start in the background while its network is blocked.
+4. Receive messages.
+
+Seen on my own phone. Step 3 is worked out from logs and code, not a scripted reproduction.
+
+### Outcome
+
+This is primarily an agent-generated bug report, but hopefully done tastefully. I was involved and work through it directly.
+
+#### What did you expect?
+
+A notification shortly after each push.
+
+#### What happened instead?
+
+Pushes arrived, but no notifications for about 2.5 hours, and no request from the app reached my homeserver after any push. The notification test passed. Opening the app didn't help.
+
+Every run of `FetchPendingNotificationsWorker` I could check returned `RETRY`. The backoff reached 128 minutes, and new pushes waited behind it (`hasPendingWork`). One run, on Wi-Fi with the VPN up:
+
+```
+09:30:13.250 WM-WorkConstraintsTrack: onBlockedStatusChanged callback false
+09:30:13.292 WM-WorkerWrapper: Starting work for FetchPendingNotificationsWorker
+09:30:13.593 WM-WorkerWrapper: Worker result RETRY
+```
+
+**Likely cause**, in `DefaultNetworkMonitor` (26.12.3, unchanged on `develop`): `isNetworkBlocked` is set when the object is created. Later only `onBlockedStatusChanged` updates it, and only for `activeNetwork`. The callback is registered with `NetworkRequest.Builder().build()`, which includes `NOT_VPN`. With a VPN, `activeNetwork` is the VPN, so they never match and the first value stays.
+
+With a new process, and the app set to "Unrestricted", the next run succeeded and the waiting notifications appeared. I changed both at once. I couldn't read `isNetworkBlocked` itself in the release build.
+
+**Possible fix:** remove `NOT_VPN` from that request, as `SyncPendingNotificationsRequestBuilder` already does.
+
+### Your phone model
+
+Pixel 9 XL Pro
+
+### Operating system version
+
+Android 17
+
+### Application version and app store
+
+Element X 26.12.3, Google Play
+
+### Homeserver
+
+Synapse 1.167.1, self-hosted
+
+### Will you send logs?
+
+No
+
+### Will you submit a Pull Request?
+
+No"""
+
+[mentions]
