@@ -1,8 +1,8 @@
 implementation = "element-x-android"
-commit = "1ebe7245889333f1d26cffc7458fe8624fdbe4ac"
-version = "v26.12.3-22-g1ebe724588"
+commit = "4c1c9840d460bf7494647e61592cde2a12b406f3"
+version = "v26.12.3-130-g4c1c9840d4"
 status = "partial"
-summary = "Element X Android exposes user status end to end: it reads `m.status` and `m.call` from profiles (the Rust SDK uses the stable field names), sets `m.status` through the SDK and gates the feature on the homeserver's advertised capability. `m.call` can only be cleared, the emoji limit is 32 bytes rather than bytes, and the text field is capped at 30 characters, so support is partial."
+summary = "Element X Android exposes user status end to end through the Rust SDK's stable `m.status` and `m.call` fields: it reads and displays both, sets `m.status`, deletes status fields, and maintains `m.call` automatically while in a call, with the feature gated on the homeserver's advertised capability. It cannot set `m.call` itself, imposes a 30-character (not 256-byte) text cap, accepts any emoji, and cannot clear a status by emptying its text, so support is partial."
 divergences = [
     "msc4426-cannot-set-m-call",
     "msc4426-emoji-no-32-byte-limit",
@@ -13,51 +13,56 @@ divergences = [
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-25T11:09:29Z"
+generated_at = "2026-12-30T11:03:26Z"
 
 [provenance.inputs]
-code = "1ebe7245889333f1d26cffc7458fe8624fdbe4ac"
+code = "4c1c9840d460bf7494647e61592cde2a12b406f3"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:5dd5a3fb21d99028de5a37343be78168f69bd148164a7942a3c0ab1e7625dc36"
-overlay = "sha256:2ae35b3348c5bb97b9f4783d10248ba09726fd2a463bab53f0c0d330f6afdbc4"
+overlay = "sha256:a5af7cac7195c61faa7cdba5b415329286cc058709a8d514a205509c4986d9c6"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
 
 [[evidence]]
 path = "appnav/src/main/kotlin/io/element/android/appnav/loggedin/LoggedInPresenter.kt"
-line = 129
-note = "`enableAutomaticCallStatus` is toggled according to homeserver support so the SDK maintains `m.call` while the user is in a call."
+line = 128
+note = "Enables or disables the SDK's automatic `m.call` status maintenance according to `isUserStatusSupported()`, the homeserver capability gate."
 
 [[evidence]]
 path = "features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/root/PreferencesRootPresenter.kt"
-line = 91
-note = "The user status section is only shown when `isUserStatusSupported()` is true; there is no longer a feature flag (it was removed in f0fa07a551)."
+line = 88
+note = "The user status section is only presented when the homeserver advertises support (`isUserStatusSupported`); there is no feature flag."
+
+[[evidence]]
+path = "features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/userstatus/UserStatusPresenter.kt"
+line = 57
+note = "`ClearStatus` calls `matrixClient.clearUserStatus()`, which deletes the status profile fields."
+
+[[evidence]]
+path = "features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/userstatus/UserStatusState.kt"
+line = 45
+note = "Offers preset statuses (emoji plus text) plus a custom entry, matching the MSC's suggestion that clients may provide suggested default statuses."
 
 [[evidence]]
 path = "features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/userstatus/UserStatusView.kt"
 line = 111
-note = "Custom status input sends `UserStatus(emoji, text)` to `SetStatus`, which becomes a `PUT /profile/{userId}/m.status` through the SDK."
+note = "Custom status confirmation emits `SetStatus(UserStatus(emoji, text))`, which `UserStatusPresenter` turns into `matrixClient.setUserStatus` (`PUT /_matrix/client/v3/profile/{userId}/m.status` via the SDK)."
 
 [[evidence]]
 path = "libraries/matrix/api/src/main/kotlin/io/element/android/libraries/matrix/api/MatrixClient.kt"
-line = 265
-note = "`setUserStatus` sets the `m.status` profile field via the SDK; `clearUserStatus` (line 268) maps to DELETE on the profile endpoint."
-
-[[evidence]]
-path = "libraries/matrix/api/src/main/kotlin/io/element/android/libraries/matrix/api/user/DisplayedStatus.kt"
-line = 21
-note = "`DisplayedStatus.UserSet` documents that the status comes from `m.status`; a sibling `InCall` variant (line 25) comes from `m.call`."
+line = 261
+note = "`setUserStatus` documents setting the `m.status` profile field (MSC4426) of the logged-in user; line 267 documents `clearUserStatus` clearing both `m.status` and `m.call` via DELETE; line 271 exposes `isUserStatusSupported()`."
 
 [[evidence]]
 path = "libraries/matrix/impl/src/main/kotlin/io/element/android/libraries/matrix/impl/RustMatrixClient.kt"
-line = 620
-note = "Delegates setting to the Rust SDK (`innerClient.setUserStatus`) and refreshing the profile; `isUserStatusSupported` (line 636) queries the homeserver capability."
+line = 618
+note = "`setUserStatus` delegates to the SDK (`innerClient.setUserStatus(status.into())`), refreshing the profile if no subscription is active; lines 627 and 636 implement `clearUserStatus` and `isUserStatusSupported`."
 
 [[evidence]]
 path = "libraries/matrix/impl/src/main/kotlin/io/element/android/libraries/matrix/impl/user/UserProfileMapper.kt"
 line = 20
-note = "`UserProfile.status` and `UserProfile.call` (the SDK's parsed `m.status` / `m.call` fields) are carried into the app's `MatrixUser`."
+note = "Carries the parsed `status` (`m.status`) and `call` (`m.call`) from the SDK `UserProfile` into the app's `MatrixUser` (`rawStatus` and `displayedStatus`)."
 
 [[evidence]]
 path = "libraries/matrix/impl/src/main/kotlin/io/element/android/libraries/matrix/impl/user/UserStatus.kt"
 line = 23
-note = "`DisplayedStatus.from` picks `m.status` over `m.call` when both are present, and maps `m.call.call_joined_ts` to `InCall.callJoinedTs`."
+note = "`DisplayedStatus.from` reads the SDK-parsed `m.status` and `m.call` fields: `UserSet` when `m.status` is present (taking precedence), otherwise `InCall(userCall.callJoinedTs)` from `m.call`."
