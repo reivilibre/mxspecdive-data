@@ -1,9 +1,9 @@
 implementation = "synapse"
-commit = "5c580eb4f447a6f6f6c3d6eb3f71777a8f0e21d1"
-version = "v1.167.1-44-g5c580eb4f4"
+commit = "80a1f44c296b8d40f6be8af9283040766ac4d0a5"
+version = "v1.167.1-46-g80a1f44c29"
 status = "partial"
 unstable_only = true
-summary = "Synapse implements GET/PUT/DELETE /dehydrated_device and GET /dehydrated_device/{device_id}/events at the unstable prefix only, gated by the experimental msc3814_enabled flag. The event paging uses `from`/`next_batch` as the MSC requires, but the endpoints are not available under the stable v1 prefix and several details differ from the MSC."
+summary = "Synapse implements GET/PUT/DELETE /dehydrated_device and GET /dehydrated_device/{device_id}/events only under /unstable/org.matrix.msc3814.v1/ and only when the experimental msc3814_enabled flag is enabled. The endpoints behave mostly as the MSC requires (one dehydrated device per user, keys uploaded in the same request, `from`/`next_batch` paging that does not delete messages, 404/403 errors), but a legacy POST events endpoint is still accepted and `device_keys` is not required to be a non-null object."
 divergences = [
     "msc3814-legacy-post-events-endpoint",
     "msc3814-no-dehydrated-flag-in-keys",
@@ -14,91 +14,91 @@ divergences = [
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-25T11:10:57Z"
+generated_at = "2026-12-30T11:02:23Z"
 
 [provenance.inputs]
-code = "5c580eb4f447a6f6f6c3d6eb3f71777a8f0e21d1"
+code = "80a1f44c296b8d40f6be8af9283040766ac4d0a5"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:723488357b5df416e9ef2097344655401e46e470ffe13f15d8b6e22e553ac0ce"
-overlay = "sha256:c201e2ca754a26021a1946246fc3aaf546892301ce0a6748ea3f6b65fd6698d6"
+overlay = "sha256:ff1082efc1308d34be653a38f8cc2816d80b3d8e9f45241c450d73300b82f666"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
 
 [[evidence]]
 path = "synapse/config/experimental.py"
 line = 78
-note = "msc3814_enabled defaults to False."
+note = "msc3814_enabled is read from the experimental config and defaults to False, so support is off by default."
 
 [[evidence]]
 path = "synapse/handlers/device.py"
-line = 452
-note = "DeviceHandler wraps get_dehydrated_device, store_dehydrated_device and delete_dehydrated_device."
+line = 463
+note = "store_dehydrated_device registers the device and its keys, announces the device after the keys are stored and deletes any previous dehydrated device."
 
 [[evidence]]
 path = "synapse/handlers/device.py"
 line = 505
-note = "delete_dehydrated_device removes the device and its keys; delete_devices also clears dehydrated_devices rows."
+note = "delete_dehydrated_device removes the dehydrated_devices row and calls delete_devices, which also deletes the device and its e2e keys; deleting a device by any route removes the dehydrated_devices row."
 
 [[evidence]]
 path = "synapse/handlers/devicemessage.py"
 line = 371
-note = "get_events_for_dehydrated_device verifies the device_id matches the user's current dehydrated device (else 403 M_FORBIDDEN), validates the `d...` token and does not delete delivered messages."
+note = "get_events_for_dehydrated_device returns 403 M_FORBIDDEN if there is no dehydrated device or the given device_id does not match it, validates the `d<N>` from token, and reads messages without deleting them."
 
 [[evidence]]
 path = "synapse/rest/admin/devices.py"
 line = 146
-note = "The admin devices list marks dehydrating devices with a dehydrated flag."
+note = "The admin device list synthesises a `dehydrated` flag for the user's dehydrated device; device keys returned by /keys/query are stored and returned verbatim."
 
 [[evidence]]
 path = "synapse/rest/client/devices.py"
 line = 240
-note = "DehydratedDeviceEventsServlet is registered only at /org.matrix.msc3814.v1/dehydrated_device/(?P<device_id>[^/]*)/events."
+note = "DehydratedDeviceEventsServlet is a client_patterns route at /org.matrix.msc3814.v1/dehydrated_device/(?P<device_id>[^/]*)/events with releases=(), so it exists only at the unstable prefix."
 
 [[evidence]]
 path = "synapse/rest/client/devices.py"
-line = 253
-note = "The events endpoint accepts a `from` query parameter and an optional limit, and returns events plus next_batch only when more messages remain."
+line = 251
+note = "GET events reads an optional `from` query parameter and an optional `limit` (default 100), and only adds `next_batch` to the response when more messages remain (msgs.limited)."
+
+[[evidence]]
+path = "synapse/rest/client/devices.py"
+line = 288
+note = "A deprecated POST handler on the same route reads a `next_batch` body field for compatibility with an earlier draft; the MSC only defines GET."
 
 [[evidence]]
 path = "synapse/rest/client/devices.py"
 line = 399
-note = "DehydratedDeviceV2Servlet registers GET, PUT and DELETE only under /org.matrix.msc3814.v1/dehydrated_device with releases=(), so the stable v1 paths are absent."
-
-[[evidence]]
-path = "synapse/rest/client/devices.py"
-line = 400
-note = "The dehydrated_device servlet uses /org.matrix.msc3814.v1/dehydrated_device for GET, PUT and DELETE."
-
-[[evidence]]
-path = "synapse/rest/client/devices.py"
-line = 400
-note = "client_patterns is called with releases=(), which excludes the stable v1 release prefix."
+note = "DehydratedDeviceV2Servlet is registered at /org.matrix.msc3814.v1/dehydrated_device with releases=(), so the stable v1 endpoints (/dehydrated_device, /dehydrated_device/{device_id}/events) do not exist."
 
 [[evidence]]
 path = "synapse/rest/client/devices.py"
 line = 411
-note = "GET returns device_id and device_data, or a 404 M_NOT_FOUND when none exists."
+note = "GET returns device_id and device_data, or raises NotFoundError (M_NOT_FOUND, 404) when no dehydrated device exists."
 
 [[evidence]]
 path = "synapse/rest/client/devices.py"
 line = 425
-note = "DELETE removes the stored dehydrated device and returns its device_id."
+note = "DELETE removes the stored dehydrated device and returns its device_id, using no user-interactive auth."
 
 [[evidence]]
 path = "synapse/rest/client/devices.py"
 line = 451
-note = "PUT stores device_data, device_id and keys, requires device_keys, replaces any previous dehydrated device and returns device_id."
+note = "PUT stores the client-supplied device_id, device_data, display name and keys, deleting any previous dehydrated device first, and returns the device_id."
 
 [[evidence]]
 path = "synapse/rest/client/devices.py"
 line = 489
-note = "Both dehydrated-device servlets are only registered when hs.config.experimental.msc3814_enabled is true."
+note = "Both dehydrated-device servlets are registered only when msc3814_enabled is true."
+
+[[evidence]]
+path = "synapse/storage/databases/main/devices.py"
+line = 435
+note = "Bulk device deletion also removes matching dehydrated_devices rows."
 
 [[evidence]]
 path = "synapse/storage/databases/main/devices.py"
 line = 1551
-note = "_store_dehydrated_device_txn stores device_keys, one_time_keys and fallback_keys alongside the dehydrated device row."
+note = "_store_dehydrated_device_txn stores device_keys, one_time_keys and fallback_keys in the same transaction as the dehydrated_devices row, so all are uploaded in one request."
 
 [[evidence]]
 path = "synapse/storage/databases/main/end_to_end_keys.py"
-line = 1710
-note = "Deleting a device also removes its dehydrated_devices row."
+line = 1711
+note = "Deleting a device removes its dehydrated_devices row."
