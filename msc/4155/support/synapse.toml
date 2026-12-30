@@ -1,8 +1,9 @@
 implementation = "synapse"
-commit = "5c580eb4f447a6f6f6c3d6eb3f71777a8f0e21d1"
-version = "v1.167.1-44-g5c580eb4f4"
+commit = "80a1f44c296b8d40f6be8af9283040766ac4d0a5"
+version = "v1.167.1-46-g80a1f44c29"
 status = "partial"
-summary = "Synapse implements the MSC4155 invite filtering logic behind the `msc4155_enabled` experimental feature, including the unstable account data type and `/versions` flag. Checks cover local and federated invites, sync and push, but the `enabled` toggle is ignored, the error code is the stable `M_INVITE_BLOCKED`, invalid configs are tolerated, server globs keep ports, and not every invite path is covered."
+unstable_only = true
+summary = "Synapse implements the MSC4155 invite filtering logic behind the `msc4155_enabled` experimental feature: the unstable account data type, the unstable `/versions` flag, the rule evaluation order, and filtering of sync, sliding sync and push for both local and federated invites. The `enabled` toggle is ignored, the error code is the stable `M_INVITE_BLOCKED`, invalid configs are tolerated, server globs keep ports, admins bypass the rules, pending invites are never re-evaluated and 3PID invite exchanges bypass the rules; the sliding sync fallback path also does not apply the config."
 divergences = [
     "msc4155-admin-bypass",
     "msc4155-ignores-enabled-flag",
@@ -10,19 +11,20 @@ divergences = [
     "msc4155-no-pending-invite-refilter",
     "msc4155-not-on-thirdparty-invites",
     "msc4155-server-glob-keeps-port",
+    "msc4155-sliding-sync-fallback-ignores-config",
     "msc4155-stable-error-code",
 ]
 
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-26T10:52:10Z"
+generated_at = "2026-12-30T11:11:24Z"
 
 [provenance.inputs]
-code = "5c580eb4f447a6f6f6c3d6eb3f71777a8f0e21d1"
+code = "80a1f44c296b8d40f6be8af9283040766ac4d0a5"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:74765943d9433d52f721451ee5105b651626416a1e8c101e529db788aa1dd243"
-overlay = "sha256:42e8d606c3d6952cf38c221be7d59373fd427f8a3c8a5a1b95bd22143de16c88"
+overlay = "sha256:d44da65b8ce0857cc93e6772fed0fa34f6a9a650bfd1d383c2ec9a04bb343421"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
 
 [[evidence]]
@@ -43,12 +45,12 @@ note = "The unstable feature map sets `msc4155` from the experimental flag."
 [[evidence]]
 path = "synapse/api/constants.py"
 line = 357
-note = "Defines both the unstable `org.matrix.msc4155.invite_permission_config` type and the stable `m.invite_permission_config` type."
+note = "Defines the unstable `org.matrix.msc4155.invite_permission_config` account data type."
 
 [[evidence]]
 path = "synapse/api/errors.py"
 line = 148
-note = "Defines `M_INVITE_BLOCKED` as the error code used for blocked invites."
+note = "Defines the error code `M_INVITE_BLOCKED` used for blocked invites."
 
 [[evidence]]
 path = "synapse/config/experimental.py"
@@ -62,13 +64,28 @@ note = "Incoming federation invites are checked against the invitee's invite con
 
 [[evidence]]
 path = "synapse/handlers/federation.py"
-line = 1556
-note = "Blocked federated invites raise HTTP 403 with `M_INVITE_BLOCKED`."
+line = 1547
+note = "Blocked federated invites are rejected with HTTP 403 and `M_INVITE_BLOCKED`; ignored invites are created and hidden at the sync layer."
 
 [[evidence]]
 path = "synapse/handlers/federation.py"
-line = 1558
-note = "IGNORE is left to the sync layer for federated invites too."
+line = 1556
+note = "The federated block error carries `Codes.INVITE_BLOCKED`."
+
+[[evidence]]
+path = "synapse/handlers/federation.py"
+line = 2052
+note = "`exchange_third_party_invite` creates the membership invite through `send_membership_event`, which does not apply the invite rules."
+
+[[evidence]]
+path = "synapse/handlers/federation.py"
+line = 2238
+note = "`on_exchange_third_party_invite_request` forwards the exchanged invite through `send_membership_event` without checking the invitee's invite config."
+
+[[evidence]]
+path = "synapse/handlers/room_member.py"
+line = 940
+note = "The invitee's invite rule is only checked for non-admin requesters and for local accounts."
 
 [[evidence]]
 path = "synapse/handlers/room_member.py"
@@ -77,23 +94,28 @@ note = "Local invites (including those created through `/createRoom` and the sta
 
 [[evidence]]
 path = "synapse/handlers/room_member.py"
-line = 964
-note = "Blocked local invites raise HTTP 403 with `M_INVITE_BLOCKED`."
+line = 955
+note = "Only `InviteRule.BLOCK` is acted on; `IGNORE` is left to the sync layer."
 
 [[evidence]]
 path = "synapse/handlers/room_member.py"
-line = 966
-note = "IGNORE is not acted on here; the invite is created and hidden later at the sync layer."
+line = 964
+note = "A blocked local invite is rejected with HTTP 403 and the `M_INVITE_BLOCKED` error code."
+
+[[evidence]]
+path = "synapse/handlers/room_member.py"
+line = 1835
+note = "`do_3pid_invite` never consults the invite config, and when the 3PID resolves to a local user it delegates to `update_membership`, which does check it."
 
 [[evidence]]
 path = "synapse/handlers/sliding_sync/room_lists.py"
 line = 345
-note = "Sliding sync loads the invite config and drops ignored invites from the room map."
+note = "Sliding sync loads the invite config and removes invites from ignored users or whose rule is IGNORE."
 
 [[evidence]]
 path = "synapse/handlers/sliding_sync/room_lists.py"
-line = 359
-note = "Sliding sync removes invites whose rule is IGNORE."
+line = 356
+note = "The sliding sync room map drops invites whose rule is IGNORE."
 
 [[evidence]]
 path = "synapse/handlers/sliding_sync/room_lists.py"
@@ -107,8 +129,8 @@ note = "Incremental `/sync` loads the invite config and omits invites whose rule
 
 [[evidence]]
 path = "synapse/handlers/sync.py"
-line = 3390
-note = "Invites from ignored users or whose rule is IGNORE are not added to the sync response."
+line = 3389
+note = "Invites from ignored users or whose rule is IGNORE are not added to the incremental sync response."
 
 [[evidence]]
 path = "synapse/handlers/sync.py"
@@ -123,7 +145,7 @@ note = "Initial sync skips invites whose rule is IGNORE."
 [[evidence]]
 path = "synapse/push/bulk_push_rule_evaluator.py"
 line = 208
-note = "Push notification evaluation loads the invite config and suppresses notifications for invites that are blocked or ignored."
+note = "Push notification evaluation loads the invite config and suppresses notifications for invites that are not allowed."
 
 [[evidence]]
 path = "synapse/push/bulk_push_rule_evaluator.py"
@@ -133,44 +155,49 @@ note = "Only ALLOW invites produce push rules; BLOCK and IGNORE are suppressed."
 [[evidence]]
 path = "synapse/storage/databases/main/account_data.py"
 line = 568
-note = "`get_invite_config_for_user` loads `m.invite_permission_config` (MSC4380) first, then the unstable MSC4155 account data type when the experimental flag is enabled."
+note = "`get_invite_config_for_user` loads an `m.invite_permission_config` (MSC4380) config first, and otherwise the unstable MSC4155 account data when the experimental flag is enabled."
 
 [[evidence]]
 path = "synapse/storage/databases/main/account_data.py"
 line = 583
-note = "The unstable account data type is only considered when `msc4155_enabled` is true."
+note = "The unstable `org.matrix.msc4155.invite_permission_config` type is only read when `msc4155_enabled` is true; otherwise every user gets `AllowAllInviteRulesConfig`."
 
 [[evidence]]
 path = "synapse/storage/invite_rule.py"
 line = 42
-note = "`MSC4155InviteRulesConfig` implements the account data schema and rule evaluation order."
+note = "`MSC4155InviteRulesConfig` implements the account data fields and the rule evaluation order."
 
 [[evidence]]
 path = "synapse/storage/invite_rule.py"
-line = 54
-note = "Each list property is processed through `process_field`."
+line = 59
+note = "`process_field` accepts any list value, silently skipping non-strings and over-long entries."
 
 [[evidence]]
 path = "synapse/storage/invite_rule.py"
-line = 106
-note = "Evaluation applies user rules (allow, ignore, block) then server rules (allow, ignore, block), default allow."
+line = 81
+note = "The six list properties are read from the account data content; `enabled` is never consulted."
 
 [[evidence]]
 path = "synapse/storage/invite_rule.py"
 line = 113
-note = "Inviter user ID is split into full user ID and `user.domain`; the domain is matched against the `*_servers` patterns."
+note = "The inviter is parsed and matched as a full user ID for `*_users`, then matched against `user.domain` for `*_servers`."
 
 [[evidence]]
 path = "synapse/storage/invite_rule.py"
-line = 134
-note = "Default rule is ALLOW when nothing matches, matching the MSC."
+line = 116
+note = "Evaluation applies allowed, ignored then blocked user rules, then allowed, ignored then blocked server rules, and defaults to allow."
+
+[[evidence]]
+path = "synapse/storage/invite_rule.py"
+line = 131
+note = "Server globs are matched against `user.domain`, which includes any port suffix."
 
 [[evidence]]
 path = "tests/handlers/test_room_member.py"
-line = 608
-note = "Tests cover blocked local and federated invites with the experimental flag enabled."
+line = 588
+note = "`TestMSC4155InviteFiltering` covers blocked local and federated invites with the experimental flag enabled and disabled."
 
 [[evidence]]
 path = "tests/storage/test_invite_rule.py"
 line = 16
-note = "Unit tests cover the rule precedence and default-allow behaviour."
+note = "Unit tests cover the rule precedence, server rules and default-allow behaviour."
