@@ -1,0 +1,256 @@
+diff --git a/data/api/client-server/profile.yaml b/data/api/client-server/profile.yaml
+index 927a76c..3c599db 100644
+--- a/data/api/client-server/profile.yaml
++++ b/data/api/client-server/profile.yaml
+@@ -276,6 +276,225 @@ paths:
+                 $ref: definitions/errors/rate_limited.yaml
+       tags:
+         - User data
++  "/v1/verify_profile_connection":
++    get:
++      summary: Verify the relationship between an MXID and a URI.
++      description: |-
++        Verify a relationship between an MXID and a URI, as one of the links in the
++        user's [`m.connections`](/client-server-api/#get_matrixclientv3profileuserid) profile field.
++
++        Verification is done using one of the supported verification methods:
++
++        - `m.method.relation`: the resource identified by the URI, fetched as static
++          HTML without executing JavaScript, contains an `a` or `link` element with
++          the `rel` attribute containing the value `me` (compared
++          ASCII case-insensitively) whose target identifies the MXID, either as a
++          [`matrix.to` address](/appendices/#matrixto-navigation) or as a
++          [`matrix` URI](/appendices/#matrix-uri-scheme). The target may be
++          percent-encoded, for example
++          `https://matrix.to/#/%40alice%3Aexample.org`. Links within `<iframe>`
++          elements are not considered. Servers MUST only accept static HTML and MUST
++          NOT execute JavaScript. Servers SHOULD enforce the `Content-Type` of the
++          response (for example HTML only) and MAY mark the verification as failed if
++          the response exceeds 1MB in size. Servers MAY restrict the hosts that may be
++          fetched for verification, similarly to URL previews.
++        - `m.method.dns`: the domain of the URI publishes a TXT record at
++          `_matrix-verification.<domain>` containing a comma-separated list of MXIDs
++          (for example `@alice:example.org,@bob:example.org`). Each entry MUST be a
++          valid [user identifier](/appendices/#user-identifiers). If the domain is
++          verified, all of its subpages MUST be considered verified as well. If a
++          subdomain is verified, its parent domain MUST NOT be considered verified.
++          Servers SHOULD respect the TTL of the DNS records when caching verification
++          results.
++        - `m.method.matrix`: the MXID and the Matrix user identified by the URI link
++          to each other bidirectionally, in their respective `m.connections` profile
++          fields. If they do not, the verification is a failed verification. An error
++          during lookup results in an erroring verification.
++
++        The full MXID, after normalisation, MUST match. A link MUST only be marked as
++        verified if a verifiable relationship exists between the MXID and the URI,
++        established via one of the supported methods.
++
++        `m.method.relation` and
++        `m.method.matrix` verification REQUIRE bidirectional linking: the linked
++        resource, or the Matrix user named by the linked profile, must link back to
++        the MXID. DNS-based verification establishes domain-level authority and does
++        NOT require a backlink from the target resource.
++
++        Servers MUST NOT request restricted addresses, such as those in
++        [RFC1918](https://www.rfc-editor.org/info/rfc1918) ranges or localhost. To
++        prevent redirect loops, servers MUST limit the number of redirects followed.
++
++        Servers SHOULD cache verification results for some amount of time, derived
++        from the HTTP `Cache-Control` header where possible, and indicate in `expires`
++        when the result should be reverified. Servers MAY disable this endpoint by
++        configuration, and MAY rate limit requests to it, in which case a standard
++        rate-limited error response is returned as for
++        [`GET /_matrix/client/v1/media/preview_url`](/client-server-api/#get_matrixclientv1mediapreview_url).
++
++        Servers MAY include URL preview information in the response, using the same
++        format as [`GET /_matrix/client/v1/media/preview_url`](/client-server-api/#get_matrixclientv1mediapreview_url).
++      operationId: verifyProfileConnection
++      security:
++        - accessTokenBearer: []
++      parameters:
++        - in: query
++          name: uri
++          description: The URI to verify the relationship against.
++          required: true
++          example: https://example.org
++          schema:
++            type: string
++            format: uri
++        - in: query
++          name: mxid
++          description: |-
++            The MXID to verify the relationship for. This is not necessarily the MXID of
++            the user making the request.
++          required: true
++          example: "@alice:example.org"
++          schema:
++            type: string
++            format: mx-user-id
++            pattern: "^@"
++        - in: query
++          name: method
++          description: The verification method to use.
++          required: true
++          example: m.method.dns
++          schema:
++            type: string
++            enum:
++              - m.method.dns
++              - m.method.relation
++              - m.method.matrix
++      responses:
++        "200":
++          description: The result of the verification.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  verification:
++                    type: object
++                    description: The result of the verification.
++                    properties:
++                      result:
++                        type: string
++                        enum:
++                          - success
++                          - not_found
++                          - error
++                          - verification_failed
++                        description: |-
++                          The outcome of the verification.
++
++                          - `success`: the relationship was verified.
++                          - `not_found`: an HTTP request returned `404`, or a DNS lookup
++                            returned `NXDOMAIN`.
++                          - `error`: any other error occurred.
++                          - `verification_failed`: the request was successful, but the
++                            expected verification was not found (for example, the
++                            website loaded as expected but no matching `rel="me"`
++                            link was found).
++                      method:
++                        type: string
++                        enum:
++                          - m.method.dns
++                          - m.method.relation
++                          - m.method.matrix
++                        description: The verification method that was evaluated.
++                      expires:
++                        type: integer
++                        format: int64
++                        description: |-
++                          The time, as a Unix timestamp in seconds, after which the
++                          verification should be considered outdated and should be
++                          reverified.
++                        example: 1778107123
++                      scope:
++                        type: string
++                        enum:
++                          - m.scope.site
++                          - m.scope.domain
++                          - m.scope.account
++                        description: |-
++                          The extent of the verified relationship:
++
++                          - `m.scope.site`: a specific URL was verified (related to
++                            `m.method.relation`).
++                          - `m.scope.domain`: an entire domain and its subpages were
++                            verified (related to `m.method.dns`).
++                          - `m.scope.account`: an account-level identifier, such as a
++                            Matrix user ID, was verified (related to
++                            `m.method.matrix`).
++
++                          The `scope` describes the extent of the verification, not its
++                          strength, allowing clients to interpret results without
++                          relying on method-specific behaviour.
++                    required:
++                      - result
++                      - method
++                      - expires
++                  preview_url:
++                    type: object
++                    description: |-
++                      URL preview information for the URI, in the same format as the
++                      response of
++                      [`GET /_matrix/client/v1/media/preview_url`](/client-server-api/#get_matrixclientv1mediapreview_url).
++                    additionalProperties: true
++                required:
++                  - verification
++              examples:
++                success:
++                  value:
++                    {
++                      "verification": {
++                        "result": "success",
++                        "method": "m.method.dns",
++                        "expires": 1778107123,
++                        "scope": "m.scope.domain"
++                      }
++                    }
++                verification_failed:
++                  value:
++                    {
++                      "verification": {
++                        "result": "verification_failed",
++                        "method": "m.method.relation",
++                        "expires": 1778107123
++                      }
++                    }
++        "403":
++          description: |-
++            The server has disabled verification of profile connections. The errcode
++            is `M_FORBIDDEN`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "Verification of profile connections is disabled on this server."
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_LIMIT_EXCEEDED",
++                    "error": "Too many requests",
++                    "retry_after_ms": 2000
++                  }
++      tags:
++        - User data
+   "/profile/{userId}":
+     get:
+       summary: Get all profile information for a user.
+@@ -332,6 +551,16 @@ paths:
+                           description: |-
+                             The link to display. SHOULD be a valid `http`, `https`, `matrix`, or
+                             `mailto` URI.
++                        verification_method:
++                          type: string
++                          enum:
++                            - m.method.dns
++                            - m.method.relation
++                            - m.method.matrix
++                          description: |-
++                            How the link may be verified. If unset, clients MAY use the
++                            same behaviour as for `m.method.relation`, or mark the link as
++                            unverified.
+                       required:
+                         - description
+                         - uri
+@@ -386,7 +615,7 @@ servers:
+       hostname:
+         default: localhost:8008
+       basePath:
+-        default: /_matrix/client/v3
++        default: /_matrix/client
+ components:
+   securitySchemes:
+     accessTokenBearer:
