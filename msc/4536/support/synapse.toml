@@ -1,9 +1,9 @@
 implementation = "synapse"
-commit = "5c580eb4f447a6f6f6c3d6eb3f71777a8f0e21d1"
-version = "v1.167.1-44-g5c580eb4f4"
+commit = "80a1f44c296b8d40f6be8af9283040766ac4d0a5"
+version = "v1.167.1-46-g80a1f44c29"
 status = "partial"
 unstable_only = true
-summary = "Synapse implements an experimental POST /_matrix/client/unstable/org.matrix.msc4536/profile/query endpoint behind the msc4536_enabled flag that validates the `users`/`fields` parameters and returns locally-known profiles, but does not yet return remote profiles (a deliberate limitation pending MSC4259)."
+summary = "Synapse implements the POST /_matrix/client/unstable/org.matrix.msc4536/profile/query endpoint behind the experimental msc4536_enabled flag, enforcing the `users`/`fields` limits, MXID and field-name validation, room-sharing visibility, rate limiting and locally-known-only profile lookups; there is no stable v3 route, and remote profiles are never returned."
 divergences = [
     "msc4536-loose-mxid-validation",
     "msc4536-unstable-prefix-only",
@@ -12,13 +12,13 @@ divergences = [
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-25T11:16:08Z"
+generated_at = "2026-12-30T11:07:08Z"
 
 [provenance.inputs]
-code = "5c580eb4f447a6f6f6c3d6eb3f71777a8f0e21d1"
+code = "80a1f44c296b8d40f6be8af9283040766ac4d0a5"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:9b72c4a1962b998e8ac8b2b390435e1def3759357282ecc0539728597f917b37"
-overlay = "sha256:5fb26376cad09d1c9db1151cbe8aa992cc7ee25772e9dc000d666240854f61ff"
+overlay = "sha256:ad1777c0f9d7655826781e2f1e66394353cf4a04544a3853fb04a8885ee57d35"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
 
 [[evidence]]
@@ -29,34 +29,44 @@ note = "The `org.matrix.msc4536` flag is advertised in /_matrix/client/versions 
 [[evidence]]
 path = "synapse/handlers/profile.py"
 line = 127
-note = "get_locally_known_profiles returns only locally-stored profiles via the `profiles` table, excluding remote users."
+note = "get_locally_known_profiles returns only profiles stored in the local `profiles` table, never performing federation lookups."
 
 [[evidence]]
 path = "synapse/handlers/profile.py"
 line = 1087
-note = "check_profile_query_allowed_for_users applies the share-a-room visibility rule and always lets a user query their own profile."
+note = "check_profile_query_allowed_for_users applies the share-a-room visibility rule, always allowing the requester's own profile."
 
 [[evidence]]
 path = "synapse/rest/client/profile.py"
 line = 50
-note = "MAX_TARGET_USERS = 100 and MAX_FIELD_NAMES = 30 constants match the MSC limits."
+note = "PROFILE_QUERY_MAX_TARGET_USERS = 100 and PROFILE_QUERY_MAX_FIELD_NAMES = 30 enforce the MSC's limits."
+
+[[evidence]]
+path = "synapse/rest/client/profile.py"
+line = 60
+note = "_validate_user_id rejects non-MXIDs via UserID.is_valid with a PydanticCustomError mapped to M_BAD_JSON."
+
+[[evidence]]
+path = "synapse/rest/client/profile.py"
+line = 78
+note = "_validate_profile_field_name rejects empty field names and names longer than 255 UTF-8 bytes with M_BAD_JSON."
 
 [[evidence]]
 path = "synapse/rest/client/profile.py"
 line = 424
-note = "ProfileQueryRestServlet is registered only behind the unstable prefix with no stable `v3` route."
+note = "ProfileQueryRestServlet defines the query endpoint, registered only under the unstable prefix with releases=() so no `v3` route exists."
 
 [[evidence]]
 path = "synapse/rest/client/profile.py"
 line = 476
-note = "Endpoint authenticates (requires a logged-in user) and applies the profile lookup rate limit."
+note = "on_POST authenticates the requester (401 M_MISSING_TOKEN without a token) and applies the profile lookup rate limiter before validation."
 
 [[evidence]]
 path = "synapse/rest/client/profile.py"
 line = 508
-note = "The servlet is only registered when experimental `msc4536_enabled` is set."
+note = "The servlet is only registered when the experimental `msc4536_enabled` flag is set."
 
 [[evidence]]
 path = "synapse/storage/databases/main/profile.py"
 line = 635
-note = "get_profile_data_for_users omits users with no profile information and unset fields (NULL columns/non-present custom fields), as the MSC requires."
+note = "get_profile_data_for_users omits users with no profile row or no matching fields, and omits unset displayname/avatar_url columns and absent custom fields."
