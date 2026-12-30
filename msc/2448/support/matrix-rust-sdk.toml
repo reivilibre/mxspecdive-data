@@ -1,9 +1,9 @@
 implementation = "matrix-rust-sdk"
-commit = "cfcc7542404abd13df2f0eb578aa659cae521871"
-version = "matrix-sdk-crypto-ffi-0.21.0-40-gcfcc75424"
+commit = "760b18645c2f97d95d2c878ecf7e2cdea8ce04bc"
+version = "matrix-sdk-crypto-ffi-0.21.0-47-g760b18645"
 status = "partial"
 unstable_only = true
-summary = "The SDK and FFI expose a `blurhash` field on image and video info, on room and avatar info, and on the upload response, but only through Ruma's `unstable-msc2448` feature (enabled unconditionally in matrix-sdk). It does not expose the profile or `m.room.member` blurhash fields, the URL preview attribute, `generate_blurhash` upload option, or inline image attribute."
+summary = "The SDK and its FFI expose `blurhash` on `m.image`/`m.video` media info, room avatar info, attachment drafts and the upload response, but only through Ruma's unconditionally enabled `unstable-msc2448` feature (unstable `xyz.amorgan.blurhash` wire names). It does not expose the profile, `m.room.member`, URL preview, `generate_blurhash` upload option or inline image attribute."
 divergences = [
     "msc2448-account-upload-drops-blurhash",
     "msc2448-no-generate-blurhash-request",
@@ -18,44 +18,79 @@ divergences = [
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-25T11:27:56Z"
+generated_at = "2026-12-30T11:14:59Z"
 
 [provenance.inputs]
-code = "cfcc7542404abd13df2f0eb578aa659cae521871"
+code = "760b18645c2f97d95d2c878ecf7e2cdea8ce04bc"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:1c3b5099e8de57228fc4839d06592d782f251a7fe5ba182401518478f52b6171"
-overlay = "sha256:7bd5a30df788dd4cfad40e92f3c8c89d34ab7c14269ee9bce0a42cdbf26947b4"
+overlay = "sha256:c89f6348629a5493c32a31badafb8d46b73f72e733733fd293d8208d607f4821"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
 
 [[evidence]]
+path = "bindings/matrix-sdk-ffi/src/client.rs"
+line = 3463
+note = "The FFI UserProfile has display_name, avatar_url, status and call fields, but no blurhash."
+
+[[evidence]]
 path = "bindings/matrix-sdk-ffi/src/room/mod.rs"
-line = 2132
-note = "The FFI draft conversion preserves `blurhash` for image items, and at line 2148 for video items."
+line = 1916
+note = "The FFI conversion to Ruma's avatar ImageInfo copies `blurhash`, and timeline sticker/image/video conversions preserve it at lines 2132 and 2148."
+
+[[evidence]]
+path = "bindings/matrix-sdk-ffi/src/room_member.rs"
+line = 102
+note = "The FFI RoomMember record has avatar_url but no blurhash field."
 
 [[evidence]]
 path = "bindings/matrix-sdk-ffi/src/ruma.rs"
 line = 791
-note = "The FFI ImageInfo record carries `blurhash` and maps it to and from Ruma's ImageInfo. VideoInfo has the same field at line 921."
+note = "The FFI ImageInfo record carries `blurhash` (also in VideoInfo at line 921), mapped to and from Ruma's feature-gated info types."
 
 [[evidence]]
-path = "bindings/matrix-sdk-ffi/src/ruma.rs"
-line = 1142
-note = "The FFI conversion from Matrix media image info copies `blurhash`; the equivalent is present for video at line 1182."
+path = "bindings/matrix-sdk-ffi/src/timeline/msg_like.rs"
+line = 127
+note = "The sticker conversion builds the FFI ImageInfo from the sticker content.info; blurhash is retained only as far as the unstable-gated Ruma ImageInfo is compiled in."
 
 [[evidence]]
-path = "crates/matrix-sdk-base/src/store/traits.rs"
-line = 2370
-note = "Composer draft image attachments persist an optional `blurhash`, and video drafts do so at line 2390."
+path = "crates/matrix-sdk-base/src/room/members.rs"
+line = 302
+note = "Room member profile extraction reads displayname and avatar_url only; the optional blurhash field is never stored or surfaced."
+
+[[evidence]]
+path = "crates/matrix-sdk-base/src/room/members.rs"
+line = 342
+note = "BaseRoomMember exposes avatar_url only; no blurhash accessor reads the optional m.room.member content field."
+
+[[evidence]]
+path = "crates/matrix-sdk-ui/src/timeline/event_item/content/mod.rs"
+line = 564
+note = "The timeline Sticker wrapper exposes the raw StickerEventContent with no blurhash helper; the ImageInfo is only reachable through Ruma's unstable-msc2448 field."
 
 [[evidence]]
 path = "crates/matrix-sdk/Cargo.toml"
 line = 163
-note = "The matrix-sdk crate enables ruma's `unstable-msc2448` feature unconditionally, so the feature-flagged Ruma definitions are compiled in but there is no stable-code path."
+note = "The matrix-sdk crate enables ruma's `unstable-msc2448` feature unconditionally, so only the unstable-prefixed blurhash definitions are compiled in."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/account.rs"
+line = 195
+note = "Account::get_avatar_url reads only `avatar_url` from the profile response; the response's blurhash is discarded."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/account.rs"
+line = 259
+note = "Account::set_avatar_url sends a set_avatar_url request with only user_id and avatar_url, leaving blurhash unset."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/account.rs"
+line = 333
+note = "Account::upload_avatar calls set_avatar_url with only the content URI, dropping the upload response's blurhash."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/attachment.rs"
 line = 42
-note = "BaseImageInfo exposes an optional `blurhash` field, which is converted into Ruma ImageInfo in the From impl at line 110."
+note = "BaseImageInfo exposes an optional `blurhash` field, converted into Ruma ImageInfo at line 110."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/attachment.rs"
@@ -63,6 +98,21 @@ line = 59
 note = "BaseVideoInfo exposes an optional `blurhash` field, converted into Ruma VideoInfo at line 126."
 
 [[evidence]]
+path = "crates/matrix-sdk/src/media.rs"
+line = 242
+note = "Media::upload builds the content upload request with only content_type; no generate_blurhash query parameter can be passed."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/media.rs"
+line = 585
+note = "get_media_preview returns the OpenGraph JSON as raw data with no dedicated accessor for `matrix:image:blurhash`."
+
+[[evidence]]
 path = "crates/matrix-sdk/src/room/mod.rs"
 line = 3177
-note = "Room::upload_avatar copies the upload response's `blurhash` (from Ruma's unstable-msc2448-gated upload response) into the room avatar info."
+note = "Room::upload_avatar copies the upload response's `blurhash` into the room avatar info, and sends it in the m.room.avatar event."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/utils/mod.rs"
+line = 237
+note = "Formatted body helpers pass HTML through without any blurhash-aware processing of img tags."
