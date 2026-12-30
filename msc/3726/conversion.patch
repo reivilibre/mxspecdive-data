@@ -1,0 +1,351 @@
+diff --git a/data/api/client-server/definitions/auth_data.yaml b/data/api/client-server/definitions/auth_data.yaml
+index 0186b24..a84fbcc 100644
+--- a/data/api/client-server/definitions/auth_data.yaml
++++ b/data/api/client-server/definitions/auth_data.yaml
+@@ -26,6 +26,62 @@ properties:
+   session:
+     description: The value of the session key given by the homeserver.
+     type: string
++  blind:
++    description: |-
++      Used with the `m.login.bsspeke.ecc` and `m.register.bsspeke.ecc`
++      authentication types: the client's blinded curve point for the OPRF, as
++      a base64-encoded curve point.
++    type: string
++  curve:
++    description: |-
++      Used with the `m.login.bsspeke.ecc` and `m.register.bsspeke.ecc`
++      authentication types: the elliptic curve to use, e.g. `curve25519`.
++    type: string
++  hash:
++    description: |-
++      Used with the `m.login.bsspeke.ecc` and `m.register.bsspeke.ecc`
++      authentication types: the hash function to use, e.g. `blake2b` or
++      `sha256`.
++    type: string
++  A:
++    description: |-
++      Used with the `m.login.bsspeke.ecc` authentication type: the client's
++      ephemeral public key for the Noise-KN key exchange, as a base64-encoded
++      curve point.
++    type: string
++  client_verifier:
++    description: |-
++      Used with the `m.login.bsspeke.ecc` authentication type: the client's
++      verifier hash of the shared key, as a base64-encoded hash.
++    type: string
++  P:
++    description: |-
++      Used with the `m.register.bsspeke.ecc` authentication type: the base
++      curve point for the user, derived from the password and the OPRF, as a
++      base64-encoded curve point.
++    type: string
++  V:
++    description: |-
++      Used with the `m.register.bsspeke.ecc` authentication type: the user's
++      new long-term public key, as a base64-encoded curve point.
++    type: string
++  phf_params:
++    description: |-
++      Used with the `m.register.bsspeke.ecc` authentication type: the
++      parameters of the password hashing function used to derive `P` and `V`
++      from the user's password.
++    type: object
++    properties:
++      name:
++        type: string
++        description: The name of the password hashing function, e.g. `argon2i`.
++      blocks:
++        type: integer
++        description: The number of blocks used by the password hashing function.
++      iterations:
++        type: integer
++        description: The number of iterations used by the password hashing function.
++    additionalProperties: true
+ additionalProperties:
+   description: Keys dependent on the login type
+ example:
+diff --git a/data/api/client-server/definitions/auth_response.yaml b/data/api/client-server/definitions/auth_response.yaml
+index f4824e5..73f7ad4 100644
+--- a/data/api/client-server/definitions/auth_response.yaml
++++ b/data/api/client-server/definitions/auth_response.yaml
+@@ -44,6 +44,9 @@ properties:
+       type: object
+     example:
+       "example.type.baz": { "example_key": "foobar" }
++      "m.register.bsspeke.ecc":
++        curves: [curve25519]
++        hashes: [sha256, blake2b]
+   session:
+     type: string
+     description: |-
+diff --git a/data/api/client-server/definitions/m.login.bsspeke.ecc_params.yaml b/data/api/client-server/definitions/m.login.bsspeke.ecc_params.yaml
+new file mode 100644
+index 0000000..1bd5c9b
+--- /dev/null
++++ b/data/api/client-server/definitions/m.login.bsspeke.ecc_params.yaml
+@@ -0,0 +1,101 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++type: object
++title: m.login.bsspeke.ecc params
++description: |-
++  The schema for the `m.login.bsspeke.ecc` entry in the `params` object of a
++  User-Interactive Authentication response.
++
++  The `m.login.bsspeke.ecc` stage authenticates a user with BS-SPEKE, a
++  password-based authenticated key exchange: the client never reveals the
++  user's password to the server. It requires three requests: the first obtains
++  the `curve` and `hash` to use, the second sends the client's blinded curve
++  point `blind` and receives the server's ephemeral public key `B` and blinded
++  salt `blind_salt`, and the third sends the client's ephemeral public key
++  `A` and `client_verifier` and receives the server's `server_verifier`.
++
++  The server returns `B`, `blind_salt`, `phf_params`, and `server_verifier` as
++  shown below; the client sends `blind`, `A`, `client_verifier`, `curve`, and
++  `hash` in its `auth` dict.
++properties:
++  curve:
++    type: string
++    description: |-
++      The elliptic curve to use. Currently the only supported value is
++      `curve25519`, although other curves may be added in the future.
++    enum:
++      - curve25519
++  hash:
++    type: string
++    description: |-
++      A (fast) cryptographic hash function. Currently supported values are
++      `blake2b` and `sha256`.
++
++      The output length of the hash function MUST be at least the bit width of
++      the elliptic curve.
++    enum:
++      - blake2b
++      - sha256
++  B:
++    type: string
++    description: |-
++      The server's ephemeral public key for the Noise-KN key exchange,
++      encoded in base64.
++  blind_salt:
++    type: string
++    description: |-
++      The server's contribution to the OPRF: the server's stored salt for the
++      user, hashed and multiplied by the client's blinded point, encoded in
++      base64.
++  server_verifier:
++    type: string
++    description: |-
++      The server's verifier hash of the shared key, which the client MUST
++      verify before considering the login successful, encoded in base64.
++  phf_params:
++    type: object
++    description: |-
++      The parameters of the password hashing function (PHF) used to derive the
++      user's long-term key pair from their password, which define its work
++      factor against brute-force attacks. The server supplies these so that the
++      user may log in from a different device than the one used to set the
++      password.
++
++      Clients SHOULD abort the login process if they receive a PHF work factor
++      below some minimum threshold.
++    properties:
++      name:
++        type: string
++        description: |-
++          The name of the password hashing function, e.g. `argon2i` or
++          `bcrypt`.
++        example: argon2i
++      blocks:
++        type: integer
++        description: |-
++          The number of blocks used by the password hashing function. Required
++          for `argon2i`.
++        example: 100000
++      iterations:
++        type: integer
++        description: |-
++          The number of iterations used by the password hashing function.
++          Required for both `argon2i` and `bcrypt`.
++        example: 3
++    additionalProperties: true
++    example:
++      name: argon2i
++      blocks: 100000
++      iterations: 3
+diff --git a/data/api/client-server/definitions/m.register.bsspeke.ecc_params.yaml b/data/api/client-server/definitions/m.register.bsspeke.ecc_params.yaml
+new file mode 100644
+index 0000000..63e0587
+--- /dev/null
++++ b/data/api/client-server/definitions/m.register.bsspeke.ecc_params.yaml
+@@ -0,0 +1,120 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++type: object
++title: m.register.bsspeke.ecc params
++description: |-
++  The schema for the `m.register.bsspeke.ecc` entry in the `params` object of
++  a User-Interactive Authentication response.
++
++  The `m.register.bsspeke.ecc` stage sets up BS-SPEKE password-based
++  authentication for an account by registering the user's BS-SPEKE parameters.
++  It is used when registering a new account with BS-SPEKE from the start, and
++  when changing the password of an existing account (including upgrading an
++  existing `m.login.password` account to BS-SPEKE).
++
++  Completing the stage takes two additional round-trips after the initial
++  request. In the first request/response pair, the client and server exchange
++  the information required for an oblivious PRF (OPRF): the client sends
++  `blind` and the server replies with `blind_salt`, `curve`, and `hash`. In
++  the second request, the client sends the user's base point `P`, the user's
++  new long-term public key `V`, and the parameters of the password hashing
++  function it used to derive them (`phf_params`).
++properties:
++  curves:
++    type: array
++    description: |-
++      A list of the elliptic curves supported by the server. Currently the
++      only supported value is `curve25519`, for Curve25519.
++    items:
++      type: string
++      enum:
++        - curve25519
++  hashes:
++    type: array
++    description: |-
++      A list of the cryptographic hash functions supported by the server.
++
++      The output length for the hash function MUST be the effective byte width
++      of the elliptic curve group, e.g. 32 bytes for Curve25519. Currently
++      supported hash functions for Curve25519 are `sha256` for SHA-256 and
++      `blake2b` for Blake2b configured for 32 bytes of output.
++    items:
++      type: string
++      enum:
++        - sha256
++        - blake2b
++  curve:
++    type: string
++    description: |-
++      The elliptic curve used for the BS-SPEKE exchange.
++    enum:
++      - curve25519
++  hash:
++    type: string
++    description: |-
++      The hash function used for the BS-SPEKE exchange.
++    enum:
++      - sha256
++      - blake2b
++  blind:
++    type: string
++    description: |-
++      The client's blinded curve point for the OPRF, encoded in base64.
++  blind_salt:
++    type: string
++    description: |-
++      The server's blinded salt for the OPRF, encoded in base64.
++  P:
++    type: string
++    description: |-
++      The user's base curve point `P`, encoded in base64. The server uses `P`
++      and `V` to authenticate the user on future login requests.
++  V:
++    type: string
++    description: |-
++      The user's new long-term public key `V`, encoded in base64.
++  phf_params:
++    type: object
++    description: |-
++      The parameters of the password hashing function (PHF) used to derive `P`
++      and `V` from the user's password, which define its work factor against
++      brute-force attacks.
++
++      The server supplies the PHF parameters on every login because the user
++      may log in from a different device from the one used to change the
++      password.
++    properties:
++      name:
++        type: string
++        description: |-
++          The name of the password hashing function, e.g. `argon2i`.
++        example: argon2i
++      blocks:
++        type: integer
++        description: |-
++          The number of blocks used by the password hashing function. Required
++          for `argon2i`.
++        example: 100000
++      iterations:
++        type: integer
++        description: |-
++          The number of iterations used by the password hashing function.
++          Required for both `argon2i` and `bcrypt`.
++        example: 3
++    additionalProperties: true
++    example:
++      name: argon2i
++      blocks: 100000
++      iterations: 3
+diff --git a/data/api/client-server/password_management.yaml b/data/api/client-server/password_management.yaml
+index ad842fd..2ea0afe 100644
+--- a/data/api/client-server/password_management.yaml
++++ b/data/api/client-server/password_management.yaml
+@@ -62,6 +62,14 @@ paths:
+                     When `false`, the server can still take advantage of the [soft logout method](/client-server-api/#soft-logout)
+                     for the user's remaining devices.
+                   example: true
++                auth_type:
++                  type: string
++                  description: |-
++                    The authentication type that the client wishes to set up for
++                    the account. When `m.login.bsspeke.ecc`, the client wishes to
++                    configure BS-SPEKE password-based authentication for the
++                    account.
++                  example: m.login.bsspeke.ecc
+                 auth:
+                   description: Additional authentication information for the user-interactive
+                     authentication API.
+diff --git a/data/api/client-server/registration.yaml b/data/api/client-server/registration.yaml
+index 3ba1da1..56733dc 100644
+--- a/data/api/client-server/registration.yaml
++++ b/data/api/client-server/registration.yaml
+@@ -155,6 +155,13 @@ paths:
+                     The basis for the localpart of the desired Matrix ID. If omitted,
+                     the homeserver MUST generate a Matrix ID local part.
+                   example: cheeky_monkey
++                auth_type:
++                  type: string
++                  description: |-
++                    The authentication type that the client wishes to set up for
++                    the account. When `m.login.bsspeke.ecc`, the client wishes to
++                    register a new account using BS-SPEKE from the start.
++                  example: m.login.bsspeke.ecc
+                 password:
+                   type: string
+                   deprecated: true
