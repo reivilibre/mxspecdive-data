@@ -1,344 +1,447 @@
-diff --git a/data/api/client-server/widget_media.yaml b/data/api/client-server/widget_media.yaml
-new file mode 100644
-index 00000000..dccf13f7
---- /dev/null
-+++ b/data/api/client-server/widget_media.yaml
-@@ -0,0 +1,338 @@
-+# Copyright 2026 The Matrix.org Foundation C.I.C.
-+#
-+# Licensed under the Apache License, Version 2.0 (the "License");
-+# you may not use this file except in compliance with the License.
-+# You may obtain a copy of the License at
-+#
-+#     http://www.apache.org/licenses/LICENSE-2.0
-+#
-+# Unless required by applicable law or agreed to in writing, software
-+# distributed under the License is distributed on an "AS IS" BASIS,
-+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+# See the License for the specific language governing permissions and
-+# limitations under the License.
-+openapi: 3.1.0
-+info:
-+  title: Matrix Client-Server Widget Media API
-+  version: 1.0.0
-+paths:
-+  /widget/fromWidget/get_media_config:
+diff --git a/data/api/client-server/definitions/widget_capabilities.yaml b/data/api/client-server/definitions/widget_capabilities.yaml
+index d248357..fb78f4b 100644
+--- a/data/api/client-server/definitions/widget_capabilities.yaml
++++ b/data/api/client-server/definitions/widget_capabilities.yaml
+@@ -19,6 +19,18 @@ description: |-
+   capability negotiation. Each entry maps a capability identifier to a value
+   describing whether or how far that capability is granted.
+ properties:
++  m.upload_file:
++    type: boolean
++    description: |-
++      Capability granting the widget permission to upload files to the content
++      repository with the `upload_file` action.
++    example: true
++  m.download_file:
++    type: boolean
++    description: |-
++      Capability granting the widget permission to download files from the
++      content repository with the `download_file` action.
++    example: true
+   m.send.event:
+     type: object
+     description: |-
+diff --git a/data/api/client-server/widget.yaml b/data/api/client-server/widget.yaml
+index 098e86d..9446751 100644
+--- a/data/api/client-server/widget.yaml
++++ b/data/api/client-server/widget.yaml
+@@ -16,6 +16,419 @@ info:
+   title: Matrix Client-Server Widget API
+   version: 1.0.0
+ paths:
++  "/widget/fromWidget/get_media_config":
 +    post:
 +      summary: Get the content repository configuration for a widget.
 +      description: |-
-+        The `get_media_config` action returns the content repository
-+        configuration of the client's homeserver to the requesting widget.
-+      operationId: widgetGetMediaConfig
++        This action is sent by a widget to the client over the widget's
++        `postMessage` channel (the `fromWidget` API), not over HTTP. It is
++        described here as an endpoint for the purpose of documenting its request
++        and response shape.
++
++        The widget requests the configuration of the content repository of the
++        client's homeserver. The `response` is a mirrored representation of the
++        [content repository configuration](/client-server-api/#get_matrixclientv1mediaconfig)
++        API.
++
++        The widget MUST have been granted the capability required to access the
++        content repository in order for the request to be accepted; otherwise
++        the client MUST respond with an error.
++      operationId: widgetFromWidgetGetMediaConfig
 +      requestBody:
 +        content:
 +          application/json:
 +            schema:
-+              $ref: '#/components/schemas/WidgetMediaConfigRequest'
-+        description: The `fromWidget` request.
++              type: object
++              title: WidgetFromWidgetGetMediaConfigRequest
++              description: The `fromWidget` request, including the standard widget API envelope.
++              properties:
++                api:
++                  type: string
++                  enum:
++                    - fromWidget
++                  description: The direction of the request.
++                widgetId:
++                  type: string
++                  description: The ID of the widget making the request.
++                requestid:
++                  type: string
++                  description: The request identifier, echoed in the response.
++                action:
++                  type: string
++                  enum:
++                    - get_media_config
++                  description: The action being performed.
++                data:
++                  type: object
++                  description: The data for the request. This is empty for `get_media_config`.
++              required:
++                - api
++                - widgetId
++                - requestid
++                - action
++                - data
++            example: {
++              "api": "fromWidget",
++              "widgetId": "20200827_WidgetExample",
++              "requestid": "generated-id-1234",
++              "action": "get_media_config",
++              "data": {}
++            }
 +        required: true
 +      responses:
 +        "200":
-+          description: The content repository configuration.
++          description: |-
++            The content repository configuration. The response repeats the
++            request and adds a `response` object.
 +          content:
 +            application/json:
 +              schema:
-+                $ref: '#/components/schemas/WidgetMediaConfigResponse'
++                type: object
++                title: WidgetFromWidgetGetMediaConfigResponse
++                properties:
++                  api:
++                    type: string
++                    enum:
++                      - fromWidget
++                    description: The direction of the request.
++                  widgetId:
++                    type: string
++                    description: The ID of the widget making the request.
++                  requestid:
++                    type: string
++                    description: The request identifier.
++                  action:
++                    type: string
++                    enum:
++                      - get_media_config
++                    description: The action being performed.
++                  data:
++                    type: object
++                    description: The data for the request, repeated from the request.
++                  response:
++                    type: object
++                    description: |-
++                      The content repository configuration, mirroring the
++                      [content repository configuration](/client-server-api/#get_matrixclientv1mediaconfig)
++                      API.
++                    properties:
++                      m.upload.size:
++                        type: integer
++                        format: int64
++                        description: |-
++                          The maximum size an upload can be in bytes.
++                          Clients SHOULD use this as a guide when uploading content.
++                          If not listed or null, the size limit should be treated as unknown.
++                    additionalProperties: true
++                required:
++                  - response
++              examples:
++                response:
++                  value: {
++                    "api": "fromWidget",
++                    "widgetId": "20200827_WidgetExample",
++                    "requestid": "generated-id-1234",
++                    "action": "get_media_config",
++                    "data": {},
++                    "response": {
++                      "m.upload.size": 50000000
++                    }
++                  }
 +      tags:
 +        - Widgets
-+  /widget/fromWidget/upload_file:
++  "/widget/fromWidget/upload_file":
 +    post:
 +      summary: Upload a file from a widget to the content repository.
 +      description: |-
-+        The `upload_file` action uploads a file from the requesting widget to
-+        the content repository via the client.
-+      operationId: widgetUploadFile
++        This action is sent by a widget to the client over the widget's
++        `postMessage` channel (the `fromWidget` API), not over HTTP. It is
++        described here as an endpoint for the purpose of documenting its request
++        and response shape.
++
++        The widget provides the contents of the file to upload, and the client
++        uploads them to the content repository on its behalf using the
++        [Upload content](/client-server-api/#post_matrixmediav3upload) API,
++        responding with the resulting `mxc://` URI.
++
++        If the room is end-to-end encrypted the client SHOULD encrypt the data
++        before uploading, generating the required
++        [`EncryptedFile`](/client-server-api/#extensions-to-mroommessage-msgtypes)
++        metadata which is added to the response as `encryption`. In unencrypted
++        rooms the client SHOULD NOT modify the data.
++
++        The widget MUST have been granted the `m.upload_file` capability in order
++        for the request to be accepted; otherwise the client MUST respond with an
++        error.
++      operationId: widgetFromWidgetUploadFile
 +      requestBody:
 +        content:
 +          application/json:
 +            schema:
-+              $ref: '#/components/schemas/WidgetUploadFileRequest'
-+        description: The `fromWidget` request.
++              type: object
++              title: WidgetFromWidgetUploadFileRequest
++              description: The `fromWidget` request, including the standard widget API envelope.
++              properties:
++                api:
++                  type: string
++                  enum:
++                    - fromWidget
++                  description: The direction of the request.
++                widgetId:
++                  type: string
++                  description: The ID of the widget making the request.
++                requestid:
++                  type: string
++                  description: The request identifier, echoed in the response.
++                action:
++                  type: string
++                  enum:
++                    - upload_file
++                  description: The action being performed.
++                data:
++                  type: object
++                  description: The data for the request.
++                  properties:
++                    file:
++                      description: |-
++                        The contents of the file to upload, as an
++                        `XMLHttpRequestBodyInit` supported by the `postMessage`
++                        API.
++                  required:
++                    - file
++              required:
++                - api
++                - widgetId
++                - requestid
++                - action
++                - data
++            example: {
++              "api": "fromWidget",
++              "widgetId": "20200827_WidgetExample",
++              "requestid": "generated-id-1234",
++              "action": "upload_file",
++              "data": {
++                "file": "some-content"
++              }
++            }
 +        required: true
 +      responses:
 +        "200":
-+          description: The uploaded file's location and encryption metadata.
++          description: |-
++            The uploaded file's location and, for encrypted rooms, its encryption
++            metadata. The response repeats the request and adds a `response`
++            object.
 +          content:
 +            application/json:
 +              schema:
-+                $ref: '#/components/schemas/WidgetUploadFileResponse'
++                type: object
++                title: WidgetFromWidgetUploadFileResponse
++                properties:
++                  api:
++                    type: string
++                    enum:
++                      - fromWidget
++                    description: The direction of the request.
++                  widgetId:
++                    type: string
++                    description: The ID of the widget making the request.
++                  requestid:
++                    type: string
++                    description: The request identifier.
++                  action:
++                    type: string
++                    enum:
++                      - upload_file
++                    description: The action being performed.
++                  data:
++                    type: object
++                    description: The data for the request, repeated from the request.
++                  response:
++                    type: object
++                    description: The response to the request.
++                    properties:
++                      content_uri:
++                        type: string
++                        format: mx-mxc-uri
++                        pattern: "^mxc://"
++                        description: |-
++                          The `mxc://` URI of the uploaded content.
++                      encryption:
++                        $ref: definitions/encrypted_file.yaml
++                required:
++                  - response
++              examples:
++                response:
++                  value: {
++                    "api": "fromWidget",
++                    "widgetId": "20200827_WidgetExample",
++                    "requestid": "generated-id-1234",
++                    "action": "upload_file",
++                    "data": {
++                      "file": "some-content"
++                    },
++                    "response": {
++                      "content_uri": "mxc://example.org/FHyPlCeYUSFFxlgbQYZmoEoe"
++                    }
++                  }
 +      tags:
 +        - Widgets
-+  /widget/fromWidget/download_file:
++  "/widget/fromWidget/download_file":
 +    post:
 +      summary: Download a file from the content repository for a widget.
 +      description: |-
-+        The `download_file` action downloads a file from the content repository
-+        via the client for the requesting widget.
-+      operationId: widgetDownloadFile
++        This action is sent by a widget to the client over the widget's
++        `postMessage` channel (the `fromWidget` API), not over HTTP. It is
++        described here as an endpoint for the purpose of documenting its request
++        and response shape.
++
++        The widget asks the client to download the file identified by
++        `data.content_uri` from the content repository and return its contents.
++        The `data.content_uri` field mirrors the `content_uri` field returned by
++        the `upload_file` action; the client is responsible for parsing the
++        `mxc://` URI.
++
++        If the file is encrypted, the widget provides the
++        [`EncryptedFile`](/client-server-api/#extensions-to-mroommessage-msgtypes)
++        metadata alongside the `mxc://` URI in `data.encryption`, and the client
++        decrypts the file before responding. In unencrypted rooms the client
++        SHOULD NOT modify the received file.
++
++        The widget MAY pass `timeout_ms` to adjust the timeout for this single
++        request; its meaning mirrors that of the
++        [`timeout_ms`](/client-server-api/#get_matrixclientv1mediadownloadservernamemediaid)
++        parameter of the Client-Server API. Any error, such as
++        `M_NOT_YET_UPLOADED`, is passed back to the widget in the usual way.
++
++        The widget MUST have been granted the `m.download_file` capability in
++        order for the request to be accepted; otherwise the client MUST respond
++        with an error.
++      operationId: widgetFromWidgetDownloadFile
 +      requestBody:
 +        content:
 +          application/json:
 +            schema:
-+              $ref: '#/components/schemas/WidgetDownloadFileRequest'
-+        description: The `fromWidget` request.
++              type: object
++              title: WidgetFromWidgetDownloadFileRequest
++              description: The `fromWidget` request, including the standard widget API envelope.
++              properties:
++                api:
++                  type: string
++                  enum:
++                    - fromWidget
++                  description: The direction of the request.
++                widgetId:
++                  type: string
++                  description: The ID of the widget making the request.
++                requestid:
++                  type: string
++                  description: The request identifier, echoed in the response.
++                action:
++                  type: string
++                  enum:
++                    - download_file
++                  description: The action being performed.
++                data:
++                  type: object
++                  description: The data for the request.
++                  properties:
++                    content_uri:
++                      type: string
++                      format: mx-mxc-uri
++                      pattern: "^mxc://"
++                      description: |-
++                        The `mxc://` URI of the file to download, as returned by
++                        the `upload_file` action.
++                    timeout_ms:
++                      type: integer
++                      default: 20000
++                      description: |-
++                        The maximum number of milliseconds that the widget is
++                        willing to wait to start receiving data. The default is
++                        20000 (20 seconds). The timeout for this single request is
++                        adjusted accordingly. Its meaning mirrors that of the
++                        `timeout_ms` parameter of the Client-Server API's download
++                        endpoint.
++                    encryption:
++                      $ref: definitions/encrypted_file.yaml
++                  required:
++                    - content_uri
++              required:
++                - api
++                - widgetId
++                - requestid
++                - action
++                - data
++            example: {
++              "api": "fromWidget",
++              "widgetId": "20200827_WidgetExample",
++              "requestid": "generated-id-1234",
++              "action": "download_file",
++              "data": {
++                "content_uri": "mxc://example.org/FHyPlCeYUSFFxlgbQYZmoEoe",
++                "timeout_ms": 20000
++              }
++            }
 +        required: true
 +      responses:
 +        "200":
-+          description: The downloaded file's contents.
++          description: |-
++            The downloaded file's contents. The response repeats the request and
++            adds a `response` object.
 +          content:
 +            application/json:
 +              schema:
-+                $ref: '#/components/schemas/WidgetDownloadFileResponse'
++                type: object
++                title: WidgetFromWidgetDownloadFileResponse
++                properties:
++                  api:
++                    type: string
++                    enum:
++                      - fromWidget
++                    description: The direction of the request.
++                  widgetId:
++                    type: string
++                    description: The ID of the widget making the request.
++                  requestid:
++                    type: string
++                    description: The request identifier.
++                  action:
++                    type: string
++                    enum:
++                      - download_file
++                    description: The action being performed.
++                  data:
++                    type: object
++                    description: The data for the request, repeated from the request.
++                  response:
++                    type: object
++                    description: The response to the request.
++                    properties:
++                      file:
++                        description: |-
++                          The contents of the file, as an
++                          `XMLHttpRequestBodyInit` supported by the
++                          `postMessage` API.
++                    required:
++                      - file
++                required:
++                  - response
++              examples:
++                response:
++                  value: {
++                    "api": "fromWidget",
++                    "widgetId": "20200827_WidgetExample",
++                    "requestid": "generated-id-1234",
++                    "action": "download_file",
++                    "data": {
++                      "content_uri": "mxc://example.org/FHyPlCeYUSFFxlgbQYZmoEoe",
++                      "timeout_ms": 20000
++                    },
++                    "response": {
++                      "file": "some-content"
++                    }
++                  }
 +      tags:
 +        - Widgets
-+components:
-+  schemas:
-+    WidgetMediaConfigRequest:
-+      type: object
-+      title: WidgetMediaConfigRequest
-+      description: |-
-+        A `fromWidget` request sent by a widget to retrieve the content
-+        repository configuration of the client's homeserver.
-+      properties:
-+        api:
-+          type: string
-+          enum: ["fromWidget"]
-+          description: The widget API direction.
-+        widgetId:
-+          type: string
-+          description: The ID of the widget sending the request.
-+        requestid:
-+          type: string
-+          description: A unique ID for correlating the request with its response.
-+        action:
-+          type: string
-+          enum: ["get_media_config"]
-+          description: The action to perform.
-+        data:
-+          type: object
-+          description: |-
-+            The request data. This is empty for `get_media_config`.
-+      required:
-+        - api
-+        - widgetId
-+        - requestid
-+        - action
-+        - data
-+    WidgetMediaConfigResponse:
-+      type: object
-+      title: WidgetMediaConfigResponse
-+      description: |-
-+        A `fromWidget` response from the client to a `get_media_config`
-+        request. The `response` mirrors the content repository configuration
-+        API.
-+      properties:
-+        api:
-+          type: string
-+          enum: ["fromWidget"]
-+        widgetId:
-+          type: string
-+        requestid:
-+          type: string
-+        action:
-+          type: string
-+          enum: ["get_media_config"]
-+        data:
-+          type: object
-+        response:
-+          type: object
-+          description: The content repository configuration.
-+          properties:
-+            m.upload.size:
-+              type: integer
-+              format: int64
-+              description: |-
-+                The maximum size an upload can be in bytes.
-+                Clients SHOULD use this as a guide when uploading content.
-+                If not listed or null, the size limit should be treated as unknown.
-+      required:
-+        - api
-+        - widgetId
-+        - requestid
-+        - action
-+        - response
-+    WidgetUploadFileRequest:
-+      type: object
-+      title: WidgetUploadFileRequest
-+      description: |-
-+        A `fromWidget` request sent by a widget to upload a file to the
-+        content repository.
-+      properties:
-+        api:
-+          type: string
-+          enum: ["fromWidget"]
-+        widgetId:
-+          type: string
-+        requestid:
-+          type: string
-+        action:
-+          type: string
-+          enum: ["upload_file"]
-+        data:
-+          type: object
-+          properties:
-+            file:
-+              description: |-
-+                The file contents to upload, as an `XMLHttpRequestBodyInit`
-+                supported by the `postMessage` API.
-+          required:
-+            - file
-+      required:
-+        - api
-+        - widgetId
-+        - requestid
-+        - action
-+        - data
-+    WidgetUploadFileResponse:
-+      type: object
-+      title: WidgetUploadFileResponse
-+      description: |-
-+        A `fromWidget` response from the client to an `upload_file` request.
-+      properties:
-+        api:
-+          type: string
-+          enum: ["fromWidget"]
-+        widgetId:
-+          type: string
-+        requestid:
-+          type: string
-+        action:
-+          type: string
-+          enum: ["upload_file"]
-+        data:
-+          type: object
-+          properties:
-+            file:
-+              description: |-
-+                The file contents from the request, as an
-+                `XMLHttpRequestBodyInit` supported by the `postMessage` API.
-+        response:
-+          type: object
-+          properties:
-+            content_uri:
-+              type: string
-+              format: mx-mxc-uri
-+              pattern: "^mxc:\\/\\/"
-+              description: The [`mxc://` URI](/client-server-api/#matrix-content-mxc-uris)
-+                to the uploaded content.
-+            encryption:
-+              $ref: definitions/encrypted_file.yaml
-+              description: |-
-+                The encryption metadata for the uploaded file, if the room is
-+                end-to-end encrypted. Omitted otherwise.
-+      required:
-+        - api
-+        - widgetId
-+        - requestid
-+        - action
-+        - data
-+        - response
-+    WidgetDownloadFileRequest:
-+      type: object
-+      title: WidgetDownloadFileRequest
-+      description: |-
-+        A `fromWidget` request sent by a widget to download a file from the
-+        content repository.
-+      properties:
-+        api:
-+          type: string
-+          enum: ["fromWidget"]
-+        widgetId:
-+          type: string
-+        requestid:
-+          type: string
-+        action:
-+          type: string
-+          enum: ["download_file"]
-+        data:
-+          type: object
-+          properties:
-+            content_uri:
-+              type: string
-+              format: mx-mxc-uri
-+              pattern: "^mxc:\\/\\/"
-+              description: The [`mxc://` URI](/client-server-api/#matrix-content-mxc-uris)
-+                of the file to download.
-+            timeout_ms:
-+              type: integer
-+              format: int64
-+              default: 20000
-+              description: |-
-+                The maximum number of milliseconds that the widget is willing to
-+                wait to start receiving data. The default value is 20000 (20
-+                seconds).
-+            encryption:
-+              $ref: definitions/encrypted_file.yaml
-+              description: |-
-+                The encryption metadata for the file to download, if the file
-+                is encrypted.
-+          required:
-+            - content_uri
-+      required:
-+        - api
-+        - widgetId
-+        - requestid
-+        - action
-+        - data
-+    WidgetDownloadFileResponse:
-+      type: object
-+      title: WidgetDownloadFileResponse
-+      description: |-
-+        A `fromWidget` response from the client to a `download_file` request.
-+      properties:
-+        api:
-+          type: string
-+          enum: ["fromWidget"]
-+        widgetId:
-+          type: string
-+        requestid:
-+          type: string
-+        action:
-+          type: string
-+          enum: ["download_file"]
-+        data:
-+          type: object
-+          description: The request data, as sent in the request.
-+        response:
-+          type: object
-+          properties:
-+            file:
-+              description: |-
-+                The file contents, as an `XMLHttpRequestBodyInit` supported by
-+                the `postMessage` API.
-+      required:
-+        - api
-+        - widgetId
-+        - requestid
-+        - action
-+        - data
-+        - response
-+    WidgetMediaCapabilities:
-+      type: object
-+      title: WidgetMediaCapabilities
-+      description: |-
-+        The capabilities a widget must be approved for before it can use the
-+        content repository actions.
-+      properties:
-+        m.upload_file:
-+          type: boolean
-+          description: Let the widget upload files.
-+        m.download_file:
-+          type: boolean
-+          description: Let the widget download files.
-+servers:
-+  - url: "{protocol}://{hostname}{basePath}"
-+    variables:
-+      protocol:
-+        enum:
-+          - http
-+          - https
-+        default: https
-+      hostname:
-+        default: localhost:8008
-+      basePath:
-+        default: /_matrix/client/v1
+   "/widget/fromWidget/send_event":
+     post:
+       summary: Send an event to a room on behalf of the widget's user.
