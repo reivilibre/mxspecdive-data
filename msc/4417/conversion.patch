@@ -1,8 +1,8 @@
 diff --git a/data/api/application-service/definitions/registration.yaml b/data/api/application-service/definitions/registration.yaml
-index 559cbe13..4f671d86 100644
+index 559cbe1..b37d74e 100644
 --- a/data/api/application-service/definitions/registration.yaml
 +++ b/data/api/application-service/definitions/registration.yaml
-@@ -68,6 +68,12 @@ properties:
+@@ -68,6 +68,15 @@ properties:
                A list of namespaces defining the room aliases that the application
                service is interested in. All events sent in a room with an alias
                which matches one of the namespaces will be sent to the AS.
@@ -11,16 +11,19 @@ index 559cbe13..4f671d86 100644
 +          - $ref: namespace_list.yaml
 +          - description: |-
 +              A list of namespaces defining the URLs that the application
-+              service is interested in previewing.
++              service is interested in previewing. When the homeserver
++              receives a request to preview a URL matching one of the
++              namespaces, it will request a URL preview from the application
++              service.
    rate_limited:
      type: boolean
      description: Whether requests from masqueraded users are rate-limited. The sender is excluded.
 diff --git a/data/api/application-service/preview_url.yaml b/data/api/application-service/preview_url.yaml
 new file mode 100644
-index 00000000..cb529d3d
+index 0000000..d9ff2d1
 --- /dev/null
 +++ b/data/api/application-service/preview_url.yaml
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,136 @@
 +# Copyright 2025 The Matrix.org Foundation C.I.C.
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -41,25 +44,47 @@ index 00000000..cb529d3d
 +paths:
 +  "/media/preview_url":
 +    get:
-+      summary: Request a URL preview from the application service.
++      summary: Generate a URL preview for a URL.
 +      description: |-
-+        This API is called by the homeserver when it receives a client
-+        request for a URL preview whose URL matches one of the application
-+        service's `preview_urls` namespaces. The homeserver MUST only call
-+        this endpoint for URLs matching one of the namespaces.
++        This API is called by the homeserver when it receives a client request
++        for a URL preview whose URL matches one of the application service's
++        `preview_urls` namespaces.
 +
-+        The response format matches that of
++        The application service MUST respond with a HTTP 200 status code and a
++        body in the same format as
 +        [`GET /_matrix/client/v1/media/preview_url`](/client-server-api/#get_matrixclientv1mediapreview_url).
-+        The application service is responsible for uploading any preview
-+        image to the content repository and responding with an
-+        [`mxc://` URI](/client-server-api/#matrix-content-mxc-uris) in the
-+        `og:image` property.
++        If the application service responds with any other status code, the
++        homeserver will try the next matching application service, unless the
++        matching namespace is marked as exclusive.
++
++        The application service is responsible for uploading any preview image
++        to the content repository and MUST respond with an [`mxc://`
++        URI](/client-server-api/#matrix-content-mxc-uris) in the `og:image`
++        property.
 +      operationId: previewUrl
 +      security:
 +        - homeserverAccessToken: []
 +      parameters:
-+        - $ref: '#/components/parameters/url'
-+        - $ref: '#/components/parameters/user_id'
++        - in: query
++          name: url
++          description: |-
++            The URL to generate a preview for. This must be a URI conforming to
++            [RFC3986](https://datatracker.ietf.org/doc/html/rfc3986).
++          required: true
++          example: https://github.com/matrix-org
++          schema:
++            type: string
++            format: uri
++        - in: query
++          name: user_id
++          description: |-
++            The user ID of the user who requested the preview. This may be
++            omitted if the homeserver does not know which user requested it,
++            for example for anonymous or federated requests.
++          required: false
++          example: "@alice:example.org"
++          schema:
++            type: string
 +      responses:
 +        "200":
 +          description: |-
@@ -135,28 +160,3 @@ index 00000000..cb529d3d
 +  securitySchemes:
 +    homeserverAccessToken:
 +      $ref: definitions/security.yaml#/homeserverAccessToken
-+  parameters:
-+    url:
-+      in: query
-+      name: url
-+      description: |-
-+        The URL to generate a preview for. This must be a URI conforming to
-+        [RFC3986](https://datatracker.ietf.org/doc/html/rfc3986).
-+      required: true
-+      example: https://github.com/matrix-org
-+      schema:
-+        type: string
-+        format: uri
-+    user_id:
-+      in: query
-+      name: user_id
-+      description: |-
-+        The user ID of the user who requested the preview. This may be
-+        omitted if the homeserver does not know which user requested it,
-+        for example for anonymous or federated requests.
-+      required: false
-+      example: "@alice:example.org"
-+      schema:
-+        type: string
-+        format: mx-user-id
-+        pattern: "^@"
