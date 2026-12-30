@@ -1,20 +1,79 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 patch_hash = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 requires = [4108]
-blocked = true
 alias = []
 notes = [
-    "MSC4227 changes only the transport layer of the QR code quick login flow defined in MSC4108 (it sends the same binary/login channel over DTMF audio instead of a QR code), and the spec checkout does not yet contain MSC4108's endpoints, login flow definitions, or prose to extend.",
-    "Once MSC4108 is in /work/spec, this MSC can be converted: it adds the DTMF transport details (hex-to-tone mapping, start/stop tone sequences, tone durations, user-facing flow steps) on top of MSC4108's login endpoints and insecure channel.",
+    "MSC4227 defines an audio (DTMF) transport for the binary string exchanged during the quick-login workflow of MSC4108; it adds no endpoints, events, fields, types, enums or limits, so no schema files are edited.",
+    "The MSC4108 quick-login workflow is present in this checkout only as the `m.login.*` event schemas (and the device authorisation grant prose); the specification has no prose section describing the QR-code transport itself, so the behavioural rules are given as blocks on the existing `m.login.protocols` event schema descriptions that mention the QR code.",
+    "The MSC gives no unstable prefix ('unstable prefix: not applicable here'), so there are no newly named MSCs items to alias.",
+    "The MSC does not define error codes; the client behaviours described are recommendations and requirements written as prose blocks.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-20T10:52:15Z"
+generated_at = "2026-12-30T10:51:33Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:e3f62cbab611236f2a782743c09cd87cf0e0aac7a2903bfc48327ddbf7e2a257"
 prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+requires = "sha256:e118547ccc71d115398afdb0e72f12c9b1cb497221dfc8ac70f23c6ee48d76d2"
+
+[[block]]
+text = """
+The binary string that carries the login information between the two devices
+can also be transmitted as an audio signal, using Dual-tone multi-frequency
+signaling (DTMF) as standardised by ITU-T Recommendation Q.23, instead of a QR
+code. The cryptographic primitives, the insecure session channel and the
+messages exchanged over it are unchanged.
+
+Each byte of the binary string is split into two four-bit values, with the
+bytes processed in little-endian order regardless of the platform's native
+byte order, and each value is transmitted as one DTMF tone:
+`0`-`9` map to `0x0`-`0x9`, `A`-`D` map to `0xA`-`0xD`, and `*` and `#` are
+repurposed to map to `0xE` and `0xF` respectively. As a consequence, the byte
+values `0xEE` and `0xFF` are forbidden in the binary string; if the login
+information would otherwise contain them, an alternative encoding must be
+used.
+
+The tone sequence `**` (i.e. `0xEE`) marks the start of transmission and
+`##` (i.e. `0xFF`) marks the end of transmission: anything received before the
+start marker is ignored, and the receiving device MUST stop recording when the
+end marker is received.
+
+A tone is played for no more than 128 ms, and the pause between tones is no
+more than 25 ms.
+
+As with the QR code, either device may generate the audio signal and either
+device may receive it, provided it has a microphone. A client implementing
+QR-code login MUST also implement audio-based login; a client implementing
+audio-based login SHOULD also implement QR-code login wherever sensible for
+the platform.
+
+Before playing the signal, the sending device should warn the user to
+disconnect headphones and, where the platform allows, should not start until
+such devices are disconnected. After the user initiates audio login, the
+client must wait at least 3 seconds, displaying or verbalising an accessible
+countdown. If a key mismatch is detected during the authentication flow over
+the insecure channel, the sending device MUST offer the user the option to
+restart the audio login, with the same code or a new one.
+
+The receiving device should request microphone permission before the recording
+is initiated and should emit a short beep (about 25 ms) when recording starts
+and stops; the beep is cosmetic and its absence must not affect the rest of
+the flow. The receiving device MUST only begin decoding after two consecutive
+tones decoding to `**` are captured, and MUST stop decoding either when two
+consecutive tones decoding to `##` are received or after a 50 second timeout;
+anything outside the decoding interval is discarded. Decoders MAY apply
+optional high-pass and low-pass filtering around the DTMF frequency bands to
+reduce ambient noise. Decoders are recommended to stop at the first
+unexpected tone and stop recording after 30 seconds if the end marker has not
+been received, and to stop if the silence between tones lasts longer than the
+permitted inter-tone pause."""
+
+[block.anchor]
+kind = "schema"
+event = "m.login.protocols"
+pointer = "/description"
