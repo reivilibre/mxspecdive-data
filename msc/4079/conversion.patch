@@ -1,49 +1,199 @@
-diff --git a/data/api/client-server/definitions/wellknown/homeserver.yaml b/data/api/client-server/definitions/wellknown/homeserver.yaml
-index 6f6d3cb..db6ace7 100644
---- a/data/api/client-server/definitions/wellknown/homeserver.yaml
-+++ b/data/api/client-server/definitions/wellknown/homeserver.yaml
-@@ -21,5 +21,44 @@ properties:
-     format: uri
-     description: The base URL for the homeserver for client-server connections.
-     example: https://matrix.example.com
-+  landing_page:
-+    type: array
-+    description: |-
-+      An optional document for the homeserver to display to its users as a
-+      client landing page, such as a "home" view or a default view when no
-+      conversation is active. The document is given as an ordered list of
-+      formatted representations, following the conventions used for
-+      extensible events: clients use the first representation whose mimetype
-+      they understand.
-+
-+      Only one representation is needed for clients to serve the content. If
-+      more than one is present, the same rules as for extensible events apply
-+      to choosing a format to render.
-+
-+      An `application/http` representation points to an HTML document at an
-+      HTTP(S) endpoint reachable by the client; a `text/html` representation
-+      carries the HTML inline.
-+    items:
-+      type: object
-+      title: LandingPageFormat
-+      properties:
-+        mimetype:
-+          type: string
-+          description: The mimetype of the representation.
-+          example: text/html
-+        body:
-+          type: string
-+          description: |-
-+            The content of the representation: the inline document, or a URI
-+            to fetch it from for the `application/http` mimetype.
-+          example: "<h1>Welcome to our Matrix homeserver!</h1>"
-+      required:
-+        - mimetype
-+        - body
-+    example:
-+      - mimetype: text/plain
-+        body: "# Visit https://your.domain/user-home.html for the latest server announcements."
-+      - mimetype: application/http
-+        body: https://your.domain/user-home.html
+diff --git a/data/api/client-server/definitions/wellknown/full.yaml b/data/api/client-server/definitions/wellknown/full.yaml
+index eaa9294..a0c6554 100644
+--- a/data/api/client-server/definitions/wellknown/full.yaml
++++ b/data/api/client-server/definitions/wellknown/full.yaml
+@@ -21,6 +21,8 @@ properties:
+     $ref: "homeserver.yaml"
+   "m.identity_server":
+     $ref: "identity_server.yaml"
++  "m.server_info":
++    $ref: "server_info.yaml"
+ additionalProperties:
+   description: Application-dependent keys using Java package naming convention.
  required:
-   - base_url
+diff --git a/data/api/client-server/definitions/wellknown/server_info.yaml b/data/api/client-server/definitions/wellknown/server_info.yaml
+new file mode 100644
+index 0000000..5eb75a7
+--- /dev/null
++++ b/data/api/client-server/definitions/wellknown/server_info.yaml
+@@ -0,0 +1,112 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++title: Server Info
++description: |-
++  Information that a homeserver publishes about itself for clients to show
++  to its users, such as announcements, maintenance notices and links to
++  other services.
++
++  The page is made up of an optionally formatted document (`m.text`) and/or
++  a list of curated links (`links`). At least one of the two MUST be present.
++
++  Support for this information is OPTIONAL for clients. Clients which
++  support it SHOULD display it in a location the user can return to, for
++  example a "home" view, a placeholder when no room is selected, or a
++  dedicated "Server info" entry. Clients MUST NOT display it unprompted in
++  an interruptive way, such as a modal on login or a notification or badge
++  when it changes.
++
++  Clients SHOULD only show this information to logged-in users, and SHOULD
++  obtain it when they (re)load `/.well-known/matrix/client`. Clients SHOULD
++  honour the HTTP caching headers of that response, as they do for
++  [`GET /auth_metadata`](/client-server-api/#get_matrixclientv1auth_metadata).
++  In the absence of caching headers, clients SHOULD refetch no more often
++  than once per hour and at least once every 24 hours while running, and on
++  application start or resume when the cached copy is older than that. If
++  the fetch fails, clients keep the last good cached copy and do not clear
++  it.
++
++  Clients MUST NOT fetch any non-`mxc` resource automatically. Clients
++  SHOULD let users hide the server info.
++
++  Clients SHOULD NOT show an error page when the server info is missing. If
++  the value of the key is not an object, clients MUST ignore the whole key.
++  Invalid representations and link entries MUST be ignored individually. If
++  neither `m.text` nor `links` has a usable entry, clients show nothing.
++
++  Servers SHOULD ensure that media referenced by `mxc://` URIs in this
++  object is not subject to retention or purge policies.
++type: object
++properties:
++  m.text:
++    type: array
++    maxItems: 4
++    description: |-
++      The page content, as alternative representations. Clients MUST support
++      the `text/plain` representation, other formats and mimetypes are
++      optional.
++
++      The representations are given in the order the server prefers them:
++      servers SHOULD list `text/html` (if any) before `text/plain` and SHOULD
++      always include a `text/plain` representation.
++    items:
++      $ref: "../../../../event-schemas/schema/components/m_text_content_block.yaml#/items"
++  links:
++    type: array
++    maxItems: 20
++    description: |-
++      A list of links curated by the server, in the server's order of
++      preference. Clients MAY ignore entries beyond the first 20.
++
++      Clients MUST support `links`. Clients SHOULD render them natively, for
++      example as a list or as buttons, SHOULD show the destination host
++      before opening a link or on hover, and MUST only follow a link on an
++      explicit user action.
++    items:
++      $ref: "server_info_link.yaml"
++  updated_ts:
++    type: integer
++    format: int64
++    description: |-
++      Milliseconds since the Unix epoch of the last change to the server
++      info.
++
++      Clients MAY show a "new" indicator when this is greater than the last
++      value the user saw; they can store that value in account data under a
++      client-namespaced key. Clients MUST NOT notify or alert on change.
++    example: 1767571200000
++anyOf:
++  - required:
++      - m.text
++  - required:
++      - links
++example: {
++  "m.text": [
++    {
++      "mimetype": "text/html",
++      "body": "<h2>Welcome to example.org</h2><p>Maintenance on <b>5 Jan, 02:00 UTC</b>.</p><p><img src=\"mxc://example.org/AbCdEf\" alt=\"logo\" width=\"64\"></p>"
++    },
++    {
++      "mimetype": "text/plain",
++      "body": "Welcome to example.org\nMaintenance on 5 Jan, 02:00 UTC."
++    }
++  ],
++  "links": [
++    { "name": "Website", "url": "https://example.org", "icon": "mxc://example.org/Web123" },
++    { "name": "Webmail", "url": "https://mail.example.org", "description": "Your mailbox" },
++    { "name": "Donate", "url": "https://example.org/donate" },
++    { "name": "Admins", "url": "matrix:r/support:example.org" }
++  ],
++  "updated_ts": 1767571200000
++}
+diff --git a/data/api/client-server/definitions/wellknown/server_info_link.yaml b/data/api/client-server/definitions/wellknown/server_info_link.yaml
+new file mode 100644
+index 0000000..1a2670c
+--- /dev/null
++++ b/data/api/client-server/definitions/wellknown/server_info_link.yaml
+@@ -0,0 +1,62 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++title: Server Info Link
++description: |-
++  A link curated by the server for clients to show in the server info.
++type: object
++properties:
++  name:
++    type: string
++    maxLength: 100
++    description: |-
++      The name of the link, a plain string of up to 100 characters. Clients
++      MAY truncate it.
++    example: "Website"
++  url:
++    type: string
++    format: uri
++    pattern: "^(https:|mailto:|matrix:)"
++    description: |-
++      The destination of the link, as a URI. Clients MUST only render links
++      with the `https`, `mailto` or `matrix` schemes, and MUST ignore entries
++      with any other scheme.
++
++      The destination host SHOULD be shown to the user before they follow a
++      link, so that a `name` or `description` claiming a different destination
++      is visible.
++    example: "https://example.org"
++  icon:
++    type: string
++    pattern: "^mxc:\\/\\/"
++    description: |-
++      An optional `mxc://` URI for an image to show alongside the link.
++      Clients fetch it through the authenticated media endpoints, and only
++      after login. `https` icons are not allowed.
++    example: "mxc://example.org/Web123"
++  description:
++    type: string
++    maxLength: 200
++    description: |-
++      An optional description of the link, a plain string of up to 200
++      characters.
++    example: "Your mailbox"
++required:
++  - name
++  - url
++example: {
++  "name": "Website",
++  "url": "https://example.org",
++  "icon": "mxc://example.org/Web123",
++  "description": "Our community website"
++}
