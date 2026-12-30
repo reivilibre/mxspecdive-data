@@ -1,0 +1,392 @@
+diff --git a/data/event-schemas/examples/m.room.message$m.command_prompt.yaml b/data/event-schemas/examples/m.room.message$m.command_prompt.yaml
+new file mode 100644
+index 0000000..96b86df
+--- /dev/null
++++ b/data/event-schemas/examples/m.room.message$m.command_prompt.yaml
+@@ -0,0 +1,35 @@
++{
++  "$ref": "core/room_event.json",
++  "type": "m.room.message",
++  "content": {
++    "body": "Please select a policy room",
++    "msgtype": "m.text",
++    "m.bot.command_prompt": {
++      "syntax": "draupnir takedown {entity} {list} {reason}",
++      "arguments": {
++        "entity": {
++          "id": "!room:example.org",
++          "via": ["second.example.org"]
++        }
++      },
++      "suggested_arguments": {
++        "list": {
++          "suggested": [
++            {
++              "id": "!policyroom:example.com",
++              "via": ["second.example.com"]
++            },
++            {
++              "id": "!fTjMjIzNKEsFlUIiru:neko.dev",
++              "via": ["neko.dev"]
++            }
++          ],
++          "default": {
++            "id": "!policyroom:example.com",
++            "via": ["second.example.com"]
++          }
++        }
++      }
++    }
++  }
++}
+diff --git a/data/event-schemas/schema/components/bot_command.yaml b/data/event-schemas/schema/components/bot_command.yaml
+index c447eef..1da2770 100644
+--- a/data/event-schemas/schema/components/bot_command.yaml
++++ b/data/event-schemas/schema/components/bot_command.yaml
+@@ -38,39 +38,7 @@ properties:
+       the argument `{var}` with another `}` tacked on.
+     type: string
+   arguments:
+-    description: |-
+-      The values the user supplied for the command's arguments, keyed by
+-      argument name. An argument's name is its placeholder name without the
+-      surrounding curly braces. Variadic arguments use the name of the
+-      parameter with `...` appended, and an array as their value type.
+-
+-      The value type depends on the argument's `type` in the bot's
+-      `m.bot.commands` state event:
+-
+-      - `string`, `enum`, `user_id`, `room_alias`, `event_id`, `server_name`
+-        and `permalink` values are strings.
+-      - `integer` values are integers. Clients may convert user input that
+-        looks like an integer from a string.
+-      - `boolean` values are booleans. Clients may convert user input such as
+-        "yes" to a boolean.
+-      - `room_id` values are an object with the room ID in `id` and,
+-        optionally, the servers to join through in `via`.
+-    type: object
+-    additionalProperties:
+-      description: |-
+-        The value of an argument. The value type depends on the argument's type.
+-
+-        Variadic arguments have an array of values as their value type.
+-      oneOf:
+-        - type: string
+-        - type: integer
+-        - type: boolean
+-        - $ref: room_id_argument_value.yaml
+-        - type: array
+-          items:
+-            oneOf:
+-              - type: string
+-              - $ref: room_id_argument_value.yaml
++    $ref: bot_command_arguments.yaml
+ required:
+   - syntax
+   - arguments
+diff --git a/data/event-schemas/schema/components/bot_command_argument_value.yaml b/data/event-schemas/schema/components/bot_command_argument_value.yaml
+new file mode 100644
+index 0000000..2f27da1
+--- /dev/null
++++ b/data/event-schemas/schema/components/bot_command_argument_value.yaml
+@@ -0,0 +1,15 @@
++description: |-
++  The value of a command argument. The value type depends on the argument's
++  type.
++
++  Variadic arguments have an array of values as their value type.
++oneOf:
++  - type: string
++  - type: integer
++  - type: boolean
++  - $ref: room_id_argument_value.yaml
++  - type: array
++    items:
++      oneOf:
++        - type: string
++        - $ref: room_id_argument_value.yaml
+diff --git a/data/event-schemas/schema/components/bot_command_arguments.yaml b/data/event-schemas/schema/components/bot_command_arguments.yaml
+new file mode 100644
+index 0000000..c1f4aa3
+--- /dev/null
++++ b/data/event-schemas/schema/components/bot_command_arguments.yaml
+@@ -0,0 +1,33 @@
++type: object
++description: |-
++  The values of a command's arguments, keyed by argument name. An argument's
++  name is its placeholder name without the surrounding curly braces. Variadic
++  arguments use the name of the parameter with `...` appended, and an array as
++  their value type.
++
++  The value type depends on the argument's `type` in the bot's
++  `m.bot.commands` state event:
++
++  - `string`, `enum`, `user_id`, `room_alias`, `event_id`, `server_name`
++    and `permalink` values are strings.
++  - `integer` values are integers. Clients may convert user input that
++    looks like an integer from a string.
++  - `boolean` values are booleans. Clients may convert user input such as
++    "yes" to a boolean.
++  - `room_id` values are an object with the room ID in `id` and,
++    optionally, the servers to join through in `via`.
++additionalProperties:
++  description: |-
++    The value of an argument. The value type depends on the argument's type.
++
++    Variadic arguments have an array of values as their value type.
++  oneOf:
++    - type: string
++    - type: integer
++    - type: boolean
++    - $ref: room_id_argument_value.yaml
++    - type: array
++      items:
++        oneOf:
++          - type: string
++          - $ref: room_id_argument_value.yaml
+diff --git a/data/event-schemas/schema/components/bot_command_prompt.yaml b/data/event-schemas/schema/components/bot_command_prompt.yaml
+new file mode 100644
+index 0000000..e997389
+--- /dev/null
++++ b/data/event-schemas/schema/components/bot_command_prompt.yaml
+@@ -0,0 +1,79 @@
++type: object
++title: m.bot.command_prompt
++description: |-
++  Identifies a bot command prompt, an event with which a bot asks the client to
++  obtain one or more of a command's arguments from the user, possibly with
++  suggested values.
++
++  The client sends a partial `m.bot.command` block on an `m.room.message` event
++  for the arguments the user has already supplied, leaving out the arguments the
++  user has yet to decide upon, and the bot responds with an `m.room.message`
++  event carrying this block. A bot may also send this block without any prior
++  command, for example to send a notice which prompts an action.
++
++  Clients should allow prompts to be cancellable.
++
++  To avoid clients being tricked into sending commands by other users, clients
++  must take care that the sender of a prompt matches the bot for which the
++  command is intended to be sent.
++example: {
++  "syntax": "draupnir takedown {entity} {list} {reason}",
++  "arguments": {
++    "entity": {
++      "id": "!room:example.org",
++      "via": ["second.example.org"]
++    }
++  },
++  "suggested_arguments": {
++    "list": {
++      "suggested": [
++        {
++          "id": "!policyroom:example.com",
++          "via": ["second.example.com"]
++        },
++        {
++          "id": "!fTjMjIzNKEsFlUIiru:neko.dev",
++          "via": ["neko.dev"]
++        }
++      ],
++      "default": {
++        "id": "!policyroom:example.com",
++        "via": ["second.example.com"]
++      }
++    }
++  }
++}
++properties:
++  syntax:
++    description: |-
++      The syntax of the command being prompted for, as advertised in the bot's
++      `m.bot.commands` state event.
++    type: string
++  arguments:
++    $ref: bot_command_arguments.yaml
++  suggested_arguments:
++    description: |-
++      Suggested values for the command's arguments, keyed by argument name. The
++      arguments being prompted for are those absent from `arguments`.
++    type: object
++    additionalProperties:
++      title: SuggestedArgument
++      type: object
++      description: The values suggested for an argument.
++      properties:
++        suggested:
++          description: The values suggested for the argument.
++          type: array
++          items:
++            $ref: bot_command_argument_value.yaml
++        default:
++          description: |-
++            The value to use for the argument when the user has not chosen one
++            of the suggested values.
++          $ref: bot_command_argument_value.yaml
++      required:
++        - suggested
++required:
++  - syntax
++  - arguments
++  - suggested_arguments
+diff --git a/data/event-schemas/schema/m.bot.commands.yaml b/data/event-schemas/schema/m.bot.commands.yaml
+index 6d6d18b..41fed69 100644
+--- a/data/event-schemas/schema/m.bot.commands.yaml
++++ b/data/event-schemas/schema/m.bot.commands.yaml
+@@ -113,6 +113,13 @@ properties:
+ 
+                       Can only apply to the last argument of a command.
+                     type: boolean
++                  promptable:
++                    description: |-
++                      Whether the client may prompt the user for the argument by
++                      sending a partial command to the bot and receiving an
++                      `m.bot.command_prompt` in reply. Defaults to `false` when
++                      not supplied.
++                    type: boolean
+                 required:
+                   - type
+                   - description
+diff --git a/data/event-schemas/schema/m.room.message$m.audio.yaml b/data/event-schemas/schema/m.room.message$m.audio.yaml
+index 58959eb..775e0a4 100644
+--- a/data/event-schemas/schema/m.room.message$m.audio.yaml
++++ b/data/event-schemas/schema/m.room.message$m.audio.yaml
+@@ -63,6 +63,8 @@ properties:
+         type: object
+       m.bot.command:
+         $ref: components/bot_command.yaml
++      m.bot.command_prompt:
++        $ref: components/bot_command_prompt.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.emote.yaml b/data/event-schemas/schema/m.room.message$m.emote.yaml
+index 2143a85..f8f187f 100644
+--- a/data/event-schemas/schema/m.room.message$m.emote.yaml
++++ b/data/event-schemas/schema/m.room.message$m.emote.yaml
+@@ -26,6 +26,8 @@ properties:
+         type: string
+       m.bot.command:
+         $ref: components/bot_command.yaml
++      m.bot.command_prompt:
++        $ref: components/bot_command_prompt.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.file.yaml b/data/event-schemas/schema/m.room.message$m.file.yaml
+index fb59dab..9b53617 100644
+--- a/data/event-schemas/schema/m.room.message$m.file.yaml
++++ b/data/event-schemas/schema/m.room.message$m.file.yaml
+@@ -76,6 +76,8 @@ properties:
+         type: object
+       m.bot.command:
+         $ref: components/bot_command.yaml
++      m.bot.command_prompt:
++        $ref: components/bot_command_prompt.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.image.yaml b/data/event-schemas/schema/m.room.message$m.image.yaml
+index 6e9bd68..0c754cf 100644
+--- a/data/event-schemas/schema/m.room.message$m.image.yaml
++++ b/data/event-schemas/schema/m.room.message$m.image.yaml
+@@ -53,6 +53,8 @@ properties:
+         type: object
+       m.bot.command:
+         $ref: components/bot_command.yaml
++      m.bot.command_prompt:
++        $ref: components/bot_command_prompt.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml b/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
+index 7587d22..2b545ed 100644
+--- a/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
++++ b/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
+@@ -58,6 +58,8 @@ properties:
+         type: string
+       m.bot.command:
+         $ref: components/bot_command.yaml
++      m.bot.command_prompt:
++        $ref: components/bot_command_prompt.yaml
+     required:
+       - from_device
+       - methods
+diff --git a/data/event-schemas/schema/m.room.message$m.location.yaml b/data/event-schemas/schema/m.room.message$m.location.yaml
+index 526ba7a..5fa9203 100644
+--- a/data/event-schemas/schema/m.room.message$m.location.yaml
++++ b/data/event-schemas/schema/m.room.message$m.location.yaml
+@@ -42,6 +42,8 @@ properties:
+         title: LocationInfo
+       m.bot.command:
+         $ref: components/bot_command.yaml
++      m.bot.command_prompt:
++        $ref: components/bot_command_prompt.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.notice.yaml b/data/event-schemas/schema/m.room.message$m.notice.yaml
+index e9c3305..5d9f500 100644
+--- a/data/event-schemas/schema/m.room.message$m.notice.yaml
++++ b/data/event-schemas/schema/m.room.message$m.notice.yaml
+@@ -26,6 +26,8 @@ properties:
+         type: string
+       m.bot.command:
+         $ref: components/bot_command.yaml
++      m.bot.command_prompt:
++        $ref: components/bot_command_prompt.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.server_notice.yaml b/data/event-schemas/schema/m.room.message$m.server_notice.yaml
+index e54d3ff..ec9ea88 100644
+--- a/data/event-schemas/schema/m.room.message$m.server_notice.yaml
++++ b/data/event-schemas/schema/m.room.message$m.server_notice.yaml
+@@ -30,6 +30,8 @@ properties:
+         type: string
+       m.bot.command:
+         $ref: components/bot_command.yaml
++      m.bot.command_prompt:
++        $ref: components/bot_command_prompt.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.text.yaml b/data/event-schemas/schema/m.room.message$m.text.yaml
+index b955875..7fcb246 100644
+--- a/data/event-schemas/schema/m.room.message$m.text.yaml
++++ b/data/event-schemas/schema/m.room.message$m.text.yaml
+@@ -26,6 +26,8 @@ properties:
+         type: string
+       m.bot.command:
+         $ref: components/bot_command.yaml
++      m.bot.command_prompt:
++        $ref: components/bot_command_prompt.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.video.yaml b/data/event-schemas/schema/m.room.message$m.video.yaml
+index 618131c..492bd77 100644
+--- a/data/event-schemas/schema/m.room.message$m.video.yaml
++++ b/data/event-schemas/schema/m.room.message$m.video.yaml
+@@ -86,6 +86,8 @@ properties:
+         type: object
+       m.bot.command:
+         $ref: components/bot_command.yaml
++      m.bot.command_prompt:
++        $ref: components/bot_command_prompt.yaml
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message.yaml b/data/event-schemas/schema/m.room.message.yaml
+index 3438be0..6ebcb0b 100644
+--- a/data/event-schemas/schema/m.room.message.yaml
++++ b/data/event-schemas/schema/m.room.message.yaml
+@@ -15,6 +15,8 @@ properties:
+         type: string
+       m.bot.command:
+         $ref: components/bot_command.yaml
++      m.bot.command_prompt:
++        $ref: components/bot_command_prompt.yaml
+     required:
+       - msgtype
+       - body
