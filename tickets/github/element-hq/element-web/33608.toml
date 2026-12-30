@@ -1,0 +1,87 @@
+repository = "element-hq/element-web"
+number = 33608
+title = "Device verification loop: bootstrapCrossSigning completes but DeviceListener still reports unverified"
+url = "https://github.com/element-hq/element-web/issues/33608"
+state = "closed"
+labels = []
+author = "NTinfinitumnihil"
+created_at = "2026-05-25T21:55:44Z"
+updated_at = "2026-05-25T21:56:47Z"
+body = """
+## Summary
+
+After completing the recovery key verification flow, Element Web's DeviceListener immediately re-checks and reports the device as unverified, creating an infinite verification loop. The server-side cross-signing trust chain is complete and correct.
+
+## Environment
+
+- Element Web 26.05.2 (app.element.io)
+- Custom homeserver (matroq — Matrix homeserver on Cloudflare Workers)
+- MSC3861 OIDC auth
+- MSC3814 dehydrated devices (stub implementation)
+
+## Steps to reproduce
+
+1. Sign out of Element Web
+2. Sign back in via OIDC
+3. Click "Verify session" → "Use recovery key"
+4. Enter recovery key
+5. See "bootstrapCrossSigning: complete" in console
+6. DeviceListener immediately fires: "Current device not verified: setting state to VERIFY_THIS_SESSION"
+7. Verification prompt reappears
+
+## Console log evidence
+
+```
+SecurityManager: accessSecretStorage: bootstrapCrossSigning
+bootstrapCrossSigning: starting
+bootstrapCrossSigning: Cross-signing private keys not found locally, but they are available in secret storage, reading storage and caching locally
+INFO matrix_sdk_crypto::store: Successfully imported the private cross-signing keys
+FetchHttpApi: --> POST /_matrix/client/v3/keys/signatures/upload
+FetchHttpApi: <-- POST /_matrix/client/v3/keys/signatures/upload [620ms 200]
+bootstrapCrossSigning: complete
+DeviceListener: check_Pr60: Current device not verified: setting state to VERIFY_THIS_SESSION
+```
+
+## Server-side verification (confirmed correct)
+
+`/keys/query` returns the device with the self-signing signature:
+```json
+{
+  "i2xamK3Msq": {
+    "keys": {"curve25519:i2xamK3Msq": "...", "ed25519:i2xamK3Msq": "..."},
+    "signatures": {
+      "@nt:infinitum-nihil.com": {
+        "ed25519:f2A50SmwMslGRvdaeJLMHU7VPIfRAxCy3xnvFzKxACc": "...",
+        "ed25519:i2xamK3Msq": "..."
+      }
+    }
+  }
+}
+```
+
+Full trust chain verified:
+- Master key → signs self-signing key ✓
+- Self-signing key → signs device ✓
+- All three cross-signing keys present with correct usage fields ✓
+
+## Observed behavior
+
+Each verification attempt creates a NEW device instead of marking the current one verified. After 4 attempts, there are 4 "Verified" devices in "Other sessions" but the "Current session" remains "Unverified."
+
+## Expected behavior
+
+After `bootstrapCrossSigning: complete` and successful `/keys/signatures/upload`, the DeviceListener should recognize the device as verified on the next check.
+
+## Additional context
+
+- `org.matrix.msc3814` is advertised in `/versions` unstable_features
+- Dehydrated device GET returns 404 M_NOT_FOUND (per MSC3814 spec for "no device yet")
+- Dehydrated device PUT returns 200 with stub device_id
+- `device_lists.changed` in `/sync` includes the user's own user_id after signature upload"""
+
+[mentions]
+mscs = [
+    3814,
+    3861,
+]
+endpoints = ["client-server/uploadCrossSigningSignatures"]

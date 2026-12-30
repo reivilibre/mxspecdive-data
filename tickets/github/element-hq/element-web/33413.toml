@@ -1,0 +1,153 @@
+repository = "element-hq/element-web"
+number = 33413
+title = "Element Desktop omits Authorization header on MSC4143 /rtc/transports request, causing MISSING_MATRIX_RTC_TRANSPORT"
+url = "https://github.com/element-hq/element-web/issues/33413"
+state = "closed"
+labels = [
+    "A-Authentication",
+    "A-Electron",
+    "A-Element-Call",
+    "A-VoIP",
+    "S-Major",
+    "T-Defect",
+]
+author = "kherb27"
+created_at = "2026-05-06T23:07:38Z"
+updated_at = "2026-05-07T07:14:33Z"
+body = '''
+### Steps to reproduce
+
+1. Use Element Desktop with a self-hosted Matrix homeserver configured for MatrixRTC / LiveKit.
+2. Start or join a native MatrixRTC call.
+3. The client fails with:
+```text
+   MISSING_MATRIX_RTC_TRANSPORT
+```
+4. Inspect the request in Element Desktop Developer Tools → Network:
+```text
+GET https://matrix.example.com/_matrix/client/unstable/org.matrix.msc4143/rtc/transports
+```
+
+### What happened?
+Element Desktop sends the MSC4143 RTC transport request without an Authorization header.
+Observed request headers from Developer Tools:
+```text
+:authority: matrix.example.com
+:method: GET
+:path: /_matrix/client/unstable/org.matrix.msc4143/rtc/transports
+:scheme: https
+accept: application/json
+accept-encoding: gzip, deflate, br, zstd
+accept-language: de
+cache-control: max-age=0
+origin: vector://vector
+priority: u=1, i
+sec-ch-ua: "Not-A.Brand";v="24", "Chromium";v="146"
+sec-ch-ua-mobile: ?0
+sec-ch-ua-platform: "macOS"
+sec-fetch-dest: empty
+sec-fetch-mode: cors
+sec-fetch-site: cross-site
+user-agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Element/1.12.17 Chrome/146.0.7680.166 Electron/41.1.0 Safari/537.3
+```
+There is no:
+```text
+Authorization: Bearer <access_token>
+```
+
+The reverse proxy logs show the request reaching Synapse and being rejected:
+```text
+GET /_matrix/client/unstable/org.matrix.msc4143/rtc/transports HTTP/2.0 401
+```
+An unauthenticated curl gives the expected 401 from Synapse.
+An authenticated curl against the same endpoint succeeds:
+```text
+curl -i \
+  -H "Authorization: Bearer <access_token>" \
+  https://matrix.example.de/_matrix/client/unstable/org.matrix.msc4143/rtc/transports
+```
+Response:
+```text
+{
+  "rtc_transports": [
+    {
+      "livekit_service_url": "https://matrix.example.de/livekit-jwt-service",
+      "type": "livekit"
+    }
+  ]
+}
+```
+### What did you expect?
+Element Desktop should send the Matrix access token when requesting:
+```text
+/_matrix/client/unstable/org.matrix.msc4143/rtc/transports
+```
+The request should succeed with 200 and return the configured MatrixRTC transport.
+
+### Environment
+* Element Desktop: 1.12.17
+* Platform: macOS
+* User agent:
+```text
+Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Element/1.12.17 Chrome/146.0.7680.166 Electron/41.1.0 Safari/537.3
+```
+Synapse: 1.152.0
+* Deployment: matrix-docker-ansible-deploy
+* MatrixRTC backend: LiveKit
+* LiveKit image version: v1.11.0
+* Reverse proxy: Traefik from matrix-docker-ansible-deploy
+
+### Server side checks
+The homeserver .well-known advertises the RTC focus:
+```text
+{
+  "org.matrix.msc4143.rtc_foci": [
+    {
+      "livekit_service_url": "https://matrix.example.com/livekit-jwt-service",
+      "type": "livekit"
+    }
+  ]
+}
+```
+Synapse config includes:
+```yaml
+experimental_features:
+  msc4143_enabled: true
+
+matrix_rtc:
+  transports:
+    - type: livekit
+      livekit_service_url: https://matrix.example.com/livekit-jwt-service
+```
+The LiveKit JWT service is reachable:
+```text
+GET https://matrix.example.de/livekit-jwt-service/ → 200 OK
+```
+The LiveKit server route is reachable:
+```text
+GET https://matrix.example.de/livekit-server/ → 200 OK
+```
+The LiveKit WebSocket endpoint is reachable and rejects unauthenticated curl as expected:
+```text
+GET https://matrix.example.de/livekit-server/rtc → 401 no permissions to access the room
+```
+
+### Operating system
+
+macOS
+
+### Application version
+
+1.12.17
+
+### How did you install the app?
+
+homebrew
+
+
+### Will you send logs?
+
+Yes'''
+
+[mentions]
+mscs = [4143]

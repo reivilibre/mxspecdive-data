@@ -1,0 +1,69 @@
+repository = "element-hq/element-web"
+number = 33678
+title = "Brave: authenticated-media download fails after service worker cold-start (`message` listener added lazily)"
+url = "https://github.com/element-hq/element-web/issues/33678"
+state = "closed"
+labels = [
+    "A-E2EE",
+    "A-File-Download",
+    "O-Uncommon",
+    "T-Defect",
+]
+author = "layhaus"
+created_at = "2026-05-30T11:59:14Z"
+updated_at = "2026-06-01T06:39:53Z"
+body = """
+Hey team 👋 I'm Frank. I run a small self-hosted Matrix stack and I think I hit a Brave-only bug in the Element Web service worker that breaks authenticated-media downloads. Might take a shot at a PR.
+
+### Steps to reproduce
+1. Homeserver with authenticated media (MSC3916) enabled.
+2. Open Element Web in **Brave desktop**, log in, open an encrypted room with a file attachment.
+3. **Quit Brave completely and reopen it** (so the service worker cold-starts).
+4. Click download on the attachment.
+
+### What I expected
+The file downloads.
+
+### What happened
+The download fails, and the console prints:
+
+```
+index.ts:174 Event handler of 'message' event must be added on the initial evaluation of worker script.
+  askClientForUserIdParams (index.ts:174)
+  getAuthData              (index.ts:150)
+  <fetch handler>          (index.ts:70)
+  downloadSource           (Media.ts:144)
+```
+
+The worker can't get the access token from the page, so the authed-media request is never authorized.
+
+### A guess
+Me and my AI assistant briefly looked into it — nothing confirmed, and I don't really understand the architecture or the decisions behind why it's built this way. But it might be here: `apps/web/src/serviceworker/index.ts` seems to add its `message` listener lazily inside the fetch flow rather than at the worker's initial evaluation — Brave enforces the spec and drops the event, Chrome doesn't.
+
+### Environment
+- **Browser:** Brave 1.90.128 / Chromium 148.0.7778.217 (64-bit)
+- **OS:** Ubuntu 25.10 (Omakub)
+- **Element Web:** 1.12.20
+- **Homeserver:** Synapse 1.149.1, authenticated media enabled
+
+### Notes
+Honestly I was convinced I'd misconfigured my own server for a longer time, so here's the short version of how I got here:
+
+1. Sent a file into my encrypted team channel, downloaded it again → junk. Assumed I'd broken E2EE.
+2. Found an older-version decrypt bug, bumped Element Web 1.12.12 → 1.12.20. Still broken — and in Brave the download did nothing, with a service-worker `message` error.
+3. Then **Chrome also gave junk**, even after clearing storage and re-logging in — which made me think it really was my server.
+4. **View Source** on a file message → perfectly well-formed encrypted attachment, valid key/iv/sha256.
+5. Pulled the raw ciphertext from my Synapse media store and decrypted it with the event's own key → **matched my download exactly**, hash matched the event. So Element had decrypted it correctly all along — the "junk" was an already-corrupted file I'd re-sent. Not the server, not encryption.
+6. Tested everywhere: mobile Element X ✓, mobile Brave ✓, desktop Chrome ✓, desktop app ✓.
+7. Only **desktop Brave after a quit-and-reopen** fails — with exactly the `message`-listener error above.
+
+Oh man, that was a journey. I just wanted to share it — most likely for my future self when I reread this someday.
+
+Thanks for all the work on Element 🙏 I may look into throwing a PR.
+
+Meanwhile, best regards,
+Frank ✌️
+"""
+
+[mentions]
+mscs = [3916]

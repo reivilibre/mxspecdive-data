@@ -1,0 +1,172 @@
+repository = "element-hq/element-web"
+number = 30996
+title = "Element Web shows persistent “Your Element is misconfigured” banner even when only one config is served; sometimes falls back to “Invalid configuration: no default server specified”"
+url = "https://github.com/element-hq/element-web/issues/30996"
+state = "closed"
+labels = [
+    "A-Config",
+    "O-Frequent",
+    "S-Major",
+    "T-Defect",
+    "X-Needs-Info",
+]
+author = "LettuceSnob"
+created_at = "2025-10-12T18:34:23Z"
+updated_at = "2026-05-11T08:47:27Z"
+body = '''
+### Steps to reproduce
+
+Environment
+- Product: Element Web (self-hosted)
+- Version: 1.12.1 (`GET https://chat.mydomain.com/version` → `1.12.1`)
+- Deploy style: Docker (element-web behind SWAG/nginx reverse proxy), Synapse behind same proxy
+- Browsers tested: Firefox 143, Chrome/Edge 141, Tor/Firefox ESR; private windows and fresh profiles
+- Networks tested: 3 different networks; 3 different machines/users
+- Caching mitigations: service worker disabled via config, workers manually unregistered, hard reloads, cache disabled in DevTools
+
+Summary / Impact
+- Element Web consistently shows the red banner:
+  “Your Element (develop) is misconfigured – Ask your Element (develop) admin to check your config for incorrect or duplicate entries.”
+- Banner persists even when:
+  - Only a single config endpoint is reachable (see nginx config and access-log evidence).
+  - Clients are fresh (no caches, no service workers).
+  - Directly accessing the Element container on `http://<lan-ip>:8085/#/login` (bypassing reverse proxy).
+- Occasionally, the entire page switches to:
+  “Your Element is misconfigured – Invalid configuration: no default server specified.”
+  even though `/config.json` is present and valid.
+- Functional impact: creates user distrust and blocks first-time setup flow.
+
+[chat.mydomain.conf.txt](https://github.com/user-attachments/files/22873460/chat.mydomain.conf.txt)
+[config.json.txt](https://github.com/user-attachments/files/22873459/config.json.txt)
+
+
+Config served to clients (sanitized)
+GET https://chat.mydomain.com/config.json` returns HTTP 200 with:
+```json
+{
+  "brand": "My Brand",
+  "default_server_config": {
+    "m.homeserver": {
+      "base_url": "https://chat.mydomain.com",
+      "server_name": "chat.mydomain.com"
+    }
+  },
+  "disable_custom_urls": true,
+  "disable_guests": true,
+  "integrations_enabled": false,
+  "disable_service_worker": true
+}
+```
+Discovery/homeserver sanity check:
+
+```
+GET https://chat.mydomain.com/.well-known/matrix/client   -> 200 and JSON with base_url=https://chat.mydomain.com
+GET https://chat.mydomain.com/_matrix/client/versions     -> 200 with versions list + unstable_features
+GET https://chat.mydomain.com/_matrix/client/v3/login     -> 200 with password flow
+```
+Reverse proxy (nginx) behavior relevant to configs
+
+I intentionally serve ONE “true” config and block the rest to avoid duplicates:
+
+```nginx
+# Serve only /config.json (proxied from element-web container)
+location = /config.json {
+  proxy_pass http://element-web/config.json;
+  add_header Cache-Control "no-store, must-revalidate" always;
+  expires -1;
+}
+
+# Block alternates so Element can't see two configs
+location = /config.local.json      { return 404; }
+location ~ ^/config\.[^/]+\.json$  { return 404; }  # e.g. /config.chat.mydomain.com.json
+
+```
+
+Access logs:
+```nginx
+# Serve only /config.json (proxied from element-web container)
+location = /config.json {
+  proxy_pass http://element-web/config.json;
+  add_header Cache-Control "no-store, must-revalidate" always;
+  expires -1;
+}
+
+# Block alternates so Element can't see two configs
+location = /config.local.json      { return 404; }
+location ~ ^/config\.[^/]+\.json$  { return 404; }  # e.g. /config.chat.mydomain.com.json
+
+```
+Console observations (from multiple fresh loads)
+
+`/config.json` is fetched with status 200 and parsed.
+
+`window.mxReactSdkConfig` is defined (from bundle defaults), `mx_config` in `localStorage` is null.
+
+At times the app shows:
+“Invalid configuration: no default server specified.”
+
+In one debugging attempt the console showed a transient error:
+`TypeError: mcs.AutoDiscovery.validateServerConfig is not a function`
+(This may be incidental to our console probes; including for completeness.)
+
+What I tried (none resolved the banner)
+
+- Ensured only a single config endpoint is available (see nginx rules + logs).
+- Disabled service worker via config and unregistered workers manually.
+- Hard reloads, cleared cache/storage, new profiles, different browsers/machines/networks.
+- Switched Element image (stable vs newer digest), rebuilt containers.
+- Verified `/bundles/...` assets load 200; HTML is unmodified aside from optional brand CSS.
+- Verified Synapse endpoints are healthy (`/_matrix/client/* 200`) and well-known client JSON is correct.
+- Tested `http://<lan-ip>:8085/#/login` directly against element-web container → banner still present.
+- Tried `?config_url=/config.json` on the app URL → sometimes triggers the “no default server” page instead.
+
+Hypothesis (for maintainers):
+
+- The duplicate-config detection (or config discovery) logic is firing when it shouldn’t—possibly triggered by:
+-- Historical presence of host-specific config (cached earlier) that the app still “remembers” despite our cache wipes; or
+-- A code path that considers 404s for /config.<host>.json / /config.local.json as “another config seen” rather than “absent”; or
+-- A race between inline default config, ?config_url, and fetched /config.json leading to the “no default server specified” page intermittently.
+- Since the banner also appears when hitting the Element container directly on :8085, the proxy is unlikely to be the root cause.
+
+### Outcome
+
+What we expect
+- If only one valid config is available and parseable, no misconfiguration banner should appear.
+- The “no default server specified” page should not appear when `default_server_config` is present (or `default_server_name` is set).
+
+[console log.txt](https://github.com/user-attachments/files/22873466/console.log.txt)
+
+What happens instead
+- Banner appears on every load and after cache clears.
+- At times, the page shows the “no default server specified” screen, with no login panel.
+
+### Operating system
+
+Ubuntu Docker
+
+### Browser information
+
+Firefox v143.0.4
+
+### URL for webapp
+
+Element Web v1.12.1 on self-hosted server
+
+### Application version
+
+Element Web v1.12.1
+
+### Homeserver
+
+Synapse w/ matrix-redis + matrix-postgres
+
+### Will you send logs?
+
+No'''
+
+[mentions]
+endpoints = [
+    "client-server/getLoginFlows",
+    "client-server/getVersions",
+    "client-server/login",
+]
