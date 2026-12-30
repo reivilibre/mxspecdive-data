@@ -1,0 +1,79 @@
+diff --git a/data/api/client-server/definitions/widget_capabilities.yaml b/data/api/client-server/definitions/widget_capabilities.yaml
+index d248357..214b727 100644
+--- a/data/api/client-server/definitions/widget_capabilities.yaml
++++ b/data/api/client-server/definitions/widget_capabilities.yaml
+@@ -70,6 +70,21 @@ properties:
+     example: {
+       "m.receive.state_event:m.room.topic": true
+     }
++  m.send.sticky_event:
++    type: boolean
++    description: |-
++      Capability granting the widget permission to send sticky events. The
++      `m.send.*` capabilities still apply: this capability allows sending sticky
++      events of the types they permit.
++    example: true
++  m.receive.sticky_event:
++    type: boolean
++    description: |-
++      Capability granting the widget permission to receive sticky events. If
++      granted, the client makes sure the widget is aware of all events that are
++      currently sticky and of the types allowed by the applicable `m.send.*`
++      capabilities.
++    example: true
+   m.timeline:
+     type: object
+     description: |-
+diff --git a/data/api/client-server/widget.yaml b/data/api/client-server/widget.yaml
+index 098e86d..a94870e 100644
+--- a/data/api/client-server/widget.yaml
++++ b/data/api/client-server/widget.yaml
+@@ -37,13 +37,17 @@ paths:
+         [`PUT /rooms/{roomId}/send/{eventType}/{txnId}`](/client-server-api/#put_matrixclientv3roomsroomidsendeventtypetxnid)
+         endpoint), encrypting the event first if the room requires it.
+ 
++        If `data.sticky_duration_ms` is set and the widget has been granted the
++        `m.send.sticky_event` capability, the client MUST send the event as a
++        [sticky event](/client-server-api/#sticky-events) with that duration.
++
+         The widget MUST have been granted the matching `m.send.event` or
+         `m.send.state_event` capability for the event type (and state key, or
+         `msgtype` for `m.room.message`) in order for the request to be accepted;
+         otherwise the client MUST respond with an error. The client MUST try to
+-        send the event when permitted, SHOULD NOT modify the `type`, `state_key` or
+-        `content` unless required for encryption, and MUST pass any error from the
+-        homeserver back to the widget.
++        send the event when permitted, SHOULD NOT modify the `type`, `state_key`,
++        `content` or `sticky_duration_ms` unless required for encryption, and MUST
++        pass any error from the homeserver back to the widget.
+       operationId: widgetFromWidgetSendEvent
+       security:
+         - accessTokenBearer: []
+@@ -93,6 +97,13 @@ paths:
+                       description: |-
+                         The room to send the event to. If omitted, the event is sent
+                         to the room the user is currently viewing.
++                    sticky_duration_ms:
++                      type: integer
++                      description: |-
++                        If present, the event is sent as a
++                        [sticky event](/client-server-api/#sticky-events) which
++                        remains sticky for the given number of milliseconds.
++                        Requires the `m.send.sticky_event` capability.
+                   required:
+                     - type
+                     - content
+@@ -423,6 +434,13 @@ paths:
+         unless they requested and were approved for them, and they receive
+         decrypted events.
+ 
++        If the widget has been granted the `m.receive.sticky_event` capability,
++        the client makes sure the widget is aware of all events that are
++        currently sticky: on widget startup, and after capability re-negotiation
++        when the widget has just been granted `m.receive.sticky_event`, the
++        client sends all currently sticky events of the types allowed by the
++        widget's `m.send.*` capabilities.
++
+         The client also sends the widget events in rooms where the widget is
+         permitted to receive events from (see `m.timeline`).
+ 
