@@ -1,0 +1,989 @@
+diff --git a/data/api/client-server/definitions/modal_widget_definition.yaml b/data/api/client-server/definitions/modal_widget_definition.yaml
+new file mode 100644
+index 0000000..e03fb83
+--- /dev/null
++++ b/data/api/client-server/definitions/modal_widget_definition.yaml
+@@ -0,0 +1,69 @@
++# Copyright 2025 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++type: object
++title: ModalWidgetDefinition
++description: |-
++  The definition of a modal widget, as sent by a room or account widget with
++  the `open_modal` action and passed to the modal widget with the
++  `widget_config` action. It has the same properties as the common widget
++  definition, except that `creatorUserId` is not present and is implied to be
++  the currently active user ID; if supplied by the source widget, the client
++  MUST ignore it.
++properties:
++  type:
++    type: string
++    description: The type of the widget.
++  url:
++    type: string
++    description: The URL of the widget, including the template variables to fill in.
++  name:
++    type: string
++    description: The human-readable name of the widget.
++  data:
++    type: object
++    description: |-
++      Arbitrary custom data for the widget. The source widget can use custom
++      keys in this object to pass data through to the modal widget.
++  waitForIframeLoad:
++    type: boolean
++    description: |-
++      Whether the client should wait for the widget's iframe to load before
++      sending it events.
++  creatorUserId:
++    type: string
++    description: |-
++      Not present on modal widgets: the creator is implied to be the currently
++      active user ID. When supplied, the client SHOULD ignore it.
++  buttons:
++    type: array
++    description: |-
++      The buttons requested by the source widget, to be shown in the dialog
++      around the modal widget. When not supplied or invalid, the value is
++      implied to be an empty array (no buttons).
++    items:
++      $ref: widget_button.yaml
++example: {
++  "type": "m.custom",
++  "url": "https://example.org/modal_widget.html?user_id=$matrix_user_id",
++  "name": "What is your name?",
++  "data": {
++    "custom-key": "This is a custom key"
++  },
++  "waitForIframeLoad": true,
++  "buttons": [
++    {"id": "com.example.save", "label": "Submit", "kind": "m.primary", "disabled": true},
++    {"id": "m.close", "label": "Cancel", "kind": "m.link"}
++  ]
++}
+diff --git a/data/api/client-server/definitions/widget_button.yaml b/data/api/client-server/definitions/widget_button.yaml
+new file mode 100644
+index 0000000..78ab838
+--- /dev/null
++++ b/data/api/client-server/definitions/widget_button.yaml
+@@ -0,0 +1,68 @@
++# Copyright 2025 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++type: object
++title: WidgetButton
++description: |-
++  A button requested by the source widget to be shown on a modal widget's
++  dialog. Clients SHOULD ignore any button that does not fit this schema.
++properties:
++  id:
++    type: string
++    description: |-
++      An identifier, using the
++      [Common Namespaced Identifier Grammar](/appendices/#common-namespaced-identifier-grammar),
++      which is sent to the modal widget with the `button_clicked` action to
++      indicate which button the user clicked. The identifier `m.close` is
++      reserved to allow clients to render any applicable close buttons in
++      their UI.
++  label:
++    type: string
++    description: |-
++      A human-readable string for the text of the button. The language of
++      this string is not defined.
++  kind:
++    type: string
++    description: |-
++      The kind of button the client should present the button as. Clients
++      which do not understand the `kind`, or do not have styling rules for
++      it, SHOULD render the button as an `m.secondary` button.
++
++      The following kinds are defined:
++
++      * `m.primary`: a button styled as the primary action, usually with a
++        background of the client's accent colour.
++      * `m.secondary`: a button styled similar to the primary button, though
++        with different colouring to imply a different action.
++      * `m.warning`: a button styled to warn the user of potential harm in the
++        action about to be taken, usually with a yellow or orange background.
++      * `m.danger`: a button styled to warn the user of imminent risk of severe
++        consequences, such as deleting an object, usually with a red
++        background.
++      * `m.link`: a button which looks like a link but is sized to match other
++        buttons.
++  disabled:
++    type: boolean
++    description: |-
++      An optional initial disabled state for the button. When `true`, the
++      button is shown disabled. Buttons are enabled by default.
++required:
++  - id
++  - label
++  - kind
++example: {
++  "id": "com.example.save",
++  "label": "Submit",
++  "kind": "m.primary"
++}
+diff --git a/data/api/client-server/definitions/widget_capabilities.yaml b/data/api/client-server/definitions/widget_capabilities.yaml
+index d248357..a0a87e0 100644
+--- a/data/api/client-server/definitions/widget_capabilities.yaml
++++ b/data/api/client-server/definitions/widget_capabilities.yaml
+@@ -70,6 +70,13 @@ properties:
+     example: {
+       "m.receive.state_event:m.room.topic": true
+     }
++  m.modals:
++    type: boolean
++    description: |-
++      Capability granting the widget permission to open modal widgets with the
++      `open_modal` action. Users SHOULD be prompted to approve the widget's use
++      of this capability.
++    example: true
+   m.timeline:
+     type: object
+     description: |-
+diff --git a/data/api/client-server/widget.yaml b/data/api/client-server/widget.yaml
+index 098e86d..d313be6 100644
+--- a/data/api/client-server/widget.yaml
++++ b/data/api/client-server/widget.yaml
+@@ -708,6 +708,817 @@ paths:
+                   }
+       tags:
+         - Widgets
++  "/widget/fromWidget/open_modal":
++    post:
++      summary: Open a modal widget on behalf of a room or account widget.
++      description: |-
++        This action is sent by a widget to the client over the widget's
++        `postMessage` channel (the `fromWidget` API), not over HTTP. It is
++        described here as an endpoint for the purpose of documenting its
++        request and response shape.
++
++        A room or account widget spawns a new "modal" widget with this action.
++        Modal widgets can only be spawned by room and account widgets, and are
++        not persisted in any particular location. Modal widgets are not
++        intended to be stacked. The source widget MUST have been granted the
++        `m.modals` capability, otherwise the client MUST respond with an error.
++        The client MUST NOT ask the user for permission to open the modal
++        widget: the capability will already have been approved.
++
++        The `data` of the request is the modal widget definition: it has the
++        same properties as the common widget definition, except that
++        `creatorUserId` is not present and is implied to be the currently
++        active user ID. When supplied, the client SHOULD ignore it.
++
++        The client SHOULD render the modal widget in a dialog-like component to
++        get the user's attention, with a title, possibly a subtitle, the modal
++        widget itself, and any buttons requested by the source widget. Clients
++        are encouraged to represent which widget opened the modal dialog as a
++        light security measure. The client MAY reject a modal widget for any
++        reason, including a `type` it does not wish to support in this way, and
++        then MUST respond with an error.
++
++        The modal widget is like any other widget: the client assigns it a
++        widget ID and sets up the regular widget API steps. Modal widgets MUST
++        support the widget API, and clients MUST handle the widget API when
++        interacting with a modal widget. The client is expected to remember
++        which widget opened which modal.
++
++        If the source widget's session ends before the modal widget is closed,
++        the client MUST close the modal widget and terminate its session.
++
++        A malicious widget could spam the user with modal dialog requests, so
++        clients SHOULD apply rate limiting to the widget API, or provide a
++        mechanism for the user to delete the badly behaving widget. Clients
++        SHOULD apply relevant safety measures before rendering any text,
++        buttons, or widgets, such as limiting text length and refusing to
++        handle corrupt, invalid, or large widget definitions. Clients SHOULD
++        protect the user from modal widgets styled to create phishing
++        scenarios, such as appearing like settings dialogs for the client or
++        asking for the user's password, for example by showing warnings. This
++        API SHOULD NOT be used for anything that requires verifiably-accurate
++        input, as a client can tamper with the `close_modal` request sequence
++        and alter the information. Clients SHOULD prevent the modal widget
++        from speaking with the source widget directly, to prevent possible
++        man-in-the-middle attacks from browser extensions and other
++        security/privacy issues with the modal widget itself.
++      operationId: widgetFromWidgetOpenModal
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              title: WidgetFromWidgetOpenModalRequest
++              description: The `fromWidget` request, including the standard widget API envelope.
++              properties:
++                api:
++                  type: string
++                  enum:
++                    - fromWidget
++                  description: The direction of the request.
++                widgetId:
++                  type: string
++                  description: The ID of the widget making the request.
++                requestid:
++                  type: string
++                  description: The request identifier, echoed in the response.
++                action:
++                  type: string
++                  enum:
++                    - open_modal
++                  description: The action being performed.
++                data:
++                  $ref: definitions/modal_widget_definition.yaml
++              required:
++                - api
++                - widgetId
++                - requestid
++                - action
++                - data
++            example: {
++              "api": "fromWidget",
++              "widgetId": "CCCDDD",
++              "requestid": "AAABBB",
++              "action": "open_modal",
++              "data": {
++                "type": "m.custom",
++                "url": "https://example.org/modal_widget.html?user_id=$matrix_user_id",
++                "name": "What is your name?",
++                "data": {
++                  "custom-key": "This is a custom key"
++                },
++                "waitForIframeLoad": true,
++                "buttons": [
++                  {"id": "com.example.save", "label": "Submit", "kind": "m.primary"},
++                  {"id": "m.close", "label": "Cancel", "kind": "m.link"}
++                ]
++              }
++            }
++        required: true
++      responses:
++        "200":
++          description: |-
++            The modal widget was shown. The response repeats the request and
++            adds an empty `response` object.
++          content:
++            application/json:
++              schema:
++                type: object
++                title: WidgetFromWidgetOpenModalResponse
++                properties:
++                  api:
++                    type: string
++                    enum:
++                      - fromWidget
++                    description: The direction of the request.
++                  widgetId:
++                    type: string
++                    description: The ID of the widget making the request.
++                  requestid:
++                    type: string
++                    description: The request identifier.
++                  action:
++                    type: string
++                    enum:
++                      - open_modal
++                    description: The action being performed.
++                  data:
++                    $ref: definitions/modal_widget_definition.yaml
++                  response:
++                    type: object
++                    description: An empty object acknowledged by the client.
++                required:
++                  - response
++              examples:
++                response:
++                  value: {
++                    "api": "fromWidget",
++                    "widgetId": "CCCDDD",
++                    "requestid": "AAABBB",
++                    "action": "open_modal",
++                    "data": {
++                      "type": "m.custom",
++                      "url": "https://example.org/modal_widget.html?user_id=$matrix_user_id",
++                      "name": "What is your name?",
++                      "data": {
++                        "custom-key": "This is a custom key"
++                      },
++                      "waitForIframeLoad": true,
++                      "buttons": [
++                        {"id": "com.example.save", "label": "Submit", "kind": "m.primary"},
++                        {"id": "m.close", "label": "Cancel", "kind": "m.link"}
++                      ]
++                    },
++                    "response": {}
++                  }
++        "403":
++          description: |-
++            The widget was not granted the `m.modals` capability, or the client
++            rejected the modal widget. A standard widget API error response is
++            returned.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "Widget does not have permission to open modal widgets"
++                  }
++      tags:
++        - Widgets
++  "/widget/fromWidget/set_button_enabled":
++    post:
++      summary: Enable or disable a button on a modal widget.
++      description: |-
++        This action is sent by a widget to the client over the widget's
++        `postMessage` channel (the `fromWidget` API), not over HTTP. It is
++        described here as an endpoint for the purpose of documenting its
++        request and response shape.
++
++        Modal widgets use this action to enable or disable a button they
++        requested in their widget definition. Buttons are always enabled by
++        default; the `disabled` property of a button sets its initial state.
++
++        If the button ID being changed is `m.close`, or the widget does not
++        have the requested button, or the widget is not a modal widget, the
++        client MUST respond with an error.
++      operationId: widgetFromWidgetSetButtonEnabled
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              title: WidgetFromWidgetSetButtonEnabledRequest
++              description: The `fromWidget` request, including the standard widget API envelope.
++              properties:
++                api:
++                  type: string
++                  enum:
++                    - fromWidget
++                  description: The direction of the request.
++                widgetId:
++                  type: string
++                  description: The ID of the widget making the request.
++                requestid:
++                  type: string
++                  description: The request identifier, echoed in the response.
++                action:
++                  type: string
++                  enum:
++                    - set_button_enabled
++                  description: The action being performed.
++                data:
++                  type: object
++                  description: The data for the request.
++                  properties:
++                    button:
++                      type: string
++                      description: The `id` of the button to change.
++                    enabled:
++                      type: boolean
++                      description: Whether the button should be enabled.
++                  required:
++                    - button
++                    - enabled
++              required:
++                - api
++                - widgetId
++                - requestid
++                - action
++                - data
++            example: {
++              "api": "fromWidget",
++              "widgetId": "CCCDDD",
++              "requestid": "AAABBB",
++              "action": "set_button_enabled",
++              "data": {
++                "button": "com.example.save",
++                "enabled": false
++              }
++            }
++        required: true
++      responses:
++        "200":
++          description: |-
++            The button's enabled state was changed. The response repeats the
++            request and adds an empty `response` object.
++          content:
++            application/json:
++              schema:
++                type: object
++                title: WidgetFromWidgetSetButtonEnabledResponse
++                properties:
++                  api:
++                    type: string
++                    enum:
++                      - fromWidget
++                    description: The direction of the request.
++                  widgetId:
++                    type: string
++                    description: The ID of the widget making the request.
++                  requestid:
++                    type: string
++                    description: The request identifier.
++                  action:
++                    type: string
++                    enum:
++                      - set_button_enabled
++                    description: The action being performed.
++                  data:
++                    type: object
++                    description: The data for the request, repeated from the request.
++                  response:
++                    type: object
++                    description: An empty object acknowledged by the client.
++                required:
++                  - response
++              examples:
++                response:
++                  value: {
++                    "api": "fromWidget",
++                    "widgetId": "CCCDDD",
++                    "requestid": "AAABBB",
++                    "action": "set_button_enabled",
++                    "data": {
++                      "button": "com.example.save",
++                      "enabled": false
++                    },
++                    "response": {}
++                  }
++      tags:
++        - Widgets
++  "/widget/fromWidget/close_modal":
++    post:
++      summary: Close a modal widget.
++      description: |-
++        This action is sent by a modal widget to the client over the widget's
++        `postMessage` channel (the `fromWidget` API), not over HTTP. It is
++        described here as an endpoint for the purpose of documenting its
++        request and response shape.
++
++        When the modal widget is ready to close, it sends this action. The
++        `data` of the request is determined entirely by the modal widget and is
++        passed along to the source widget with a `close_modal` action over
++        `toWidget`. The modal widget acknowledges the request with an empty
++        `response` object.
++
++        Once the client receives a `close_modal` request from the modal widget,
++        the client MUST terminate that widget's session and close the modal.
++        The client MUST reject any subsequent `close_modal` requests from the
++        modal widget.
++      operationId: widgetFromWidgetCloseModal
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              title: WidgetFromWidgetCloseModalRequest
++              description: The `fromWidget` request, including the standard widget API envelope.
++              properties:
++                api:
++                  type: string
++                  enum:
++                    - fromWidget
++                  description: The direction of the request.
++                widgetId:
++                  type: string
++                  description: The ID of the widget making the request.
++                requestid:
++                  type: string
++                  description: The request identifier, echoed in the response.
++                action:
++                  type: string
++                  enum:
++                    - close_modal
++                  description: The action being performed.
++                data:
++                  type: object
++                  description: |-
++                    Arbitrary data determined by the modal widget, to be passed
++                    along to the source widget with the `close_modal` action over
++                    `toWidget`.
++              required:
++                - api
++                - widgetId
++                - requestid
++                - action
++                - data
++            example: {
++              "api": "fromWidget",
++              "widgetId": "CCCDDD",
++              "requestid": "AAABBB",
++              "action": "close_modal",
++              "data": {
++                "answer": 42
++              }
++            }
++        required: true
++      responses:
++        "200":
++          description: |-
++            The modal widget was closed. The response repeats the request and
++            adds an empty `response` object.
++          content:
++            application/json:
++              schema:
++                type: object
++                title: WidgetFromWidgetCloseModalResponse
++                properties:
++                  api:
++                    type: string
++                    enum:
++                      - fromWidget
++                    description: The direction of the request.
++                  widgetId:
++                    type: string
++                    description: The ID of the widget making the request.
++                  requestid:
++                    type: string
++                    description: The request identifier.
++                  action:
++                    type: string
++                    enum:
++                      - close_modal
++                    description: The action being performed.
++                  data:
++                    type: object
++                    description: The data for the request, repeated from the request.
++                  response:
++                    type: object
++                    description: An empty object acknowledged by the client.
++                required:
++                  - response
++              examples:
++                response:
++                  value: {
++                    "api": "fromWidget",
++                    "widgetId": "CCCDDD",
++                    "requestid": "AAABBB",
++                    "action": "close_modal",
++                    "data": {
++                      "answer": 42
++                    },
++                    "response": {}
++                  }
++      tags:
++        - Widgets
++  "/widget/toWidget/widget_config":
++    post:
++      summary: Send a modal widget its configuration.
++      description: |-
++        This action is sent by the client to a modal widget over the widget's
++        `postMessage` channel (the `toWidget` API), not over HTTP. It is
++        described here as an endpoint for the purpose of documenting its request
++        and response shape.
++
++        After the modal widget's session is established (capabilities
++        exchanged), the client MUST send this request to inform the modal
++        widget of its configuration. The `data` is copied from the original
++        `open_modal` request sent by the source widget. The client SHOULD strip
++        any keys from the modal widget definition which are not defined by this
++        specification; the source widget is expected to only use the `data`
++        property of the widget definition to pass data through.
++
++        The widget acknowledges receipt of this request with an empty `response`
++        object.
++      operationId: widgetToWidgetWidgetConfig
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              title: WidgetToWidgetWidgetConfigRequest
++              description: The `toWidget` request, including the standard widget API envelope.
++              properties:
++                api:
++                  type: string
++                  enum:
++                    - toWidget
++                  description: The direction of the request.
++                widgetId:
++                  type: string
++                  description: The ID of the widget receiving the request.
++                requestid:
++                  type: string
++                  description: The request identifier, echoed in the response.
++                action:
++                  type: string
++                  enum:
++                    - widget_config
++                  description: The action being performed.
++                data:
++                  $ref: definitions/modal_widget_definition.yaml
++              required:
++                - api
++                - widgetId
++                - requestid
++                - action
++                - data
++            example: {
++              "api": "toWidget",
++              "widgetId": "CCCDDD",
++              "requestid": "AAABBB",
++              "action": "widget_config",
++              "data": {
++                "type": "m.custom",
++                "url": "https://example.org/modal_widget.html?user_id=$matrix_user_id",
++                "name": "What is your name?",
++                "data": {
++                  "custom-key": "This is a custom key"
++                },
++                "waitForIframeLoad": true,
++                "buttons": [
++                  {"id": "com.example.save", "label": "Submit", "kind": "m.primary"},
++                  {"id": "m.close", "label": "Cancel", "kind": "m.link"}
++                ]
++              }
++            }
++        required: true
++      responses:
++        "200":
++          description: |-
++            The widget acknowledged receipt of the configuration with an empty
++            `response` object.
++          content:
++            application/json:
++              schema:
++                type: object
++                title: WidgetToWidgetWidgetConfigResponse
++                properties:
++                  api:
++                    type: string
++                    enum:
++                      - toWidget
++                    description: The direction of the request.
++                  widgetId:
++                    type: string
++                    description: The ID of the widget receiving the request.
++                  requestid:
++                    type: string
++                    description: The request identifier.
++                  action:
++                    type: string
++                    enum:
++                      - widget_config
++                    description: The action being performed.
++                  data:
++                    type: object
++                    description: The data for the request, repeated from the request.
++                  response:
++                    type: object
++                    description: An empty object acknowledged by the widget.
++                required:
++                  - response
++              examples:
++                response:
++                  value: {
++                    "api": "toWidget",
++                    "widgetId": "CCCDDD",
++                    "requestid": "AAABBB",
++                    "action": "widget_config",
++                    "data": {
++                      "type": "m.custom",
++                      "url": "https://example.org/modal_widget.html?user_id=$matrix_user_id",
++                      "name": "What is your name?",
++                      "data": {
++                        "custom-key": "This is a custom key"
++                      },
++                      "waitForIframeLoad": true,
++                      "buttons": [
++                        {"id": "com.example.save", "label": "Submit", "kind": "m.primary"},
++                        {"id": "m.close", "label": "Cancel", "kind": "m.link"}
++                      ]
++                    },
++                    "response": {}
++                  }
++      tags:
++        - Widgets
++  "/widget/toWidget/button_clicked":
++    post:
++      summary: Notify a modal widget that one of its buttons was clicked.
++      description: |-
++        This action is sent by the client to a modal widget over the widget's
++        `postMessage` channel (the `toWidget` API), not over HTTP. It is
++        described here as an endpoint for the purpose of documenting its request
++        and response shape.
++
++        The client notifies the modal widget of any button presses with this
++        action. `data.id` is the `id` of the button the user clicked, as defined
++        by the original widget definition. The modal widget acknowledges the
++        request with an empty `response` object.
++
++        The client implicitly provides a close button (with the label `Close`
++        and kind `m.link`) unless the widget specifies an `m.close` button.
++        Clicking it sends a `button_clicked` action with `id` set to `m.close`:
++        the close button does not automatically close the modal widget, which is
++        left to send a `close_modal` action if it wishes.
++      operationId: widgetToWidgetButtonClicked
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              title: WidgetToWidgetButtonClickedRequest
++              description: The `toWidget` request, including the standard widget API envelope.
++              properties:
++                api:
++                  type: string
++                  enum:
++                    - toWidget
++                  description: The direction of the request.
++                widgetId:
++                  type: string
++                  description: The ID of the widget receiving the request.
++                requestid:
++                  type: string
++                  description: The request identifier, echoed in the response.
++                action:
++                  type: string
++                  enum:
++                    - button_clicked
++                  description: The action being performed.
++                data:
++                  type: object
++                  description: The data for the request.
++                  properties:
++                    id:
++                      type: string
++                      description: The `id` of the button the user clicked.
++                  required:
++                    - id
++              required:
++                - api
++                - widgetId
++                - requestid
++                - action
++                - data
++            example: {
++              "api": "toWidget",
++              "widgetId": "CCCDDD",
++              "requestid": "AAABBB",
++              "action": "button_clicked",
++              "data": {
++                "id": "m.close"
++              }
++            }
++        required: true
++      responses:
++        "200":
++          description: |-
++            The widget acknowledged receipt of the button click with an empty
++            `response` object.
++          content:
++            application/json:
++              schema:
++                type: object
++                title: WidgetToWidgetButtonClickedResponse
++                properties:
++                  api:
++                    type: string
++                    enum:
++                      - toWidget
++                    description: The direction of the request.
++                  widgetId:
++                    type: string
++                    description: The ID of the widget receiving the request.
++                  requestid:
++                    type: string
++                    description: The request identifier.
++                  action:
++                    type: string
++                    enum:
++                      - button_clicked
++                    description: The action being performed.
++                  data:
++                    type: object
++                    description: The data for the request, repeated from the request.
++                  response:
++                    type: object
++                    description: An empty object acknowledged by the widget.
++                required:
++                  - response
++              examples:
++                response:
++                  value: {
++                    "api": "toWidget",
++                    "widgetId": "CCCDDD",
++                    "requestid": "AAABBB",
++                    "action": "button_clicked",
++                    "data": {
++                      "id": "m.close"
++                    },
++                    "response": {}
++                  }
++      tags:
++        - Widgets
++  "/widget/toWidget/close_modal":
++    post:
++      summary: Notify the source widget that the modal widget was closed.
++      description: |-
++        This action is sent by the client to the source widget over the widget's
++        `postMessage` channel (the `toWidget` API), not over HTTP. It is
++        described here as an endpoint for the purpose of documenting its request
++        and response shape.
++
++        When a modal widget sends a `close_modal` action over `fromWidget`, the
++        client passes the `data` along to the source widget with this action.
++        The source widget acknowledges the request with an empty `response`
++        object. Between a successful `open_modal` and `close_modal` request, the
++        source widget can assume that the user is being prompted as expected.
++
++        A client can terminate the modal widget at any time and send this action
++        to the source widget to indicate as such. When terminating the modal
++        widget this way, the client sends an `m.exited` field with the value
++        `true` to indicate that the user or client has cancelled the user input.
++        For example, this happens when the user clicks on the background around
++        the dialog, or when the client believes the widget is refusing to close.
++      operationId: widgetToWidgetCloseModal
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              title: WidgetToWidgetCloseModalRequest
++              description: The `toWidget` request, including the standard widget API envelope.
++              properties:
++                api:
++                  type: string
++                  enum:
++                    - toWidget
++                  description: The direction of the request.
++                widgetId:
++                  type: string
++                  description: The ID of the widget receiving the request.
++                requestid:
++                  type: string
++                  description: The request identifier, echoed in the response.
++                action:
++                  type: string
++                  enum:
++                    - close_modal
++                  description: The action being performed.
++                data:
++                  type: object
++                  description: |-
++                    A clone of the modal widget's `close_modal` request data, or
++                    an object with `m.exited` set to `true` when the client
++                    terminated the modal widget.
++                  properties:
++                    m.exited:
++                      type: boolean
++                      description: |-
++                        Set to `true` when the user or client has cancelled the
++                        user input by terminating the modal widget.
++              required:
++                - api
++                - widgetId
++                - requestid
++                - action
++                - data
++            example: {
++              "api": "toWidget",
++              "widgetId": "CCCDDD",
++              "requestid": "AAABBB",
++              "action": "close_modal",
++              "data": {
++                "answer": 42
++              }
++            }
++        required: true
++      responses:
++        "200":
++          description: |-
++            The source widget acknowledged receipt of the close with an empty
++            `response` object.
++          content:
++            application/json:
++              schema:
++                type: object
++                title: WidgetToWidgetCloseModalResponse
++                properties:
++                  api:
++                    type: string
++                    enum:
++                      - toWidget
++                    description: The direction of the request.
++                  widgetId:
++                    type: string
++                    description: The ID of the widget receiving the request.
++                  requestid:
++                    type: string
++                    description: The request identifier.
++                  action:
++                    type: string
++                    enum:
++                      - close_modal
++                    description: The action being performed.
++                  data:
++                    type: object
++                    description: The data for the request, repeated from the request.
++                  response:
++                    type: object
++                    description: An empty object acknowledged by the widget.
++                required:
++                  - response
++              examples:
++                response:
++                  value: {
++                    "api": "toWidget",
++                    "widgetId": "CCCDDD",
++                    "requestid": "AAABBB",
++                    "action": "close_modal",
++                    "data": {
++                      "answer": 42
++                    },
++                    "response": {}
++                  }
++                exited:
++                  value: {
++                    "api": "toWidget",
++                    "widgetId": "CCCDDD",
++                    "requestid": "AAABBB",
++                    "action": "close_modal",
++                    "data": {
++                      "m.exited": true
++                    },
++                    "response": {}
++                  }
++      tags:
++        - Widgets
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
