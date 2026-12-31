@@ -1,0 +1,924 @@
+msc = 4186
+base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
+patch_hash = "sha256:4127f1045111491f78af719e40e825251cddca65c2308a84fd2788a2e3b8aa5d"
+
+[[change]]
+change = "endpoint-added"
+api = "client-server"
+operation_id = "syncV4"
+method = "POST"
+path = "/_matrix/client/v4/sync"
+route = "/api/client/v4/sync"
+file = "data/api/client-server/sync.yaml"
+operation_json = '''
+{
+  "description": "This is the \"sliding sync\" API. It replaces the `GET`-based\n[`/v3/sync`](/client-server-api/#get_matrixclientv3sync) API with a `POST` request whose\nbody specifies which rooms the client is interested in and what data\nshould be returned for them.\n\nSynchronises the client's state with the latest state on the server. Clients use this API\nwhen they first log in to get an initial snapshot of the state on the server, and then\ncontinue either calling this API, or calling the `GET`-based [`/v3/sync`](/client-server-api/#get_matrixclientv3sync)\nAPI, to get incremental deltas to the state, and to receive new messages.\n\nUnlike `/v3/sync`, the client specifies the rooms it is interested in as a set of \"lists\"\nand \"subscriptions\", which scale independently of the number of rooms the user is in.\nA room is returned in the response if the user has permission to view the room, the room\nmatches at least one of the rules in the request, and either the room has never been sent\nto the client on this connection or there have been updates to the room since it was\nlast sent.\n\nThe request uses a `pos` token to continue a \"connection\" (a sync loop): the client\nsends the `pos` returned in the previous response. Responses are incremental: omitted\nfields in a room result are unchanged from the previous response, unless the room's\n`initial` field is `true`, in which case the response replaces all earlier data about\nthe room.\n\nA room result is returned when it matches at least one rule (a list or a subscription)\nand either has new data to return or has not previously been sent to the client. The\nnumber of timeline events and the state returned for a room are determined by the \"room\nconfig\" (`timeline_limit` and `required_state`) of the rules that match. If a room matches\nmultiple rules, the room configs are combined into their superset: the maximum\n`timeline_limit` is used, and the `required_state` is the union of the required state\nfields. If the combined room config for a room that was previously returned expands\ncompared to the previous request, the server handles the expansion as follows:\n\n- If `timeline_limit` has increased to `N` and the server has not previously sent down\n  the latest `N` events on the connection, the server SHOULD send down the latest `N`\n  events, even if some of them have previously been sent. The server SHOULD do this\n  immediately rather than waiting for the next update to the room, and MUST set\n  `expanded_timeline` to `true` when it returns events that predate the last time the\n  room was sent to the client.\n- If `required_state` has expanded, the server checks whether the room has any state\n  matching the new but not the old `required_state`, and if so includes that state in\n  the response. The server MAY choose not to send state the client has previously seen.\n\nLists operate against a server-maintained list of rooms for the user, ordered by recent\nactivity, which the server determines (not by `bump_stamp`). The server list contains\nthe rooms the user has joined, been invited to, knocked on, left, or been kicked or\nbanned from. Rooms the user has been banned from but never joined are not included.\nRooms the user has left themselves are only included if the room was previously sent\nto the client on the connection. Rooms the user has been kicked or banned from are\nalways included. A room matches a list if, after filtering the server list by the\nlist's `filters`, the room's index in the filtered list is within the list's `range`\n(which is inclusive and 0-indexed). If `range` is missing, the list is not limited by\nrange.\n\nSubscriptions match against a specified room ID, and cause a room to always be returned\n(if there are updates). The user must have permission to see any information returned:\nrooms are only returned if the user is in the room, is invited or knocked to the room,\nor has historically been in the room. Rooms that do not exist or that the user does\nnot have permission to see are ignored.\n\n`lazy_members` in `required_state` enables lazy-loaded room members in a way similar to\n[lazy-loading room members](/client-server-api/#lazy-loading-room-members) in `/v3/sync`.\nWhen enabled, the server returns the membership events for: all the senders of events in\nthe `timeline`, excluding membership events previously returned; the targets (i.e.\n`state_key`) of all membership events in the `timeline`, excluding membership events\npreviously returned; and all membership updates since the last sync when `limited` is\n`false`. Clients MUST flush any membership cache when `limited` is `true`. Unlike\n`/v3/sync`, the client's own membership event is not necessarily always included.\nMemberships returned due to `lazy_members` are not filtered by `exclude`.\n\nThe `pos` token returned by this endpoint can be used in the `from` parameter of the\n[`/rooms/{roomId}/messages`](/client-server-api/#get_matrixclientv3roomsroomidmessages) and\n[`/rooms/{roomId}/relations/{eventId}`](/client-server-api/#get_matrixclientv1roomsroomidrelationseventid)\nAPIs in the same way as a `next_batch` token from `/v3/sync`.\n\nA server may decide to expire a connection, either to free resources or because it\nthinks it would be faster for the client to start from scratch, by responding with a\n`400` HTTP status and an error code of `M_UNKNOWN_POS`. Servers MUST reject a `pos`\ntoken that was not issued to the requesting user and device with `M_UNKNOWN_POS`.",
+  "operationId": "syncV4",
+  "requestBody": {
+    "content": {
+      "application/json": {
+        "examples": {
+          "request": {
+            "value": {
+              "conn_id": "main",
+              "lists": {
+                "foo-list": {
+                  "filters": {
+                    "is_dm": true
+                  },
+                  "range": [
+                    0,
+                    99
+                  ],
+                  "required_state": {
+                    "include": [
+                      {
+                        "state_key": "",
+                        "type": "m.room.create"
+                      }
+                    ],
+                    "lazy_members": true
+                  },
+                  "timeline_limit": 10
+                }
+              },
+              "room_subscriptions": {
+                "!sub1:bar": {
+                  "required_state": {
+                    "include": [
+                      {}
+                    ]
+                  },
+                  "timeline_limit": 10
+                }
+              }
+            }
+          }
+        },
+        "schema": {
+          "properties": {
+            "conn_id": {
+              "description": "An optional string to identify this connection to the server. Only one\nsliding sync connection is allowed per given `conn_id` (empty or not).\nConnections are scoped to the user and device. Clients can have\nmultiple connections with the server, so long as each connection has\na different `conn_id`.\n\nClients must only have a single active request in-flight at any time\nper connection. If a client needs to send another request before\nreceiving a response to an in-flight request (e.g. for retries or to\nchange parameters) the client MUST cancel the in-flight request (at the\nHTTP level) and MUST NOT process any response it receives for it.\nClients MAY change the request body if they cancel a request and send\na new one with the same `pos`.",
+              "example": "main",
+              "type": "string"
+            },
+            "extensions": {
+              "additionalProperties": {
+                "type": "object"
+              },
+              "description": "A map of extension key to extension config. Different extensions\nhave different configuration formats.",
+              "type": "object"
+            },
+            "lists": {
+              "additionalProperties": {
+                "description": "Configuration of a single sliding window list.",
+                "properties": {
+                  "filters": {
+                    "description": "Filters to apply to a sliding window list.",
+                    "properties": {
+                      "is_dm": {
+                        "description": "Flag which only returns rooms present (or not) in the `m.direct` entry in\naccount data.\n\nIf unset, both DM rooms and non-DM rooms are returned. If false, only\nnon-DM rooms are returned. If true, only DM rooms are returned.",
+                        "type": "boolean"
+                      },
+                      "is_encrypted": {
+                        "description": "Flag which only returns rooms which have an `m.room.encryption` state\nevent.\n\nIf unset, both encrypted and unencrypted rooms are returned. If false,\nonly unencrypted rooms are returned. If true, only encrypted rooms are\nreturned.",
+                        "type": "boolean"
+                      },
+                      "is_invited": {
+                        "description": "Flag which only returns rooms the user is currently invited to.\n\nIf unset, both invited and joined rooms are returned. If false, no invited\nrooms are returned. If true, only invited rooms are returned.",
+                        "type": "boolean"
+                      },
+                      "not_room_types": {
+                        "description": "Same as `room_types` but inverted.\n\nThis can be used to filter out spaces from the room list. If a type is in\nboth `room_types` and `not_room_types`, then `not_room_types` wins and\nthey are not included in the result.",
+                        "items": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "type": "array"
+                      },
+                      "not_tags": {
+                        "description": "Filter the room based on its [room tags](/client-server-api/#room-tagging).\n\nTakes priority over `tags`. For example, a room with tags A and B with\nfilters `tags: [A]` `not_tags: [B]` would NOT be included because\n`not_tags` takes priority over `tags`. This filter is useful so a\nclient's general room list does NOT include the list of favourite rooms\nagain.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "room_types": {
+                        "description": "If specified, only rooms where the `m.room.create` event has a `type`\nmatching one of the strings in this array will be returned.\n\nIf this field is unset, all rooms are returned regardless of type. This\ncan be used to get the initial set of spaces for an account. For rooms\nwhich do not have a room type, use `null` to include them.",
+                        "items": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "type": "array"
+                      },
+                      "spaces": {
+                        "description": "Filter the room based on the space they belong to according to\n`m.space.child` state events.\n\nIf multiple spaces are present, a room can be part of any one of the listed\nspaces (OR'd). The server will inspect the `m.space.child` state events\nfor the joined space room IDs given. Servers MUST NOT navigate subspaces.\nIt is up to the client to give a complete list of spaces to navigate. Only\nrooms directly mentioned as `m.space.child` events in these spaces will be\nreturned. Unknown spaces or spaces the user is not joined to will be\nignored.",
+                        "items": {
+                          "format": "mx-room-id",
+                          "pattern": "^!",
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "tags": {
+                        "description": "Filter the room based on its room tags.\n\nIf multiple tags are present, a room can have any one of the listed tags\n(OR'd).",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "title": "SlidingRoomFilter",
+                    "type": "object"
+                  },
+                  "range": {
+                    "description": "Sliding window range. If this field is missing, the room list is not\nlimited by range (i.e. includes all rooms that match the filter).\nIntegers are *inclusive*, and are 0-indexed. (This is a 2-tuple.)",
+                    "example": [
+                      0,
+                      99
+                    ],
+                    "items": {
+                      "type": "integer"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "required_state": {
+                    "description": "Describes the set of state that the server should return for the room.",
+                    "properties": {
+                      "exclude": {
+                        "description": "The set of state to filter out before returning, if any.",
+                        "items": {
+                          "description": "Matches a set of state events. An element with no fields matches all state.",
+                          "properties": {
+                            "state_key": {
+                              "description": "The event `state_key` to match. If omitted then matches all state keys.\n\nNote: it is possible to match a specific state key, for all event types,\nby specifying `state_key` but leaving `type` unset.",
+                              "type": "string"
+                            },
+                            "type": {
+                              "description": "The event type to match. If omitted then matches all types.",
+                              "type": "string"
+                            }
+                          },
+                          "title": "RequiredStateElement",
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "include": {
+                        "description": "The set of state to return (unless filtered out by `exclude`), if any.\nAn empty object matches all state.",
+                        "items": {
+                          "description": "Matches a set of state events. An element with no fields matches all state.",
+                          "properties": {
+                            "state_key": {
+                              "description": "The event `state_key` to match. If omitted then matches all state keys.\n\nNote: it is possible to match a specific state key, for all event types,\nby specifying `state_key` but leaving `type` unset.",
+                              "type": "string"
+                            },
+                            "type": {
+                              "description": "The event type to match. If omitted then matches all types.",
+                              "type": "string"
+                            }
+                          },
+                          "title": "RequiredStateElement",
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "lazy_members": {
+                        "description": "Whether to enable lazy loaded membership behaviour. Defaults to `false`.",
+                        "type": "boolean"
+                      }
+                    },
+                    "title": "RequiredStateRequest",
+                    "type": "object"
+                  },
+                  "timeline_limit": {
+                    "description": "The maximum number of timeline events to return per response. The server\nmay cap this number.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "timeline_limit",
+                  "required_state"
+                ],
+                "title": "SyncListConfig",
+                "type": "object"
+              },
+              "description": "Sliding window API. A map of list key to list information\n(`SyncListConfig`). The list keys are used by the client to refer to\nthe lists. The list keys must follow the grammar of \"opaque\nidentifiers\".\n\nMax lists: 100. If a request contains more than this the server will\nrespond with a 400 error response with code `M_INVALID_PARAM`.",
+              "type": "object"
+            },
+            "pos": {
+              "description": "Omitted if this is the first request of a connection (initial sync).\nOtherwise, the `pos` token from the previous call to `/sync`.\n\nA `pos` from an older response MUST NOT be used again. Doing so may\neither result in missed data or result in a fatal error response from\nthe server.\n\nThe server cannot assume that a client has received a response until\nit receives a new request with the `pos` token set to the `pos` it\nreturned in the response. The server MUST ensure that any\nper-connection state it tracks correctly handles receiving multiple\nrequests with the latest `pos` token (e.g. the client retries the\nrequest or decides to cancel and resend a request with different\nparameters). Once a server has seen a request with a given `pos`, the\nserver may clean up any per-connection state from before that `pos`.",
+              "example": "s58_224_0_13_10_1_1_16_0_1",
+              "type": "string"
+            },
+            "room_subscriptions": {
+              "additionalProperties": {
+                "description": "Configuration of a subscription to a single room.",
+                "properties": {
+                  "required_state": {
+                    "description": "Describes the set of state that the server should return for the room.",
+                    "properties": {
+                      "exclude": {
+                        "description": "The set of state to filter out before returning, if any.",
+                        "items": {
+                          "description": "Matches a set of state events. An element with no fields matches all state.",
+                          "properties": {
+                            "state_key": {
+                              "description": "The event `state_key` to match. If omitted then matches all state keys.\n\nNote: it is possible to match a specific state key, for all event types,\nby specifying `state_key` but leaving `type` unset.",
+                              "type": "string"
+                            },
+                            "type": {
+                              "description": "The event type to match. If omitted then matches all types.",
+                              "type": "string"
+                            }
+                          },
+                          "title": "RequiredStateElement",
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "include": {
+                        "description": "The set of state to return (unless filtered out by `exclude`), if any.\nAn empty object matches all state.",
+                        "items": {
+                          "description": "Matches a set of state events. An element with no fields matches all state.",
+                          "properties": {
+                            "state_key": {
+                              "description": "The event `state_key` to match. If omitted then matches all state keys.\n\nNote: it is possible to match a specific state key, for all event types,\nby specifying `state_key` but leaving `type` unset.",
+                              "type": "string"
+                            },
+                            "type": {
+                              "description": "The event type to match. If omitted then matches all types.",
+                              "type": "string"
+                            }
+                          },
+                          "title": "RequiredStateElement",
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "lazy_members": {
+                        "description": "Whether to enable lazy loaded membership behaviour. Defaults to `false`.",
+                        "type": "boolean"
+                      }
+                    },
+                    "title": "RequiredStateRequest",
+                    "type": "object"
+                  },
+                  "timeline_limit": {
+                    "description": "The maximum number of timeline events to return per response. Same as\n`timeline_limit` in `SyncListConfig`.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "timeline_limit",
+                  "required_state"
+                ],
+                "title": "RoomSubscription",
+                "type": "object"
+              },
+              "description": "A map of room ID to room subscription information. Used to subscribe\nto a specific room. Sometimes clients know exactly which room they want\nto get information about, e.g. by following a permalink or by\nrefreshing a webapp currently viewing a specific room. The sliding\nwindow API alone is insufficient for this use case because there's no\nway to say \"please track this room explicitly\".\n\nMax subscriptions: 100. If a request contains more than this the\nserver will respond with a 400 error response with code\n`M_INVALID_PARAM`.",
+              "type": "object"
+            },
+            "set_presence": {
+              "description": "Same as in `/v3/sync`: controls whether the client is automatically\nmarked as online by polling this API. If this parameter is omitted\nthen the client is automatically marked as online when it uses this\nAPI. Otherwise if the parameter is set to `offline` then the client\nis not marked as being online when it uses this API. When set to\n`unavailable`, the client is marked as being idle. An unknown value\nwill result in a `400` error response with code `M_INVALID_PARAM`.",
+              "enum": [
+                "offline",
+                "online",
+                "unavailable"
+              ],
+              "example": "offline",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "How long to wait for new events in milliseconds. If omitted (or set\nto `0`) the response is always returned immediately, even if there are\nno changes. Ignored when no `pos` is set.",
+              "example": 30000,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        }
+      }
+    },
+    "required": true
+  },
+  "responses": {
+    "200": {
+      "content": {
+        "application/json": {
+          "examples": {
+            "response": {
+              "value": {
+                "extensions": {},
+                "lists": {
+                  "foo-list": {
+                    "count": 1337
+                  }
+                },
+                "pos": "s58_224_0_13_10_1_1_16_0_1",
+                "rooms": {
+                  "!sub1:bar": {
+                    "avatar": "mxc://example.org/SFHyPlCeYUSFFxlgbQYZmoEoe",
+                    "initial": true,
+                    "invited_count": 1,
+                    "joined_count": 41,
+                    "membership": "join",
+                    "name": "Alice and Bob",
+                    "num_live": 2,
+                    "prev_batch": "t111_222_333",
+                    "required_state": [
+                      {
+                        "content": {},
+                        "event_id": "$143273582443PhrSn:example.org",
+                        "origin_server_ts": 1432735824653,
+                        "sender": "@alice:example.com",
+                        "state_key": "",
+                        "type": "m.room.create"
+                      },
+                      {
+                        "state_key": "",
+                        "type": "m.room.name"
+                      }
+                    ],
+                    "timeline": [
+                      {
+                        "content": {
+                          "body": "B",
+                          "msgtype": "m.text"
+                        },
+                        "event_id": "$143273582443PhrSn:example.org",
+                        "origin_server_ts": 1432735824653,
+                        "sender": "@alice:example.com",
+                        "type": "m.room.message"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "schema": {
+            "properties": {
+              "extensions": {
+                "additionalProperties": {
+                  "type": "object"
+                },
+                "description": "A map of extension key to extension results. Different extensions\nhave different result formats.",
+                "type": "object"
+              },
+              "lists": {
+                "additionalProperties": {
+                  "description": "The result of a single sliding window list.",
+                  "properties": {
+                    "count": {
+                      "description": "The total number of entries in the list, i.e. the number of rooms that\nmatch the `filters` but ignoring the `range`.",
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "count"
+                  ],
+                  "title": "SyncListResult",
+                  "type": "object"
+                },
+                "description": "A map of list key to list results.",
+                "type": "object"
+              },
+              "pos": {
+                "description": "The next position token in the sliding window to request.",
+                "example": "s58_224_0_13_10_1_1_16_0_1",
+                "type": "string"
+              },
+              "rooms": {
+                "additionalProperties": {
+                  "description": "The result for a single room in the sliding sync response.\n\nNot all fields will be returned depending on the user's membership in the\nroom. All fields may be omitted. When `initial` is set to `false` (or is\nabsent) then an omitted field means that the field remains unchanged from\nits previous value. When `initial` is set to `true` then an omitted field\nmeans that the field is not set, e.g. if `initial` is `true` and `name` is\nnot set then the room has no name. Care must be taken by clients to ensure\nthat if they previously saw that the room had a `name`, then it MUST be\ncleared if it receives a room response with `initial: true` and no `name`\nfield.\n\nSome fields are only returned when the user is or has been joined to the\nroom. Invited, knocked and previously rejected rooms instead return\n`stripped_state`, the [stripped state](/client-server-api/#stripped-state)\nof the room.",
+                  "properties": {
+                    "avatar": {
+                      "description": "Room avatar URL. `null` if avatar has been removed.",
+                      "example": "mxc://example.org/SEsfnsuifSDFSSEF",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "bump_stamp": {
+                      "description": "An integer that can be used to sort rooms based on the last \"proper\"\nactivity in the room. Greater means more recent.\n\n\"Proper\" activity is defined as an event being received of one of the\nfollowing types: `m.room.create`, `m.room.message`, `m.room.encrypted`,\n`m.sticker`, `m.call.invite`, `m.poll.start`, `m.beacon_info`. For rooms\nthat the user is not currently joined to, this instead represents when\nthe relevant membership happened, e.g. when the user left the room.\n\nThe exact value of `bump_stamp` is opaque to the client; a server may use\ne.g. an auto-incrementing integer, a timestamp, etc. The `bump_stamp` may\ndecrease in subsequent responses, if e.g. an event was redacted/removed\n(or purged in cases of retention policies). Multiple rooms MAY have the\nsame `bump_stamp`, though servers SHOULD aim for this to be rare and\nindicate that rooms had recent activity at the same time. It is up to\nthe client to decide on an appropriate tie break. The non-uniqueness is\nto allow servers to use timestamps, where there is no *guarantee* that\nevents aren't processed at the same timestamp.\n\nIf omitted, the `bump_stamp` has not changed.",
+                      "example": 1735000000000,
+                      "type": "integer"
+                    },
+                    "expanded_timeline": {
+                      "description": "Flag which is set if the server is returning more historic events due to\nthe client's `timeline_limit` having increased since the room was last\nsent to the client. In this case the server returns the latest\n`timeline_limit` events, even if some of them have previously been sent.",
+                      "type": "boolean"
+                    },
+                    "heroes": {
+                      "description": "A truncated list of users in the room that can be used to calculate the\nroom name. Will first include joined users, then invited users, and then\nfinally left users: the same users as the `m.heroes` section in the\n[`/v3/sync` specification](/client-server-api/#get_matrixclientv3sync_response-200_roomsummary).\n\nWhen using lazy-loaded membership filter, the membership events of the\nheroes may or may not also appear in the `required_state` field.\n\nHeroes are only included if the room name is not set.",
+                      "items": {
+                        "description": "A hero of a room, used to calculate the room name.",
+                        "properties": {
+                          "avatar_url": {
+                            "description": "The avatar URL of the user from the membership event, if set.",
+                            "type": "string"
+                          },
+                          "displayname": {
+                            "description": "The display name of the user from the membership event, if set.",
+                            "type": "string"
+                          },
+                          "user_id": {
+                            "description": "The user ID of the hero.",
+                            "format": "mx-user-id",
+                            "pattern": "^@",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "user_id"
+                        ],
+                        "title": "Hero",
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "initial": {
+                      "description": "Flag which is set when this is the first time the server is sending this\ndata on this connection, or if the client should replace all room data\nwith what is returned. Clients can use this flag to replace or update\ntheir local state. The absence of this flag means `false`.",
+                      "type": "boolean"
+                    },
+                    "invited_count": {
+                      "description": "The number of users with membership of `invite`. (Same as `/v3/sync`\n`m.invited_member_count`.)",
+                      "type": "integer"
+                    },
+                    "is_dm": {
+                      "description": "Flag to specify whether the room is a direct-message room (according to\naccount data). If absent in an initial sync the room is not a DM room.\nMust be included in an incremental sync if the DM state changes.",
+                      "type": "boolean"
+                    },
+                    "joined_count": {
+                      "description": "The number of users with membership of `join`, including the client's own\nuser ID. (Same as `/v3/sync` `m.joined_member_count`.)",
+                      "type": "integer"
+                    },
+                    "limited": {
+                      "description": "True if there are more events since the previous sync than were included\nin the `timeline` field, or that the client should paginate to fetch more\nevents.\n\nNote that the server may return fewer than the requested number of\nevents and still set `limited` to true, e.g. because there is a gap in\nthe history the server has for the room.\n\nAbsence means `false`.",
+                      "type": "boolean"
+                    },
+                    "lists": {
+                      "description": "The name of the lists that match this room. The field is omitted if it\ndoesn't match any list and is included only due to a subscription.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "membership": {
+                      "description": "The current membership of the user, or omitted if the user does not\nhave a membership event in the room (for peeking).",
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "Room name. `null` if room name has been removed, c.f.\n[`m.room.name`](/client-server-api/#mroomname).",
+                      "example": "Alice and Bob",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "num_live": {
+                      "description": "The number of timeline events which have \"just occurred\" and are not\nhistorical, i.e. that have happened since the previous sync request. The\nlast `N` events are 'live' and should be treated as such.\n\nThis is mostly useful to e.g. determine whether a given `@mention` event\nshould make a noise or not. Clients cannot rely solely on the absence of\n`initial: true` to determine live events because if a room not in the\nsliding window bumps into the window because of an `@mention` it will\nhave `initial: true` yet contain a single live event (with potentially\nother old events in the timeline).",
+                      "type": "integer"
+                    },
+                    "prev_batch": {
+                      "description": "A token that can be passed as a `from` parameter to the\n[`/rooms/{roomId}/messages`(/client-server-api/#get_matrixclientv3roomsroomidmessages)\nAPI to retrieve earlier messages.",
+                      "type": "string"
+                    },
+                    "required_state": {
+                      "description": "Changes in the current state of the room.\n\nTo handle state being deleted, the list may include a `StateStub` type\n(c.f. schema below) that only has `type` and `state_key` fields. The\npresence or absence of `content` field can be used to differentiate\nbetween the two cases.",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "description": "The format used for events when they are returned from\nAPI endpoints such as `/sync`, where the `room_id` is implied elsewhere\nin the response.",
+                            "properties": {
+                              "content": {
+                                "description": "The body of this event, as created by the client which sent it.",
+                                "example": {
+                                  "membership": "join"
+                                },
+                                "type": "object"
+                              },
+                              "event_id": {
+                                "description": "The globally unique identifier for this event.",
+                                "example": "$26RqwJMLw-yds1GAH_QxjHRC1Da9oasK0e5VLnck_45",
+                                "format": "mx-event-id",
+                                "pattern": "^\\$",
+                                "type": "string"
+                              },
+                              "origin_server_ts": {
+                                "description": "Timestamp (in milliseconds since the unix epoch) on originating homeserver\nwhen this event was sent.",
+                                "example": 1632489532305,
+                                "format": "int64",
+                                "type": "integer"
+                              },
+                              "sender": {
+                                "description": "Contains the fully-qualified ID of the user who sent this event.",
+                                "example": "@example:example.org",
+                                "format": "mx-user-id",
+                                "pattern": "^@",
+                                "type": "string"
+                              },
+                              "state_key": {
+                                "description": "Present if, and only if, this event is a *state* event. The key making\nthis piece of state unique in the room. Note that it is often an empty\nstring.\n\nState keys starting with an `@` are reserved for referencing user IDs, such\nas room members. With the exception of a few events, state events set with a\ngiven user's ID as the state key MUST only be set by that user.",
+                                "example": "@user:example.org",
+                                "type": "string"
+                              },
+                              "sticky": {
+                                "description": "Extra information to mark the event as a [sticky event](/client-server-api/#sticky-events).\n\nSHOULD NOT be present unless the event was sent as a [sticky event](/client-server-api/#sticky-events).",
+                                "properties": {
+                                  "duration_ms": {
+                                    "description": "If this property is present and the value is positive, the event was sent as\na [sticky event](/client-server-api/#sticky-events). The value is the total\nsticky duration in milliseconds requested by the sender.\n\nNote that this property is present even if the event's stickiness has already\nexpired. Whether the event is still sticky, and for how long, is indicated\nby `sticky_duration_remaining_ms` in `unsigned`.",
+                                    "example": 600000,
+                                    "format": "int64",
+                                    "type": "integer"
+                                  }
+                                },
+                                "title": "StickyData",
+                                "type": "object",
+                                "x-addedInMatrixVersion": "1.20"
+                              },
+                              "type": {
+                                "description": "The type of the event.",
+                                "example": "m.room.member",
+                                "type": "string"
+                              },
+                              "unsigned": {
+                                "description": "Contains optional extra information about the event.",
+                                "properties": {
+                                  "age": {
+                                    "description": "The time in milliseconds that has elapsed since the event was sent. This field is generated by the local homeserver, and may be incorrect if the local time on at least one of the two servers is out of sync, which can cause the age to either be negative or greater than it actually is.",
+                                    "example": 1567437,
+                                    "format": "int64",
+                                    "type": "integer"
+                                  },
+                                  "delay_id": {
+                                    "description": "If the event resulted from sending a [delayed event](/client-server-api/#delayed-events)\nand the client being given the event is authenticated as the event's sender,\nthe identifier of the associated delayed event. Otherwise, absent.\n",
+                                    "type": "string",
+                                    "x-addedInMatrixVersion": "1.20"
+                                  },
+                                  "membership": {
+                                    "description": "The room membership of the user making the request, at the time of the event.\n\nThis property is the value of the `membership` property of the\nrequesting user's [`m.room.member`](/client-server-api#mroommember)\nstate at the point of the event, including any changes caused by the\nevent. If the user had yet to join the room at the time of the event\n(i.e, they have no `m.room.member` state), this property is set to\n`leave`.\n\nHomeservers SHOULD populate this property\nwherever practical, but they MAY omit it if necessary (for example,\nif calculating the value is expensive, servers might choose to only\nimplement it in encrypted rooms). The property is *not* normally populated\nin events pushed to application services via the application service transaction API\n(where there is no clear definition of \"requesting user\").\n",
+                                    "example": "join",
+                                    "type": "string",
+                                    "x-addedInMatrixVersion": "1.11"
+                                  },
+                                  "prev_content": {
+                                    "description": "The `content` of the previous state event that was replaced by this event.\nThis field is generated by the local homeserver, and is only returned if\nthe event is a state event, and the client has permission to see the\nprevious event.\n",
+                                    "title": "EventContent",
+                                    "type": "object",
+                                    "x-changedInMatrixVersion": {
+                                      "1.2": "Previously, this field was specified at the top level of returned\nevents rather than in `unsigned` (with the exception of the [`GET\n.../notifications`](/client-server-api/#get_matrixclientv3notifications)\nendpoint), though in practice no known server implementations honoured\nthis.\n"
+                                    }
+                                  },
+                                  "prev_sender": {
+                                    "description": "The user ID of the sender of the previous state event that was replaced\nby this event. This field is generated by the local homeserver, and is\nonly returned if the event is a state event.\nUnlike `prev_content`, this field is included regardless of history visibility.\n",
+                                    "format": "mx-user-id",
+                                    "pattern": "^@",
+                                    "type": "string",
+                                    "x-addedInMatrixVersion": "1.20"
+                                  },
+                                  "redacted_because": {
+                                    "description": "The event that redacted this event, if any.",
+                                    "example": {
+                                      "content": {
+                                        "reason": "spam"
+                                      },
+                                      "event_id": "$Nhl3rsgHMjk-DjMJANawr9HHAhLg4GcoTYrSiYYGqEE",
+                                      "origin_server_ts": 1632491098485,
+                                      "redacts": "$26RqwJMLw-yds1GAH_QxjHRC1Da9oasK0e5VLnck_45",
+                                      "sender": "@moderator:example.org",
+                                      "type": "m.room.redaction",
+                                      "unsigned": {
+                                        "age": 1257,
+                                        "membership": "leave"
+                                      }
+                                    },
+                                    "title": "ClientEventWithoutRoomID",
+                                    "type": "object"
+                                  },
+                                  "replaces_state": {
+                                    "description": "The event ID of the state event replaced by this event. This field is generated\nby the local homeserver, and is only returned if the event is a state event.\nUnlike `prev_content`, this field is included regardless of history visibility.\n",
+                                    "format": "mx-event-id",
+                                    "pattern": "^\\$",
+                                    "type": "string",
+                                    "x-addedInMatrixVersion": "1.19"
+                                  },
+                                  "sticky_duration_remaining_ms": {
+                                    "description": "If the event is an unexpired [sticky event](/client-server-api/#sticky-events),\nthe number of milliseconds remaining until the stickiness expires. Otherwise,\nabsent. This field is generated by the local homeserver.\n\nIf set, the value MUST be positive and at most 3600000 (1 hour).\n",
+                                    "example": 258113,
+                                    "format": "int64",
+                                    "maximum": 3600000,
+                                    "minimum": 1,
+                                    "type": "integer",
+                                    "x-addedInMatrixVersion": "1.20"
+                                  },
+                                  "transaction_id": {
+                                    "description": "The client-supplied [transaction ID](/client-server-api/#transaction-identifiers), for example, provided via\n`PUT /_matrix/client/v3/rooms/{roomId}/send/{eventType}/{txnId}`,\nif the client being given the event is the same one which sent it.\n\nSHOULD be absent when the event resulted from sending a [delayed event](/client-server-api/#delayed-events).\n",
+                                    "type": "string",
+                                    "x-changedInMatrixVersion": {
+                                      "1.20": "Events resulting from delayed events should not include this property.\n"
+                                    }
+                                  }
+                                },
+                                "title": "UnsignedData",
+                                "type": "object"
+                              }
+                            },
+                            "required": [
+                              "event_id",
+                              "type",
+                              "sender",
+                              "origin_server_ts",
+                              "content"
+                            ],
+                            "title": "ClientEventWithoutRoomID",
+                            "type": "object"
+                          },
+                          {
+                            "description": "Used in `required_state` to indicate that a piece of state has been deleted.",
+                            "properties": {
+                              "state_key": {
+                                "description": "The `state_key` of the state entry that was deleted.",
+                                "type": "string"
+                              },
+                              "type": {
+                                "description": "The `type` of the state entry that was deleted.",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "state_key"
+                            ],
+                            "title": "StateStub",
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    "stripped_state": {
+                      "description": "Stripped state events (for rooms where the user is invited, has knocked,\nor has rejected an invite). Same as `rooms.invite.$room_id.invite_state`\nfor invites in `/v3/sync`. Required when the user is not joined to the\nroom.",
+                      "items": {
+                        "$schema": "https://json-schema.org/draft/2020-12/schema",
+                        "description": "A stripped down state event, with only the `type`, `state_key`,\n`sender`, and `content` keys.",
+                        "properties": {
+                          "content": {
+                            "description": "The `content` for the event.",
+                            "title": "EventContent",
+                            "type": "object"
+                          },
+                          "sender": {
+                            "description": "The `sender` for the event.",
+                            "format": "mx-user-id",
+                            "pattern": "^@",
+                            "type": "string"
+                          },
+                          "state_key": {
+                            "description": "The `state_key` for the event.",
+                            "type": "string"
+                          },
+                          "type": {
+                            "description": "The `type` for the event.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "state_key",
+                          "content",
+                          "sender"
+                        ],
+                        "title": "StrippedStateEvent",
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "timeline": {
+                      "description": "The latest events in the room. May not include all events if e.g. there\nwere more events than the configured `timeline_limit`, c.f. the `limited`\nfield.\n\nIf `limited` is true then bundled aggregations are included for the\nevents, as per `/v3/sync`.\n\nThe last event in the list is the most recent.",
+                      "items": {
+                        "description": "The format used for events when they are returned from\nAPI endpoints such as `/sync`, where the `room_id` is implied elsewhere\nin the response.",
+                        "properties": {
+                          "content": {
+                            "description": "The body of this event, as created by the client which sent it.",
+                            "example": {
+                              "membership": "join"
+                            },
+                            "type": "object"
+                          },
+                          "event_id": {
+                            "description": "The globally unique identifier for this event.",
+                            "example": "$26RqwJMLw-yds1GAH_QxjHRC1Da9oasK0e5VLnck_45",
+                            "format": "mx-event-id",
+                            "pattern": "^\\$",
+                            "type": "string"
+                          },
+                          "origin_server_ts": {
+                            "description": "Timestamp (in milliseconds since the unix epoch) on originating homeserver\nwhen this event was sent.",
+                            "example": 1632489532305,
+                            "format": "int64",
+                            "type": "integer"
+                          },
+                          "sender": {
+                            "description": "Contains the fully-qualified ID of the user who sent this event.",
+                            "example": "@example:example.org",
+                            "format": "mx-user-id",
+                            "pattern": "^@",
+                            "type": "string"
+                          },
+                          "state_key": {
+                            "description": "Present if, and only if, this event is a *state* event. The key making\nthis piece of state unique in the room. Note that it is often an empty\nstring.\n\nState keys starting with an `@` are reserved for referencing user IDs, such\nas room members. With the exception of a few events, state events set with a\ngiven user's ID as the state key MUST only be set by that user.",
+                            "example": "@user:example.org",
+                            "type": "string"
+                          },
+                          "sticky": {
+                            "description": "Extra information to mark the event as a [sticky event](/client-server-api/#sticky-events).\n\nSHOULD NOT be present unless the event was sent as a [sticky event](/client-server-api/#sticky-events).",
+                            "properties": {
+                              "duration_ms": {
+                                "description": "If this property is present and the value is positive, the event was sent as\na [sticky event](/client-server-api/#sticky-events). The value is the total\nsticky duration in milliseconds requested by the sender.\n\nNote that this property is present even if the event's stickiness has already\nexpired. Whether the event is still sticky, and for how long, is indicated\nby `sticky_duration_remaining_ms` in `unsigned`.",
+                                "example": 600000,
+                                "format": "int64",
+                                "type": "integer"
+                              }
+                            },
+                            "title": "StickyData",
+                            "type": "object",
+                            "x-addedInMatrixVersion": "1.20"
+                          },
+                          "type": {
+                            "description": "The type of the event.",
+                            "example": "m.room.member",
+                            "type": "string"
+                          },
+                          "unsigned": {
+                            "description": "Contains optional extra information about the event.",
+                            "properties": {
+                              "age": {
+                                "description": "The time in milliseconds that has elapsed since the event was sent. This field is generated by the local homeserver, and may be incorrect if the local time on at least one of the two servers is out of sync, which can cause the age to either be negative or greater than it actually is.",
+                                "example": 1567437,
+                                "format": "int64",
+                                "type": "integer"
+                              },
+                              "delay_id": {
+                                "description": "If the event resulted from sending a [delayed event](/client-server-api/#delayed-events)\nand the client being given the event is authenticated as the event's sender,\nthe identifier of the associated delayed event. Otherwise, absent.\n",
+                                "type": "string",
+                                "x-addedInMatrixVersion": "1.20"
+                              },
+                              "membership": {
+                                "description": "The room membership of the user making the request, at the time of the event.\n\nThis property is the value of the `membership` property of the\nrequesting user's [`m.room.member`](/client-server-api#mroommember)\nstate at the point of the event, including any changes caused by the\nevent. If the user had yet to join the room at the time of the event\n(i.e, they have no `m.room.member` state), this property is set to\n`leave`.\n\nHomeservers SHOULD populate this property\nwherever practical, but they MAY omit it if necessary (for example,\nif calculating the value is expensive, servers might choose to only\nimplement it in encrypted rooms). The property is *not* normally populated\nin events pushed to application services via the application service transaction API\n(where there is no clear definition of \"requesting user\").\n",
+                                "example": "join",
+                                "type": "string",
+                                "x-addedInMatrixVersion": "1.11"
+                              },
+                              "prev_content": {
+                                "description": "The `content` of the previous state event that was replaced by this event.\nThis field is generated by the local homeserver, and is only returned if\nthe event is a state event, and the client has permission to see the\nprevious event.\n",
+                                "title": "EventContent",
+                                "type": "object",
+                                "x-changedInMatrixVersion": {
+                                  "1.2": "Previously, this field was specified at the top level of returned\nevents rather than in `unsigned` (with the exception of the [`GET\n.../notifications`](/client-server-api/#get_matrixclientv3notifications)\nendpoint), though in practice no known server implementations honoured\nthis.\n"
+                                }
+                              },
+                              "prev_sender": {
+                                "description": "The user ID of the sender of the previous state event that was replaced\nby this event. This field is generated by the local homeserver, and is\nonly returned if the event is a state event.\nUnlike `prev_content`, this field is included regardless of history visibility.\n",
+                                "format": "mx-user-id",
+                                "pattern": "^@",
+                                "type": "string",
+                                "x-addedInMatrixVersion": "1.20"
+                              },
+                              "redacted_because": {
+                                "description": "The event that redacted this event, if any.",
+                                "example": {
+                                  "content": {
+                                    "reason": "spam"
+                                  },
+                                  "event_id": "$Nhl3rsgHMjk-DjMJANawr9HHAhLg4GcoTYrSiYYGqEE",
+                                  "origin_server_ts": 1632491098485,
+                                  "redacts": "$26RqwJMLw-yds1GAH_QxjHRC1Da9oasK0e5VLnck_45",
+                                  "sender": "@moderator:example.org",
+                                  "type": "m.room.redaction",
+                                  "unsigned": {
+                                    "age": 1257,
+                                    "membership": "leave"
+                                  }
+                                },
+                                "title": "ClientEventWithoutRoomID",
+                                "type": "object"
+                              },
+                              "replaces_state": {
+                                "description": "The event ID of the state event replaced by this event. This field is generated\nby the local homeserver, and is only returned if the event is a state event.\nUnlike `prev_content`, this field is included regardless of history visibility.\n",
+                                "format": "mx-event-id",
+                                "pattern": "^\\$",
+                                "type": "string",
+                                "x-addedInMatrixVersion": "1.19"
+                              },
+                              "sticky_duration_remaining_ms": {
+                                "description": "If the event is an unexpired [sticky event](/client-server-api/#sticky-events),\nthe number of milliseconds remaining until the stickiness expires. Otherwise,\nabsent. This field is generated by the local homeserver.\n\nIf set, the value MUST be positive and at most 3600000 (1 hour).\n",
+                                "example": 258113,
+                                "format": "int64",
+                                "maximum": 3600000,
+                                "minimum": 1,
+                                "type": "integer",
+                                "x-addedInMatrixVersion": "1.20"
+                              },
+                              "transaction_id": {
+                                "description": "The client-supplied [transaction ID](/client-server-api/#transaction-identifiers), for example, provided via\n`PUT /_matrix/client/v3/rooms/{roomId}/send/{eventType}/{txnId}`,\nif the client being given the event is the same one which sent it.\n\nSHOULD be absent when the event resulted from sending a [delayed event](/client-server-api/#delayed-events).\n",
+                                "type": "string",
+                                "x-changedInMatrixVersion": {
+                                  "1.20": "Events resulting from delayed events should not include this property.\n"
+                                }
+                              }
+                            },
+                            "title": "UnsignedData",
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "event_id",
+                          "type",
+                          "sender",
+                          "origin_server_ts",
+                          "content"
+                        ],
+                        "title": "ClientEventWithoutRoomID",
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "title": "RoomResult",
+                  "type": "object"
+                },
+                "description": "A map of room ID to room results.",
+                "type": "object"
+              }
+            },
+            "required": [
+              "pos"
+            ],
+            "type": "object"
+          }
+        }
+      },
+      "description": "The initial snapshot or delta for the client to use to update their\nstate.\n\nWhere the client requested no data other than the position token (for\nexample, a request with a single list with an empty `range`), the server\nMAY respond with an empty `200` response with a `Location` header\ninstead of a JSON body, to reduce bandwidth.",
+      "headers": {
+        "Location": {
+          "description": "Present when the server returns an empty `200` response instead of\na JSON body. The URL to which the client should retry the request.",
+          "schema": {
+            "format": "uri",
+            "type": "string"
+          }
+        }
+      }
+    },
+    "400": {
+      "content": {
+        "application/json": {
+          "examples": {
+            "response": {
+              "value": {
+                "errcode": "M_UNKNOWN_POS",
+                "error": "The pos token is not known to the server."
+              }
+            }
+          },
+          "schema": {
+            "description": "A Matrix-level Error",
+            "properties": {
+              "errcode": {
+                "description": "An error code.",
+                "example": "M_UNKNOWN",
+                "type": "string"
+              },
+              "error": {
+                "description": "A human-readable error message.",
+                "example": "An unknown error occurred",
+                "type": "string"
+              }
+            },
+            "required": [
+              "errcode"
+            ],
+            "title": "Error",
+            "type": "object"
+          }
+        }
+      },
+      "description": "The request was invalid in some way, or the server decided to expire the\nconnection. A meaningful `errcode` and description error text will be\nreturned.\n\nSome example error codes include:\n\n* `M_INVALID_PARAM`: e.g. a `set_presence` value that is not recognised,\n  or more than 100 lists or subscriptions.\n* `M_UNKNOWN_POS`: the `pos` token is not known to the server, has expired,\n  or was not issued to the requesting user and device."
+    }
+  },
+  "security": [
+    {
+      "accessTokenBearer": []
+    }
+  ],
+  "summary": "Synchronise the client's state and receive new messages, with a sliding window of rooms.",
+  "tags": [
+    "Room participation"
+  ]
+}'''
