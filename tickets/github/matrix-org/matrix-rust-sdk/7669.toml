@@ -1,0 +1,44 @@
+repository = "matrix-org/matrix-rust-sdk"
+number = 7669
+title = "FFI: SAS verification times out if both devices send `m.key.verification.start` at the same time"
+url = "https://github.com/matrix-org/matrix-rust-sdk/issues/7669"
+state = "open"
+labels = [
+    "A-Encryption",
+    "bindings",
+]
+author = "hughns"
+created_at = "2026-12-30T14:39:33Z"
+updated_at = "2026-12-30T14:46:46Z"
+body = """
+When two devices both send `m.key.verification.start` for the same SAS request, the device whose start loses the tie-break can end up confirming its own discarded SAS instead of the winning one, so it never sends its MAC and verification times out.
+
+## Steps to reproduce
+
+This is a race, so it may take several attempts.
+
+1. Use two devices (A and B) on the same account, both running a client built on `matrix-sdk-ffi` that calls `SessionVerificationController::start_sas_verification()` as soon as the verification request is accepted (e.g. Element X). Device A is the one whose device ID sorts lower, and device B is the other.
+2. Request verification from one device and accept it on the other. Either device can be the requester.
+3. Both clients call `start_sas_verification()`, so both send `m.key.verification.start`. A's start must reach B while B's own start `/sendToDevice` request is still in flight (this is the race part).
+4. When the emoji appear, call `approve_verification()` on both devices (i.e. "They match").
+
+
+## Expected outcome
+
+A's start wins because its device ID is lower. B switches to A's SAS, confirms it and sends its MAC. Verification is successful.
+
+## Actual outcome
+
+B shows the emoji for A's SAS, but `approve_verification()` confirms B's own discarded SAS. B sends no `m.key.verification.mac`, and A cancels with `m.timeout` after about 60 seconds.
+
+## Reproduction as failing unit test
+
+[Two tests](https://github.com/Alchembot/matrix-rust-sdk/commit/e45e5a9a33c2d60244ae4a6545f37b8cb2773743) (written with the help of AI) reproduce this without relying on timing. They use `MatrixMockServer`, with device A as `AAAAAAAAAA` and device B as `BBBBBBBBBB`. B uses `SessionVerificationController`, and A uses the SDK directly. B accepts the request in one test and sends it in the other (step 2).
+
+To force the race in step 3, each test holds B's `start_sas_verification()` call while its start is in flight, delivers A's start, then lets the call return. A then confirms and B calls `approve_verification()` (step 4). The test asserts that A reaches `Done`, which fails without a fix."""
+
+[mentions]
+events = [
+    "m.key.verification.mac",
+    "m.key.verification.start",
+]
