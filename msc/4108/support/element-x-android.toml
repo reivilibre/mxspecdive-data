@@ -1,26 +1,27 @@
 implementation = "element-x-android"
-commit = "f5c4cf9245f0a0ad7071a3057ec65f7504e4b2eb"
-version = "v26.12.3-8-gf5c4cf9245"
-status = "full"
+commit = "4c1c9840d460bf7494647e61592cde2a12b406f3"
+version = "v26.12.3-130-g4c1c9840d4"
+status = "partial"
 unstable_only = true
-summary = "Element X Android implements MSC4108 through the Matrix Rust SDK's grant login QR code handlers: the new device scans the QR code and runs the device authorization grant, and the existing device either displays its QR code (mobile) or scans the new device's QR code (desktop). The feature is gated behind the experimental, off-by-default QrCodeLogin feature flag, and the app layer around the SDK's existing-device steps is still incomplete: it confirms m.login.protocol_accepted only on resume, never sends m.unable_to_open_verification_uri or m.user_cancelled, and the app-side check-code validate() is stubbed out without calling the SDK."
+summary = "Element X Android implements MSC4108 through the Matrix Rust SDK, gated behind the experimental, off-by-default QrCodeLogin feature flag, and the app layer around the SDK's existing-device steps is still incomplete. It also cannot handle an m.login.protocols message that offers no supported protocol: the failure is mislabelled as 'engine not supported' on the existing device and as 'expired' on the new device."
 divergences = [
     "msc4108-new-device-cancel-no-messages",
     "msc4108-new-device-check-code-not-validated",
     "msc4108-protocol-accepted-delayed-until-resume",
     "msc4108-unable-to-open-uri-not-sent",
+    "msc4108-unexpected-message-handling-missing",
     "msc4108-user-cancelled-not-sent",
 ]
 
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-20T10:49:53Z"
+generated_at = "2026-12-31T10:55:25Z"
 
 [provenance.inputs]
-code = "f5c4cf9245f0a0ad7071a3057ec65f7504e4b2eb"
+code = "4c1c9840d460bf7494647e61592cde2a12b406f3"
 model = "deepseek-v4.1-flash"
-msc_text = "sha256:29f97879d9608ad5e58efcf4056b6d913ad9420d40823ea099ba09d1a286b852"
+msc_text = "sha256:3bbac383c89b7a8bdc53edeaa815058681329175fe2cf69aa1304b00f7a1ca4b"
 overlay = "sha256:e49142b120f4dfbb92d8fc421a67aad2f9e31f363563aa5956e0bd8ac718e13f"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
 
@@ -41,8 +42,8 @@ note = "onResume sends the continuation message (m.login.protocol_accepted) on b
 
 [[evidence]]
 path = "features/linknewdevice/impl/src/main/kotlin/io/element/android/features/linknewdevice/impl/LinkNewDeviceFlowNode.kt"
-line = 226
-note = "Existing-device errors from the SDK are mapped to error screens (Expired, Cancelled, Mismatch2Digits, ProtocolNotSupported, etc.)."
+line = 228
+note = "Existing-device errors from the SDK are mapped to error screens (InvalidCheckCode -> Mismatch2Digits, UnsupportedProtocol -> ProtocolNotSupported, Cancelled, ConnectionInsecure, Expired/NotFound/DeviceNotFound -> Expired, etc.)."
 
 [[evidence]]
 path = "features/linknewdevice/impl/src/main/kotlin/io/element/android/features/linknewdevice/impl/LinkNewDeviceFlowNode.kt"
@@ -66,8 +67,13 @@ note = "The scanning device displays the user_code (WaitingForToken) to be confi
 
 [[evidence]]
 path = "features/login/impl/src/main/kotlin/io/element/android/features/login/impl/qrcode/QrCodeLoginFlowNode.kt"
-line = 113
-note = "Scan-side failures are mapped to specific error screens: Cancelled, Expired/NotFound, Declined, ConnectionInsecure, LinkingNotSupported, with a generic fallback."
+line = 114
+note = "Scan-side failures are mapped to specific error screens (Cancelled, Declined, ConnectionInsecure, LinkingNotSupported -> ProtocolNotSupported, Expired/NotFound -> Expired, with a generic fallback)."
+
+[[evidence]]
+path = "features/login/impl/src/main/kotlin/io/element/android/features/login/impl/screens/qrcode/intro/QrCodeIntroView.kt"
+line = 72
+note = "The new device's intro screen shows numbered instructions before allowing the user to scan."
 
 [[evidence]]
 path = "features/preferences/impl/src/main/kotlin/io/element/android/features/preferences/impl/account/PreferencesAccountPresenter.kt"
@@ -80,29 +86,44 @@ line = 92
 note = "QR code login is behind the QrCodeLogin feature flag, which defaults to false."
 
 [[evidence]]
+path = "libraries/matrix/api/src/main/kotlin/io/element/android/libraries/matrix/api/linknewdevice/ErrorType.kt"
+line = 24
+note = "The existing-device error model has no case for an unsupported protocol or an expired authorization."
+
+[[evidence]]
 path = "libraries/matrix/impl/src/main/kotlin/io/element/android/libraries/matrix/impl/RustMatrixClient.kt"
-line = 992
+line = 990
 note = "canLinkNewDevice asks the Rust SDK whether QR-code login is supported for the session."
 
 [[evidence]]
 path = "libraries/matrix/impl/src/main/kotlin/io/element/android/libraries/matrix/impl/RustMatrixClient.kt"
-line = 998
-note = "The existing-device side creates the SDK's GrantLoginWithQrCodeHandler (newGrantLoginWithQrCodeHandler) for the mobile link handler."
+line = 996
+note = "The existing-device side creates the SDK's GrantLoginWithQrCodeHandler for the mobile link handler."
 
 [[evidence]]
 path = "libraries/matrix/impl/src/main/kotlin/io/element/android/libraries/matrix/impl/RustMatrixClient.kt"
-line = 1009
-note = "The desktop link handler uses the same SDK handler, driven by scan() with the scanned QR code."
+line = 1007
+note = "The desktop link handler wraps the same SDK handler, driven by scanning the new device's QR code."
 
 [[evidence]]
 path = "libraries/matrix/impl/src/main/kotlin/io/element/android/libraries/matrix/impl/auth/RustMatrixAuthenticationService.kt"
-line = 371
+line = 352
 note = "The new-device sign-in drives the SDK's newLoginWithQrCodeHandler().scan(...) and maps its progress to QrCodeLoginStep."
 
 [[evidence]]
 path = "libraries/matrix/impl/src/main/kotlin/io/element/android/libraries/matrix/impl/auth/RustMatrixAuthenticationService.kt"
 line = 480
-note = "The login client is built from the QR code's 2025 base_url, falling back to the 2024 serverName (which the SDK's 2025 message flow then overrides with base_url from m.login.protocols)."
+note = "The login client is built from the QR code's 2025 base_url, falling back to the 2024 serverName."
+
+[[evidence]]
+path = "libraries/matrix/impl/src/main/kotlin/io/element/android/libraries/matrix/impl/auth/RustMatrixAuthenticationService.kt"
+line = 503
+note = "The client for the QR login is built with the base_url or server name from the QR code; the SDK's 2025 message flow then overrides it with the base_url from m.login.protocols."
+
+[[evidence]]
+path = "libraries/matrix/impl/src/main/kotlin/io/element/android/libraries/matrix/impl/auth/qrlogin/QrErrorMapper.kt"
+line = 36
+note = "SDK error mapping treats expired_token, access_denied and an unsupported protocol as distinct QrLoginException cases."
 
 [[evidence]]
 path = "libraries/matrix/impl/src/main/kotlin/io/element/android/libraries/matrix/impl/linknewdevice/RustCheckCodeSender.kt"
