@@ -1,24 +1,61 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:bd40c1c8c6a7764388c68f57c92813ce42d602e1213e50424622c3306f1d2299"
+patch_hash = "sha256:f0a5354160e782d8261d3b0f90d22ef0083471c9439d260b09a8beb28a71ed85"
 alias = []
 notes = [
-    "MSC4108 builds on MSC4388 (the secure out-of-band channel and insecurely authenticated rendezvous session) for all message transport. MSC4388 is not yet in /work/spec, so the transport operations (SecureSend/SecureReceive) and rendezvous session endpoints cannot be expressed here; only MSC4108's own message definitions are converted.",
-    "The proposal defines no unstable prefix of its own: it states that it relies on the unstable names from MSC4388. No `[[unstable]]` entries are therefore emitted.",
-    "The login protocols and reasons follow the Common Namespaced Identifier Grammar; because future values can be added by other MSCs, the new `protocol`, `protocols` and `reason` fields are single string types documented with a list of defined values rather than strict enums.",
-    "The `m.login.protocol` message's `verification_uri` is required only where `protocol` is `m.device_authorization_grant`; this is expressed with a JSON Schema `if/then` in the event schema rather than as a plain `required` entry.",
-    "The MSC's security recommendations (gating QR login behind extra protection, additional authentication factors, new-device login notifications, protocols for opening only certain URI schemes, warnings before scanning QR codes from untrusted sources, the `whoami` check, the existing device's check that the `device_id` does not yet exist then exists, and the single-request device-keys + cross-signing-signature upload) are established behaviour expectations of the QR sign-in flow; with only the message definitions added to the client-server API, no existing specification sentence makes normative claims these would amend, so they are left unexpressed.",
-    "The proposal relies on RFC 8628 device authorisation flow behaviour (polling, `user_code` display) and server-side metadata discovery; it makes no schema changes to the existing `/auth_metadata` or token/device-authorisation endpoints, so those files are unchanged.",
+    """
+The QR sign in flow is a client-to-client protocol carried over the
+    out-of-band secure channel and rendezvous session API defined by MSC4388,
+    which is not in the specification. Those MSC4388 definitions (the secure
+    channel, its LoginInitiateMessage/LoginOkMessage, the SecureSend and
+    SecureReceive operations, and the rendezvous session API) are therefore
+    not modelled. Only the seven `m.login.*` messages are described, as event
+    schemas whose descriptions state they are exchanged over that secure
+    channel. The MSC does not say the messages are Matrix events delivered by
+    a homeserver, so no delivery class is implied; they are given kind
+    `other`.
+    """,
+    """
+There is no content/ page for this protocol, so its state machine (which
+    device sends each message, the ordering and the detours on failure) is
+    described in the event schema descriptions and in [[block]]s against
+    existing prose, not in a new prose section. The messages' own behaviour
+    (the fields, the `reason` values of `m.login.failure`, the protocol
+    discriminator of `m.login.protocol`, the `secrets` map) is in the schema
+    descriptions.
+    """,
+    """
+The MSC adds no Matrix HTTP endpoint of its own: it reuses the existing
+    OAuth 2.0 device authorisation grant endpoints and the existing
+    `/keys/upload`, `/devices/{deviceId}` and `/keys/device_signing/upload`
+    endpoints. It states it has no unstable prefix of its own (it relies on
+    the MSC4388 unstable names, which are out of scope), and gives no
+    unstable names for its messages, so there are no [[alias]] or [[unstable]]
+    entries.
+    """,
+    """
+The messages' fields are given in the MSC directly on the message JSON
+    object (alongside `type`). As event schemas, they are placed in the event
+    `content` object like every other Matrix event type; readers should map
+    the MSC's top-level fields to `content`.
+    """,
+    """
+The `secrets` object of `m.login.secrets` is keyed by the secret storage
+    identifiers and is not closed: future secrets can be added without
+    changing the schema. Its `backup.algorithm` is constrained to
+    `m.megolm_backup.v1.curve25519-aes-sha2`, the algorithm the MSC uses and
+    the only one the specification defines.
+    """,
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-18T14:52:27Z"
+generated_at = "2026-12-31T10:48:13Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
-msc_text = "sha256:29f97879d9608ad5e58efcf4056b6d913ad9420d40823ea099ba09d1a286b852"
+msc_text = "sha256:3bbac383c89b7a8bdc53edeaa815058681329175fe2cf69aa1304b00f7a1ca4b"
 prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
 
 [[event_kind]]
@@ -30,19 +67,11 @@ event = "m.login.failure"
 kind = "other"
 
 [[event_kind]]
-event = "m.login.failure_reason"
-kind = "other"
-
-[[event_kind]]
 event = "m.login.protocol"
 kind = "other"
 
 [[event_kind]]
 event = "m.login.protocol_accepted"
-kind = "other"
-
-[[event_kind]]
-event = "m.login.protocol_name"
 kind = "other"
 
 [[event_kind]]
@@ -56,3 +85,69 @@ kind = "other"
 [[event_kind]]
 event = "m.login.success"
 kind = "other"
+
+[[block]]
+text = """
+The device authorisation grant is also the mechanism used to sign a new device
+in from an existing, already signed in device by scanning a QR code. In that
+flow the existing and new devices exchange `m.login.*` messages over an
+out-of-band secure channel: the existing device states the homeserver and the
+login protocols it offers (`m.login.protocols`), the new device starts a
+device authorisation grant against that homeserver and sends the result back
+(`m.login.protocol`), and the existing device opens the resulting
+`verification_uri_complete` (falling back to `verification_uri`) in a browser
+session for the user to consent. Once the user consents the new device obtains
+the access token and is then sent the user's cross-signing and key backup
+secrets by the existing device (`m.login.secrets`), so that it is fully
+bootstrapped for end-to-end encryption."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "device-authorisation-flow"
+prefix = """
+low
+
+{{% added-in v="1.18" %}}
+
+"""
+exact = """
+This flow uses the [device authorisation grant](#device-authorisation-grant) to
+allow clients to obtain an access token without needing to directly interact
+with a web browser. Instead, the user completes authorisation on a web browser
+that can be a separate device."""
+suffix = """
+
+
+This is useful for devices wit"""
+start = 76269
+
+[[block]]
+text = """
+Disseminating the user's cross-signing and key backup secrets to a new device
+signed in via QR code is carried out with an `m.login.secrets` message over
+the out-of-band secure channel, rather than by secret sharing. Before sharing
+the secrets the existing device MUST confirm with the homeserver that the new
+device has logged in. The new device then cross-signs itself and uploads its
+device keys and cross-signing signature in a single `/keys/upload` request."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/secrets.md"
+heading = "sharing"
+prefix = """
+n `m.secret.request` event to.
+
+"""
+exact = """
+Clients must ensure that they only share secrets with other devices that
+are allowed to see them. For example, clients should only share secrets
+with the user’s own devices that are verified and may prompt the user to
+confirm sharing the secret."""
+suffix = """
+
+
+##### Event definitions
+
+{{% e"""
+start = 12978
