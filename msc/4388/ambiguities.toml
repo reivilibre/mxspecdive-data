@@ -1,0 +1,288 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2026-12-31T11:24:17Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:adea1089096ccf0677a28630454b58b73c70745cca7d59e0f5bd2e79d0663375"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "checkcode-export-input-encoding"
+title = "CheckCode export input and HKDF salt/key conventions are not fully specified"
+category = "unclear-wording"
+severity = "medium"
+description = """The CheckCode derivation is `Context_DeviceS_Send.Export("MATRIX_QR_CODE_LOGIN_CHECKCODE" || Gp || Sp , size=2)` where `Gp` and `Sp` are public keys. It does not say whether the concatenation is the raw 32-byte keys or some padded/encoded form, whether the label is the literal ASCII string, or whether `size=2` is the requested length in bytes for HPKE's `Export` (HPKE's `Export(exporter_context, L)` takes an *exporter context* plus a length, whereas here the label and keys are concatenated into one argument). Two implementers following the pseudocode literally could pass the label as the exporter context and the keys as part of the length argument, or hash the keys first, giving different CheckCodes that the user would then fail to match. The exact byte layout and the HPKE API binding should be spelled out, as they are for the Aad in the surrounding text."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4388/text.md"
+heading = "6-verification-by-device-s"
+prefix = """
+ for the export interface:
+
+```
+"""
+exact = 'CheckBytes := Context_DeviceS_Send.Export("MATRIX_QR_CODE_LOGIN_CHECKCODE" || Gp || Sp , size=2)'
+suffix = """
+
+CheckCode := NumToString((Check"""
+start = 45512
+
+[[ambiguity]]
+id = "concurrent-write-recovery-after-establishment"
+title = "Recovery from M_CONCURRENT_WRITE outside establishment is left to the protocol, but no protocol is defined"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The `PUT` section says whether a client can recover from `M_CONCURRENT_WRITE` is determined by the protocol layered on top, and the fail-closed section says resending cannot succeed during establishment. After establishment, `SecureSend`/`SecureReceive` are defined but the MSC does not say what a device should do if a `PUT` is rejected with `M_CONCURRENT_WRITE` (a third party wrote, or the peer wrote concurrently): whether to `GET` the latest payload and retry, or to abort. Nor does it say what a receiving device should do if the payload it fetches does not open under its receive context (the fail-closed section says it MUST abort, but the secure operations section does not repeat the rule or distinguish a stale payload from a forged one). A client that retries after a concurrent write would send a payload sealed against the wrong `sequence_token`, which the peer cannot open; a client that aborts is safer but may abort a legitimate exchange."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4388/text.md"
+heading = "put-_matrixclientv1rendezvousrendezvousidtxnid---send-a-payload-to-an-existing-rendezvous"
+prefix = "RRENT_WRITE` error is returned. "
+exact = "Whether a client can recover from a `M_CONCURRENT_WRITE` is"
+suffix = """
+
+determined by the protocol laye"""
+start = 13430
+
+[[ambiguity]]
+id = "create-available-versus-post-authentication"
+title = "Which authentication policy applies to the discovery endpoint is not fixed"
+category = "undefined-behaviour"
+severity = "low"
+description = "Discovery says `create_available` is `true` if the requester is able to create a rendezvous session using `POST`, but it also says the server may require authentication to create one and that discovery should be called with an access token if the client has one. It does not say whether a logged-in client's token is considered when answering, nor how an unauthenticated discovery on a server that requires authentication for creation should report (it could return `create_available: false` or an error). The answer is only meaningful for the token presented; the MSC does not state that the field is evaluated against the caller's credentials, nor what a client without a token should do."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4388/text.md"
+heading = "get-_matrixclientv1rendezvous---discover-if-the-rendezvous-api-is-available"
+prefix = """
+ntents:
+
+|Field|Type||
+|-|-|-|
+|"""
+exact = "`create_available`|required `boolean`|`true` if the requester is able to create a rendezvous session using `POST /_matrix/client/v1/rendezvous` otherwise `false`"
+suffix = """
+|
+
+Example response:
+
+```http
+HT"""
+start = 9418
+
+[[ambiguity]]
+id = "creation-authentication-precedence"
+title = "Precedence between a creation policy refusal and a list of HTTP errors is unclear"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The `POST` endpoint lists `403 Forbidden (M_FORBIDDEN) - the requester is not authorized to create the rendezvous session`, while the authentication section says a client which supplies an invalid token MUST get `401` with e.g. `M_UNKNOWN_TOKEN`, and the discovery section says a requester not permitted by policy is told `create_available: false` rather than by an error response. The MSC does not state the order of these checks (bad token versus policy refusal, and policy refusal versus `create_available`), nor whether a policy that requires authentication rejects an unauthenticated `POST` with `401` or `403`, nor which is returned when the API is disabled and the token is invalid (`404 M_UNRECOGNIZED` versus `401`). A client deciding whether to refresh a token, retry after login, or give up cannot tell these apart from the listed errors. The server-side algorithm and the nondeterminism between endpoints should be specified."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4388/text.md"
+heading = "post-_matrixclientv1rendezvous---create-a-rendezvous-session-and-send-initial-payload"
+prefix = """
+as missing or of the wrong type
+"""
+exact = "- `403 Forbidden` (`M_FORBIDDEN`) - the requester is not authorized to create the rendezvous session"
+suffix = """
+
+- `404 Not Found` (`M_UNRECOGNI"""
+start = 10724
+
+[[ambiguity]]
+id = "delete-response-body-and-idempotency"
+title = "DELETE behaviour on an already-cancelled session and the meaning of errors is unclear"
+category = "undefined-behaviour"
+severity = "low"
+description = "The `DELETE` endpoint says a `DELETE` on a session already cancelled by a previous `DELETE` returns `404 M_NOT_FOUND`, and that cancelling causes all future reads and writes to fail with `404 M_NOT_FOUND`. It does not say whether the server must also reject a `DELETE` with a malformed `rendezvousId` with the same `404` or another error, nor whether the `DELETE` is authenticated-free like the other methods (it says Requires authentication: No), so a third party who observes the rendezvous ID can cancel a login session at will. The threat analysis accepts that the server and network are hostile, but a plain network attacker with the ID cancelling the session is a denial of service not listed. The handling of a second `DELETE` from the peer (used to make the other device fail promptly) is also unspecified."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4388/text.md"
+heading = "delete-_matrixclientv1rendezvousrendezvousid---cancel-a-rendezvous-session"
+prefix = """
+Type: application/json
+
+{}
+```
+
+"""
+exact = "Cancelling a session will cause all future reads and writes to fail with a `404 M_NOT_FOUND`."
+suffix = """
+
+
+### Example API usage
+
+The act"""
+start = 19243
+
+[[ambiguity]]
+id = "poll-interval-and-termination"
+title = "Polling cadence for GET is left entirely to the client"
+category = "missing-limit"
+severity = "low"
+description = "The secure channel says devices poll the rendezvous session with `GET` requests, and the transport section says a client should retry `429`, `5xx` and timeouts until a definitive response or session expiry. There is no recommended polling interval, no back-off rule on repeated `429`s, and no bound on how long a device should wait for the peer's message (the session timeout, 120-300 seconds, is the only bound, and the `expires_in_ms` field is provided but not tied to a retry policy). All three endpoints are rate-limited, so two clients polling at arbitrarily high rates will trip each other's limits and possibly the server's abuse limits; clients could differ wildly in latency and load. A recommended interval and back-off/termination rule would make the behaviour predictable."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4388/text.md"
+heading = "get-_matrixclientv1rendezvousrendezvousid---receive-a-payload-from-a-rendezvous-session"
+prefix = """
+for the server implementation.
+
+"""
+exact = 'A future optimisation could be to allow the client to "long-poll" by sending the previous `sequence_token` as a query parameter'
+suffix = """
+
+and then the server returns whe"""
+start = 18445
+
+[[ambiguity]]
+id = "qr-trailing-bytes-unknown-intent"
+title = "Unknown intent values and trailing data in the QR code are not covered"
+category = "undefined-behaviour"
+severity = "low"
+description = """The QR format defines intent `0x00` and `0x01` and type `0x03`; the MSC does not say what a scanning device does with an unknown intent byte or with trailing bytes after the base URL, nor whether the length byte for the rendezvous ID or base URL may be zero (an empty ID or URL). The format is length-prefixed for the ID and URL but not terminated, so the base URL's length is the single byte and any trailing data is technically outside the format; a strict parser and a lenient one could disagree about whether the code is acceptable. The scanning device's rejection behaviour (and whether it should treat these as "not a sign-in QR" rather than an error) matters for interoperability with future types."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4388/text.md"
+heading = "qr-code-format"
+prefix = """
+e QR is part of this proposal
+- """
+exact = "one byte indicating the intent of the device generating the QR:"
+suffix = """
+
+  - `0x00` a new device wishing"""
+start = 26354
+
+[[ambiguity]]
+id = "rendezvous-server-base-url-validation"
+title = "Scanning device's validation of the homeserver base URL and intent is unspecified"
+category = "undefined-behaviour"
+severity = "medium"
+description = """Device S parses the QR code's base URL and intent, with only "should check that the received intent matches what the user has asked to do" and "Device S validates QR scanned and the rendezvous session ID". The MSC does not say what validation is required: whether the base URL must be `https` (the example is `https://`), whether it must match the client's own homeserver for a logged-out device, or whether a device already logged in must reject a QR whose base URL names a different homeserver. A device scanning a QR from an arbitrary server will send the `GET` (and the initial `PUT`) to that server, which is an outbound request to an attacker-chosen host; the threat analysis assumes the attacker has the rendezvous session and server but not that the user's client will make requests to any host it is given. The expected checks, including rejection of non-`https` and mismatched-homeserver URLs, should be specified."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4388/text.md"
+heading = "3-initial-key-exchange"
+prefix = """
+code-format) of this proposal.
+
+"""
+exact = "Device S scans and parses the QR code to obtain **Gp**, the rendezvous session **ID**, **intent** and the Matrix homeserver"
+suffix = """
+
+**[base URL]**.
+
+At this point """
+start = 33908
+
+[[ambiguity]]
+id = "sequence-token-and-expiry-boundary"
+title = "Changes to the sequence token and expiry behaviour at the boundary are undefined"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC requires `sequence_token` to change on every successful write and to comply with the opaque identifier grammar, and requires `GET` to return `expires_in_ms` remaining. It does not say how a client tells an unchanged payload from a changed one other than by comparing the `sequence_token` string (it never says the token is monotonically increasing or comparable beyond inequality), nor whether `GET` after expiry must return `404 M_NOT_FOUND` or could return the last payload with a zero/negative `expires_in_ms`. The listing gives both `404 M_NOT_FOUND` for an invalid or expired session and no success shape for an expired-but-uncollected session; an implementation that returns the payload with `expires_in_ms: 0` and one that returns `404` are both consistent with the text. This matters because the secure channel treats a `GET` failure differently from a stale payload."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4388/text.md"
+heading = "sequence_token-values"
+prefix = """
+
+
+#### `sequence_token` values
+
+"""
+exact = "Each successful write MUST produce a `sequence_token` not previously used by that rendezvous session."
+suffix = """
+
+
+A recommended implementation i"""
+start = 21838
+
+[[ambiguity]]
+id = "server-payload-length-unspecified"
+title = "Maximum payload length left to the server"
+category = "missing-limit"
+severity = "high"
+description = """The prose says the payload is a string for which "the homeserver must enforce a maximum length on", but no value is given there; only the implementation note and the `PUT` error table state a 4096 byte limit, and the `POST` section's error table repeats the 4096 limit. Nothing says whether 4096 is the mandatory maximum (so a server may reject a smaller payload, or must accept exactly 4096 bytes) or merely one example, nor whether the limit is enforced on `POST` and `PUT` alike. Clients generating secure-channel messages (ciphertext plus padding) need the guaranteed upper bound to size their payloads; a server enforcing a smaller limit would make a client's payloads fail with `M_TOO_LARGE` at an unpredictable threshold. The implementation note's MUST of 4096 bytes conflicts with a server choosing its own maximum; if 4096 is the interoperable limit, the prose and tables should say so."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4388/text.md"
+heading = "concept"
+prefix = "rom A's initial `POST` request. "
+exact = "The payload is a string which the homeserver must enforce a maximum length on."
+suffix = """
+
+
+The rendezvous ID must comply """
+start = 4136
+
+[[ambiguity]]
+id = "txnid-replay-before-auth-body-checks"
+title = "Recorded transaction IDs bypass all body validation and contradict the listed errors"
+category = "contradiction"
+severity = "medium"
+description = "The `PUT` section says the server MUST check for a recorded `{txnId}` before validating the request body, so that `400`, `409` and `413` errors do not apply to a repeated transaction ID, and that it MUST return the recorded response without modifying the payload. This has two consequences the MSC does not resolve. First, the error table for `PUT` still lists those errors without any condition, implying they can occur for any request, and `400 M_INVALID_PARAM` for a non-compliant `txnId` is listed as if it applied to every request even though a replay skips validation. Second, a request that replays a recorded `{txnId}` but carries a different `sequence_token` or `data` is explicitly described as returning the earlier response, which is indistinguishable from a legitimate retry; an implementation that instead validates the body (and returns `M_CONCURRENT_WRITE` for a stale token) would differ from one that follows the MUST. The spec should state the order of checks (existence, transaction-ID lookup, token match, body validation, size limit) once, in one place, rather than leaving the reader to reconcile the MUST with the error table."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4388/text.md"
+heading = "put-_matrixclientv1rendezvousrendezvousidtxnid---send-a-payload-to-an-existing-rendezvous"
+prefix = "e new request being considered. "
+exact = "The server MUST check for a recorded `{txnId}` before"
+suffix = """
+
+validating the request body, so"""
+start = 15018
+
+[[ambiguity]]
+id = "txnid-scope-and-retention"
+title = "Transaction ID scope and retention for idempotent retries are ambiguous"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC says the server MUST record the `sequence_token` returned by each successful `PUT` against the `{txnId}` used, for the lifetime of the rendezvous session, and that a `{txnId}` is scoped to the rendezvous session as a whole. It does not say whether a `{txnId}` used for one rendezvous session affects the same `{txnId}` in another session (the wording implies a fresh namespace per session), nor whether a failed or concurrent `PUT` (e.g. `M_CONCURRENT_WRITE`) consumes the transaction ID such that a later retry with the same `{txnId}` and corrected `sequence_token` is treated as a new request. It also does not bound how many transaction IDs a server must retain (the threat analysis only suggests limiting them as a mitigation) or what happens when a client's retry arrives after an eviction. Two conforming servers could therefore replay a response in one case and reject or re-execute the write in another, which the client cannot distinguish from a third-party write during establishment."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4388/text.md"
+heading = "put-_matrixclientv1rendezvousrendezvousidtxnid---send-a-payload-to-an-existing-rendezvous"
+prefix = """
+ch successful `PUT` against the
+"""
+exact = "`{txnId}` used, for the lifetime of the rendezvous session."
+suffix = " If it receives a `PUT` with a `"
+start = 14178
+
+[[ambiguity]]
+id = "unsafe-content-filter-undefined"
+title = "The unsafe-content check that turns GET into 403 is left as an implementation detail"
+category = "undefined-behaviour"
+severity = "medium"
+description = 'The `GET` endpoint says the server SHOULD inspect `Sec-Fetch-*` headers "or other suitable headers" to identify top-level navigation requests and return `403 M_FORBIDDEN`, and immediately says the exact header values are an implementation detail. It does not say whether non-browser clients (which send no `Sec-Fetch-*` headers) are ever to receive `403`, nor whether a bot-like `Sec-Fetch-Mode: navigate` request from the login client itself is to be refused. Since the secure channel uses `GET` from a non-browser context, this SHOULD is harmless there, but a server that interprets "or other suitable headers" broadly could refuse requests from clients behind proxies that add `Sec-Fetch-*` headers, with no client-side guidance on handling the `403`. The boundary of the check should be defined (which request shapes are refused and which are allowed) or the error handled as a retryable condition.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4388/text.md"
+heading = "get-_matrixclientv1rendezvousrendezvousid---receive-a-payload-from-a-rendezvous-session"
+prefix = """
+or code `M_FORBIDDEN` instead.
+
+"""
+exact = "The exact header values to use are an implementation detail for the server implementation."
+suffix = """
+
+
+A future optimisation could be"""
+start = 18353
