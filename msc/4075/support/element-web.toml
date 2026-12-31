@@ -3,7 +3,7 @@ commit = "483f34012c0506e551b944bea85fb8b6656fe015"
 version = "module/banner/v2.2.0-366-g483f34012c"
 status = "partial"
 unstable_only = true
-summary = "Element Web implements the receiving and declining side of MSC4075 (incoming call toast, decline event and decline handling, timeline tiles and notification text), sending and validating the individual events via matrix-js-sdk, but only under the unstable identifiers and the invite validation is additionally behind the `feature_matrixrtc_slots` labs flag. It has no support for the MSC4354 sticky event/ ephemeral map handling, does not send `m.rtc.invite` events itself, and no longer references the MSC's default push rules."
+summary = "Element Web implements the receiving side of MSC4075 (incoming call toast, decline button, decline handling, timeline tiles and notification text, room list previews) under the unstable `org.matrix.msc4075.rtc.notification` and `org.matrix.msc4310.rtc.decline` event types only. It does not send `m.rtc.invite` events, does not implement the MSC4354 sticky-event ephemeral map, does not validate invites against `m.rtc.slot`, `m.mentions`, `lifetime` or `sticky_key`, and relies on the removed pre-MSC properties while the RTC push rule references have been dropped."
 divergences = [
     "msc4075-client-does-not-send-invites",
     "msc4075-decline-only-unstable-type",
@@ -22,66 +22,111 @@ divergences = [
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-26T11:03:27Z"
+generated_at = "2026-12-31T10:59:42Z"
 
 [provenance.inputs]
 code = "483f34012c0506e551b944bea85fb8b6656fe015"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:c685c02806a1d435ae5bdedeed958a8b74300545a7384c33ce6258a052ffb59c"
-overlay = "sha256:7a695592c145c325492af88bf429735bfac9f50d2436c9c2b3ae41f8bd51e8fa"
+overlay = "sha256:a6ea661738dc7b777f58e71fa666eeea79a102d5f60a3914679dbbd642f6f025"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
 
 [[evidence]]
 path = "apps/web/playwright/e2e/voip/element-call.spec.ts"
 line = 69
-note = "The e2e test sends `org.matrix.msc4075.rtc.notification` with the removed `notification_type` and `m.call.intent` properties and an `m.reference` relation to a call membership, showing the unstable event shape is still the one in use."
+note = "The e2e helper sends `org.matrix.msc4075.rtc.notification` with the removed `notification_type`, `m.call.intent` and an `m.reference` relation to the membership, showing the unstable shape is still what the client expects."
 
 [[evidence]]
 path = "apps/web/src/Notifier.ts"
 line = 656
-note = "`handleRTCNotification` handles incoming `EventType.RTCNotification` events: it drops events when the user is already joined to the call, requires a referenced call membership, checks expiry and shows the incoming call toast."
+note = "`handleRTCNotification` handles incoming `EventType.RTCNotification` events: it drops the toast when the user is already joined to the call, requires an `m.reference` relation to a membership event, checks expiry against `lifetime` and the referenced membership, and shows `IncomingCallToast` keyed on the referenced membership's `call_id`."
 
 [[evidence]]
 path = "apps/web/src/Notifier.ts"
 line = 740
-note = "Only `EventType.RTCNotification` (`org.matrix.msc4075.rtc.notification`) is handled; the stable `m.rtc.invite` type is not mentioned anywhere in the client."
+note = "Only `EventType.RTCNotification` (`org.matrix.msc4075.rtc.notification`) is handled; the stable `m.rtc.invite` type is not matched anywhere in the client."
 
 [[evidence]]
 path = "apps/web/src/TextForEvent.tsx"
-line = 95
-note = "Text and notification body for `org.matrix.msc4075.rtc.notification` are produced by `textForRTCNotificationEvent`, which still reads the removed `m.call.intent` property from the content."
+line = 97
+note = "`textForRTCNotificationEvent` produces the notification text for `EventType.RTCNotification` and still reads the removed `m.call.intent` property."
+
+[[evidence]]
+path = "apps/web/src/components/views/settings/Notifications.tsx"
+line = 85
+note = "The notification settings rule order and categories contain no `.m.rule.rtc.invite_for_me` / `.m.rule.rtc.invite_for_room` rows."
+
+[[evidence]]
+path = "apps/web/src/notifications/VectorPushRulesDefinitions.ts"
+line = 205
+note = "The `.m.rule.call` definition no longer lists the RTC invite rule IDs in `syncedRuleIds`; the earlier `RuleId.RtcInviteForMe`/`RtcInviteForRoom` reference was dropped in commit 976ce3a336."
+
+[[evidence]]
+path = "apps/web/src/settings/Settings.tsx"
+line = 634
+note = "`feature_matrixrtc_slots` is a development labs feature (`default: false`)."
+
+[[evidence]]
+path = "apps/web/src/stores/LatestRtcNotificationEventStore.ts"
+line = 131
+note = "The current call tile is found by scanning the live timeline for the last `EventType.RTCNotification`, not from an ephemeral sticky map."
 
 [[evidence]]
 path = "apps/web/src/stores/message-preview/previews/RTCNotificationEventPreview.ts"
 line = 19
-note = "Room list preview for `EventType.RTCNotification` events (keys are `event_preview|m.rtc.notification`)."
+note = "Room list preview for `EventType.RTCNotification` (keys `event_preview|m.rtc.notification|started|ended`); the preview only exists for the unstable event."
 
 [[evidence]]
 path = "apps/web/src/stores/widgets/ElementWidgetDriver.ts"
-line = 395
-note = "Element Web's only sticky-event code is forwarding the widget API's `readStickyEvents` / `sendStickyEvent` to matrix-js-sdk; the client itself never consults the ephemeral sticky map or sends sticky invites/declines."
+line = 195
+note = "The widget driver grants room event send/receive capabilities for `EventType.RTCNotification` and `EventType.RTCDecline` (plus the literal `m.rtc.decline`), delegating sticky-event sending to matrix-js-sdk."
+
+[[evidence]]
+path = "apps/web/src/stores/widgets/ElementWidgetDriver.ts"
+line = 374
+note = "`sendStickyEvent` / `readStickyEvents` are the only sticky-event plumbing in the client and belong to the widget bridge; Element Web itself never consults the sticky map for invites."
+
+[[evidence]]
+path = "apps/web/src/toasts/IncomingCallToast.tsx"
+line = 65
+note = "The toast key is `call_${callId}_${roomId}` derived from the referenced membership's `call_id`, so duplicate suppression is per call and room, not per slot and inviter."
 
 [[evidence]]
 path = "apps/web/src/toasts/IncomingCallToast.tsx"
 line = 130
-note = "The decline button calls `room.client.sendRtcDecline(room.roomId, notificationEvent.getId())`; the client constructs the `m.rtc.decline` event (with `sticky_key` equal to the invite event ID) in matrix-js-sdk rather than in Element Web."
+note = "The decline button calls `room.client.sendRtcDecline(room.roomId, notificationEvent.getId())`; the `m.rtc.decline` content (reference relation and `sticky_key`) is constructed inside matrix-js-sdk, not in Element Web."
+
+[[evidence]]
+path = "apps/web/src/toasts/IncomingCallToast.tsx"
+line = 178
+note = "Ringing only starts when the removed `notification_type` property equals `ring`."
 
 [[evidence]]
 path = "apps/web/src/toasts/IncomingCallToast.tsx"
 line = 216
-note = "The toast is dismissed when an `EventType.RTCDecline` (`org.matrix.msc4310.rtc.decline`) sent by the current user references the notification event."
+note = "The toast is dismissed only for an `EventType.RTCDecline` (`org.matrix.msc4310.rtc.decline`) whose `m.relates_to.event_id` is the notification event."
+
+[[evidence]]
+path = "apps/web/src/toasts/IncomingCallToast.tsx"
+line = 239
+note = "The timeout uses `content.lifetime ?? 90s` with no 2-minute cap and no validation of the value."
 
 [[evidence]]
 path = "apps/web/src/utils/room/rtcSlot.ts"
 line = 35
-note = "`ensureSlotOpen` (which opens the `m.rtc.slot` state event) is gated behind the `feature_matrixrtc_slots` labs flag; the MSC says invites are only valid when an open slot exists."
+note = "`ensureSlotOpen` (sending the `m.rtc.slot` state event) is gated behind the `feature_matrixrtc_slots` labs flag, which is off by default (`docs/labs.md`: In Development)."
 
 [[evidence]]
 path = "apps/web/src/viewmodels/room/timeline/event-tile/call/common.ts"
 line = 40
-note = "Declined call tiles are found by looking up `m.reference` relations of type `EventType.RTCDecline` on the notification event."
+note = "Declined call tiles are found through `m.reference` relations of type `EventType.RTCDecline` on the notification event."
+
+[[evidence]]
+path = "apps/web/src/viewmodels/room/timeline/event-tile/call/tiles/tombstone/common.ts"
+line = 13
+note = "Timeline timestamps for notifications use a 20-second `sender_ts`/`origin_server_ts` tolerance."
 
 [[evidence]]
 path = "apps/web/src/widgets/CapabilityText.tsx"
 line = 528
-note = "Widget capability labels exist for `EventType.RTCNotification` and `EventType.RTCDecline` (`org.matrix.msc4075.rtc.notification` / `org.matrix.msc4310.rtc.decline`)."
+note = "Widget capability labels exist for `EventType.RTCNotification` and `EventType.RTCDecline`."
