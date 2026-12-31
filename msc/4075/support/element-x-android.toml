@@ -1,9 +1,9 @@
 implementation = "element-x-android"
-commit = "1ebe7245889333f1d26cffc7458fe8624fdbe4ac"
-version = "v26.12.3-22-g1ebe724588"
+commit = "4c1c9840d460bf7494647e61592cde2a12b406f3"
+version = "v26.12.3-130-g4c1c9840d4"
 status = "partial"
 unstable_only = true
-summary = "Element X Android has no code for the m.rtc.invite or m.rtc.decline events as specified; it only matches the early unstable notification event org.matrix.msc4075.rtc.notification (with the removed `notification_type`, `m.call.intent` and `expiration_ts` shape), and any actual sending, receiving and invite activeness logic lives in the external RTC core behind the Labs-gated native call flag."
+summary = "The app has no m.rtc.invite or m.rtc.decline content handling of its own: it recognises only the legacy unstable org.matrix.msc4075.rtc.notification event through the Rust SDK's RtcNotification content (the removed notification_type, call intent and expiration_ts shape), and it passes org.matrix.msc4310.rtc.decline sticky events through from the SDK without parsing them. Sending invites and declines, and any invite activeness logic, is left to the external element-call-android RTC core, which is only used behind the Labs-gated NativeCall flag (default off); the app-layer ringing path rings an invite whenever the room has a call, without applying the MSC's activeness rules."
 divergences = [
     "msc4075-ignores-invite-activeness",
     "msc4075-no-direct-event-schema",
@@ -14,46 +14,66 @@ divergences = [
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-26T10:51:23Z"
+generated_at = "2026-12-31T10:57:53Z"
 
 [provenance.inputs]
-code = "1ebe7245889333f1d26cffc7458fe8624fdbe4ac"
+code = "4c1c9840d460bf7494647e61592cde2a12b406f3"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:c685c02806a1d435ae5bdedeed958a8b74300545a7384c33ce6258a052ffb59c"
-overlay = "sha256:7a695592c145c325492af88bf429735bfac9f50d2436c9c2b3ae41f8bd51e8fa"
+overlay = "sha256:a6ea661738dc7b777f58e71fa666eeea79a102d5f60a3914679dbbd642f6f025"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
-
-[[evidence]]
-path = "features/call/impl/src/main/kotlin/io/element/android/features/call/impl/utils/ActiveCallManager.kt"
-line = 243
-note = "Declining a ringing call calls the SDK's room.declineCall(eventId); this goes through the Rust SDK / RTC core rather than the app sending an m.rtc.decline sticky event itself."
 
 [[evidence]]
 path = "features/callnative/impl/src/main/kotlin/io/element/android/features/callnative/impl/ElementCallControllers.kt"
 line = 140
-note = "Builds ElementCallStack from the native call library, whose core owns the MSK4075 invite/decline logic; that stack is only used when the Labs NativeCall flag (default false) is enabled."
+note = "The ElementCallStack built on the element-call-android RTC core, which owns the invite/decline sending and activeness logic, is created from the NativeCall backend; that stack is only reached when the Labs NativeCall flag is enabled (default false in libraries/featureflag/api/src/main/kotlin/io/element/android/libraries/featureflag/api/FeatureFlags.kt:68)."
+
+[[evidence]]
+path = "libraries/featureflag/api/src/main/kotlin/io/element/android/libraries/featureflag/api/FeatureFlags.kt"
+line = 68
+note = "The NativeCall Labs flag has defaultValue { false }, so the only code path that can use the RTC core's invite handling is off by default."
+
+[[evidence]]
+path = "libraries/matrix/api/src/main/kotlin/io/element/android/libraries/matrix/api/notification/NotificationData.kt"
+line = 58
+note = "The app's RtcNotification content model carries only senderId, type (RING/NOTIFY), callIntent and expirationTimestampMillis: none of the MSC's invite fields."
 
 [[evidence]]
 path = "libraries/matrix/api/src/main/kotlin/io/element/android/libraries/matrix/api/timeline/item/event/EventType.kt"
 line = 20
-note = "The only event type constant for the MSC is the unstable org.matrix.msc4075.rtc.notification; there is no m.rtc.invite type anywhere in the repo."
+note = "The only MSC4075 event type constant is the legacy unstable org.matrix.msc4075.rtc.notification; there is no m.rtc.invite type anywhere in the repo."
 
 [[evidence]]
 path = "libraries/matrix/impl/src/main/kotlin/io/element/android/libraries/matrix/impl/notification/TimelineEventToNotificationContentMapper.kt"
-line = 85
-note = "Maps the SDK's RtcNotification content using the removed notification_type, call intent and expiration_ts fields, not the MSC's m.mentions/lifetime/sender_ts/slot_id schema."
+line = 86
+note = "Maps the SDK's MessageLikeEventContent.RtcNotification into the app's RtcNotification content using the removed notification_type (line 88), call intent and expiration_ts (line 90) fields, not the MSC's slot_id, sender_ts, lifetime, m.mentions or sticky_key schema."
+
+[[evidence]]
+path = "libraries/matrix/impl/src/main/kotlin/io/element/android/libraries/matrix/impl/room/MessageEventType.kt"
+line = 44
+note = "The app's event-type mapping knows the stable MessageLikeEventType.RtcDecline and RtcNotification (the Rust SDK/ruma parses m.rtc.invite and m.rtc.decline), but none of its UI or notification code handles the m.rtc.invite or m.rtc.decline content."
 
 [[evidence]]
 path = "libraries/matrix/impl/src/main/kotlin/io/element/android/libraries/matrix/impl/rtc/SdkMatrixBackend.kt"
 line = 64
-note = "sendStickyEvent sends org.matrix.msc4075.* / org.matrix.msc4310.* events but the event type, content and sticky duration are all constructed by the external element-call-android RTC core, not by this app."
+note = "sendStickyEvent forwards an arbitrary event type, content JSON and sticky duration supplied by the external RTC core; neither the event type (which may use the unstable identifiers) nor the invite/decline content is constructed by this app."
 
 [[evidence]]
 path = "libraries/matrix/impl/src/main/kotlin/io/element/android/libraries/matrix/impl/rtc/SdkStickyEvents.kt"
-line = 29
-note = "Folds the Rust SDK's sticky events (including org.matrix.msc4310.rtc.decline seen in the tests) into the complete map the RTC core consumes; malformed events are dropped."
+line = 72
+note = "Folds the SDK's sticky events into the FfiEventIn list consumed by the RTC core, taking the wire type from the event JSON so that unstable types such as org.matrix.msc4310.rtc.decline (seen in the tests) are passed through; the app does not interpret their content."
+
+[[evidence]]
+path = "libraries/matrix/impl/src/test/kotlin/io/element/android/libraries/matrix/impl/rtc/StickyEventSetTest.kt"
+line = 103
+note = "The only decline event type the app's own tests exercise is the unstable org.matrix.msc4310.rtc.decline; there is no handling of the stable m.rtc.decline."
 
 [[evidence]]
 path = "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/CallNotificationEventResolver.kt"
-line = 62
-note = "A notification rings (NotifiableRingingCallEvent) only when the removed notification_type is RING and room.hasRoomCall is true; there is no invite activeness evaluation per MSC4075."
+line = 93
+note = "An incoming RtcNotification rings (NotifiableRingingCallEvent) only when its legacy notification_type is RING and the room's hasRoomCall is true (line 77); there is no check of the m.rtc.slot, the invite lifetime measured from sender_ts/origin_server_ts capped at two minutes, the sticky map, or m.mentions targeting."
+
+[[evidence]]
+path = "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/DefaultNotifiableEventResolver.kt"
+line = 234
+note = "RtcNotification content is the only invite-like notification the app resolves; calls are declined via the SDK's room.declineCall(eventId) (libraries/matrix/impl/src/main/kotlin/io/element/android/libraries/matrix/impl/room/RustBaseRoom.kt:304), not by building an m.rtc.decline event, and the app has no way to reject or inspect an invite event itself."
