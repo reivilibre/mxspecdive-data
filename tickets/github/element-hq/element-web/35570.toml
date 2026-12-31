@@ -1,0 +1,77 @@
+repository = "element-hq/element-web"
+number = 35570
+title = "Element Desktop exits on every launch on macOS after falling back to plaintext secret storage"
+url = "https://github.com/element-hq/element-web/issues/35570"
+state = "closed"
+labels = []
+author = "tushabe"
+created_at = "2026-10-27T12:17:50Z"
+updated_at = "2026-11-03T14:11:55Z"
+body = """
+### Steps to reproduce
+
+What happened on my machine:
+
+1. Element Desktop had been running with `"safeStorageBackend": "plaintext"` in `electron-config.json`, i.e. at some point it had fallen back to plaintext secret storage while the macOS keychain couldn't be used.
+2. After a reboot the keychain was usable again (`safeStorage.isEncryptionAvailable()` returns `true`).
+3. Since then the app quits a few seconds after every launch, whether started from the Dock or at login.
+
+A quicker way to reproduce, following the same code path (this is what the regression test linked below covers; I haven't run these exact steps by hand):
+
+1. On macOS, start Element once with `--profile test --storage-mode=force-plaintext`, so `safeStorageBackend` is recorded as `plaintext`.
+2. Quit, then start it again with `--profile test` only, allowing keychain access if asked.
+3. The app exits shortly after starting.
+
+### Outcome
+
+#### What did you expect?
+
+Element starts, encrypts the stored secrets with the system keychain and records the `system` backend.
+
+#### What happened instead?
+
+The app exits with code 1 a few seconds after every launch, with no crash report or error dialog. With its output captured, it logs:
+
+```
+Ensuring storage is ready
+TypeError: safeStorage.getSelectedStorageBackend is not a function
+    at Store.migratePlaintextToEncrypted (file:///Applications/Element.app/Contents/Resources/app.asar/lib/store.js:415:56)
+    at Store.reallyPrepareSafeStorage (file:///Applications/Element.app/Contents/Resources/app.asar/lib/store.js:263:22)
+```
+
+`migratePlaintextToEncrypted()` in `apps/desktop/src/store.ts` calls `safeStorage.getSelectedStorageBackend()`, which only exists on Linux. The error reaches the `catch` around `store.prepareSafeStorage()` in `electron-main.ts`, which calls `app.exit(1)`. Nothing is written before the throw, so the same thing happens on every launch.
+
+#34922 fixed the same call in `consultUserConsentDegradedMode()`. Because that change lets macOS users carry on with plaintext storage when keychain access is denied, they now reach this migration as soon as the keychain is available again. Windows is presumably affected the same way, but I haven't tested it.
+
+Launching with `--storage-mode=force-plaintext` should avoid the exit, since it skips the migration (from reading the code, not tested).
+
+Suggested fix: record the backend already picked by `chooseBackend()` (`system` on macOS and Windows) instead of querying the Linux-only API. I've put that change with a regression test on a branch and plan to open a PR from it: https://github.com/tushabe/element-web/commit/7f229edb209c016c195299c7415773540396b975
+
+### Operating system
+
+macOS 26.5.2 (25F84), Apple silicon
+
+### Application version
+
+Element 1.12.32 (Electron 44.4.5)
+
+### How did you install the app?
+
+Official macOS build from https://element.io/download, kept up to date by the built-in updater
+
+### Homeserver
+
+Not relevant: the app exits before it connects to the homeserver
+
+### Will you send logs?
+
+No
+
+A rageshake can't be sent here: Element exits during startup, before it loads the web app, so `/rageshake` can't be run. Rageshakes also only collect the web app's logs, and this error comes from the main process. The main-process output, including the stack trace, is under Outcome above.
+
+---
+
+_Investigated and written up with help from an AI assistant (Claude Code)._
+"""
+
+[mentions]

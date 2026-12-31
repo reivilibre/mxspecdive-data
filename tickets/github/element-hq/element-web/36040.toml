@@ -1,0 +1,102 @@
+repository = "element-hq/element-web"
+number = 36040
+title = "Download button silently does nothing in Firefox: blob: download from the sandboxed usercontent iframe is dropped"
+url = "https://github.com/element-hq/element-web/issues/36040"
+state = "open"
+labels = []
+author = "WalidOA27"
+created_at = "2026-11-25T23:19:30Z"
+updated_at = "2026-11-26T00:09:51Z"
+body = '''
+### Steps to reproduce
+
+1. Open Element Web (self-hosted, 1.12.23) in Firefox 159.
+2. In any room, hover a file message (e.g. a `.csv`, unencrypted room) and click the Download button in the message action bar.
+
+The same happens from the file body / other download entry points that go through `FileDownloader`.
+
+### Outcome
+
+#### What did you expect?
+
+The file is saved, or an error dialog is shown.
+
+#### What happened instead?
+
+Nothing happens: no download, no error dialog. The media request succeeds; the failure is in the last step, inside the sandboxed `usercontent/` iframe.
+
+`FileDownloader` (`apps/web/src/utils/FileDownloader.ts`) creates the iframe with `sandbox="allow-scripts allow-downloads"` (no `allow-same-origin`, so the frame has an opaque origin). `usercontent.js` then does `a.href = URL.createObjectURL(blob); a.download = name; a.click()`. In current Firefox, a download of a `blob:` URL created inside such an opaque-origin sandboxed frame is silently dropped.
+
+I reduced it to a standalone page, independent of Element and of server headers, and ran it in stock Firefox 159 (headless and with a regular window, fresh profile, downloads set to save without asking):
+
+| Variant | Firefox 159 | Chromium |
+|---|---|---|
+| `<a download href=blob:…>` clicked in the top-level page | downloads | downloads |
+| Element's setup: iframe `sandbox="allow-scripts allow-downloads"` + unmodified `usercontent.js` (blob URL) | **nothing** | downloads |
+| Same, with or without `X-Frame-Options: SAMEORIGIN` on the iframe | **nothing** | downloads |
+| Same iframe, but `sandbox` also has `allow-same-origin` | downloads | downloads |
+| Same iframe (opaque origin), but `usercontent.js` uses a `data:` URL instead of a `blob:` URL | downloads | downloads |
+
+Minimal repro (serve both files over HTTP from the same origin):
+
+`index.html`
+```html
+<!DOCTYPE html><html><body><button id="b">download</button><script>
+let f;
+function ifr() {
+  if (f) return f;
+  f = document.createElement('iframe'); document.body.appendChild(f);
+  f.style.display = 'none'; f.sandbox = 'allow-scripts allow-downloads';
+  f.p = new Promise(r => { f.onload = () => r(); f.src = 'usercontent/'; });
+  return f;
+}
+document.getElementById('b').onclick = async () => {
+  const i = ifr(); await i.p;
+  i.contentWindow.postMessage({ imgSrc: '', imgStyle: null, style: '', textContent: '',
+    blob: new Blob(['a,b\n1,2'], { type: 'application/octet-stream' }), download: 'x.csv', auto: true }, '*');
+};
+</script></body></html>
+```
+
+`usercontent/index.html` is the stock Element Web one, loading the stock `usercontent.js` bundle.
+
+A workaround that keeps the opaque-origin sandbox and works in both Firefox and Chromium is to turn the blob into a `data:` URL inside `usercontent` before clicking:
+
+```js
+const fr = new FileReader();
+fr.onload = () => { a.href = fr.result; if (data.auto) a.click(); };
+fr.readAsDataURL(data.blob);
+```
+
+(Memory cost for very large files; an alternative is an ack from the iframe plus a fallback/error dialog in the main frame, as suggested in #35196, so it at least does not fail silently.)
+
+`FileDownloader.ts` and `usercontent` are unchanged up to v1.12.36, so the latest release is affected too.
+
+Different cause from #35196 (stale cached `usercontent/` pointing to a removed bundle); here `usercontent/` and its bundle load fine.
+
+### Operating system
+
+Linux (repro); also reported by a user on Firefox on desktop
+
+### Browser information
+
+Firefox 159.0 (affected); Chromium (not affected)
+
+### URL for webapp
+
+Self-hosted
+
+### Application version
+
+Element Web 1.12.23 (code unchanged in 1.12.36)
+
+### Homeserver
+
+Synapse 1.156.0
+
+### Will you send logs?
+
+No
+'''
+
+[mentions]

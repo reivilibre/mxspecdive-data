@@ -1,0 +1,75 @@
+repository = "element-hq/element-web"
+number = 35314
+title = "Message context menu opens partly below the window, and the first click on an entry is lost"
+url = "https://github.com/element-hq/element-web/issues/35314"
+state = "open"
+labels = []
+author = "FantasticoFox"
+created_at = "2026-10-04T23:24:30Z"
+updated_at = "2026-10-04T23:24:30Z"
+body = """
+### Steps to reproduce
+
+1. Use a browser viewport that is about 650 px tall (a 1366x768 laptop screen, or a resized window).
+2. Load Element Web and open a room with enough messages to fill the timeline.
+3. Right-click one of your own messages slightly above the vertical middle of the window, so that the menu opens downwards (we used y=315 in a 650 px viewport, and y=290 in a 600 px one).
+4. Look at the bottom of the menu, then click "View source", the second last entry.
+
+### Outcome
+
+#### What did you expect?
+
+The menu is inside the window from its first frame, as it is when opened anywhere else, and clicking an entry runs it.
+
+#### What happened instead?
+
+The first message context menu after a page load opens partly below the bottom edge of the window, with the last entry ("Remove") cut off:
+
+| Viewport | Right-click at | Menu (top to bottom) | Past the bottom edge |
+|---|---|---|---|
+| 1280x650 | y=315 | 315 to 666 | 16 px |
+| 1280x600 | y=290 | 290 to 641 | 41 px |
+
+In some of our runs the menu moved into place by itself 3 to 29 frames later. In others it stayed there for the 90 frames we watched, until the next key press or mouse press.
+
+Clicking an entry while the menu is in that state does nothing. The mousedown moves the focus, which re-renders the menu, and the menu jumps up into the window (by 25 px at 650, by 50 px at 600). The pointer is then over the next entry, so the mouseup lands on "Remove" instead of "View source". The click event goes to the common ancestor of the two entries, nothing runs, and the menu stays open. This happened in 4 of 4 runs. We also see it by hand in normal use.
+
+Later menus in the same page load, opened at the same spot, are placed correctly from the first frame.
+
+#### Why, as far as we can tell (code links are to `develop` at b2dd6d57e3)
+
+- `MessageContextMenu` starts with `canRedact: false, canPin: false` ([L153-L154](https://github.com/element-hq/element-web/blob/b2dd6d57e3525c670f9dc94c33e706b761ae182d/apps/web/src/components/views/context_menus/MessageContextMenu.tsx#L153-L154)) and sets them from `componentDidMount` via `checkPermissions` ([L159-L191](https://github.com/element-hq/element-web/blob/b2dd6d57e3525c670f9dc94c33e706b761ae182d/apps/web/src/components/views/context_menus/MessageContextMenu.tsx#L159-L191)). So the first render has no "Pin" and no "Remove", and the menu grows by two entries after it.
+- `ContextMenu.render()` keeps the menu inside the window using `this.state.contextMenuElem.getBoundingClientRect()`, which is the DOM as it is when `render` runs ([L295-L325](https://github.com/element-hq/element-web/blob/b2dd6d57e3525c670f9dc94c33e706b761ae182d/apps/web/src/components/structures/ContextMenu.tsx#L295-L325)). Nothing measures the menu again when its own size changes.
+- We wrapped `getBoundingClientRect` on the menu element. On every open, `ContextMenu` first measures 273 px with 7 entries (no Pin, no Remove), and on a later render 351 px with 9 entries. On later opens that second render happens before the first paint. On the first open after a page load it came 3 to 29 frames later in our runs, or not until the first input. Until then the menu is clamped for a height it no longer has.
+- `aboveRightOf` opens the menu downwards when the click is in the upper half of the window ([L511-L530](https://github.com/element-hq/element-web/blob/b2dd6d57e3525c670f9dc94c33e706b761ae182d/apps/web/src/components/structures/ContextMenu.tsx#L511-L530)). The overflow can therefore only happen when the full menu is taller than about half the viewport, which is any viewport shorter than about 720 px for this 9-entry menu.
+
+A fix could clamp from the size the menu has after the commit, and clamp again whenever it changes, for example with a `ResizeObserver` on the menu element instead of measuring during `render`.
+
+Possibly the same cause: #25160 and #25568 (the room list context menu overflowing the bottom of the window), both closed on 2025-05-12.
+
+### Operating system
+
+Linux
+
+### Browser information
+
+Chrome for Testing 151.0.7922.34 (Playwright 1.62.1, headless)
+
+### URL for webapp
+
+Self-hosted Element Web 1.12.29. Our build carries downstream patches, none of which touch `ContextMenu.tsx` or `MessageContextMenu.tsx`; the code involved is unchanged on `develop`.
+
+### Application version
+
+Element version 1.12.29
+
+### Homeserver
+
+Synapse 1.161.0
+
+### Will you send logs?
+
+No
+"""
+
+[mentions]

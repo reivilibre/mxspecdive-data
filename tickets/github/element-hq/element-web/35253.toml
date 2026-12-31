@@ -1,0 +1,77 @@
+repository = "element-hq/element-web"
+number = 35253
+title = "Authenticated media: hosted Element Web can't follow a homeserver 307 redirect to a CDN/S3 URL (cross-origin CORS) — MSC3860 + MSC3916"
+url = "https://github.com/element-hq/element-web/issues/35253"
+state = "closed"
+labels = ["T-Defect"]
+author = "ibadullaev-inc4"
+created_at = "2026-09-29T14:51:18Z"
+updated_at = "2026-09-29T15:03:31Z"
+body = """
+### Steps to reproduce
+
+1. Homeserver: Synapse with authenticated media (MSC3916) enabled and media stored in S3. A small reverse proxy in front of the media download endpoints returns `307 Temporary Redirect` to a short-lived presigned S3 URL for large local media — the MSC3860 "redirect media to a CDN" case (so the client fetches the blob straight from S3 instead of streaming it through the homeserver).
+2. Open hosted Element Web at https://app.element.io (a different origin than the homeserver) and log in to that homeserver.
+3. Open a room that has a large attachment (image/video/file bigger than the proxy's redirect threshold, e.g. > 5 MiB).
+4. Click to download / open the attachment.
+5. The download fails. DevTools console shows a CORS error on the media request; the browser does not follow the cross-origin 307 to the S3 host and never fetches the bytes.
+
+For comparison, the exact same media downloads fine in:
+- a native client (Element X — no `Origin`, not subject to CORS), and
+- an Element Web instance served same-origin as the homeserver.
+
+Only cross-origin clients (hosted app.element.io in the browser, and Element Desktop with `vector://vector`) fail.
+
+### Outcome
+
+#### What did you expect?
+The large attachment downloads successfully. Since the homeserver returns an MSC3860-style 307 redirect to a presigned CDN/S3 URL, Element Web should follow it and fetch the blob directly from the CDN — the same way native clients (e.g. Element X) already do.
+
+#### What happened instead?
+The download fails. On hosted Element Web (app.element.io — a different origin than the homeserver) the authenticated media request is preflighted (it carries an `Authorization` token via the service worker), and the browser refuses to follow the cross-origin 307 to the CDN/S3 host, aborting with a CORS error before any bytes are fetched. The user gets no file. Only the slow, homeserver-proxied path works for cross-origin clients, so the CDN redirect is effectively unusable for hosted Element Web (and for Element Desktop, `vector://vector`).
+
+
+### Operating system
+
+Linux (OS-independent — this is a browser CORS/redirect behavior; also reproduces on Windows/macOS)
+
+### Browser information
+
+Chrome/154.0.0.0
+
+### URL for webapp
+
+https://app.element.io
+
+### Application version
+
+Element version: 1.12.21 Crypto version: Rust SDK  0.18.0 (6fe03c1), Vodozemac 0.10.0
+
+### Homeserver
+
+Self-hosted Synapse 1.154.0 (non-public). Authenticated media (MSC3916) enabled; media stored in S3 with an MSC3860-style 307 redirect to presigned URLs in front of the download endpoints.
+
+### Will you send logs?
+
+No
+
+
+### Additional detail — the exact conditions that trigger the block
+
+The download is blocked only when all three of the following hold at the same time; the browser then refuses to follow the redirect:
+
+1. The request is cross-origin — the page is served from one origin and the media request targets another. Here the request carries Origin: https://app.element.io while the media endpoint is on the homeserver (https://<your-homeserver>).
+2. The request carries an Authorization header — this makes it a "non-simple" request, so the browser first sends a CORS preflight (OPTIONS).
+3. The response is a 307 redirect to S3 — a third, cross-origin location.
+
+When all three coincide, the browser aborts with a CORS error before it ever reaches S3, so no bytes are downloaded.
+
+The problem disappears for users who open Element same-origin with the homeserver (an Element Web instance served directly from https://<your-homeserver>): condition (1) no longer holds, the request is not treated as a cross-origin preflighted request, and the redirect is followed normally. Native clients (Element X) also work, because they send no Origin and are not subject to CORS.
+
+This is why the S3/CDN redirect (MSC3860) is currently only usable by native and same-origin clients — hosted Element Web (app.element.io) and Element Desktop (vector://vector) are the affected cross-origin cases."""
+
+[mentions]
+mscs = [
+    3860,
+    3916,
+]

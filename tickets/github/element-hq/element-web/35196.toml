@@ -1,0 +1,70 @@
+repository = "element-hq/element-web"
+number = 35196
+title = "Download button silently does nothing after an upgrade: usercontent/ page is cached and points at a bundle hash that no longer exists"
+url = "https://github.com/element-hq/element-web/issues/35196"
+state = "closed"
+labels = []
+author = "Solsidus"
+created_at = "2026-09-24T12:11:36Z"
+updated_at = "2026-09-28T15:03:22Z"
+body = """
+### Steps to reproduce
+
+This is on a self-hosted Element Web (the `vectorim/element-web` Docker image behind nginx, nothing fancy in front of it). It took me a while to pin down because it looks like a flaky client-side bug, but it turned out to be quite deterministic.
+
+1. A user opens Element Web and at some point clicks "Download" on a file message. Works fine. Under the hood this lazily creates the hidden sandboxed `usercontent/` iframe (`FileDownloader.ts`, `getManagedIframe`), and the browser puts `usercontent/index.html` into its HTTP cache.
+2. The server gets upgraded to a newer image (in my case 1.12.26 → 1.12.28 → 1.12.29 over two days). The old `bundles/<hash>/` directories disappear with the old image, as expected.
+3. During the next few days the same user loads the app again (fresh `index.html`, current app bundle), opens any room and clicks "Download" on any file, encrypted or not.
+4. Nothing happens. No download, no error dialog, nothing in the main-frame console. Subsequent clicks in the same tab do nothing either.
+
+What is actually going on: `usercontent/index.html` and `bundles/<hash>/usercontent.js` are served by the image's nginx without any `Cache-Control` header. The nginx template (`apps/web/docker/nginx-templates/default.conf.template`) only sets `no-cache` for `/index.html`, `/version`, `/i18n/` and `/config`. So browsers fall back to heuristic freshness, which is 10% of the time since `Last-Modified`; for an image built a month ago that is several days. After the upgrade the browser keeps serving its stale `usercontent/index.html`, which references `../bundles/<OLD_HASH>/usercontent.js`. That file is gone, the script request gets a 404, the iframe ends up with no `onmessage` handler, and the `postMessage` from `FileDownloader.download()` is dropped on the floor. Since the iframe is a singleton for the lifetime of the tab, every later download attempt in that tab fails the same way. The media request itself succeeds (200, full body), the action-bar button goes into its loading state for a moment and comes back, and the browser's download UI never lights up.
+
+The access log on my reverse proxy makes it easy to see: in the ~36 hours after upgrading to 1.12.29 (app bundle `f87234cfe6c26611cf46`) there were about 50 requests from 19 different clients for `/bundles/3441bd76cdb70c6ed2e2/usercontent.js` (that is 1.12.26) and `/bundles/89900deee4bf9f320709/usercontent.js` (1.12.28), all 404, and none of them preceded by a request for `/usercontent/` because that came from the browser cache. The same clients had already loaded the 1.12.29 bundle. I also have a HAR and a screen recording from one affected user, which is how I got to the iframe in the first place.
+
+If you want to see it without waiting for the cache to age: click "Download" once so the iframe is created, then move `bundles/<hash>/usercontent.js` away on the server and open the app in a new tab while `usercontent/index.html` is still fresh in the HTTP cache. The download button stops working.
+
+### Outcome
+
+#### What did you expect?
+
+Either the file gets saved, or I get an error. More specifically, I would expect `usercontent/` to get the same "always revalidate" treatment as `index.html`, and `FileDownloader` to notice when the iframe never loaded or never handled the message instead of failing silently.
+
+#### What happened instead?
+
+For a few days after every upgrade, a subset of users cannot download anything and get no feedback at all. A normal reload does not reliably help, because the iframe is created dynamically later and hits the cache again; clearing site data or waiting it out does.
+
+Two things would fix it on your side, I think:
+
+- add `location /usercontent/ { add_header Cache-Control "no-cache"; }` to the Docker nginx template, and mention it in `docs/install.md` next to the existing advice about `index.html` for people who serve the tarball with their own web server;
+- in `FileDownloader.ts`, have `usercontent/index.ts` acknowledge the message and fall back to `URL.createObjectURL` + `<a download>` in the main frame (or at least show the "download failed" dialog) when no ack arrives within a reasonable time.
+
+For now I have added a `location ^~ /usercontent/` block on my reverse proxy that sends `Cache-Control: no-cache`, which should stop the next upgrade from doing this again.
+
+Possibly related: #19427 had the same symptom in 2021 with a different cause, and #35085 is another silent failure of the download button in a different code path.
+
+### Operating system
+
+Windows 10/11 and macOS 10.15 (seen on both)
+
+### Browser information
+
+Chrome 150 through 154 and Edge 153; any browser that applies heuristic caching should behave the same
+
+### URL for webapp
+
+Private server, `vectorim/element-web` Docker image behind nginx
+
+### Application version
+
+Element 1.12.29 (the same thing happened after the upgrades to 1.12.26 and 1.12.28)
+
+### Homeserver
+
+Synapse (private)
+
+### Will you send logs?
+
+No
+"""
+
+[mentions]

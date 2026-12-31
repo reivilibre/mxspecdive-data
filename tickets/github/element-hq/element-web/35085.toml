@@ -1,0 +1,92 @@
+repository = "element-hq/element-web"
+number = 35085
+title = "Lightbox/attachment Download button silently does nothing when showSaveFilePicker aborts (no error, no fallback)"
+url = "https://github.com/element-hq/element-web/issues/35085"
+state = "closed"
+labels = []
+author = "Wingnuut"
+created_at = "2026-09-15T17:24:26Z"
+updated_at = "2026-09-15T17:33:59Z"
+body = """
+### Steps to reproduce
+
+1. Open Element Web 1.12.27 (self-hosted, nginx + Synapse 1.160.0) in a Chromium-based browser (reproduced in Chromium automation and by a user on Microsoft Edge 153 / Windows).
+2. Open an image message, double-click to open the image lightbox (`mx_ImageView`).
+3. Click the **Download** button (or attempt to download a file attachment tile).
+4. Optionally run in DevTools first: `URL.createObjectURL` hook + capture-phase `document.addEventListener('click')` for `a[download]`, and observe the network panel.
+
+### Outcome
+
+#### What did you expect?
+The native save dialog appears and the file is saved (or at minimum a visible error).
+
+#### What happened instead?
+**Absolutely nothing.** No save dialog, no console error, no network request, no blob URL created, no `<a download>` click. The failure is completely silent.
+
+### Root cause (instrumented reproduction)
+
+I instrumented the page and reproduced this deterministically in a context where `window.showSaveFilePicker()` rejects with `AbortError` ("The user aborted a request" — also happens when the picker cannot be shown, e.g. window not focused / dialog cannot get focus / enterprise policies).
+
+Tracing via React fiber from the Download button to the class instance holding `downloadFunction` shows the handler is roughly:
+
+```js
+async () => {
+  try {
+    if (cached) return saveAs(cached);
+    const blob = await sourceBlob.value; // or fetch(url)
+    await saveAs(blob);   // <-- saveAs uses showSaveFilePicker
+  } catch (e) {
+    // error swallowed — no toast, no console output, no fallback
+  }
+}
+```
+
+When `showSaveFilePicker()` rejects (AbortError / SecurityError / NotAllowedError), Element:
+
+1. shows **no error** to the user,
+2. performs **no fallback** to the classic `URL.createObjectURL(blob)` + `<a download>` path — which the code already has available for browsers without File System Access API,
+3. and (observed) subsequent Download clicks in the same lightbox do nothing further — the picker is not re-invoked.
+
+Observed artifacts on the failing click: `fallbackUsed=1` (wrapper invoked, picker rejected), but no `createWritable()` call reached the shim handle, no `createObjectURL`, no anchor click. A second click produced zero calls.
+
+### Why this matters
+
+In real-world conditions the picker legitimately rejects with AbortError when:
+- the window is not focused at call time,
+- the dialog cannot be shown (focus/policy),
+- the per-site "File editing" permission is blocked,
+- the user cancels the dialog.
+
+In all of those cases users see a dead button with zero feedback. This matches symptom reports in #31062 (which I believe is a *different* root cause — stale bundle chunk SyntaxError — but same user-facing failure mode).
+
+### Suggested fix
+
+In the save helper, catch `AbortError`/`SecurityError`/`NotAllowedError` from `showSaveFilePicker()` and fall back to the existing blob+anchor download path, and surface a toast on total failure:
+
+```js
+try {
+  const handle = await window.showSaveFilePicker({ suggestedName: fileName });
+  // writable stream path
+} catch (e) {
+  if (e.name === 'AbortError' || e.name === 'NotAllowedError' || e.name === 'SecurityError') {
+    // fallback: URL.createObjectURL(blob) + <a download> click
+  } else {
+    throw e;
+  }
+}
+```
+
+### Environment
+
+- Element Web **v1.12.27** (self-hosted; also observed on user's instance)
+- Browsers: Microsoft Edge 153 (Windows 11, user report) and Chromium automation build (my reproduction)
+- Homeserver: Synapse 1.160.0 (server-side ruled out: media endpoints return 200 with correct CORS; the file bytes reach the browser successfully — verified in nginx access logs — the failure is purely in the client-side save path)
+- Encrypted and unencrypted media both affected
+
+### Additional data points
+
+- Same failure for file attachment tiles (encrypted attachments from mobile clients render fine; only the save step fails).
+- Right-click → "Save image as…" (browser-native) works, confirming the media itself is fine.
+- Happy to provide the full instrumented trace if useful."""
+
+[mentions]

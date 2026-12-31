@@ -1,0 +1,118 @@
+repository = "element-hq/element-web"
+number = 35265
+title = "Message composer can emit lone UTF-16 surrogates into event bodies, causing UTDs"
+url = "https://github.com/element-hq/element-web/issues/35265"
+state = "open"
+labels = [
+    "A-Composer",
+    "A-E2EE",
+    "T-Defect",
+]
+author = "kaylendog"
+created_at = "2026-09-30T10:28:48Z"
+updated_at = "2026-09-30T11:20:21Z"
+body = '''
+### Background
+
+JS strings are represented using UTF-16, meaning they're byte arrays of 16-bit code units. For example:
+- `😀`, `U+1F600` is represented by `\uD83D\uDE00`
+- `😬`, `U+1F62C` is represented by `\uD83D\uDE2C`
+- `🇬🇧`, a grapheme cluster composed of `U+1F1EC` `U+1F1E7` is represented by `\uD83C\uDDEC\uD83C\uDDE7`
+
+This has some fun behaviour:
+
+- `"😀".length` is `2`
+- `"🇬🇧".length` is `4`
+
+Importantly, string indexing operates over code units rather than graphemes (colloquially "characters"), so the following happens:
+```
+"😀"[0]       // "\ud83d"  - half a character
+"😀".slice(1) // "\ude00"  - the other half
+```
+These character halves, properly known as lone surrogates, aren't representable in UTF-8 at all. This is slightly problematic as our crypto stack uses Rust which represents strings as UTF-8, not UTF-16.
+
+`JSON.stringify` does graciously emit valid UTF-8 by escaping these lone surrogates, but the Rust SDK eventually must materialise it back into an unescaped `String`, which it can't do. [Per the specification](https://spec.matrix.org/v1.19/client-server-api/#api-standards), event bodies should be encoded using UTF-8, so it's somewhat understandable the Rust SDK gives up in the way it does.
+
+
+### Steps to reproduce
+
+1. Type 😀 into the composer
+2. Select it, and open the macOS emoji picker, and replace it with 😬 
+3. Observe that the resulting character is invalid, and send it
+
+I think this interacts pretty poorly with macOS's emoji picker/text replacement in particular, since they probably send edit events containing multiple emoji in one, rather than one at a time?
+
+### Outcome
+
+#### What did you expect?
+
+The composer allows me to replace emojis in place without issue.
+
+#### What happened instead?
+
+The composer produces an invalid UTF-16 surrogate, which is passed to the Rust SDK verbatim. Rust uses UTF-8 to encode its strings, so this ends up manifesting as a UTD.
+
+### Suspects
+
+#### `firstDiff`
+
+```typescript
+function firstDiff(a: string, b: string): number {
+    const compareLen = Math.min(a.length, b.length);
+    for (let i = 0; i < compareLen; ++i) {
+        if (a[i] !== b[i]) {
+            return i;
+        }
+    }
+    return compareLen;
+}
+```
+
+The `firstDiff` of `😀` and `😬` is `1`, which if used to slice will give us a lone surrogate.
+
+#### `EditorModel.update`
+
+Element Web normally treats emoji as non-editable, meaning it must always be removed whole. However, I think there's a bug in this method:
+
+```typescript
+// ...
+const position = this.positionForOffset(diff.at || 0, caret.atNodeEnd);
+let removedOffsetDecrease = 0;
+if (diff.removed) {
+    // skye: this.removeText can remove more than it was asked to if called on an emoji ...
+    removedOffsetDecrease = this.removeText(position, diff.removed.length);
+}
+let addedLen = 0;
+if (diff.added) {
+    // skye: ... but its return value (the true length of removed text) is not used when adding new text
+    addedLen = this.addText(position, diff.added, inputType);
+}
+// ...
+```
+
+
+### Operating system
+
+macOS 26.6.2
+
+### Browser information
+
+Zen Browser 1.22.3b (Firefox 156.0.1) (64-bit)
+
+### URL for webapp
+
+app.element.io
+
+### Application version
+
+Element version: 1.12.28 Crypto version: Rust SDK 0.18.0 (e5f8295), Vodozemac 0.10.0
+
+### Homeserver
+
+Synapse 1.161.0+pro.1
+
+### Will you send logs?
+
+No'''
+
+[mentions]

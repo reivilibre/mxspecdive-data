@@ -1,0 +1,80 @@
+repository = "element-hq/element-web"
+number = 34957
+title = "nx build:ts cache outputs miss lib/preload.cjs, so a cache-replayed desktop build ships without the preload and falls back to the web platform"
+url = "https://github.com/element-hq/element-web/issues/34957"
+state = "open"
+labels = []
+author = "oss96"
+created_at = "2026-09-08T05:07:30Z"
+updated_at = "2026-09-08T05:07:30Z"
+body = '''
+### Steps to reproduce
+
+1. `pnpm exec nx build:ts element-desktop` once, so the nx cache has an entry for the target.
+2. `rm -rf apps/desktop/lib` (or check out a fresh copy that shares the same nx cache, e.g. a CI runner with remote cache or a second worktree).
+3. `pnpm exec nx build:ts element-desktop` again. nx reports the task as replayed from cache instead of running `tsc`.
+4. `ls apps/desktop/lib` - or package the app and run `pnpm exec asar list dist/win-unpacked/resources/app.asar | grep preload`.
+
+### Outcome
+
+#### What did you expect?
+
+`lib/` after a cache replay is identical to `lib/` after a real `tsc` run, including `preload.cjs`.
+
+#### What happened instead?
+
+`lib/preload.cjs` (and `preload.d.cts`) are missing. Everything else is restored.
+
+`apps/desktop/project.json` declares the cacheable outputs of `build:ts` as
+
+```json
+"outputs": ["{projectRoot}/lib/*.js", "{projectRoot}/lib/*.d.ts"]
+```
+
+but `apps/desktop/tsconfig.json` includes `./src/**/*.cts`, and `src/preload.cts` is emitted as `lib/preload.cjs` + `lib/preload.d.cts`. Neither matches the output globs, so nx never stores them in the cache and a cache hit restores everything except the preload script.
+
+The packaged app then starts without a preload, so `window.electron` is undefined and the renderer silently falls back to the **web** platform. User-visible symptoms are confusing and do not point at the build:
+
+- a "Failed to load service worker" toast on startup,
+- no call buttons / Element Call unavailable, screen sharing does nothing,
+- `Element.exe --enable-logging=stderr` shows `Unable to load preload script: ...app.asar\lib\preload.cjs`, `ENOENT, lib\preload.cjs not found`, then `Using Web platform`.
+
+Nothing in the electron-builder step fails, so the broken installer ships.
+
+#### Fix
+
+Add the `.cts` emit to the outputs:
+
+```json
+"outputs": [
+    "{projectRoot}/lib/*.js",
+    "{projectRoot}/lib/*.d.ts",
+    "{projectRoot}/lib/*.cjs",
+    "{projectRoot}/lib/*.d.cts"
+]
+```
+
+I have carried this one-line change in a fork since 1.12.18 and can open a PR.
+
+### Operating system
+
+Windows 11 Pro (10.0.26200); the cache logic is platform-independent.
+
+### Application version
+
+`develop` at 9a536a3419 (1.12.27), nx 23.1.2, pnpm 11.23.0.
+
+### How did you install the app?
+
+Built from source (`nx build:ts` + `electron-builder --win squirrel`).
+
+### Homeserver
+
+n/a
+
+### Will you send logs?
+
+Included above.
+'''
+
+[mentions]

@@ -1,0 +1,65 @@
+repository = "element-hq/element-web"
+number = 35558
+title = "Chat effects never play while the room is focused (gated on the room being unread)"
+url = "https://github.com/element-hq/element-web/issues/35558"
+state = "closed"
+labels = []
+author = "beebee"
+created_at = "2026-10-25T11:52:01Z"
+updated_at = "2026-10-25T11:58:09Z"
+body = """
+**Describe the bug**
+
+Chat effects (confetti 🎉, rainfall 🌧️, spaceinvaders 👾, …) never play while the room is focused — even though the effect message arrives live in the room that is open.
+
+**To reproduce**
+
+1. Open a room in Element Web, window focused, timeline at the end of the live messages.
+2. Someone sends a message containing an effect emoji (e.g. `🎉`).
+3. Nothing happens.
+
+Now repeat, but switch to another application just before the message arrives: the effect fires on arrival (and is still playing when you switch back).
+
+**Expected**
+
+The effect plays when the message arrives in the room I am currently looking at — that is the only situation in which an effect is visible at all.
+
+**Actual**
+
+No effect. `handleEffects` bails out because the room is already considered read.
+
+**Cause**
+
+`src/components/structures/RoomView.tsx`:
+
+```ts
+private handleEffects = (ev: MatrixEvent): void => {
+    if (!this.state.room) return;
+    const notifState = this.context.roomNotificationStateStore.getRoomState(this.state.room);
+    if (!notifState.isUnread) return;
+    ...
+};
+```
+
+`NotificationState.isUnread` (`src/stores/notifications/NotificationState.ts`) is only true when `level > NotificationLevel.Activity`, or when `level === Activity && !feature_hidebold`.
+
+While the room is focused and scrolled to the end of the live timeline, the read receipt is advanced immediately, so the notification level is cleared before/while the event is handled and the effect is dropped. The event itself *is* a live event — `onRoomTimeline` already checks `toStartOfTimeline || !data?.liveEvent` before calling this.
+
+Net effect: an effect only plays for a room you are **not** looking at, which is the opposite of the intent — `EffectsOverlay` is only rendered inside the room view, so you have to be in the room to see it at all. Effects end up behaving like a "welcome back" animation.
+
+**Suggestion**
+
+Gate on the event being a new live event (already established by the caller) instead of on the room's unread state.
+
+**Related**
+
+- #16015 Make chat effects more deterministic
+- #23835 Chat effects on receive in encrypted rooms have stopped working
+- #24811 Chat effects played ~14 times in Crypto Internal room
+
+**Environment**
+
+Element Web (develop). Observed with confetti, rainfall and spaceinvaders; room setting "Show chat effects" is enabled and `prefers-reduced-motion` is not set.
+"""
+
+[mentions]

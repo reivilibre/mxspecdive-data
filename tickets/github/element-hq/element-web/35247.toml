@@ -1,0 +1,102 @@
+repository = "element-hq/element-web"
+number = 35247
+title = "Threads Activity Centre keeps showing threads that have already been read"
+url = "https://github.com/element-hq/element-web/issues/35247"
+state = "open"
+labels = []
+author = "nathanael-h"
+created_at = "2026-09-29T12:02:22Z"
+updated_at = "2026-09-29T13:17:41Z"
+body = """
+### Steps to reproduce
+
+1. Use the Threads Activity Centre (TAC) after #32851.
+2. Read a thread (open it and scroll to the bottom), mostly seen in encrypted rooms.
+3. Reload, or wait for further syncs.
+
+### Outcome
+
+#### What did you expect?
+
+A thread that has been read stays out of the TAC.
+
+#### What happened instead?
+
+Threads that have been read keep coming back in the TAC, often under "My threads". Several users reproduce this.
+
+### Analysis
+
+Since #32851, `evaluateThreadUnread` (`useUnreadThreadRooms.ts`) shows a thread as soon as the server/local notification count is > 0, unless `hasReadThroughLatestEvent` says it's read. Before that PR, rooms were gated on the local receipt check (`doesRoomHaveUnreadThreads`) and counts were only used to choose the level. So a stale count now surfaces a read thread, and `highlight > 0` puts it in "My threads", which is always shown (even in muted rooms).
+
+Why the guard misses:
+- `hasReadThroughLatestEvent` checks `thread.events.at(-1)`, not the latest *important* event like `doesTimelineHaveUnreadMessages` does. Element sends the receipt on the last displayed event, so if the thread's last event is hidden (redacted, not rendered, undecryptable…), the receipt never covers it.
+- `RoomReceipts.hasUserReadEvent` returns false when the receipt event isn't loaded yet (dangling receipt at startup, before thread pagination), or when both events are in different timelines of the same thread's timeline set (`compareEventOrdering` returns `null`, with no timestamp fallback for events in the same thread).
+
+Why counts go stale (matrix-js-sdk, encrypted rooms):
+- `resetThreadUnreadNotificationCountFromSync` never resets thread `highlight` in encrypted rooms, and `total` is only taken from the server when it is 0.
+- Only the receipt fixup (`fixupNotifications`, which looks back at most 20 events and returns early at the limit) or "Mark as read" clears them, while `fixNotificationCountOnDecryption` increments them whenever the receipt check above wrongly says unread.
+
+Synapse could also be involved if the raw `/sync` still returns `unread_thread_notifications[<thread>] > 0` after a threaded receipt on the latest reply (cf. matrix-org/synapse#14837).
+
+Proposed fix: go back to using the local receipt check (`doesTimelineHaveUnreadMessages(room, thread.events)`) as the gate, and use server counts only for level and count display.
+
+### Diagnostic snippet
+
+Paste into the devtools console while a ghost thread is shown in the TAC:
+
+```js
+(() => {
+    const cli = window.mxMatrixClientPeg.get();
+    const me = cli.getSafeUserId();
+    const rows = [];
+    for (const room of cli.getVisibleRooms()) {
+        for (const thread of room.getThreads()) {
+            const highlight = room.getThreadUnreadNotificationCount(thread.id, "highlight");
+            const total = room.getThreadUnreadNotificationCount(thread.id, "total");
+            const events = thread.events;
+            const last = events.at(-1);
+            const readLast = !!last && room.hasUserReadEvent(me, last.getId());
+            if (readLast || (highlight === 0 && total === 0)) continue;
+            rows.push({
+                room: room.name,
+                thread: thread.id,
+                encrypted: room.hasEncryptionStateEvent(),
+                highlight,
+                total,
+                loadedEvents: events.length,
+                initialEventsFetched: thread.initialEventsFetched,
+                lastEventId: last?.getId(),
+                lastEventType: last?.getType(),
+                lastEventSender: last?.getSender(),
+                lastEventRedacted: last?.isRedacted(),
+                threadedReceipt: thread.getEventReadUpTo(me, true),
+                unthreadedReceipt: room.getLastUnthreadedReceiptFor(me)?.ts,
+                threadHasUserRead: last ? thread.hasUserReadEvent(me, last.getId()) : null,
+            });
+        }
+    }
+    console.table(rows);
+    return rows;
+})();
+```
+
+How to read it:
+- `encrypted: true`, `highlight > 0`, thread actually read → stuck local count (js-sdk), exposed by the TAC gating.
+- `lastEventRedacted: true` or a non-rendered `lastEventType` → the `events.at(-1)` issue.
+- `threadHasUserRead: true` but still listed → the TAC gating.
+- empty `threadedReceipt` / `initialEventsFetched: false` → dangling receipt.
+
+### Operating system
+
+Linux
+
+### Application version
+
+develop (after #32851)
+
+### Will you send logs?
+
+No
+"""
+
+[mentions]

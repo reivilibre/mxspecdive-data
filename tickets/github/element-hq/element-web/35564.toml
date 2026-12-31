@@ -1,0 +1,73 @@
+repository = "element-hq/element-web"
+number = 35564
+title = "Safari: crypto WASM is re-fetched on every reload (never cached) and a single failed fetch leaves the app on the loading screen forever; cache-first service worker handling of hashed bundles fixes it"
+url = "https://github.com/element-hq/element-web/issues/35564"
+state = "open"
+labels = [
+    "Z-Platform-Specific",
+    "Z-Upstream",
+]
+author = "l0st0rn"
+created_at = "2026-10-26T16:49:49Z"
+updated_at = "2026-10-27T14:21:06Z"
+body = '''
+### Environment
+- Element Web 1.12.32 (`docker.io/vectorim/element-web:v1.12.32`), served at a sub-path (`https://<host>/matrix/`) on the same origin as the homeserver
+- Homeserver: Tuwunel 1.9.4 (authenticated media)
+- Reverse proxy: Caddy (gzip on the fly; hashed bundles get `Cache-Control: public, max-age=31536000, immutable`, `ETag`, revalidation returns 304) behind a TLS-terminating proxy speaking HTTP/2 to the browser
+- Browser: Safari 27.0 on macOS over a ~3 MB/s link; the caching behaviour also reproduced with Safari 26.6.2. Chrome on the same laptop is unaffected.
+
+### Steps to reproduce
+1. Log in, let the app sync.
+2. Reload the page (Cmd-R); repeat a few times.
+
+### What happens
+Proxy access logs (one line per request, filtered by User-Agent) show that on every Safari reload all hashed scripts come from the browser cache (no requests at all), but `bundles/<hash>/40496c27eeae4cfb8d27.wasm` (the matrix-sdk-crypto-wasm module, 7.8 MB, 2.2 MB gzipped) is fetched from the network every single time. Chrome sends one conditional request for the index and nothing else.
+
+On some reloads that WASM transfer fails on the client side:
+
+```
+[Error] Failed to load resource: The network connection was lost. (40496c27eeae4cfb8d27.wasm, line 0)
+[Error] Unable to load session TypeError: Load failed
+```
+
+After that the app stays on the loading screen indefinitely: the WASM fetch is never retried and no `/sync` is ever started. The server wrote the full response (2,220,613 bytes gzipped, in ~0.1 s) every time, so the transfer dies between the proxy and Safari.
+
+The WASM is loaded by webpack's async WebAssembly loader (`__webpack_require__.v` → `fetch` with default options → `WebAssembly.instantiateStreaming`), so the app itself does not opt out of caching; `init.js` only uses `cache: "no-cache"` for `config.json` and `version`.
+
+### What I expected
+- The hashed WASM to be cached like the other hashed assets, or served from the service worker's cache, so that a reload does not depend on a 7.8 MB download succeeding every time.
+- A failed WASM load to be retried (or at least surfaced with an error) instead of an endless spinner.
+
+### Workaround that fixed it for us
+Appending a second `fetch` listener to the shipped `sw.js` (Element's own handler, which only intercepts `/_matrix/media/*` and thumbnails, still runs first, so authenticated media keeps working):
+
+```js
+self.addEventListener("activate", (e) => {
+  e.waitUntil(caches.delete("element-bundles").catch(() => {}).then(() => self.clients.claim()));
+});
+self.addEventListener("fetch", (event) => {
+  const req = event.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin || !/\/bundles\/[0-9a-f]+\//.test(url.pathname) || /\.map$/.test(url.pathname) || url.search) return;
+  event.respondWith((async () => {
+    const cache = await caches.open("element-bundles");
+    const hit = await cache.match(req);
+    if (hit) return hit;
+    const resp = await fetch(req);
+    if (resp.ok && resp.type === "basic") event.waitUntil(cache.put(req, resp.clone()).catch(() => {}));
+    return resp;
+  })());
+});
+```
+
+With this in place, after one load that fills the cache, Safari reloads make zero bundle requests and the hang is gone. Hashed bundle paths never change content, so cache-first is safe; the cache is dropped whenever the worker is updated.
+
+### Possibly related
+#31774 / #27759 (service worker not controlling the page after a hard refresh, PR #35388) look adjacent, but this report is about the uncached WASM and the missing retry, which also happen on a normal reload.
+
+Happy to provide access-log excerpts and Safari console logs.
+'''
+
+[mentions]
