@@ -1,0 +1,113 @@
+diff --git a/data/api/client-server/typing.yaml b/data/api/client-server/typing.yaml
+index 1e38be9..372c724 100644
+--- a/data/api/client-server/typing.yaml
++++ b/data/api/client-server/typing.yaml
+@@ -53,7 +53,8 @@ paths:
+               type: object
+               example: {
+                 "typing": true,
+-                "timeout": 30000
++                "timeout": 30000,
++                "thread_id": "$thread_root"
+               }
+               properties:
+                 typing:
+@@ -64,6 +65,15 @@ paths:
+                 timeout:
+                   type: integer
+                   description: The length of time in milliseconds to mark this user as typing.
++                thread_id:
++                  type: string
++                  description: |-
++                    The [thread root](/client-server-api/#threading)'s
++                    [event ID](/appendices#event-ids) of the thread the user is
++                    typing in. If absent, the user is typing in the main
++                    timeline. If `typing` is `false`, this property is ignored.
++                    The server does not need to check that the event ID refers
++                    to a known event or thread root.
+               required:
+                 - typing
+         description: The current typing state.
+@@ -78,6 +88,22 @@ paths:
+               examples:
+                 response:
+                   value: {}
++        "400":
++          description: |-
++            The `thread_id` is invalid in some way. For example:
++            * It is not a string.
++            * It is empty.
++            * It is longer than 255 bytes.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_INVALID_PARAM",
++                    "error": "thread_id field must be a non-empty string"
++                  }
+         "429":
+           description: This request was rate-limited.
+           content:
+diff --git a/data/api/server-server/definitions/event-schemas/m.typing.yaml b/data/api/server-server/definitions/event-schemas/m.typing.yaml
+index fa36a87..6508289 100644
+--- a/data/api/server-server/definitions/event-schemas/m.typing.yaml
++++ b/data/api/server-server/definitions/event-schemas/m.typing.yaml
+@@ -34,6 +34,15 @@ allOf:
+             description: |-
+               The room where the user's typing status has been updated.
+             example: "!somewhere:matrix.org"
++          thread_id:
++            type: string
++            description: |-
++              The event ID of the thread root of the thread the user is typing
++              in. If absent, the user is typing in the main timeline, or has
++              stopped typing; the receiving server clears any thread previously
++              recorded for the user. An invalid `thread_id` is ignored and the
++              EDU is otherwise processed as normal.
++            example: "$thread_root"
+           user_id:
+             type: string
+             description: |-
+diff --git a/data/event-schemas/examples/m.typing.yaml b/data/event-schemas/examples/m.typing.yaml
+index 416b996..f97541c 100644
+--- a/data/event-schemas/examples/m.typing.yaml
++++ b/data/event-schemas/examples/m.typing.yaml
+@@ -2,6 +2,9 @@
+   "$ref": "core/room_edu.json",
+   "type": "m.typing",
+   "content": {
+-    "user_ids": ["@alice:matrix.org", "@bob:example.com"]
++    "user_ids": ["@alice:matrix.org", "@bob:example.com"],
++    "threads": {
++      "@alice:matrix.org": "$thread_root"
++    }
+   }
+ }
+diff --git a/data/event-schemas/schema/m.typing.yaml b/data/event-schemas/schema/m.typing.yaml
+index d285864..34777a4 100644
+--- a/data/event-schemas/schema/m.typing.yaml
++++ b/data/event-schemas/schema/m.typing.yaml
+@@ -16,6 +16,20 @@ properties:
+           format: mx-user-id
+           pattern: "^@"
+         description: The list of user IDs typing in this room, if any.
++      threads:
++        type: object
++        description: |-
++          A map of user ID to the thread root event ID of the thread the user
++          is typing in. A user in `user_ids` with an entry in `threads` is
++          typing in that thread; all other users in `user_ids` are typing in
++          the main timeline. Entries for users not in `user_ids` are ignored.
++          Like `user_ids`, `threads` replaces whatever the client knew before.
++        patternProperties:
++          "^@":
++            x-pattern-format: mx-user-id
++            type: string
++            format: mx-event-id
++            pattern: "^\\$"
+     required:
+     - user_ids
+   type:
