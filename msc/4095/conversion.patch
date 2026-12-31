@@ -1,0 +1,334 @@
+diff --git a/data/api/client-server/definitions/url_preview.yaml b/data/api/client-server/definitions/url_preview.yaml
+new file mode 100644
+index 0000000..336f0f6
+--- /dev/null
++++ b/data/api/client-server/definitions/url_preview.yaml
+@@ -0,0 +1,79 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++type: object
++title: Bundled URL Preview
++description: |-
++  OpenGraph data for a single URL, bundled into the content of an event by the
++  sending client. This is similar to the data returned by
++  [`GET /_matrix/client/v1/media/preview_url`](/client-server-api/#get_matrixclientv1mediapreview_url),
++  with the differences described here.
++
++  Previews MAY be bundled in events of any message type: media messages can have
++  captions, and so benefit from previews as well.
++
++  Clients SHOULD ensure that `matrix:matched_url` is set to a URL which is
++  present in the `body` of the event (or in the `m.text` content of an
++  extensible event), and SHOULD ignore the preview if it is not.
++
++  A preview containing only `matrix:matched_url` and no other fields means that
++  the sending client did not include the preview data itself. Receiving clients
++  SHOULD fall back to requesting a preview of the URL using
++  [`GET /_matrix/client/v1/media/preview_url`](/client-server-api/#get_matrixclientv1mediapreview_url).
++
++  Clients MAY choose to ignore bundled preview data and ask their homeserver for
++  a preview instead, as a security measure against faked preview data. For
++  example, a client could only use bundled data in encrypted rooms, where the
++  participants are more likely to be trusted than in public rooms. Ignoring the
++  bundled data does not mean ignoring the `m.url_previews` list: clients SHOULD
++  only display previews for URLs which are present in the list.
++
++  MSC extensions which add fields to the `/preview_url` endpoint can also add
++  them to bundled previews. For example, MSC2448 adds blurhashes to URL preview
++  media.
++properties:
++  matrix:matched_url:
++    type: string
++    description: |-
++      The URL which was present in the `body` of the event and triggered this
++      preview to be generated.
++  matrix:image:size:
++    type: integer
++    format: int64
++    description: |-
++      The byte-size of the image. Omitted if there is no image attached.
++  matrix:image:encrypted:
++    description: |-
++      An [EncryptedFile](/client-server-api/#definition-encryptedfile) object if
++      the thumbnail image is encrypted. As with encrypted image messages, the
++      URL of the image is inside this object and not in `og:image`. `og:image`
++      MUST be omitted for encrypted thumbnails, but any other `og:image:*` fields
++      and `matrix:image:size` MAY still be used for image metadata.
++    title: EncryptedFile
++    type: object
++  og:image:
++    type: string
++    format: uri
++    description: |-
++      An [`mxc://` URI](/client-server-api/#matrix-content-mxc-uris) to the
++      thumbnail image, if it is unencrypted. Omitted if the thumbnail image is
++      encrypted.
++  og:url:
++    type: string
++    format: uri
++    description: The canonical URL of the previewed page.
++additionalProperties:
++  description: |-
++    Additional properties as per the [OpenGraph](https://ogp.me/) protocol.
++    Values MAY have any JSON type.
+diff --git a/data/event-schemas/examples/m.room.message$m.text.yaml b/data/event-schemas/examples/m.room.message$m.text.yaml
+index ba1fb76..b2193a8 100644
+--- a/data/event-schemas/examples/m.room.message$m.text.yaml
++++ b/data/event-schemas/examples/m.room.message$m.text.yaml
+@@ -2,9 +2,22 @@
+   "$ref": "core/room_event.json",
+   "type": "m.room.message",
+   "content": {
+-    "body": "This is an example text message",
++    "body": "This is an example text message https://matrix.org",
+     "msgtype": "m.text",
+     "format": "org.matrix.custom.html",
+-    "formatted_body": "<b>This is an example text message</b>"
++    "formatted_body": "<b>This is an example text message</b> https://matrix.org",
++    "m.url_previews": [
++      {
++        "matrix:matched_url": "https://matrix.org",
++        "matrix:image:size": 102400,
++        "og:title": "Matrix.org",
++        "og:description": "Matrix, the open protocol for secure decentralised communications",
++        "og:image": "mxc://example.com/ascERGshawAWawugaAcauga",
++        "og:image:width": 800,
++        "og:image:height": 400,
++        "og:image:type": "image/png",
++        "og:url": "https://matrix.org/"
++      }
++    ]
+   }
+ }
+diff --git a/data/event-schemas/schema/m.room.message$m.audio.yaml b/data/event-schemas/schema/m.room.message$m.audio.yaml
+index 462933c..208f698 100644
+--- a/data/event-schemas/schema/m.room.message$m.audio.yaml
++++ b/data/event-schemas/schema/m.room.message$m.audio.yaml
+@@ -61,6 +61,15 @@ properties:
+           Required if the file is encrypted. An [EncryptedFile](/client-server-api/#definition-encryptedfile) structure.
+         title: EncryptedFile
+         type: object
++      m.url_previews:
++        description: |-
++          The URL previews for URLs in the `body` of this message, bundled by
++          the sending client. If this property is an empty array, the sender
++          does not want any of the URLs to be previewed. If it is absent,
++          clients MAY fall back to searching the `body` for URLs to preview.
++        items:
++          $ref: ../../api/client-server/definitions/url_preview.yaml
++        type: array
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.emote.yaml b/data/event-schemas/schema/m.room.message$m.emote.yaml
+index a6f1876..d4c0d2f 100644
+--- a/data/event-schemas/schema/m.room.message$m.emote.yaml
++++ b/data/event-schemas/schema/m.room.message$m.emote.yaml
+@@ -24,6 +24,15 @@ properties:
+           The formatted version of the `body`. This is required if `format`
+           is specified.
+         type: string
++      m.url_previews:
++        description: |-
++          The URL previews for URLs in the `body` of this message, bundled by
++          the sending client. If this property is an empty array, the sender
++          does not want any of the URLs to be previewed. If it is absent,
++          clients MAY fall back to searching the `body` for URLs to preview.
++        items:
++          $ref: ../../api/client-server/definitions/url_preview.yaml
++        type: array
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.file.yaml b/data/event-schemas/schema/m.room.message$m.file.yaml
+index ca9a6ce..95543ef 100644
+--- a/data/event-schemas/schema/m.room.message$m.file.yaml
++++ b/data/event-schemas/schema/m.room.message$m.file.yaml
+@@ -74,6 +74,15 @@ properties:
+           Required if the file is encrypted. An [EncryptedFile](/client-server-api/#definition-encryptedfile) structure.
+         title: EncryptedFile
+         type: object
++      m.url_previews:
++        description: |-
++          The URL previews for URLs in the `body` of this message, bundled by
++          the sending client. If this property is an empty array, the sender
++          does not want any of the URLs to be previewed. If it is absent,
++          clients MAY fall back to searching the `body` for URLs to preview.
++        items:
++          $ref: ../../api/client-server/definitions/url_preview.yaml
++        type: array
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.image.yaml b/data/event-schemas/schema/m.room.message$m.image.yaml
+index f36d5f7..e71a042 100644
+--- a/data/event-schemas/schema/m.room.message$m.image.yaml
++++ b/data/event-schemas/schema/m.room.message$m.image.yaml
+@@ -51,6 +51,15 @@ properties:
+           Required if the file is encrypted. An [EncryptedFile](/client-server-api/#definition-encryptedfile) structure.
+         title: EncryptedFile
+         type: object
++      m.url_previews:
++        description: |-
++          The URL previews for URLs in the `body` of this message, bundled by
++          the sending client. If this property is an empty array, the sender
++          does not want any of the URLs to be previewed. If it is absent,
++          clients MAY fall back to searching the `body` for URLs to preview.
++        items:
++          $ref: ../../api/client-server/definitions/url_preview.yaml
++        type: array
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml b/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
+index 9fc7e27..50c927a 100644
+--- a/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
++++ b/data/event-schemas/schema/m.room.message$m.key.verification.request.yaml
+@@ -56,6 +56,15 @@ properties:
+         enum:
+           - m.key.verification.request
+         type: string
++      m.url_previews:
++        description: |-
++          The URL previews for URLs in the `body` of this message, bundled by
++          the sending client. If this property is an empty array, the sender
++          does not want any of the URLs to be previewed. If it is absent,
++          clients MAY fall back to searching the `body` for URLs to preview.
++        items:
++          $ref: ../../api/client-server/definitions/url_preview.yaml
++        type: array
+     required:
+       - from_device
+       - methods
+diff --git a/data/event-schemas/schema/m.room.message$m.location.yaml b/data/event-schemas/schema/m.room.message$m.location.yaml
+index 507f6a7..577cf7d 100644
+--- a/data/event-schemas/schema/m.room.message$m.location.yaml
++++ b/data/event-schemas/schema/m.room.message$m.location.yaml
+@@ -40,6 +40,15 @@ properties:
+               - $ref: core-event-schema/msgtype_infos/thumbnail_info.yaml
+             description:  Metadata about the image referred to in `thumbnail_url`.
+         title: LocationInfo
++      m.url_previews:
++        description: |-
++          The URL previews for URLs in the `body` of this message, bundled by
++          the sending client. If this property is an empty array, the sender
++          does not want any of the URLs to be previewed. If it is absent,
++          clients MAY fall back to searching the `body` for URLs to preview.
++        items:
++          $ref: ../../api/client-server/definitions/url_preview.yaml
++        type: array
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.notice.yaml b/data/event-schemas/schema/m.room.message$m.notice.yaml
+index 5ca72d9..dac1100 100644
+--- a/data/event-schemas/schema/m.room.message$m.notice.yaml
++++ b/data/event-schemas/schema/m.room.message$m.notice.yaml
+@@ -24,6 +24,15 @@ properties:
+           The formatted version of the `body`. This is required if `format`
+           is specified.
+         type: string
++      m.url_previews:
++        description: |-
++          The URL previews for URLs in the `body` of this message, bundled by
++          the sending client. If this property is an empty array, the sender
++          does not want any of the URLs to be previewed. If it is absent,
++          clients MAY fall back to searching the `body` for URLs to preview.
++        items:
++          $ref: ../../api/client-server/definitions/url_preview.yaml
++        type: array
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.server_notice.yaml b/data/event-schemas/schema/m.room.message$m.server_notice.yaml
+index 9dcf435..d57ed19 100644
+--- a/data/event-schemas/schema/m.room.message$m.server_notice.yaml
++++ b/data/event-schemas/schema/m.room.message$m.server_notice.yaml
+@@ -28,6 +28,15 @@ properties:
+           The kind of usage limit the server has exceeded. Required if the notice type is
+           `m.server_notice.usage_limit_reached`.
+         type: string
++      m.url_previews:
++        description: |-
++          The URL previews for URLs in the `body` of this message, bundled by
++          the sending client. If this property is an empty array, the sender
++          does not want any of the URLs to be previewed. If it is absent,
++          clients MAY fall back to searching the `body` for URLs to preview.
++        items:
++          $ref: ../../api/client-server/definitions/url_preview.yaml
++        type: array
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.text.yaml b/data/event-schemas/schema/m.room.message$m.text.yaml
+index e0279e9..6a1a25d 100644
+--- a/data/event-schemas/schema/m.room.message$m.text.yaml
++++ b/data/event-schemas/schema/m.room.message$m.text.yaml
+@@ -24,6 +24,15 @@ properties:
+           The formatted version of the `body`. This is required if `format`
+           is specified.
+         type: string
++      m.url_previews:
++        description: |-
++          The URL previews for URLs in the `body` of this message, bundled by
++          the sending client. If this property is an empty array, the sender
++          does not want any of the URLs to be previewed. If it is absent,
++          clients MAY fall back to searching the `body` for URLs to preview.
++        items:
++          $ref: ../../api/client-server/definitions/url_preview.yaml
++        type: array
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message$m.video.yaml b/data/event-schemas/schema/m.room.message$m.video.yaml
+index 0f3c515..02ea1b4 100644
+--- a/data/event-schemas/schema/m.room.message$m.video.yaml
++++ b/data/event-schemas/schema/m.room.message$m.video.yaml
+@@ -84,6 +84,15 @@ properties:
+           Required if the file is encrypted. An [EncryptedFile](/client-server-api/#definition-encryptedfile) structure.
+         title: EncryptedFile
+         type: object
++      m.url_previews:
++        description: |-
++          The URL previews for URLs in the `body` of this message, bundled by
++          the sending client. If this property is an empty array, the sender
++          does not want any of the URLs to be previewed. If it is absent,
++          clients MAY fall back to searching the `body` for URLs to preview.
++        items:
++          $ref: ../../api/client-server/definitions/url_preview.yaml
++        type: array
+     required:
+       - msgtype
+       - body
+diff --git a/data/event-schemas/schema/m.room.message.yaml b/data/event-schemas/schema/m.room.message.yaml
+index 561286a..95b3739 100644
+--- a/data/event-schemas/schema/m.room.message.yaml
++++ b/data/event-schemas/schema/m.room.message.yaml
+@@ -13,6 +13,15 @@ properties:
+       msgtype:
+         description: 'The type of message, e.g. `m.image`, `m.text`'
+         type: string
++      m.url_previews:
++        description: |-
++          The URL previews for URLs in the `body` of this message, bundled by
++          the sending client. If this property is an empty array, the sender
++          does not want any of the URLs to be previewed. If it is absent,
++          clients MAY fall back to searching the `body` for URLs to preview.
++        items:
++          $ref: ../../api/client-server/definitions/url_preview.yaml
++        type: array
+     required:
+       - msgtype
+       - body
