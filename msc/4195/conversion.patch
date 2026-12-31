@@ -1,0 +1,563 @@
+diff --git a/data/api/client-server/rtc.yaml b/data/api/client-server/rtc.yaml
+index a614a63..5740e62 100644
+--- a/data/api/client-server/rtc.yaml
++++ b/data/api/client-server/rtc.yaml
+@@ -51,6 +51,17 @@ paths:
+                             The globally unique transport identifier.
+ 
+                             MUST follow the [Common Namespaced Identifier Grammar](/appendices#common-namespaced-identifier-grammar).
++
++                            When `type` is `m.livekit`, `url` is REQUIRED and MUST be
++                            present.
++                        url:
++                          type: string
++                          description: |-
++                            For the `m.livekit` transport, the SFU's WebSocket URL.
++                            Clients use this URL to connect to the SFU via one of
++                            LiveKit's client SDKs.
++
++                            MUST be set when `type` is `m.livekit`.
+                       additionalProperties:
+                         description: Additional properties based on the transport `type`.
+                       required:
+@@ -64,6 +75,10 @@ paths:
+                       {
+                         "type": "org.example.transport",
+                         "org.example.url": "wss://transport.example.org"
++                      },
++                      {
++                        "type": "m.livekit",
++                        "url": "wss://livekit.example.com"
+                       }
+                     ]
+                   }
+@@ -75,6 +90,317 @@ paths:
+                 $ref: definitions/errors/rate_limited.yaml
+       tags:
+         - MatrixRTC
++  "/rtc/livekit/get_token":
++    post:
++      summary: Acquire a LiveKit access token.
++      description: |-
++        Requests a LiveKit access token for connecting to the LiveKit SFU of a
++        MatrixRTC session.
++
++        Servers supporting the [`m.livekit`](/client-server-api/#matrixrtc-transports) MatrixRTC transport MUST
++        implement this endpoint. Guest access to the endpoint is allowed so that
++        guest users can participate in MatrixRTC sessions using the LiveKit
++        transport. The server SHOULD apply rate limiting to the endpoint.
++
++        If `server_name` is omitted or names the server's own name, the server
++        MUST reject the request with `M_INVALID_PARAM` when `url` does not match
++        one of the server's own SFUs. Otherwise, the server derives the LiveKit
++        room name, ensures that the corresponding LiveKit room exists (creating it
++        if needed) and generates an access token for its SFU.
++
++        If `server_name` names a remote server, the server MUST relay the request
++        to the `POST /_matrix/federation/v1/rtc/livekit/get_token` endpoint of
++        that server. `M_FORBIDDEN` and `M_INVALID_PARAM` errors from the remote
++        server MUST be relayed back to the client. Any other error MUST result in
++        HTTP 502 with `errcode` `M_UNKNOWN`.
++
++        The server MUST reject the request with `M_FORBIDDEN` if the requesting
++        user is not joined to the room identified by `room_id`, or if
++        `server_name` names a remote server that is not joined to that room.
++
++        The access token is a LiveKit JWT. The server MUST issue it with the
++        following properties:
++
++        - `sub` is the LiveKit participant identity of the requesting user,
++          derived as `Base64( SHA256( Canonicalize( [ sender, member.id ] ) ) )`
++          using the `sender` and `member.id` of the user's `m.rtc.member` event.
++        - `nbf` is the current time. If the SFU does not support LiveKit's token
++          revocation, the server SHOULD use a sufficiently short `exp`.
++        - `video.room` is the LiveKit room name, which the server MUST derive
++          such that different slots never map to the same room, different members
++          of the same slot map to the same room, and the room name does not leak
++          the Matrix room ID or slot ID to the SFU. The room name MAY be rotated
++          between sessions.
++        - `video.roomCreate` is `false`, `video.roomJoin` is `true`,
++          `video.canSubscribe` is `true` and `video.hidden` is `false`.
++        - `video.canPublish` is `true` for users of the server itself, and SHOULD
++          be `true` for users of other servers unless the server restricts
++          publishing rights.
++        - `video.canUpdateOwnMetadata` SHOULD be `false`.
++
++        The server SHOULD remove the user's LiveKit participant identities from
++        the related LiveKit rooms when the user leaves or is banned from a Matrix
++        room, calling the LiveKit API even if the participant is not currently
++        connected. Servers relying on a self-hosted LiveKit instance without
++        token revocation SHOULD re-validate room membership when the SFU signals
++        that a participant has joined and remove the participant again if the
++        check fails.
++
++        The server SHOULD take care not to disclose sensitive internal details
++        through error messages.
++      operationId: getLivekitToken
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        required: true
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                server_name:
++                  type: string
++                  description: |-
++                    The [server name](/appendices/#server-name) of the homeserver
++                    that operates the LiveKit SFU for which a token is requested.
++
++                    Defaults to the server's own server name if omitted.
++                  example: "example.com"
++                url:
++                  type: string
++                  description: |-
++                    The WebSocket URL of the LiveKit SFU for which a token is
++                    requested.
++                  example: "wss://livekit.example.com"
++                room_id:
++                  type: string
++                  format: mx-room-id
++                  pattern: "^!"
++                  description: |-
++                    The [room ID](/appendices/#room-ids) of the room in which the
++                    associated MatrixRTC session is taking place.
++                  example: "!tDLCaLXijNtYcJZEey:example.com"
++                slot_id:
++                  type: string
++                  description: |-
++                    The ID of the slot in which the associated MatrixRTC session is
++                    taking place.
++                  example: "the_id"
++                member_id:
++                  type: string
++                  description: |-
++                    The `member.id` property of the requesting user's own
++                    [`m.rtc.member`](/client-server-api/#mrtcmember) event.
++                  example: "xyzABCDEF10123"
++              required:
++                - url
++                - room_id
++                - slot_id
++                - member_id
++            example: {
++              "server_name": "example.com",
++              "url": "wss://livekit.example.com",
++              "room_id": "!tDLCaLXijNtYcJZEey:example.com",
++              "slot_id": "the_id",
++              "member_id": "xyzABCDEF10123"
++            }
++      responses:
++        "200":
++          description: |-
++            The access token for connecting to the LiveKit SFU.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  jwt:
++                    type: string
++                    description: |-
++                      The LiveKit access token, encoded as a JWT.
++                required:
++                  - jwt
++              examples:
++                response:
++                  value: {
++                    "jwt": "thejwt"
++                  }
++        "400":
++          description: |-
++            The request is invalid. A [standard error response](/client-server-api/#standard-error-response)
++            will be returned with `errcode` `M_INVALID_PARAM` if `url` does not
++            match one of the SFUs of the server named by `server_name`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_INVALID_PARAM",
++                    "error": "The URL does not match any of the server's SFUs."
++                  }
++        "403":
++          description: |-
++            The requesting user is not joined to the room identified by `room_id`,
++            or `server_name` names a remote server that is not joined to that
++            room. A [standard error response](/client-server-api/#standard-error-response)
++            will be returned with `errcode` `M_FORBIDDEN`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "You are not joined to the room."
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++        "502":
++          description: |-
++            The remote server responded with an error other than `M_FORBIDDEN` or
++            `M_INVALID_PARAM`. A [standard error response](/client-server-api/#standard-error-response)
++            will be returned with `errcode` `M_UNKNOWN`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_UNKNOWN",
++                    "error": "Failed to acquire a token from the remote server."
++                  }
++      tags:
++        - MatrixRTC
++  "/rtc/livekit/delegate_delayed_leave":
++    post:
++      summary: Delegate a delayed leave event to the homeserver.
++      description: |-
++        Delegates the management of a delayed `m.rtc.member` leave event to the
++        homeserver, which restarts the event for as long as the user is connected
++        to the LiveKit SFU and triggers sending the event once the user
++        disconnects.
++
++        Servers supporting the [`m.livekit`](/client-server-api/#matrixrtc-transports) MatrixRTC transport MUST
++        implement this endpoint. Guest access to the endpoint is allowed so that
++        guest users can participate in MatrixRTC sessions using the LiveKit
++        transport. The server SHOULD apply rate limiting to the endpoint.
++
++        The server MUST reject the request with `M_INVALID_PARAM` if:
++
++        - the delayed event identified by `delay_id` cannot be found, or does not
++          belong to the requesting user or to the room identified by `room_id`;
++        - `url` does not match one of the server's own SFUs;
++        - the delegated event has a delay of less than 1 hour. (Clients SHOULD use
++          a delay of at least 1 hour.)
++
++        The server MUST only maintain a single delegated event per `room_id`,
++        `slot_id`, `member_id` and user ID. Requests with a different `delay_id`
++        MUST invalidate earlier delegations for the same parameters.
++
++        The server then waits for the corresponding LiveKit participant to connect
++        to the SFU and MUST restart the delayed event periodically while the
++        participant is connected, with sufficient headroom to the event's
++        expiration time. Once the participant disconnects from the SFU, the server
++        MUST trigger the sending of the delayed leave event.
++      operationId: delegateLivekitDelayedLeave
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        required: true
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                url:
++                  type: string
++                  description: |-
++                    The WebSocket URL of the LiveKit SFU that the user has
++                    connected to.
++                  example: "wss://livekit.example.com"
++                room_id:
++                  type: string
++                  format: mx-room-id
++                  pattern: "^!"
++                  description: |-
++                    The [room ID](/appendices/#room-ids) of the room in which the
++                    delayed `m.rtc.member` event was scheduled.
++                  example: "!tDLCaLXijNtYcJZEey:example.com"
++                slot_id:
++                  type: string
++                  description: |-
++                    The contents of the `slot_id` property of the
++                    [`m.rtc.member`](/client-server-api/#mrtcmember) event.
++                  example: "the_id"
++                member_id:
++                  type: string
++                  description: |-
++                    The `member.id` property of the
++                    [`m.rtc.member`](/client-server-api/#mrtcmember) event.
++                  example: "id"
++                delay_id:
++                  type: string
++                  description: |-
++                    The identifier of the delayed event obtained when scheduling
++                    the `m.rtc.member` event.
++                  example: "1234567890"
++              required:
++                - url
++                - room_id
++                - slot_id
++                - member_id
++                - delay_id
++            example: {
++              "url": "wss://livekit.example.com",
++              "room_id": "!tDLCaLXijNtYcJZEey:example.com",
++              "slot_id": "the_id",
++              "member_id": "id",
++              "delay_id": "1234567890"
++            }
++      responses:
++        "200":
++          description: |-
++            The delegation has been confirmed.
++          content:
++            application/json:
++              schema:
++                type: object
++                description: An empty object.
++              examples:
++                response:
++                  value: {}
++        "400":
++          description: |-
++            The request is invalid. A [standard error response](/client-server-api/#standard-error-response)
++            will be returned with `errcode` `M_INVALID_PARAM` if the delayed event
++            cannot be found, belongs to another room or user, was scheduled with a
++            delay of less than 1 hour, or if `url` does not match one of the
++            server's own SFUs.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_INVALID_PARAM",
++                    "error": "The delayed event could not be found."
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - MatrixRTC
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
+diff --git a/data/api/server-server/rtc.yaml b/data/api/server-server/rtc.yaml
+new file mode 100644
+index 0000000..1e8f7a7
+--- /dev/null
++++ b/data/api/server-server/rtc.yaml
+@@ -0,0 +1,163 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Federation MatrixRTC API
++  version: 1.0.0
++paths:
++  "/rtc/livekit/get_token":
++    post:
++      summary: Acquire a LiveKit access token for a remote user.
++      description: |-
++        Requests a LiveKit access token from the server that operates the LiveKit
++        SFU for which a token is needed. It is called by the homeserver of the
++        requesting user on behalf of that user.
++
++        Servers supporting the [`m.livekit`](/client-server-api/#matrixrtc-transports)
++        MatrixRTC transport MUST implement this endpoint. The server SHOULD apply
++        rate limiting to the endpoint.
++
++        The server MUST reject the request with `M_FORBIDDEN` if the receiving
++        server is not joined to the room identified by `room_id`, if `user_id`
++        does not belong to the origin server, or if `user_id` is not joined to
++        that room. It MUST reject the request with `M_INVALID_PARAM` if `url`
++        does not match one of the receiving server's own SFUs.
++
++        Otherwise, the server derives the LiveKit room name, ensures that the
++        corresponding LiveKit room exists (creating it if needed) and generates
++        an access token for its SFU.
++      operationId: getLivekitToken
++      security:
++        - signedRequest: []
++      requestBody:
++        required: true
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                user_id:
++                  type: string
++                  description: |-
++                    The [Matrix ID](/appendices/#user-identifiers) of the user the
++                    token is requested for.
++                  example: "@alice:alice.com"
++                url:
++                  type: string
++                  description: |-
++                    The WebSocket URL of the LiveKit SFU for which a token is
++                    requested.
++                  example: "wss://livekit.example.com"
++                room_id:
++                  type: string
++                  format: mx-room-id
++                  pattern: "^!"
++                  description: |-
++                    The [room ID](/appendices/#room-ids) of the room in which the
++                    associated MatrixRTC session is taking place.
++                  example: "!tDLCaLXijNtYcJZEey:example.com"
++                slot_id:
++                  type: string
++                  description: |-
++                    The ID of the slot in which the associated MatrixRTC session is
++                    taking place.
++                  example: "the_id"
++                member_id:
++                  type: string
++                  description: |-
++                    The `member.id` property of the requesting user's own
++                    [`m.rtc.member`](/client-server-api/#mrtcmember) event.
++                  example: "xyzABCDEF10123"
++              required:
++                - user_id
++                - url
++                - room_id
++                - slot_id
++                - member_id
++            example: {
++              "user_id": "@alice:alice.com",
++              "url": "wss://livekit.example.com",
++              "room_id": "!tDLCaLXijNtYcJZEey:example.com",
++              "slot_id": "the_id",
++              "member_id": "xyzABCDEF10123"
++            }
++      responses:
++        "200":
++          description: The access token for connecting to the LiveKit SFU.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  jwt:
++                    type: string
++                    description: |-
++                      The LiveKit access token, encoded as a JWT.
++                required:
++                  - jwt
++              examples:
++                response:
++                  value: {
++                    "jwt": "thejwt"
++                  }
++        "400":
++          description: |-
++            The request is invalid. A [standard error response](/client-server-api/#standard-error-response)
++            will be returned with `errcode` `M_INVALID_PARAM` if `url` does not
++            match one of the receiving server's own SFUs.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_INVALID_PARAM",
++                    "error": "The URL does not match any of the server's SFUs."
++                  }
++        "403":
++          description: |-
++            The request is forbidden. A [standard error response](/client-server-api/#standard-error-response)
++            will be returned with `errcode` `M_FORBIDDEN` if the receiving server
++            is not joined to the room identified by `room_id`, if `user_id` does
++            not belong to the origin server, or if `user_id` is not joined to that
++            room.
++          content:
++            application/json:
++              schema:
++                $ref: ../client-server/definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "The user is not joined to the room."
++                  }
++      tags:
++        - MatrixRTC
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8448
++      basePath:
++        default: /_matrix/federation/v1
++components:
++  securitySchemes:
++    signedRequest:
++      $ref: definitions/security.yaml#/signedRequest
+diff --git a/data/event-schemas/examples/m.rtc.member.yaml b/data/event-schemas/examples/m.rtc.member.yaml
+index 222ce8f..edc2608 100644
+--- a/data/event-schemas/examples/m.rtc.member.yaml
++++ b/data/event-schemas/examples/m.rtc.member.yaml
+@@ -17,8 +17,8 @@
+     "transports": {
+       "published": [
+         {
+-          "type": "org.example.transport",
+-          "org.example.websocket": "wss://call.example.org/zG2hvcAFcqAxrjXBwASV"
++          "type": "m.livekit",
++          "url": "wss://livekit.example.org"
+         }
+       ],
+       "can_subscribe": [
+diff --git a/data/event-schemas/schema/m.rtc.member.yaml b/data/event-schemas/schema/m.rtc.member.yaml
+index d6fa0f7..278f8fa 100644
+--- a/data/event-schemas/schema/m.rtc.member.yaml
++++ b/data/event-schemas/schema/m.rtc.member.yaml
+@@ -81,6 +81,23 @@ properties:
+                     The globally unique transport identifier.
+ 
+                     MUST follow the [Common Namespaced Identifier Grammar](/appendices#common-namespaced-identifier-grammar).
++
++                    When `type` is `m.livekit`, `url` is REQUIRED and MUST be present.
++                url:
++                  type: string
++                  description: |-
++                    The SFU's WebSocket URL. Clients use this URL to connect to the
++                    SFU via one of LiveKit's client SDKs.
++
++                    MUST be set when `type` is `m.livekit`.
++                server_name:
++                  type: string
++                  description: |-
++                    The [server name](/appendices/#server-name) of the homeserver
++                    that operates the SFU.
++
++                    MUST be set when publishing on a remote SFU. Absent when
++                    publishing on an SFU operated by the sender's own homeserver.
+               additionalProperties:
+                 description: Additional properties based on the transport `type`.
+               required:
