@@ -1,0 +1,581 @@
+diff --git a/data/api/client-server/rendezvous.yaml b/data/api/client-server/rendezvous.yaml
+new file mode 100644
+index 0000000..4f87990
+--- /dev/null
++++ b/data/api/client-server/rendezvous.yaml
+@@ -0,0 +1,559 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++openapi: 3.1.0
++info:
++  title: Matrix Client-Server Rendezvous API
++  version: 1.0.0
++paths:
++  /rendezvous:
++    get:
++      summary: Discover if the rendezvous API is available
++      description: |-
++        Clients can use this endpoint to determine if the rendezvous API is
++        available to them.
++
++        The server policy may require authentication in order to create a
++        rendezvous session, so clients SHOULD make this request with their
++        access token if they have one. A client which supplies an access token
++        that is invalid or has expired MUST receive the usual response for a
++        request made with a bad token, such as `401 Unauthorized` with
++        `M_UNKNOWN_TOKEN`, and not be treated as if the request had been made
++        unauthenticated.
++
++        A requester which is not permitted by server policy to create a
++        rendezvous session is told so by `create_available` being `false`,
++        rather than by an error response.
++      operationId: getRendezvous
++      responses:
++        "200":
++          description: The rendezvous API is available.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  create_available:
++                    type: boolean
++                    description: |-
++                      `true` if the requester is able to create a rendezvous
++                      session using `POST /_matrix/client/v1/rendezvous`, otherwise
++                      `false`.
++                required:
++                  - create_available
++              examples:
++                response:
++                  value: {
++                    "create_available": true
++                  }
++        "404":
++          description: |-
++            The rendezvous API is not enabled on this server. The `errcode` is
++            `M_UNRECOGNIZED`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_UNRECOGNIZED",
++                    "error": "The rendezvous API is not enabled."
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - Rendezvous
++    post:
++      summary: Create a rendezvous session and send an initial payload
++      description: |-
++        Creates a rendezvous session, a single shared mutable payload on the
++        homeserver which two devices can use to exchange data without
++        authenticating.
++
++        The payload is a string which the server MUST enforce a maximum length
++        of 4096 bytes on, and which MUST initially be populated from the `data`
++        field of this request.
++
++        Each write to the session replaces the previous payload entirely; the
++        server retains no history of prior payloads.
++
++        The server can choose what level of authentication is required to
++        create a rendezvous session. For example, it may require an
++        authenticated user, or may be open to anyone without an access token.
++
++        Clients SHOULD make this request with their access token if they have
++        one. A client which supplies an access token that is invalid or has
++        expired MUST receive the usual response for a request made with a bad
++        token, such as `401 Unauthorized` with `M_UNKNOWN_TOKEN`, and not be
++        treated as if the request had been made unauthenticated.
++
++        The rendezvous session MUST expire after a period of time, and this
++        expiry MUST be communicated to clients via the `expires_in_ms` field of
++        the response. The minimum timeout SHOULD be 120 seconds for usability
++        and the maximum timeout SHOULD be 300 seconds for security.
++      operationId: createRendezvous
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                data:
++                  type: string
++                  description: The data payload to be sent.
++                  maxLength: 4096
++              required:
++                - data
++            examples:
++              request:
++                value: {
++                  "data": "initial data"
++                }
++        required: true
++      responses:
++        "200":
++          description: The rendezvous session was created.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  id:
++                    type: string
++                    format: mx-opaque-identifier
++                    description: |-
++                      An opaque identifier for the rendezvous session, complying
++                      with the [Opaque Identifier
++                      Grammar](/appendices/#opaque-identifiers).
++                  sequence_token:
++                    type: string
++                    format: mx-opaque-identifier
++                    description: |-
++                      An opaque token to identify if the payload has changed,
++                      complying with the [Opaque Identifier
++                      Grammar](/appendices/#opaque-identifiers).
++                  expires_in_ms:
++                    type: integer
++                    description: |-
++                      The number of milliseconds remaining until the rendezvous
++                      session expires.
++                required:
++                  - id
++                  - sequence_token
++                  - expires_in_ms
++              examples:
++                response:
++                  value: {
++                    "id": "abcdEFG12345",
++                    "sequence_token": "1",
++                    "expires_in_ms": 300000
++                  }
++        "400":
++          description: |-
++            The request was invalid. A meaningful `errcode` and description error
++            text will be returned. Example reasons for rejection are:
++
++            - `M_NOT_JSON`: the request body was not JSON.
++            - `M_BAD_JSON`: the request body was JSON but a required field was
++              missing or of the wrong type.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_BAD_JSON",
++                    "error": "The 'data' field is required."
++                  }
++        "403":
++          description: |-
++            The requester is not authorized to create the rendezvous session, as
++            dictated by the server's policy. The `errcode` is `M_FORBIDDEN`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "Anonymous rendezvous sessions are not permitted on this server."
++                  }
++        "404":
++          description: |-
++            The rendezvous API is not enabled on this server. The `errcode` is
++            `M_UNRECOGNIZED`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_UNRECOGNIZED",
++                    "error": "The rendezvous API is not enabled."
++                  }
++        "413":
++          description: |-
++            The supplied `data` value is larger than the 4096 byte limit. The
++            `errcode` is `M_TOO_LARGE`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_TOO_LARGE",
++                    "error": "The supplied payload is too large."
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - Rendezvous
++  "/rendezvous/{rendezvousId}":
++    get:
++      summary: Receive a payload from a rendezvous session
++      description: |-
++        Returns the data payload from the last `POST` or `PUT` to the rendezvous
++        session.
++
++        To help mitigate the threat of unsafe content, the server SHOULD inspect
++        the `Sec-Fetch-*` [Fetch Metadata Request
++        Headers](https://www.w3.org/TR/fetch-metadata/) (or other suitable
++        headers) to identify top-level navigation requests and return a `403`
++        HTTP response with error code `M_FORBIDDEN` instead.
++      operationId: receiveRendezvous
++      parameters:
++        - in: path
++          name: rendezvousId
++          description: The rendezvous session to receive the payload from.
++          required: true
++          example: abcdEFG12345
++          schema:
++            type: string
++            format: mx-opaque-identifier
++      responses:
++        "200":
++          description: The payload was returned.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  data:
++                    type: string
++                    description: |-
++                      The data payload from the last `POST` or `PUT`.
++                  sequence_token:
++                    type: string
++                    format: mx-opaque-identifier
++                    description: |-
++                      An opaque token to identify if the payload has changed,
++                      complying with the [Opaque Identifier
++                      Grammar](/appendices/#opaque-identifiers).
++                  expires_in_ms:
++                    type: integer
++                    description: |-
++                      The number of milliseconds remaining until the rendezvous
++                      session expires.
++                required:
++                  - data
++                  - sequence_token
++                  - expires_in_ms
++              examples:
++                response:
++                  value: {
++                    "data": "data from the previous POST/PUT",
++                    "sequence_token": "2",
++                    "expires_in_ms": 300000
++                  }
++        "403":
++          description: |-
++            The request is not allowed due to the unsafe content policy, for
++            example because it is a top-level navigation request. The `errcode`
++            is `M_FORBIDDEN`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "The rendezvous session cannot be viewed in a browser."
++                  }
++        "404":
++          description: |-
++            The rendezvous session ID is not valid (it could have expired), in
++            which case the `errcode` is `M_NOT_FOUND`; or the rendezvous API is
++            not enabled, in which case the `errcode` is `M_UNRECOGNIZED`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Rendezvous session not found."
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - Rendezvous
++    delete:
++      summary: Cancel a rendezvous session
++      description: |-
++        Cancels a rendezvous session. All future reads and writes of the session
++        will fail with a `404` `M_NOT_FOUND` error.
++      operationId: cancelRendezvous
++      parameters:
++        - in: path
++          name: rendezvousId
++          description: The rendezvous session to cancel.
++          required: true
++          example: abcdEFG12345
++          schema:
++            type: string
++            format: mx-opaque-identifier
++      responses:
++        "200":
++          description: The rendezvous session was cancelled.
++          content:
++            application/json:
++              schema:
++                type: object
++              examples:
++                response:
++                  value: {}
++        "404":
++          description: |-
++            The rendezvous session ID is not valid (it could have expired, or
++            been cancelled by a previous `DELETE` request), in which case the
++            `errcode` is `M_NOT_FOUND`; or the rendezvous API is not enabled, in
++            which case the `errcode` is `M_UNRECOGNIZED`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Rendezvous session not found."
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - Rendezvous
++  "/rendezvous/{rendezvousId}/{txnId}":
++    put:
++      summary: Send a payload to an existing rendezvous session
++      description: |-
++        Replaces the payload of a rendezvous session.
++
++        The server MUST perform a compare-and-swap operation by checking that
++        the `sequence_token` matches the current sequence token for the
++        session. If the `sequence_token` does not match then the `data` MUST NOT
++        be accepted and the `M_CONCURRENT_WRITE` error is returned.
++
++        To support idempotent retries, the server MUST record the
++        `sequence_token` returned by each successful `PUT` against the
++        `{txnId}` used, for the lifetime of the rendezvous session. If it
++        receives a `PUT` with a `{txnId}` it has recorded for that rendezvous
++        session then it MUST return the recorded response, including the same
++        `sequence_token`, without modifying the payload. The server MUST check
++        for a recorded `{txnId}` before validating the request body, so the
++        `400`, `409` and `413` errors do not apply to such a request.
++
++        Transaction IDs are scoped to the rendezvous session as a whole rather
++        than to a single device or access token. Clients MUST therefore
++        generate transaction IDs that are unlikely to collide with those of
++        the other device, such as a random value of at least 128 bits.
++      operationId: sendRendezvous
++      parameters:
++        - in: path
++          name: rendezvousId
++          description: The rendezvous session to send the payload to.
++          required: true
++          example: abcdEFG12345
++          schema:
++            type: string
++            format: mx-opaque-identifier
++        - in: path
++          name: txnId
++          description: |-
++            A client-generated transaction ID which identifies this request
++            for the purposes of idempotency. It MUST comply with the [Opaque
++            Identifier Grammar](/appendices/#opaque-identifiers).
++          required: true
++          example: mLDVAsAqLnzUonKnmnzUyC7B
++          schema:
++            type: string
++            format: mx-opaque-identifier
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              properties:
++                sequence_token:
++                  type: string
++                  format: mx-opaque-identifier
++                  description: |-
++                    The value of `sequence_token` from the last payload seen by
++                    the requesting device, complying with the [Opaque Identifier
++                    Grammar](/appendices/#opaque-identifiers).
++                data:
++                  type: string
++                  description: The data payload to be sent.
++                  maxLength: 4096
++              required:
++                - sequence_token
++                - data
++            examples:
++              request:
++                value: {
++                  "sequence_token": "1",
++                  "data": "new data"
++                }
++        required: true
++      responses:
++        "200":
++          description: The payload was updated.
++          content:
++            application/json:
++              schema:
++                type: object
++                properties:
++                  sequence_token:
++                    type: string
++                    format: mx-opaque-identifier
++                    description: |-
++                      An opaque token to identify if the payload has changed,
++                      complying with the [Opaque Identifier
++                      Grammar](/appendices/#opaque-identifiers).
++                required:
++                  - sequence_token
++              examples:
++                response:
++                  value: {
++                    "sequence_token": "2"
++                  }
++        "400":
++          description: |-
++            The request was invalid. A meaningful `errcode` and description error
++            text will be returned. Example reasons for rejection are:
++
++            - `M_INVALID_PARAM`: `txnId` does not comply with the Opaque
++              Identifier Grammar.
++            - `M_NOT_JSON`: the request body was not JSON.
++            - `M_BAD_JSON`: the request body was JSON but a required field was
++              missing or of the wrong type.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_INVALID_PARAM",
++                    "error": "The transaction ID does not comply with the Opaque Identifier Grammar."
++                  }
++        "404":
++          description: |-
++            The rendezvous session ID is not valid (it could have expired), in
++            which case the `errcode` is `M_NOT_FOUND`; or the rendezvous API is
++            not enabled, in which case the `errcode` is `M_UNRECOGNIZED`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_NOT_FOUND",
++                    "error": "Rendezvous session not found."
++                  }
++        "409":
++          description: |-
++            The `sequence_token` does not match the current sequence token for
++            the session. The `data` MUST NOT be accepted, and the `errcode` is
++            `M_CONCURRENT_WRITE`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_CONCURRENT_WRITE",
++                    "error": "The payload has been modified by another device."
++                  }
++        "413":
++          description: |-
++            The supplied `data` value is larger than the 4096 byte limit. The
++            `errcode` is `M_TOO_LARGE`.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_TOO_LARGE",
++                    "error": "The supplied payload is too large."
++                  }
++        "429":
++          description: This request was rate-limited.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/rate_limited.yaml
++      tags:
++        - Rendezvous
++servers:
++  - url: "{protocol}://{hostname}{basePath}"
++    variables:
++      protocol:
++        enum:
++          - http
++          - https
++        default: https
++      hostname:
++        default: localhost:8008
++      basePath:
++        default: /_matrix/client/v1
++components:
++  securitySchemes:
++    accessTokenBearer:
++      $ref: definitions/security.yaml#/accessTokenBearer
+diff --git a/data/string-formats.yaml b/data/string-formats.yaml
+index 17c5688..2429b27 100644
+--- a/data/string-formats.yaml
++++ b/data/string-formats.yaml
+@@ -66,6 +66,11 @@ mx-mxc-uri:
+   url: client-server-api#matrix-content-mxc-uris
+   # regex: "^mxc:\\/\\/"
+ 
++mx-opaque-identifier:
++  title: Opaque Identifier
++  url: appendices#opaque-identifiers
++  # regex: "^[0-9A-Za-z\\-._~]{1,255}$"
++
+ mx-unpadded-base64:
+   title: Unpadded Base64
+   url: appendices#unpadded-base64
