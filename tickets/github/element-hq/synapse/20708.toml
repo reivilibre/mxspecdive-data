@@ -1,0 +1,86 @@
+repository = "element-hq/synapse"
+number = 20708
+title = "notification_count stays stuck after leave + re-invite + re-join; read receipts on the newest (membership) event do not clear it"
+url = "https://github.com/element-hq/synapse/issues/20708"
+state = "open"
+labels = []
+author = "Kujbor"
+created_at = "2026-12-30T23:50:00Z"
+updated_at = "2026-12-31T09:27:43Z"
+body = """
+### Description
+
+After a user leaves a room and later re-joins it on an invite, `/sync` reports a non-zero `unread_notifications.notification_count` for that room which no read receipt on the room's newest event clears. Only a new message sent by the user itself, followed by a receipt on that message, brings the count to 0.
+
+### Steps to reproduce
+
+1. User P is a member of room R (a private room with a few messages).
+2. P leaves R.
+3. User S invites P to R again.
+4. P joins R.
+5. `/sync` for P now gives `rooms.join.R.unread_notifications.notification_count = 2`.
+6. P sends `POST /_matrix/client/v3/rooms/R/read_markers` with `m.fully_read` and `m.read` set to the newest event of R → 200.
+7. P sends `POST /_matrix/client/v3/rooms/R/receipt/m.read/<newest event id>` → 200, and again with `{"thread_id": "main"}` → 200.
+8. `/sync` right after, and again 4 minutes later (well past the push-summary rotation), still gives `notification_count = 2`.
+
+The newest five events of R at that point are membership events (the invite and the join of P among them) and one `m.room.message` sent before the re-join. So the receipts in steps 6–7 point at a membership event.
+
+9. P sends a message of its own in R and puts an `m.read` receipt on it → `/sync` gives 0.
+
+In the same session, S has 0 in R, and the direct room of P and S is 0 for both, so receipts work in general.
+
+### Expected
+
+`notification_count` becomes 0 (within the rotation interval) after a read receipt on the newest event of the room, whatever its type.
+
+### What I read in the source (v1.165.0), as a pointer, not a confirmed cause
+
+- `synapse/storage/databases/main/event_push_actions.py`: `_handle_new_receipts_for_notifs_txn` (run from `_rotate_notifs`) should delete non-highlight `event_push_actions` at or below the receipt and reset `event_push_summary`, so steps 6–8 should give 0.
+- The comment on `get_unread_counts_by_room_for_user` says summary rows are not removed when a user leaves a room, so counts from before the leave may survive into the re-join.
+- `synapse/push/bulk_push_rule_evaluator.py`: `.m.rule.invite_for_me` stores a notifying action for the invitee, which may account for one of the two.
+- Receipts: `received_client_receipt` → `get_event` accepts the visible membership event; `_insert_linearized_receipt_txn` would ignore a receipt only when one with an equal or later `event_stream_ordering` exists.
+
+The hypothesis is that push actions or a summary row of P from before the leave (or the invite's action) are not covered by a receipt on a membership event, perhaps through a `stream_ordering` or `thread_id` mismatch. I could not confirm it without looking at `event_push_actions`, `event_push_summary` and `receipts_linearized` for P and R.
+
+### Homeserver
+
+Self-hosted, single homeserver, PostgreSQL.
+
+### Synapse Version
+
+1.165.0 (stock image, installed by the element-hq/ess-helm `matrix-stack` chart 26.11.1)
+
+### Installation Method
+
+Docker (via the ess-helm Helm chart on Kubernetes)
+
+### Database
+
+PostgreSQL, single server, not ported from SQLite
+
+### Workers
+
+Single process
+
+### Platform
+
+Kubernetes (RKE2), Linux
+
+### Configuration
+
+No experimental features. Push rules are the defaults. No email notifier is configured.
+
+### Relevant log output
+
+No errors are logged for the receipt requests; all return 200.
+
+### Anything else that would be useful to know?
+
+I found related but different reports: #19785 (already in 1.165.0), #20238 (open; it only delays clearing until the next rotation) and #20534 (closed). None of them covers leave and re-join, or a receipt on a membership event."""
+
+[mentions]
+endpoints = ["client-server/setReadMarker"]
+events = [
+    "m.fully_read",
+    "m.room.message",
+]
