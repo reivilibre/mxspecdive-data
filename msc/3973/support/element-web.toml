@@ -3,7 +3,7 @@ commit = "483f34012c0506e551b944bea85fb8b6656fe015"
 version = "module/banner/v2.2.0-366-g483f34012c"
 status = "partial"
 unstable_only = true
-summary = "Element Web forwards the widget driver's user directory search to the Client-Server endpoint (term and optional limit, returning limited/results) and has approval-prompt text for the capability, but it never registers m.user_directory_search (or its unstable form) in the driver's allowed or pre-approved capabilities and never wires the user_directory_search fromWidget action. Support exists only in the matrix-widget-api dependency (1.20.0), which exposes the capability and action under the unstable org.matrix.msc3973 prefix."
+summary = "Element Web has a driver method that forwards the search to /_matrix/client/v3/user_directory/search (term and optional limit, returning limited plus results with user_id/display_name/avatar_url) and prompt text for the capability, but the code never registers the m.user_directory_search capability with the driver and never adds a handler for the user_directory_search fromWidget action. The only MSC3973-aware code paths are in the matrix-widget-api dependency (1.20.0), which exposes the capability and action under the unstable org.matrix.msc3973 prefix; nothing in the repository handles the stable identifiers."
 divergences = [
     "msc3973-action-not-wired",
     "msc3973-no-capability-control",
@@ -14,35 +14,56 @@ divergences = [
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-28T10:53:34Z"
+generated_at = "2026-12-31T11:07:28Z"
 
 [provenance.inputs]
 code = "483f34012c0506e551b944bea85fb8b6656fe015"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:844adcd459cbfdfd7a4a46ddb41da77e277ff4d106319045d586bcfa5faa788b"
+overlay = "sha256:af0c9e8c740457d4d62557768969eed80ddf0ab3d9b2f1ad145716a710d292f8"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
 
 [[evidence]]
 path = "apps/web/package.json"
 line = 83
-note = "Depends on matrix-widget-api ^1.20.0, which provides the MSC3973 capability constant, the fromWidget action enum member, and the base WidgetDriver.searchUserDirectory that ClientWidgetApi dispatches to."
+note = "Depends on matrix-widget-api ^1.20.0 (pnpm-lock.yaml resolves it to 1.20.0), which provides the MatrixCapabilities.MSC3973UserDirectorySearch constant, the WidgetApiFromWidgetAction member and the base WidgetDriver.searchUserDirectory the ClientWidgetApi dispatches to."
+
+[[evidence]]
+path = "apps/web/src/stores/widgets/ElementWidgetDriver.test.ts"
+line = 984
+note = "Unit tests cover searchUserDirectory with and without a limit, confirming term and limit are passed to the Client-Server call and limited/results are returned, but no test ties the method to a capability check or a fromWidget action name."
 
 [[evidence]]
 path = "apps/web/src/stores/widgets/ElementWidgetDriver.ts"
 line = 101
-note = "allowedCapabilities is initialised with only Screenshots and RequiresClient; MSC3973UserDirectorySearch is never added, so it is not pre-approved for any widget type."
+note = "allowedCapabilities is initialised with only Screenshots and RequiresClient; MSC3973UserDirectorySearch is never added for any widget kind, so the capability is not pre-approved and is never placed in the driver's allowed set."
+
+[[evidence]]
+path = "apps/web/src/stores/widgets/ElementWidgetDriver.ts"
+line = 241
+note = "validateCapabilities takes every requested capability that is not in allowedCapabilities through WidgetCapabilitiesPromptDialog and records it only after the user approves it. A widget requesting MSC3973UserDirectorySearch therefore reaches the prompt (via CapabilityText) and, if approved, is added to allowedSoFar; the check is the matrix-widget-api ClientWidgetApi's, not a local guard."
 
 [[evidence]]
 path = "apps/web/src/stores/widgets/ElementWidgetDriver.ts"
 line = 839
-note = "searchUserDirectory(searchTerm, limit?) calls client.searchUserDirectory({ term, limit }) and maps limited/results (user_id/display_name/avatar_url) to limited/results (userId/displayName/avatarUrl), mirroring /_matrix/client/v3/user_directory/search."
+note = "searchUserDirectory(searchTerm, limit?) calls client.searchUserDirectory({ term, limit }) and maps limited/results (user_id, display_name, avatar_url) onto limited/results (userId, displayName, avatarUrl), mirroring /_matrix/client/v3/user_directory/search; limit is passed through untouched and is undefined when the widget omits it, so the homeserver default applies."
 
 [[evidence]]
 path = "apps/web/src/stores/widgets/WidgetMessaging.ts"
-line = 364
-note = "Only ViewRoom, AlwaysOnScreen, SendSticker and OpenModalWidget actions have handlers; there is no handler for a user_directory_search fromWidget action and no hasCapability check for the search capability."
+line = 331
+note = "The ClientWidgetApi is constructed with an ElementWidgetDriver, so any fromWidget action has to be answered through a WidgetDriver method; the MSC3973 action is forwarded through the base WidgetDriver.searchUserDirectory."
+
+[[evidence]]
+path = "apps/web/src/stores/widgets/WidgetMessaging.ts"
+line = 338
+note = "start() attaches listeners only for action:OpenModalWidget, ViewRoom, UpdateAlwaysOnScreen, SendSticker, OpenIntegrationManager and HangupCall; there is no listener for user_directory_search and no hasCapability check for the search capability."
+
+[[evidence]]
+path = "apps/web/src/widgets/CapabilityText.test.tsx"
+line = 212
+note = "CapabilityText tests assert prompt text for MatrixCapabilities.MSC3973UserDirectorySearch; nothing tests the capability or action names themselves."
 
 [[evidence]]
 path = "apps/web/src/widgets/CapabilityText.tsx"
 line = 90
-note = "Maps MatrixCapabilities.MSC3973UserDirectorySearch to the approval prompt string 'Search the user directory' (user_directory_search)."
+note = "Maps MatrixCapabilities.MSC3973UserDirectorySearch to the approval prompt string 'Search the user directory' (widget|capability|user_directory_search); this is the only place in the repository that references the capability."
