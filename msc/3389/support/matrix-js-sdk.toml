@@ -2,7 +2,7 @@ implementation = "matrix-js-sdk"
 commit = "2675f8248baa189c245cf624463ac98398856a5d"
 version = "v45.4.0-26-g2675f8248"
 status = "none"
-summary = "The Matrix JS SDK has no implementation of MSC3389: its client-side redaction logic removes the whole `content` object apart from the standard state-event keys, so `m.relates_to` is stripped entirely. Source comments note that thread handling will change once MSC3389 is adopted, but no room-version or unstable-prefix handling is present."
+summary = "The Matrix JS SDK does not implement MSC3389. Its client-side redaction helper removes every content key except the standard state-event keys, so a redacted event loses `m.relates_to` with its `rel_type` and `event_id`; there is no room-version or unstable-prefix handling for the proposed algorithm."
 divergences = [
     "msc3389-no-room-version-awareness",
     "msc3389-strips-relates-to",
@@ -11,51 +11,61 @@ divergences = [
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-26T10:58:28Z"
+generated_at = "2026-12-31T11:06:36Z"
 
 [provenance.inputs]
 code = "2675f8248baa189c245cf624463ac98398856a5d"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:82627b286e5a6b4e1dc21ebf2a5797e454a4468a3c3b318e3dc37dddf7924f5e"
-overlay = "sha256:bafbbbceda7da2d9b67d9f0892caba8d09796a4fc786e13852a051eee2b72cae"
+overlay = "sha256:11c2dec0ae2e260a4c4fdc488dbb66b3b68fd8281f0ebd7a063d44a3d87178f4"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
+
+[[evidence]]
+path = "spec/unit/models/event.spec.ts"
+line = 150
+note = "Test asserts a redacted thread reply leaves its thread for the main timeline, documenting the current pre-MSC3389 behaviour."
+
+[[evidence]]
+path = "spec/unit/sync-accumulator.spec.ts"
+line = 263
+note = "Test expects a redacted event that had `m.relates_to` to be stored with empty content, confirming no relation preservation."
 
 [[evidence]]
 path = "src/models/event.ts"
 line = 1261
-note = "makeRedacted applies redactEventJson to locally redacted events."
+note = "makeRedacted rewrites locally redacted events with redactEventJson, so the MSC3389 algorithm would have to be applied here."
 
 [[evidence]]
 path = "src/models/event.ts"
-line = 1268
-note = "Comment notes that a redacted thread event is moved to the main timeline 'if MSC3389 is merged', showing the behaviour is not implemented."
-
-[[evidence]]
-path = "src/models/event.ts"
-line = 1800
-note = "Comment references the current standard redaction algorithm rather than any MSC3389 room version."
+line = 1269
+note = "Comment says the move of a redacted thread event to the main timeline 'will change if MSC3389 is merged', showing the behaviour is not implemented."
 
 [[evidence]]
 path = "src/models/event.ts"
 line = 1820
-note = "REDACT_KEEP_CONTENT_MAP lists only the standard content keys kept on redaction (membership, join_rule, power levels); there is no entry preserving `m.relates_to`."
+note = "REDACT_KEEP_CONTENT_MAP keeps only membership, join_rule and power levels; there is no entry preserving `m.relates_to`."
 
 [[evidence]]
 path = "src/models/event.ts"
 line = 1844
-note = "redactEventJson deletes every content key not in REDACT_KEEP_CONTENT_MAP, which removes `m.relates_to` including its rel_type and event_id."
+note = "redactEventJson takes only the event and redaction: it has no room version parameter and no MSC3389 branch."
+
+[[evidence]]
+path = "src/models/event.ts"
+line = 1860
+note = "The content-key loop deletes every key outside REDACT_KEEP_CONTENT_MAP, which strips `m.relates_to` entirely instead of retaining rel_type and event_id."
+
+[[evidence]]
+path = "src/models/room.ts"
+line = 2434
+note = "Room.eventShouldLiveIn notes that a redacted event and events relating to it move to the main timeline 'will change if MSC3389 is merged'."
 
 [[evidence]]
 path = "src/sync-accumulator.ts"
 line = 332
-note = "Stored events are redacted through the same redactEventJson helper."
+note = "Redacted events cached in a saved sync are rewritten through the same redactEventJson helper, so the cached copy also loses `m.relates_to`."
 
 [[evidence]]
-path = "test/unit/models/event.spec.ts"
-line = 150
-note = "Test asserts a redacted thread reply loses its thread relation and moves to the main timeline, matching current behaviour rather than MSC3389."
-
-[[evidence]]
-path = "test/unit/sync-accumulator.spec.ts"
-line = 269
-note = "Test expects a redacted reply with a `m.relates_to` thread relation to have empty content, confirming no relation preservation."
+path = "src/sync-accumulator.ts"
+line = 688
+note = "The sync accumulator now stores redacted events as the server serves them; its comment assumes a redacted thread reply loses its thread relation, i.e. the pre-MSC3389 world."
