@@ -1,9 +1,9 @@
 implementation = "matrix-js-sdk"
-commit = "dc96b8814c2216a54b7937447ffc43d11446acbe"
-version = "v45.4.0-19-gdc96b8814"
+commit = "2675f8248baa189c245cf624463ac98398856a5d"
+version = "v45.4.0-26-g2675f8248"
 status = "partial"
 unstable_only = true
-summary = "The SDK implements the OAuth 2.0 device authorisation grant and the MSC4388 secure channel messages for QR sign-in, but the MSC4108 layer is a 2024-era prototype: it uses unprefixed protocol and failure identifiers, incompatible payload shapes, gates the flow on `org.matrix.msc4108`, and leaves check-code confirmation, opening the verification URI and importing the shared secrets to the application. It cannot interoperate with a client or homeserver implementing the current MSC."
+summary = "The SDK still implements the 2024-era prototype of MSC4108: it gates sign-in on the unstable `org.matrix.msc4108` feature and rendezvous endpoint, uses unprefixed protocol and failure identifiers, and sends incompatible `m.login.protocols`, `m.login.protocol` and `m.login.secrets` payloads. The flow is exposed through `SignInWithQRFlow`/`MSC4108SignInWithQR` but leaves opening the verification URI, confirming the check code, enforcing the check code gate and importing the shared secrets to the application, so it cannot interoperate with an implementation of the current MSC."
 divergences = [
     "msc4108-accepts-any-unrecognised-failure-reason",
     "msc4108-check-code-no-user-confirmation",
@@ -33,71 +33,71 @@ divergences = [
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-20T10:46:55Z"
+generated_at = "2026-12-31T10:53:44Z"
 
 [provenance.inputs]
-code = "dc96b8814c2216a54b7937447ffc43d11446acbe"
+code = "2675f8248baa189c245cf624463ac98398856a5d"
 model = "deepseek-v4.1-flash"
-msc_text = "sha256:29f97879d9608ad5e58efcf4056b6d913ad9420d40823ea099ba09d1a286b852"
+msc_text = "sha256:3bbac383c89b7a8bdc53edeaa815058681329175fe2cf69aa1304b00f7a1ca4b"
 overlay = "sha256:e49142b120f4dfbb92d8fc421a67aad2f9e31f363563aa5956e0bd8ac718e13f"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
 
 [[evidence]]
 path = "src/oauth/authorize.ts"
 line = 83
-note = "`generateScope` builds the `urn:matrix:client:api:* urn:matrix:client:device:<device_id>` scope that allocates the new device ID."
-
-[[evidence]]
-path = "src/oauth/authorize.ts"
-line = 195
-note = "`startDeviceAuthorization` sends the RFC 8628 device authorisation request to the `device_authorization_endpoint` with `client_id` and the Matrix device-scoped `scope`."
+note = "`generateScope` builds the `urn:matrix:client:api:* urn:matrix:client:device:<device_id>` scope used for the new device."
 
 [[evidence]]
 path = "src/oauth/authorize.ts"
 line = 244
-note = "`waitForDeviceAuthorization` polls the token endpoint with `grant_type=urn:ietf:params:oauth:grant-type:device_code`, handling `authorization_pending`, `slow_down`, `access_denied` and `expired_token`."
-
-[[evidence]]
-path = "src/oauth/discover.ts"
-line = 83
-note = "`isValidAuthMetadata` validates the auth metadata and accepts the optional `device_authorization_endpoint`."
+note = "`waitForDeviceAuthorization` polls the token endpoint per RFC 8628 with `interval`/`expires_in`, handling `authorization_pending`, `slow_down`, `access_denied` and `expired_token`."
 
 [[evidence]]
 path = "src/rendezvous/MSC4108SignInWithQR.ts"
 line = 46
-note = "`PayloadType` enumerates the secure-channel message types, partly covered by the overlay's `event-added` entries, but using the 2024 unprefixed values as-is."
+note = "`PayloadType` enumerates the seven `m.login.*` secure-channel message types from the MSC, but the code uses them with the 2024 payload shapes."
+
+[[evidence]]
+path = "src/rendezvous/MSC4108SignInWithQR.ts"
+line = 128
+note = "`checkCode` is a passive getter over the secure channel; there is no user-confirmation gate in the flow."
 
 [[evidence]]
 path = "src/rendezvous/MSC4108SignInWithQR.ts"
 line = 189
-note = "`negotiateProtocols` performs homeserver discovery and sends `m.login.protocols` from the existing device, or waits for it on a new device that generated the QR code."
+note = "`negotiateProtocols` performs homeserver discovery and exchanges `m.login.protocols`, returning only a server name."
 
 [[evidence]]
 path = "src/rendezvous/MSC4108SignInWithQR.ts"
 line = 258
-note = "`deviceAuthorizationGrant` starts the device authorisation request on the new device, sends `m.login.protocol`, and on the existing device checks for a non-existent `device_id` and returns the verification URI."
+note = "`deviceAuthorizationGrant` runs the RFC 8628 device authorisation request on the new device, sends `m.login.protocol`, and on the existing device checks the new `device_id` against `GET /devices/{device_id}`."
 
 [[evidence]]
 path = "src/rendezvous/MSC4108SignInWithQR.ts"
 line = 368
-note = "`completeLoginOnNewDevice` waits for `m.login.protocol_accepted`, polls the token endpoint and returns the token response or a failure."
+note = "`completeLoginOnNewDevice` waits for `m.login.protocol_accepted`, polls the token endpoint and maps `expired_token`/`access_denied` to failures."
 
 [[evidence]]
 path = "src/rendezvous/MSC4108SignInWithQR.ts"
 line = 430
-note = "`shareSecrets` exchanges `m.login.success`/`m.login.secrets`, performs the 10-second device-liveness check and sends the exported secrets bundle."
+note = "`shareSecrets` exchanges `m.login.success`/`m.login.secrets`, waits up to 10 seconds for the new device to appear and sends the raw secrets bundle."
+
+[[evidence]]
+path = "src/rendezvous/RendezvousFailureReason.ts"
+line = 21
+note = "`MSC4108FailureReason` lists the failure reasons without the `m.` prefix and lacks `unable_to_open_verification_uri`."
 
 [[evidence]]
 path = "src/rendezvous/channels/MSC4108SecureChannel.ts"
-line = 42
-note = "Implements the MSC4388 secure channel (Ecies) carrying the MSC4108 messages and exposes the check code."
+line = 41
+note = "Implements the ECIES secure channel (from MSC4388, as implemented with the `QrCodeData`/`Ecies` WASM primitives) that carries the MSC4108 messages."
 
 [[evidence]]
 path = "src/rendezvous/index.ts"
-line = 43
-note = "`isSignInWithQRAvailable` checks that auth metadata advertises the device authorisation grant and that the server supports the unstable `org.matrix.msc4108` feature."
+line = 58
+note = "`isSignInWithQRAvailable` requires the unstable `org.matrix.msc4108` feature."
 
 [[evidence]]
 path = "src/rendezvous/transports/MSC4108RendezvousSession.ts"
-line = 104
-note = "The rendezvous transport uses the unstable `/org.matrix.msc4108/rendezvous` endpoint gated by `org.matrix.msc4108`."
+line = 106
+note = "The rendezvous transport uses the unstable `/org.matrix.msc4108/rendezvous` endpoint gated on `org.matrix.msc4108`."
