@@ -1,0 +1,240 @@
+diff --git a/data/api/client-server/definitions/sync_profiles_extension.yaml b/data/api/client-server/definitions/sync_profiles_extension.yaml
+new file mode 100644
+index 0000000..95068e9
+--- /dev/null
++++ b/data/api/client-server/definitions/sync_profiles_extension.yaml
+@@ -0,0 +1,35 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++title: SyncProfilesExtension
++type: object
++description: |-
++  Configuration of the `profiles` extension. This extension delivers profile
++  updates for other users the syncing user shares a room with.
++properties:
++  enabled:
++    type: boolean
++    description: |-
++      Whether to deliver profile updates in this extension. When `true`, the
++      sliding sync response may include profile updates in the `profiles`
++      extension result.
++  fields:
++    type: array
++    description: |-
++      The profile field IDs (`keyName` in
++      [`PUT /_matrix/client/v3/profile/{userId}/{keyName}`](/client-server-api/#put_matrixclientv3profileuseridkeyname))
++      that the client is interested in. If omitted, *all* profile fields are in
++      scope.
++    items:
++      type: string
++    example: ["displayname", "avatar_url", "m.some_field"]
+diff --git a/data/api/client-server/definitions/sync_profiles_extension_result.yaml b/data/api/client-server/definitions/sync_profiles_extension_result.yaml
+new file mode 100644
+index 0000000..7288b57
+--- /dev/null
++++ b/data/api/client-server/definitions/sync_profiles_extension_result.yaml
+@@ -0,0 +1,29 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++title: SyncProfilesExtensionResult
++type: object
++description: |-
++  The result of the `profiles` extension. It contains profile updates for the
++  users the syncing user shares a room with.
++properties:
++  users:
++    type: object
++    description: |-
++      A map of user ID to that user's profile updates. A user ID whose value is
++      `null` is a signal to the client that it may stop tracking this user, for
++      example because the user has left all shared rooms.
++    additionalProperties:
++      oneOf:
++        - $ref: sync_user_profile_update.yaml
++        - type: "null"
+diff --git a/data/api/client-server/definitions/sync_user_profile_update.yaml b/data/api/client-server/definitions/sync_user_profile_update.yaml
+new file mode 100644
+index 0000000..5a0f9db
+--- /dev/null
++++ b/data/api/client-server/definitions/sync_user_profile_update.yaml
+@@ -0,0 +1,51 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++title: UserProfileUpdate
++type: object
++description: |-
++  The profile updates for a single user. Omitted fields are considered
++  unchanged.
++properties:
++  updated:
++    type: object
++    description: |-
++      Profile fields that were newly set or updated, as a map of field ID to
++      its new value. A value of `null` means the field is set to `null`.
++
++      This field is only present if there are changes to existing fields on the
++      user's profile; it is omitted if fields were only removed.
++
++      Only fields specified by the `fields` request parameter are included.
++    additionalProperties:
++      type:
++        - string
++        - "null"
++    example:
++      displayname: Alice
++      avatar_url: mxc://example.com/abc123
++      org.example.language: en-GB
++      org.example.another_field: null
++  removed:
++    type: array
++    description: |-
++      The IDs of fields that have been cleared or removed from the user's
++      profile.
++
++      This field is only present if a field was removed; it is omitted if there
++      were only updates to existing fields.
++
++      Only fields specified by the `fields` request parameter are included.
++    items:
++      type: string
++    example: ["com.example.other_field"]
+diff --git a/data/api/client-server/sync.yaml b/data/api/client-server/sync.yaml
+index 34a3e8b..a71ebbb 100644
+--- a/data/api/client-server/sync.yaml
++++ b/data/api/client-server/sync.yaml
+@@ -784,6 +784,47 @@ paths:
+         thinks it would be faster for the client to start from scratch, by responding with a
+         `400` HTTP status and an error code of `M_UNKNOWN_POS`. Servers MUST reject a `pos`
+         token that was not issued to the requesting user and device with `M_UNKNOWN_POS`.
++
++        The `profiles` [extension](/client-server-api/#extensions-to-sync) delivers profile
++        updates for the other users the syncing user shares a room with. The server derives
++        the subset of rooms the client is interested in from the connection's top-level `lists`
++        and `room_subscriptions` parameters, and behaves as follows:
++
++        - When a room enters this subset for the first time in a connection, all of the
++          requested `fields` from the profiles of users in that room MAY be sent. This gives the
++          client a base set of information for which future updates can be applied. The server
++          MAY omit some fields and profiles if it believes the client has already received
++          them, and MAY repeat profiles, depending on its implementation.
++        - Separately, whenever a user who shares a room with the syncing user changes a field
++          on their profile, that update SHOULD be sent, even if none of that user's rooms are
++          in the current room subset. This covers a room subset shrinking to exclude a user who
++          then updates their profile, so that the client does not hold stale data if the subset
++          later grows to cover them again.
++        - If the requested `fields` list expands to cover a new field ID, those fields SHOULD
++          be sent for all users within the current room subset, and future incremental updates
++          will include changes to them.
++
++        Servers MUST include updates the syncing user has made to their own profile, so that the
++        user's other devices are made aware of the changes.
++
++        When `lazy_members` is `true` for a room, a user's full profile is only included for the
++        users that `lazy_members` causes the server to return membership for. If a user is in
++        more than one room and any of them has `lazy_members` set to `false`, the user's full
++        profile is sent regardless. `lazy_members` does not affect the requirement to include
++        updates the syncing user has made to their own profile.
++
++        Servers should only consider a profile field update to have been accepted by the client
++        once the client sends a new request with the `pos` token of the response that carried
++        the update; the client may never receive a response, due to network conditions or a
++        client bug. Servers are encouraged to record which users' profile fields have been sent
++        in a given connection, so that when new rooms enter the room subset, the full profiles
++        of users who were already in the subset are not sent again.
++
++        Clients that wish to display profile information, for example in a notification, for a
++        user who is not part of the current room subset or when they have not synced for a
++        while, are recommended to request that user's profile directly from
++        [`GET /_matrix/client/v3/profile/{userId}/{keyName}`](/client-server-api/#get_matrixclientv3profileuseridkeyname)
++        rather than relying on a local profile cache.
+       operationId: syncV4
+       security:
+         - accessTokenBearer: []
+@@ -884,6 +925,9 @@ paths:
+                   description: |-
+                     A map of extension key to extension config. Different extensions
+                     have different configuration formats.
++                  properties:
++                    profiles:
++                      $ref: definitions/sync_profiles_extension.yaml
+                   additionalProperties:
+                     type: object
+             examples:
+@@ -910,6 +954,12 @@ paths:
+                       "required_state": { "include": [{}] },
+                       "timeline_limit": 10
+                     }
++                  },
++                  "extensions": {
++                    "profiles": {
++                      "enabled": true,
++                      "fields": ["displayname", "avatar_url"]
++                    }
+                   }
+                 }
+       responses:
+@@ -955,6 +1005,9 @@ paths:
+                     description: |-
+                       A map of extension key to extension results. Different extensions
+                       have different result formats.
++                    properties:
++                      profiles:
++                        $ref: definitions/sync_profiles_extension_result.yaml
+                     additionalProperties:
+                       type: object
+                 required:
+@@ -1003,7 +1056,20 @@ paths:
+                         "membership": "join"
+                       }
+                     },
+-                    "extensions": {}
++                    "extensions": {
++                      "profiles": {
++                        "users": {
++                          "@alice:example.com": {
++                            "updated": {
++                              "displayname": "Alice",
++                              "avatar_url": "mxc://example.com/abc123"
++                            },
++                            "removed": ["com.example.other_field"]
++                          },
++                          "@bob:remote.example.com": null
++                        }
++                      }
++                    }
+                   }
+         "400":
+           description: |-
