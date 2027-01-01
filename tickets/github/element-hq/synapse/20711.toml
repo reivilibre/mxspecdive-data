@@ -1,0 +1,65 @@
+repository = "element-hq/synapse"
+number = 20711
+title = "Users invited by email can't join from the link in the email if their homeserver isn't in the room"
+url = "https://github.com/element-hq/synapse/issues/20711"
+state = "open"
+labels = [
+    "A-3PID",
+    "A-Federated-Join",
+    "O-Uncommon",
+    "S-Minor",
+    "T-Defect",
+    "X-Regression",
+]
+author = "barodeur"
+created_at = "2026-12-31T14:54:02Z"
+updated_at = "2026-12-31T14:57:05Z"
+body = """
+Since Synapse v1.167.1, and more precisely [Only accept third-party invites in `/exchange_third_party_invite`](https://github.com/element-hq/synapse/commit/30802f964ec353c8767c822d02bad047529970b5), a user invited by email can't join the room from the link in the email if their homeserver isn't in the room yet. `/join` fails with:
+
+```json
+{"errcode": "M_UNKNOWN", "error": "Failed to forward third party invite"}
+```
+
+It worked in v1.167.0. What matters is the version of the **inviting** homeserver.
+
+### Steps to reproduce
+
+- Alice, on `hs1` (Synapse v1.167.1), invites `bob@example.com` to a private room.
+- Bob has an account on `hs2`, which isn't in the room, and hasn't linked `bob@example.com` to it.
+- Bob opens the link in the email with Element Web and joins the room.
+
+**Expected:** Bob joins the room.
+
+**Actual:** `hs2` returns a 502 to Bob's client, and `hs1` logs:
+
+```
+Denying third party invite <Event ... type=m.room.member, state_key=@bob:hs2, membership=invite> because 403: You are not invited to this room.
+```
+
+### Cause
+
+1. The link makes the client call `/sign-ed25519` on the identity server, which returns `mxid`, `token` and `sender` with a signature that covers all three:
+
+   ```json
+   {
+     "mxid": "@bob:hs2",
+     "sender": "@alice:hs1",
+     "token": "sometoken",
+     "signatures": {"id.example.com": {"ed25519:0": "..."}}
+   }
+   ```
+2. The client sends this response to `hs2` as `third_party_signed` in `/join`.
+3. `hs2` forwards this same object to `hs1` with `/exchange_third_party_invite`, to turn the email invite into a normal invite.
+4. **`hs1` keeps only a hardcoded list of fields from this object (`mxid`, `token` and `signatures`), which drops `sender`**, and then verifies the signature. The signed content is different, so the verification fails and `hs1` rejects the invite.
+
+Dropping the other fields in step 4 is what changed in v1.167.1.
+
+### Not affected
+
+- Users whose homeserver is already in the room: their homeserver doesn't need to ask `hs1`.
+- Users who link the invited email address to their account: the identity server then signs only `mxid` and `token`.
+"""
+
+[mentions]
+events = ["m.room.member"]
