@@ -1,0 +1,66 @@
+id = "msc3061-forwarded-room-key-drops-shared-history"
+implementation = "matrix-rust-sdk"
+title = "`m.forwarded_room_key` loses the `shared_history` flag in both directions"
+description = "`ForwardedMegolmV1AesSha2Content` has no `shared_history` field; it is captured in the catch-all `other` map when received but never copied into the resulting `InboundGroupSession`, and `TryFrom<ExportedRoomKey>` builds forwarded content with `other: Default::default()`. So a key forwarded to us is always flagged `false`, and a key we forward is sent without the flag (so the receiver defaults it to `false`). Only `m.forwarded_room_key` itself is affected: `m.room_key`, key exports and backups carry the flag. The effect is that the flag is lost across forwarding, and the SDK's own MSC4268 bundle flow (which checks the flag) will treat forwarded shareable keys as unshareable."
+severity = "medium"
+msc = 3061
+
+[anchor]
+kind = "text"
+document = "msc/3061/text.md"
+heading = "proposal"
+prefix = """
+ been used for shared history:
+
+"""
+exact = """
+- `m.room_key` and `m.forwarded_room_key` messages used to share this key have
+  a `shared_history` property set to `true` e.g."""
+suffix = """
+
+
+  ```json
+  {
+    "type": "m.r"""
+start = 1971
+
+[[code]]
+path = "crates/matrix-sdk-crypto/src/olm/group_sessions/inbound.rs"
+line = 886
+note = "`From<&ForwardedMegolmV1AesSha2Content>` hard-codes `shared_history: false` instead of reading the flag from the event."
+
+[[code]]
+path = "crates/matrix-sdk-crypto/src/olm/group_sessions/inbound.rs"
+line = 915
+note = "Megolm v2 variant likewise hard-codes `shared_history: false`."
+
+[[code]]
+path = "crates/matrix-sdk-crypto/src/olm/group_sessions/mod.rs"
+line = 247
+note = "`TryFrom<ExportedRoomKey> for ForwardedRoomKeyContent` sets `other: Default::default()`, so the flag is not written when sending `m.forwarded_room_key`."
+
+[[code]]
+path = "crates/matrix-sdk-crypto/src/olm/group_sessions/mod.rs"
+line = 319
+note = "The reverse conversion `TryFrom<ForwardedRoomKeyContent> for ExportedRoomKey` forces `shared_history: false`."
+
+[[code]]
+path = "crates/matrix-sdk-crypto/src/types/events/forwarded_room_key.rs"
+line = 93
+note = "`ForwardedMegolmV1AesSha2Content` has no `shared_history` field; the value lands in `other` and is ignored."
+
+[found_in]
+version = "matrix-sdk-crypto-ffi-0.21.0-47-g760b18645"
+commit = "760b18645c2f97d95d2c878ecf7e2cdea8ce04bc"
+
+[provenance]
+profile = "divergence-audit"
+model = "deepseek-v4.1-flash"
+generated_at = "2027-01-01T11:07:36Z"
+
+[provenance.inputs]
+code = "760b18645c2f97d95d2c878ecf7e2cdea8ce04bc"
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:364717d2fa74eaba4a3d2dc699bf3926c5e9dcfb0da5437cf5a86c6a2049b466"
+overlay = "sha256:0fdff6a1191a2a9f53626fea549ed09f4d08d1bf928d97d6285c6ef9b9bf79e2"
+prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
