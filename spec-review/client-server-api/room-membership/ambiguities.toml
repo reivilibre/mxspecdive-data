@@ -1,0 +1,300 @@
+[provenance]
+profile = "spec-ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2027-01-01T11:12:06Z"
+
+[provenance.inputs]
+area_text = "sha256:73da76455a0f51df406a4451033d4c9b1ed052cc6f6424190f5ef744c0e18176"
+model = "deepseek-v4.1-flash"
+prompt = "sha256:91edb81926c53f1aa81a2bb81c6676d5457cea4ca00d1b8cb586d39aac8f2f10"
+schemas = "sha256:a211f6393b1c052c61090637cd50eb0ac17d89dc0c592917507e5647a160cc5f"
+
+[[ambiguity]]
+id = "ban-invite-state-conflicts"
+title = "Target state and self-action handling for ban, kick and unban are only partly described"
+category = "undefined-behaviour"
+severity = "low"
+description = "The ban and kick 403 reasons mention only that the caller is not in the room or lacks power. The spec does not say what these endpoints return when the target is already banned, already left, is the caller themselves, does not exist, is on a homeserver without the room version (invite defines M_UNSUPPORTED_ROOM_VERSION for that), or when the target is an invitee being 'kicked' (authorised as revoking an invite only by the auth rules). Likewise the /unban prose says the user is unbanned but not that the resulting membership is `leave`, which clients infer from the member event."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "ban"
+pointer = "/responses/403"
+
+[[ambiguity]]
+id = "forget-room-scope"
+title = "What /forget does for rooms not joined and what it removes is undefined"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The prose says a user can forget a room they have left and that forgotten rooms never appear in /sync until the user re-joins, is re-invited or knocks. It does not say whether a user who was invited or knocked and never joined can call /forget, whether forgetting rejects a pending invite, or what server-side data is removed (room account data such as tags and m.direct, read markers, history). The forgetRoom schema defines only a 400 answer `M_UNKNOWN` for a joined user, no 404 for an unknown room, and no list of who may call it. Servers will differ on which rooms can be forgotten and what survives a later re-invite."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "forgetRoom"
+pointer = "/responses/400"
+
+[[ambiguity]]
+id = "get-joined-rooms-unbounded"
+title = "/joined_rooms has no ordering, pagination or size limit"
+category = "missing-limit"
+severity = "low"
+description = "The getJoinedRooms response is the complete array of joined room IDs with no stated ordering and no limit or pagination. Clients that assume sorted order or bounded sizes will misbehave for users in very large numbers of rooms, and servers have no way to signal truncation."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getJoinedRooms"
+pointer = "/responses/200/content/application~1json/schema/properties/joined_rooms"
+
+[[ambiguity]]
+id = "invite-user-400-wording"
+title = "/invite 400 response mentions inviting 'one or more users'"
+category = "unclear-wording"
+severity = "low"
+description = "The single-user /rooms/{roomId}/invite endpoint's 400 description says 'One or more users being invited to the room are residents of a homeserver which does not support the requested room version. The `errcode` will be `M_UNSUPPORTED_ROOM_VERSION`', wording copied from /createRoom. It is unclear whether a single invite can return M_UNSUPPORTED_ROOM_VERSION and whether the error is 400 or 403, so clients cannot implement a reliable fallback."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "inviteUser"
+pointer = "/responses/400"
+
+[[ambiguity]]
+id = "join-body-optional-reason"
+title = "Membership request bodies are marked required although all fields are optional"
+category = "missing-schema"
+severity = "low"
+description = "The join, joinById, knock, leave and unban request bodies declare `required: true` at the requestBody level while their object schemas have no required properties. It is therefore unclear whether a POST with an empty body or no Content-Type must be accepted. Clients that omit the body and servers that require a JSON body (or reject empty bodies with M_NOT_JSON) will disagree, particularly for `/knock` where a client need send nothing."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "knockRoom"
+pointer = "/requestBody"
+
+[[ambiguity]]
+id = "join-errors-unmapped"
+title = "No client-server errors for federation join and knock failures"
+category = "missing-error"
+severity = "medium"
+description = "A homeserver joining or knocking a remote room can receive 400 M_UNABLE_TO_AUTHORISE_JOIN, 400 M_UNABLE_TO_GRANT_JOIN, 403 M_FORBIDDEN or 404 from the resident server. The Client-Server /join, /rooms/{roomId}/join and /knock schemas define only 403 and 429 (knock adds 404 for an unresolvable alias or room only) and never say how federation errors are surfaced to the client. Clients cannot tell 'not allowed' from 'your server could not verify the room' or 'room not found', and servers can invent different statuses."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "joinRoom"
+pointer = "/responses"
+
+[[ambiguity]]
+id = "knock-accept-relation-unclear"
+title = "How a homeserver knows an invite answers a knock is left to assumption"
+category = "unclear-wording"
+severity = "low"
+description = "The text says the knocking homeserver should assume an invite to the room means the knock was accepted even if the invite is not explicitly related to it, and that homeservers may auto-accept invites 'as a result of knocks'. It does not say what happens if the user already had an invite before knocking, whether the knock state affects the client's view of the join event, or whether the client must receive the invite before the join event. Different auto-accept behaviour means clients may see a join they never requested or an invite superseded without notice."
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "knocking-on-rooms"
+prefix = """
+ip to `leave` is kicking them.
+
+"""
+exact = """
+The knocking homeserver should assume that an invite to the room means
+that the knock was accepted, even if the invite is not explicitly related
+to the knock."""
+suffix = """
+
+
+Homeservers are permitted to a"""
+start = 166135
+
+[[ambiguity]]
+id = "knock-error-statuses-missing"
+title = "Knock endpoint lacks errors for users already joined or invited and for malformed bodies"
+category = "missing-error"
+severity = "low"
+description = "The knockRoom schema defines 403 with the example reasons 'The room is not set up for knocking' and 'The user has been banned'. The prose says users who are already in the room, invited, or banned cannot knock, but the schema does not say which `errcode` is used for the first two, nor what happens for a malformed request body. The request body is marked required while the body has no required properties, so clients sending no body may get different 400s."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "knockRoom"
+pointer = "/responses/403"
+
+[[ambiguity]]
+id = "knock-history-visibility"
+title = "History visibility and /sync for a user in the knock state"
+category = "unclear-wording"
+severity = "low"
+description = "The knockRoom description says a knocking user still sees room history 'if the room history settings allow' and refers the reader to the /join endpoints 'for more information about history visibility to the user', but the /join descriptions do not discuss history visibility for knockers. Which `history_visibility` values permit a knocker to see events, and what the homeserver includes in /sync while the knock is pending (beyond the `knock_state` stripped state), is left to implementation."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "knockRoom"
+pointer = "/description"
+
+[[ambiguity]]
+id = "knock-rejection-permissions"
+title = "Rejecting a knock is described as kicking although /leave takes no user ID"
+category = "contradiction"
+severity = "low"
+description = "The prose says rejecting another user's knock is done by `/invite` to accept or `/kick`, `/ban` or 'otherwise setting membership to `leave`', and that setting another user's membership to `leave` is kicking them. But `/rooms/{roomId}/leave` only takes a room ID and has no `user_id`, and the kick schema's 403 reasons say the kickee must be 'currently in the room'. A server implementing /kick could reject kicking a knocker who is not joined, and clients cannot tell whether to use /kick or a direct state PUT."
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "knocking-on-rooms"
+prefix = """
+(whichever is being performed).
+"""
+exact = "Note that setting another user's membership to `leave` is kicking them."
+suffix = """
+
+
+The knocking homeserver should"""
+start = 166062
+
+[[ambiguity]]
+id = "knock-unsupported-version"
+title = "Knocking on rooms whose version does not support it is undefined"
+category = "undefined-behaviour"
+severity = "low"
+description = "The prose says knocking is only available in room versions which support it and `knock_restricted` is 'only expected to work' in room versions which support it. It does not say what /knock or /join should return when the room's join rule names a mechanism the room version does not support (for example a version 8 or 9 room carrying `knock_restricted`), nor what a server should do with such a join rules event. Servers may answer 403 with arbitrary codes or let event auth reject the knock, giving clients inconsistent feedback."
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "room-membership"
+prefix = """
+ted`
+: {{% added-in v="1.3" %}} """
+exact = "This room can be joined as though it was `restricted` *or* `knock`."
+suffix = """
+ If you
+interact with the room u"""
+start = 163955
+
+[[ambiguity]]
+id = "leave-room-eligibility-errors"
+title = "Errors for leaving when not eligible, banned or not in the room are not specified"
+category = "missing-error"
+severity = "medium"
+description = "The prose requires the user to have been invited or joined before leaving and says a banned user can be unbanned by direct state change, but the leaveRoom schema defines only 200 and 429. It does not say what `/rooms/{roomId}/leave` returns when the user is not in the room (never joined, already left, banned, only knocked) or when the room is unknown; a banned user leaving is a common client case after a kick or ban. Servers will return different 200, 400 or 403 combinations and clients may fail to clear local state."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "leaveRoom"
+pointer = "/responses"
+
+[[ambiguity]]
+id = "membership-error-codes-undocumented"
+title = "Membership endpoints have no endpoint-specific error codes or rejection rules"
+category = "missing-error"
+severity = "medium"
+description = "Ban, kick, unban, invite and leave all use the generic Error schema and define no endpoint-specific `errcode`s. The shared error list describes `M_BAD_STATE` as, among other things, 'attempting to unban a user who is not banned', but no membership endpoint lists it; none says what happens for banning or kicking oneself, a non-existent user, a target with equal or higher power level, an invite to a user already invited or joined, or kicking an invitee (the kick 403 reasons only mention a kickee 'currently in the room'). The kick request `reason` also lacks the `x-addedInMatrixVersion` other membership endpoints carry, and `/rooms/{roomId}/leave` defines no 403 at all for a user who is not eligible to leave."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "kick"
+pointer = "/responses/403"
+
+[[ambiguity]]
+id = "membership-no-404-unknown-room"
+title = "No 404 response for unknown rooms on most membership endpoints"
+category = "missing-error"
+severity = "low"
+description = "Apart from /knock, none of /ban, /kick, /invite, /unban, /join, /rooms/{roomId}/join, /leave, /forget or /joined_rooms defines a 404 response for a room ID that does not exist or is not known. Servers will return 403, 400 or M_UNKNOWN differently, and clients cannot distinguish a mistyped room from a permission failure."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "joinRoomById"
+pointer = "/responses"
+
+[[ambiguity]]
+id = "restricted-allow-conditions-unknown"
+title = "Behaviour when some restricted-room conditions cannot be verified is unspecified"
+category = "undefined-behaviour"
+severity = "medium"
+description = "For restricted rooms the prose says a join succeeds if at least one condition is met, and that if the server cannot verify membership for any listed room the user can only join with an invite. It does not say what happens when some conditions are known to be unsatisfied and others are unverifiable (attempt the join or fail?), how duplicate or non-`m.room_membership` `allow` entries are treated, or whether the user's membership in the room being joined can itself satisfy a condition. Servers disagreeing here is visible as different 403s, and federation evaluation may differ from local."
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "room-membership"
+prefix = """
+
+room listed in the join rules. """
+exact = """
+If the server cannot verify membership for any
+of the listed rooms then you can only join with an invite."""
+suffix = """
+ Note that this rule
+is only exp"""
+start = 163696
+
+[[ambiguity]]
+id = "restricted-self-join-allow"
+title = "Self-referential restricted-room condition eligibility unclear"
+category = "unclear-wording"
+severity = "low"
+description = "`m.room_membership` requires the user trying to join the room to be a joined member of another room, specifically the `room_id` accompanying the condition. It is not stated whether that `room_id` may be the restricted room itself, whether an existing invite still allows a plain join without a condition, or how a server acting for the joining user obtains and signs the `join_authorised_via_users_server` field. Different evaluations produce different 403 or allow decisions."
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "conditions"
+prefix = """
+in process.
+
+###### Conditions
+
+"""
+exact = "Currently there is only one condition available: `m.room_membership`."
+suffix = """
+ This
+condition requires the use"""
+start = 168063
+
+[[ambiguity]]
+id = "sync-include-leave-for-knock"
+title = "Whether left and knocked rooms follow the same /sync filtering rules"
+category = "undefined-behaviour"
+severity = "low"
+description = "The leaving section says a left room will not appear in /sync unless `include_leave` is set, and that forgotten rooms never appear until re-join, re-invite or knock, while the knocking section says the knock will appear in the /sync response. It is not stated whether `include_leave` also includes rooms the user only knocked on or was only invited to, whether retracting a knock follows the same rules, or whether a forgotten room reappears in the `knocked` section if the user knocks again. Servers will filter differently."
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "leaving-rooms"
+prefix = """
+xclientv3sync) API unless it is
+"""
+exact = """
+explicitly requested via a filter with the `include_leave` field set
+to `true`."""
+suffix = """
+
+
+Whether or not they actually j"""
+start = 169075
+
+[[ambiguity]]
+id = "third-party-signed-verification-errors"
+title = "Failure to verify third_party_signed has no defined error or procedure"
+category = "missing-error"
+severity = "low"
+description = "The join and joinById request schemas require the homeserver to verify `third_party_signed` against a pending `m.room.third_party_invite` event and to do key validity checking 'if required by the event', but do not define what is being signed, which signature fields are checked, or the error returned when checking fails. Implementations will reject with different codes and messages, and clients cannot distinguish a failed signature from a missing invite or forbidden room."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "joinRoomById"
+pointer = "/requestBody/content/application~1json/schema/properties/third_party_signed"
