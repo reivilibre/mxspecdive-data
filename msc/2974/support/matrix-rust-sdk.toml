@@ -1,52 +1,87 @@
 implementation = "matrix-rust-sdk"
-commit = "cfcc7542404abd13df2f0eb578aa659cae521871"
-version = "matrix-sdk-crypto-ffi-0.21.0-40-gcfcc75424"
+commit = "760b18645c2f97d95d2c878ecf7e2cdea8ce04bc"
+version = "matrix-sdk-crypto-ffi-0.21.0-47-g760b18645"
 status = "none"
-summary = "The Rust SDK's widget API has no implementation of mid-session capability re-exchange. There is no `request_capabilities` fromWidget action (stable or unstable), no `org.matrix.msc2974` entry in `supported_api_versions`, and capabilities can only be negotiated once during initialisation (on `content_loaded` or at `WidgetMachine::new`)."
-divergences = []
+summary = "The Rust SDK's widget API has no implementation of mid-session capability re-exchange. There is no `request_capabilities` fromWidget action (stable or `org.matrix.msc2974.*`), no `org.matrix.msc2974` entry in `supported_versions`, and capabilities can only be negotiated once during initialisation (at `WidgetMachine::new` or on `content_loaded`). An incoming `request_capabilities` is rejected with a generic `serde_json` error response."
+divergences = [
+    "msc2974-does-not-advertise-version",
+    "msc2974-no-capabilities-re-exchange",
+    "msc2974-no-request-capabilities-action",
+]
 
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-25T11:23:15Z"
+generated_at = "2027-01-01T10:45:58Z"
 
 [provenance.inputs]
-code = "cfcc7542404abd13df2f0eb578aa659cae521871"
+code = "760b18645c2f97d95d2c878ecf7e2cdea8ce04bc"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:7783d102f38e78a91351b888dbbf674d48d77e6bcc5f39d140d25f924c6c6c28"
+overlay = "sha256:3966ed26d9e8bed193b2adbd9b420ad9dbc7422f3799bfbc4d37530d41e85651"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
 
 [[evidence]]
+path = "crates/matrix-sdk/src/widget/README.md"
+line = 8
+note = "The module README enumerates the MSCs the widget driver implements (MSC3803, 2762, 4157, 3819, 4515, 4533, 4407); MSC2974 is not among them."
+
+[[evidence]]
 path = "crates/matrix-sdk/src/widget/machine/from_widget.rs"
-line = 50
+line = 52
 note = "The `FromWidgetRequest` enum lists every accepted fromWidget action (supported_api_versions, content_loaded, get_openid, read_events, send_event, send_to_device, update_delayed_event, download_file, get_rtc_transports, rtc_livekit_get_token, rtc_livekit_delegate_delayed_leave); there is no `request_capabilities` variant, stable or `org.matrix.msc2974.*`."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/widget/machine/from_widget.rs"
-line = 202
+line = 159
+note = "`SupportedApiVersionsResponse::new()` lists `ApiVersion::MSC2871` but not `ApiVersion::MSC2974`, so the SDK never advertises the MSC2974 version."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/widget/machine/from_widget.rs"
+line = 203
 note = "An `ApiVersion::MSC2974` variant with serde rename `org.matrix.msc2974` exists, but it is never listed in `SupportedApiVersionsResponse::new()` (lines 158-173) nor constructed anywhere, so the SDK never advertises support in itself."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/widget/machine/mod.rs"
-line = 292
-note = "An incoming `request_capabilities` (either the stable name or `org.matrix.msc2974.request_capabilities`) fails to deserialize into `FromWidgetRequest`, so the request is answered with a generic error response (`FromWidgetErrorResponse::from_error(Error::SerdeJson(..))`) rather than an empty `response`."
+line = 297
+note = "An incoming `request_capabilities` (either the stable name or `org.matrix.msc2974.request_capabilities`) fails to deserialize into `FromWidgetRequest`, so the request is answered with a generic error response (`FromWidgetErrorResponse::from_error(Error::SerdeJson(..))`, lines 299-303) rather than an empty `response`."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/widget/machine/mod.rs"
+line = 313
+note = "The machine asks the widget for its capabilities with the `capabilities` toWidget action only once: triggered from `WidgetMachine::new` (line 199-200) or on `content_loaded` (line 316-317), and only while `CapabilitiesState::Unset`."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/widget/machine/mod.rs"
+line = 855
+note = "`process_acquired_capabilities` replaces the whole `Capabilities` state with whatever the driver approved and the comment at 855-862 states the driver doesn't implement capability renegotiation; there is no accumulation of previously approved capabilities."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/widget/machine/mod.rs"
 line = 977
-note = """`negotiate_capabilities` is documented as an "initial" handshake and the comment at line 980 notes capability renegotiation (MSC2974) "isn't implemented yet"; the machine's `CapabilitiesState` (line 1156) cannot express a re-exchange."""
+note = """`negotiate_capabilities` is documented as an "initial" handshake, sets `CapabilitiesState::Negotiating` (line 986) and its comment at line 980 notes capability renegotiation (MSC2974) "isn't implemented yet"; nothing else calls it."""
 
 [[evidence]]
 path = "crates/matrix-sdk/src/widget/machine/mod.rs"
-line = 988
-note = "The machine asks the widget for its capabilities with the `capabilities` toWidget action once (triggered from `WidgetMachine::new` line 200 or `content_loaded` line 316); no path ever asks again."
+line = 1156
+note = "`CapabilitiesState` has only `Unset`, `Negotiating` and `Negotiated(Capabilities)`; it cannot express a re-exchange after negotiation."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/widget/machine/tests/api_versions.rs"
+line = 47
+note = "The supported-versions test asserts the exact list the machine returns, which lacks `org.matrix.msc2974`."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/widget/machine/tests/capabilities.rs"
 line = 37
-note = "The only capability negotiation tests cover the initial handshake; there is no test or fixture for `request_capabilities`."
+note = "The only capability negotiation tests cover the initial handshake (`test_machine_can_negotiate_capabilities_immediately`, `test_machine_can_request_capabilities_on_content_load`); there is no test or fixture for `request_capabilities`."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/widget/machine/to_widget.rs"
 line = 84
-note = "`RequestCapabilities` with action `capabilities` and `NotifyCapabilitiesChanged` with action `notify_capabilities` implement the MSC2871 exchange the MSC reuses, and `Capabilities` parsing (capabilities.rs:314) already accepts the full capability list, but nothing calls them again after the initial exchange."
+note = "`RequestCapabilities` with action `capabilities` and `NotifyCapabilitiesChanged` with action `notify_capabilities` implement the MSC2871 exchange the MSC reuses, but are only ever sent once, from `negotiate_capabilities`."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/widget/mod.rs"
+line = 229
+note = "The driver turns an `AcquireCapabilities` driver request into `CapabilitiesProvider::acquire_capabilities`; there is no other route to acquire capabilities, and nothing calls it after the initial exchange."
