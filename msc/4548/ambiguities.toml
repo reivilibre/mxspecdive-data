@@ -1,0 +1,189 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2027-01-01T10:49:29Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:b6534b8cc6d9061ac8277d5bf1ea6354c5983b651870a635cdf090fd9d603078"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "extension-key-and-endpoint-versions"
+title = "Relationship between the stable and unstable endpoints and the unprefixed extension key"
+category = "unclear-wording"
+severity = "medium"
+description = "The MSC says implementations must use `org.matrix.msc4548.account_data` on the stable `/_matrix/client/v4/sync` endpoint until the MSC is accepted, and that `account_data` remains in use on the unstable `org.matrix.simplified_msc3575` endpoint. It does not say whether a server must accept both keys on the unstable endpoint, whether the stable endpoint with the unstable key is the only permitted combination before acceptance, or what happens if a client uses the wrong key (ignored? error?). A server that rejects an unknown extension key versus one that silently ignores it would produce visibly different behaviour, and clients cannot discover which is expected from `unstable_features` alone."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4548/text.md"
+heading = "unstable-prefix"
+prefix = """
+lified_msc3575/sync` endpoint.
+
+"""
+exact = "Until this MSC is accepted, implementations MUST use"
+suffix = " `org.matrix.msc4548.account_dat"
+start = 9188
+
+[[ambiguity]]
+id = "first-in-scope-wakes-long-poll"
+title = "Whether entering scope on the extension's first use wakes a pending long poll"
+category = "undefined-behaviour"
+severity = "low"
+description = """Long-polling treats a change to an in-scope room's account data as an update, but does not say whether a request that enables the extension (or a request in which a room newly enters scope) must return immediately because the data that must be sent is "something to send". The same question applies when the extension is enabled partway through on a request whose client is long-polling: the full global and room data must be sent, so a server that wakes only on changes made after the request would hold the response until the timeout, while a client that waits for the response with the full data would be stalled. This is presumably settled by MSC4508's definition of an extension update, but the MSP relies on it without saying so; the MSC should confirm that a room entering scope or the extension becoming active returns immediately, as it does for a change."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4548/text.md"
+heading = "long-polling"
+prefix = """
+ules above.
+
+#### Long-polling
+
+"""
+exact = "A change to global account data, or to the account data of an in-scope room, counts as an update"
+suffix = """
+
+for the purposes of long-pollin"""
+start = 7221
+
+[[ambiguity]]
+id = "global-changes-during-deferral"
+title = "Global account data changes made before the extension is first enabled"
+category = "undefined-behaviour"
+severity = "low"
+description = """When the extension is enabled for the first time on a connection the response must contain all global account data, so changes made before that point are covered. A server that tracks per-extension change streams from the connection's creation could instead send only what changed after `pos`, which is the behaviour the changelog note records for Synapse and is not obviously excluded by the prose. The MSC should say that the "all global account data" rule takes precedence over change tracking for this case, as it implies for rooms."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4548/text.md"
+heading = "enabling-partway-through-a-connection"
+prefix = """
+ room is in scope for it.
+
+When """
+exact = "the extension is enabled for the first time on a connection"
+suffix = ", the response MUST contain all "
+start = 5995
+
+[[ambiguity]]
+id = "last-pos-at-request-encoded-server"
+title = "Does `pos` encode the last request's state, and is the first request's data re-sent when the client acknowledges it?"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC says the server judges what to send against the connection's state at the request's `pos`, and that an absent section means nothing has changed. That is only true if the `pos` in a response describes the state of the request that produced that response (as in `/v3/sync`, where `since` is the previous request's position and the response reports everything after it). MSC4186 is not explicit about this, and the opposite reading is also natural: that `pos` is the position *after* the response's contents, so `next_batch` from the first request already accounts for the full data it carried. On that reading, a client whose next request carries that `pos` and the extension enabled would be told that the data it was just sent has not changed. Implementations choosing the latter reading would omit the first response's account data and clients would never receive it; implementations choosing the former would re-send the full account data on the second request. Clients cannot compensate safely, because they cannot tell which convention the server uses. The MSC should state explicitly which state the `pos` in a response refers to."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4548/text.md"
+heading = "semantics"
+prefix = """
+
+from a response is unchanged.
+
+"""
+exact = "The server judges what to send against the connection's state at the request's `pos`."
+suffix = """
+
+[MSC4186](https://github.com/ma"""
+start = 3369
+
+[[ambiguity]]
+id = "push-rules-derivation-change"
+title = "Push-rule changes that are not written through the account data path"
+category = "undefined-behaviour"
+severity = "low"
+description = "The MSC says a change to a push rule is a change to `m.push_rules` account data. Servers also alter push rules implicitly: defaults are created when a client first reads them, and MSC3864 (application service push rules) lets an application service change a user's rules. It is not stated whether these count as changes for `pos` purposes, nor whether the `m.push_rules` entry is to be compared by its content or by a revision counter, so servers could differ on whether a reader that caused the default rules to be created receives them as a change on its next request."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4548/text.md"
+heading = "global-account-data"
+prefix = "lient-server-api/#mpush_rules). "
+exact = "A change to a push"
+suffix = """
+
+rule is a change to that accoun"""
+start = 4199
+
+[[ambiguity]]
+id = "re-enabled-after-disable"
+title = "Re-enabling the extension after disabling it leaves clients unable to resynchronise"
+category = "undefined-behaviour"
+severity = "medium"
+description = "On re-enabling, the server MAY send only changes after `pos`, and changes made while disabled MAY be omitted. The client is given no indication of which room account data it may have missed, so if the server takes the MAY it holds stale data for every room that stayed in scope and has no way to refresh it (no `types` request field, no full-state flag). Clients are told not to disable the extension, but the response is still allowed to withhold, and the MSC gives no guidance on when a server should send the full account data instead. At minimum the MSC should state whether the server must re-send all account data on re-enable if any change was missed, or whether the client must treat its cached room account data as unreliable after a disable."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4548/text.md"
+heading = "enabling-partway-through-a-connection"
+prefix = "isabled on the same connection, "
+exact = "the server MAY send"
+suffix = """
+
+only the account data that chan"""
+start = 6440
+
+[[ambiguity]]
+id = "re-enter-first-use"
+title = "Cumulative versus since-last-pos semantics when a room enters scope repeatedly"
+category = "undefined-behaviour"
+severity = "low"
+description = 'The bullet for a room that re-enters scope says the server must send account data changed while it was out of scope, while the final bullet says the server must send account data changed after `pos`. On the request where a room re-enters scope both rules apply, and the re-entry rule is the weaker one only if the server sends nothing for changes before the room left scope that the client has not yet acknowledged. A server that sends exactly what the re-entry bullet requires and nothing else would drop changes made while the room was in scope and had already been acknowledged in an earlier response, and a client can no longer rely on "an entry replaces the content the client holds". The MSC should make clear that the rules are cumulative (everything changed after `pos` that the room has not yet received) and that the re-entry bullet only adds the out-of-scope window as a lower bound.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4548/text.md"
+heading = "room-account-data"
+prefix = """
+l of the room's account data.
+- """
+exact = "When a room re-enters scope, the server MUST send at least the account data of every `type` that"
+suffix = """
+
+  changed while the room was ou"""
+start = 5003
+
+[[ambiguity]]
+id = "timing-of-changes"
+title = "Not specified whether a change taking effect between the request and the response is included"
+category = "undefined-behaviour"
+severity = "medium"
+description = """For global and room account data the MSC says a `type` must be sent if it "changed after the request's `pos`", without saying whether a change that occurs while the request is in flight is included. Consider a client polling with `pos` P; a push-rule change commits after the request arrived but before the server builds the response, and the response then carries a `pos` Q greater than that change. Under `/v3/sync`, that change is delivered exactly once, in the response that moves past it. If a sliding sync server instead only sent changes that had committed before the request arrived, the change would be skipped: the next request is from Q, which is after the change. Servers that scan account data as at the request's position and servers that scan live state at response time would deliver different results, and clients cannot tell which happened. The MSC should say whether changes are included up to the request's `pos` state or up to whatever is committed when the response is built, as long as each change is delivered exactly once."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4548/text.md"
+heading = "global-account-data"
+prefix = "count data of every `type` that "
+exact = "changed after the"
+suffix = """
+
+request's `pos`.
+
+As in [`/v3/s"""
+start = 3939
+
+[[ambiguity]]
+id = "unknown-room-account-data"
+title = "Account data for room IDs the user is not in is undefined when the server does not know the room"
+category = "undefined-behaviour"
+severity = "low"
+description = "The MSC requires the server to return room account data for an in-scope room regardless of membership, and notes that users can set account data for any room ID, including invites and knocks. If a room ID is not in scope there is no issue, but whether an in-scope room with account data but no membership (for example, a room the user left long ago, or is only invited to) counts as a room at all is left to the MSC4186 list semantics, which the MSC does not state. A client using a room list filtered by membership will never see such a room in scope, so its account data is never sent; the MSC should say whether account data can only ever be delivered for rooms that appear in some list, and what a client should do with room account data for rooms it no longer has in its own room list."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4548/text.md"
+heading = "room-account-data"
+prefix = """
+ooms` section of the response.
+
+"""
+exact = "Room account data MUST be returned for an in-scope room regardless of the user's membership in it,"
+suffix = """
+
+whereas `/v3/sync` returns it f"""
+start = 4563
