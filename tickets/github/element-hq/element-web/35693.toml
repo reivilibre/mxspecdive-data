@@ -1,0 +1,76 @@
+repository = "element-hq/element-web"
+number = 35693
+title = "Rooms show as unread after a reload when the last 20 events are member changes or reactions (regression of #10954)"
+url = "https://github.com/element-hq/element-web/issues/35693"
+state = "closed"
+labels = [
+    "A-Read-Receipts",
+    "A-Room-List",
+    "O-Occasional",
+    "P3",
+    "S-Minor",
+    "T-Defect",
+]
+author = "hluaces"
+created_at = "2026-11-04T09:30:30Z"
+updated_at = "2026-12-10T16:00:48Z"
+body = """
+### Steps to reproduce
+
+1. User A reads the last message in a room, so A's read receipt is on that message.
+2. Other members send more than 20 events that do not count as unread: display-name changes (`m.room.member` join to join) or reactions.
+3. A reloads Element Web, or logs in on a new session.
+
+### Outcome
+
+#### What did you expect?
+
+The room stays read. Nothing that counts as unread arrived after A's receipt.
+
+#### What happened instead?
+
+The room shows the unread dot. Opening it clears the dot until the next reload, once more than 20 such events have piled up again. The server agrees the room is read: `event_push_summary` is `notif_count 0, unread_count 0` for the user.
+
+Two real rooms on our server, one user:
+
+- A room whose last message is from 2026-10-19, followed by 80 `m.room.member` events (almost all display-name changes) and 1 reaction. The room gets 40-75 display-name changes a week, so it turns unread again a few days after each visit.
+- A room where the user's receipt is on the last message, followed by 18 reactions and 3 display-name changes. That is 21 events, one more than the initial sync window.
+
+Our users put out-of-office notes in their display names, so every name change writes a member event into every room they are in. Quiet DMs show it too: one had 62 member events after its last message.
+
+#### Cause, as far as we can read it (tag v1.12.30)
+
+- Element Web loads `initialSyncLimit: 20` events per room (`apps/web/src/MatrixClientPeg.ts`).
+- `doesTimelineHaveUnreadMessages` (`apps/web/src/Unread.ts`) finds no important event in those 20, because member events and reactions do not count. It then checks whether the user has read the earliest loaded event.
+- `hasUserReadEvent` cannot answer, because the receipt's event is not loaded. `compareEventOrdering` in matrix-js-sdk (`src/models/compare-event-ordering.ts`) returns `null` and says it cannot guess from timestamps. So the code takes the `Falling back to unread room because of no read receipt or counting message found` branch.
+
+#10954 described this and was closed by matrix-org/matrix-react-sdk#10974, which used the receipt's timestamp when its event was not loaded. matrix-org/matrix-react-sdk#11903 (the receipt rewrite for #24392) replaced that code, and the timestamp fallback did not survive.
+
+A possible fix: when the loaded window holds only events that do not count, and the receipt's timestamp is newer than the earliest loaded event, treat the room as read. The receipt's `ts` is already available.
+
+### Operating system
+
+Not OS-specific, the cause is client logic
+
+### Browser information
+
+Not browser specific
+
+### URL for webapp
+
+Element Web 1.12.30
+
+### Application version
+
+Self-hosted Element Web
+
+### Homeserver
+
+Synapse 1.161.0, with MAS
+
+### Will you send logs?
+
+No"""
+
+[mentions]
+events = ["m.room.member"]

@@ -1,0 +1,81 @@
+repository = "element-hq/element-web"
+number = 35947
+title = "Stuck on loading spinner forever if isCrossSigningReady() fails during startup (force_verification)"
+url = "https://github.com/element-hq/element-web/issues/35947"
+state = "open"
+labels = [
+    "A-E2EE-Cross-Signing",
+    "A-Electron",
+    "A-Login",
+    "T-Defect",
+]
+author = "cprussin"
+created_at = "2026-11-20T05:42:27Z"
+updated_at = "2026-12-10T14:22:01Z"
+body = """
+### Steps to reproduce
+
+1. Use a build with `force_verification: true` (the default config) and a session that logged in while it was on, so `force_verification_on_at_login` is set in localStorage.
+2. Start Element Desktop while the homeserver is unreachable (e.g. VPN/WireGuard not up yet, as at boot). The splash shows "Unable to connect. Retrying...".
+3. Bring the network back while the `account_data/m.secret_storage.default_key` request from startup is still in flight, so it fails (`Failed to fetch`).
+
+### Outcome
+
+The splash spinner stays forever. Sync recovers underneath (sync state goes PREPARED -> SYNCING, the event index crawler starts), but the view never leaves `PENDING_CLIENT_START`. Restarting the app fixes it.
+
+Log (redacted):
+
+```
+MatrixChat: Queuing change of view from LOADING to PENDING_CLIENT_START
+Lifecycle: Starting MatrixClient
+...
+MatrixClient sync state => PREPARED
+...
+FetchHttpApi: <-- GET .../account_data/m.secret_storage.default_key [35236ms TypeError: Failed to fetch]
+E Exception in onClientStarted fetch failed: Failed to fetch
+ConnectionError: fetch failed: Failed to fetch
+    at h.requestOtherUrl
+    at async h.doAuthedRequest
+    at async De.getAccountDataFromServer
+    at async l.getDefaultKeyId
+    at async se.getCrossSigningStatus
+    at async se.isCrossSigningReady
+    at async wN.shouldForceVerification
+    at async wN.onClientStarted
+MatrixClient sync state => PREPARED
+MatrixClient sync state => SYNCING
+EventIndex Starting crawler
+```
+
+No `onShowPostLoginScreen` ever follows.
+
+### Cause
+
+`MatrixChat.onClientStarted()` awaits `shouldForceVerification()`, which calls `crypto.isCrossSigningReady()`, which can hit the network (`getAccountDataFromServer`). If that throws, `onClientStarted` rejects before `setState({ ready: true })` / `onShowPostLoginScreen()`, and the caller only logs "Exception in onClientStarted". Nothing retries, so the app is stuck on the spinner.
+
+### Suggested fix
+
+Don't let a network failure in `shouldForceVerification()` abort startup: catch it and retry (e.g. once sync is back), or fall back to not forcing verification for this start and re-check later.
+
+
+### Operating system
+
+Linux (nixos)
+
+### Application version
+
+Element Desktop 1.12.33
+
+### How did you install the app?
+
+nixpkgs
+
+### Homeserver
+
+_No response_
+
+### Will you send logs?
+
+Yes"""
+
+[mentions]

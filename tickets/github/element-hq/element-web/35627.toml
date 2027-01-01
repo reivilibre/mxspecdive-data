@@ -1,0 +1,86 @@
+repository = "element-hq/element-web"
+number = 35627
+title = "On a development build, a link to a thread reply opens it unhighlighted right after signing in"
+url = "https://github.com/element-hq/element-web/issues/35627"
+state = "open"
+labels = [
+    "A-Developer-Experience",
+    "O-Uncommon",
+    "P4",
+    "S-Minor",
+    "T-Defect",
+]
+author = "n3tman"
+created_at = "2026-11-01T21:49:58Z"
+updated_at = "2026-12-02T13:36:20Z"
+body = """
+### Steps to reproduce
+
+Needs #35626 (without it these links don't open the thread at all, #27509).
+
+1. Run `pnpm start` (a development build, so React's StrictMode is on).
+2. Have a room with a thread whose replies Element hasn't loaded, and a message in another room with a link to one of those replies.
+3. Sign in again, so nothing is cached.
+4. In the other room, click the link.
+
+### Outcome
+
+#### What did you expect?
+
+The thread opens with the linked reply highlighted.
+
+#### What happened instead?
+
+The thread opens with the reply highlighted, then, after a brief spinner, again with the reply not highlighted, and the URL loses the event ID. 
+This happened in 4 of 4 runs after signing in. After a reload the same link opens highlighted (8 of 8 in an earlier check).
+
+The cause, as far as I traced it with dispatcher logging:
+
+1. `RoomView` dispatches `ShowThread` and the thread view mounts. Its `ViewThread` makes the room view store update, and `onRoomViewStoreUpdate` (`RoomView.tsx` line 613, registered at 993) routes the link again. The reply isn't in the thread's loaded events yet, so it awaits `fetchInitialEvent` a second time.
+2. StrictMode unmounts the new thread view once. `ThreadView.componentWillUnmount` (`ThreadView.tsx` line 122) dispatches `ViewRoom` without `event_id`, so the store's initial event is cleared and `isInitialEventHighlighted()` turns `false`.
+3. The second fetch returns, and `RoomView` dispatches `ShowThread` with the event it fetched but `highlighted: this.roomViewStore.isInitialEventHighlighted()` (line 704), read after the `await`. That replaces the open thread with an unhighlighted one; the spinner is the new thread view loading.
+
+With `<StrictMode>` removed from `vector/app.tsx`, the same run keeps the highlight and the event ID in the URL.
+
+Video (`pnpm start`, signed in just before; the highlight shows for about a tenth of a second before the spinner):
+
+https://github.com/user-attachments/assets/518cb49f-4bcb-4a88-ac9c-1b188e246f4f
+
+It's hard to notice the highlight effect above, so here are some pictures:
+
+<details>
+  <summary>Frame by frame analysis (from a session, low quality)</summary>
+
+  <img width="630" height="455" alt="Image" src="https://github.com/user-attachments/assets/3436bc48-ee08-4a6b-adaf-5af2c106b290" />
+</details>
+
+One possible fix: remember the store's event ID before the `await` and skip the routing when it changed during the fetch.
+I had that as a commit in #35626 and took it out to keep the PR to #27509.
+Other ways: don't route again when the store update comes from the thread view itself, or don't clear the event from the store when the thread view unmounts. I haven't tried those.
+
+### Operating system
+
+Windows 10
+
+### Browser information
+
+Chromium 156.0.8078.4, Firefox 159.0
+
+### URL for webapp
+
+`pnpm start` (local)
+
+### Application version
+
+`develop` at a9cf6f38e4 (2026-10-30) with #35626
+
+### Homeserver
+
+Synapse 1.164.1 (local)
+
+### Will you send logs?
+
+No
+"""
+
+[mentions]

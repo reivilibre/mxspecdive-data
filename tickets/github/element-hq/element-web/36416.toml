@@ -1,0 +1,134 @@
+repository = "element-hq/element-web"
+number = 36416
+title = "Hide slash commands the user cannot run (power-level aware) + Module API hook for deployment-defined command visibility"
+url = "https://github.com/element-hq/element-web/issues/36416"
+state = "open"
+labels = []
+author = "carloshenriquecarniatto"
+created_at = "2026-12-26T07:41:35Z"
+updated_at = "2026-12-26T07:41:35Z"
+body = """
+# Hide slash commands the user cannot run (power-level aware) + Module API hook for deployment-defined command visibility
+
+## Problem
+
+Element's `/` autocomplete always lists **every** built-in slash command, even those the current user cannot execute in the current room (e.g. `/invite` without the invite power level, `/upgraderoom` below the `m.room.tombstone` level). The command then fails with a generic homeserver error.
+
+Self-hosted deployments that run role-based governance (admins / operators / read-only users — think Slack or Discord) end up showing users a menu full of commands that will always fail for them. Today, the only way to tailor that menu is to **maintain a client fork**, which the community has found very painful: SchildiChat — the best-known Element Web/Desktop fork — **archived both of its Element Web forks** and moved its maintained client to a from-scratch rewrite, explicitly citing Element Web fork maintenance pain ([schildi.chat FAQ](https://www.schildi.chat/faq/), [archived forks](https://www.schildi.chat/legacy/)).
+
+Slack and Discord both solve this at the platform level: commands are gated by workspace/workspace permissions and hidden from users who can't run them. Matrix already has all the information needed in the room's `m.room.power_levels` — the composer just doesn't use it.
+
+## Proposal 1: power-level aware command visibility (small, self-contained)
+
+Annotate the room-permission slash commands with a declarative requirement, and let `Command.isEnabled()` additionally check the **local user's own power level** in the room:
+
+| Command | Requirement |
+| --- | --- |
+| `/invite` | `invite` power level |
+| `/kick` | `kick` |
+| `/ban`, `/unban` | `ban` |
+| `/topic` | state event `m.room.topic` |
+| `/roomname` | state event `m.room.name` |
+| `/roomavatar` | state event `m.room.avatar` |
+| `/addwidget`, `/removewidgets` | state event `im.vector.modular.widgets` |
+| `/op`, `/deop` | state event `m.room.power_levels` |
+| `/upgraderoom` | state event `m.room.tombstone` |
+
+`CommandProvider.getCompletions()` already filters completions through `cmd.isEnabled(cli, this.room.roomId)` — so with this annotation:
+
+- the empty-`/` listing and the fuzzy-matched listing both hide commands the user cannot run;
+- the same check should be applied at dispatch time so typing a hidden command fails with a clear *"you don't have permission"* instead of a raw homeserver error.
+
+Users who **do** have the permissions see no behavior change. This mirrors what Discord does (commands you lack permission for don't show up) and there is precedent for hiding commands with special semantics (e.g. matrix-org/matrix-react-sdk#2074).
+
+**Reference implementation:** a draft patch (~120 lines, no new dependencies) is included below — it touches `apps/web/src/slash-commands/command.ts` (declarative `requiredPermission` + check in `isEnabled`), `SlashCommands.tsx` and `upgraderoom.ts` (annotations). Not yet run against the project CI; happy to open a proper PR with tests if the approach is agreeable.
+
+<details>
+<summary>Draft patch — command.ts (core)</summary>
+
+```typescript
+export type PowerLevelRequirement =
+    | { type: "action"; key: "invite" | "kick" | "ban" | "redact" }
+    | { type: "stateEvent"; eventType: string };
+
+function requiredPowerLevel(powerLevels: IContent, requirement: PowerLevelRequirement): number {
+    if (requirement.type === "action") {
+        return (powerLevels[requirement.key] as number | undefined) ?? POWER_LEVEL_ACTION_DEFAULTS[requirement.key] ?? 50;
+    }
+    return (powerLevels.events?.[requirement.eventType] as number | undefined) ?? (powerLevels.state_default as number | undefined) ?? 50;
+}
+
+function userMeetsPowerLevelRequirement(matrixClient: MatrixClient, roomId: string, requirement: PowerLevelRequirement): boolean {
+    const room = matrixClient.getRoom(roomId);
+    if (!room) return true; // unknown room: err on the visible side
+    const powerLevels: IContent = room.currentState.getStateEvents(EventType.RoomPowerLevels, "")?.getContent() ?? {};
+    const userPl = (powerLevels.users?.[matrixClient.getUserId() ?? ""] as number | undefined) ?? (powerLevels.users_default as number | undefined) ?? 0;
+    return userPl >= requiredPowerLevel(powerLevels, requirement);
+}
+
+// in Command:
+public isEnabled(cli: MatrixClient | null, roomId: string | null): boolean {
+    if (this._isEnabled && !this._isEnabled(cli, roomId)) return false;
+    if (this.requiredPermission && cli && roomId) {
+        if (!userMeetsPowerLevelRequirement(cli, roomId, this.requiredPermission)) return false;
+    }
+    return true;
+}
+```
+</details>
+
+## Proposal 2: Module API hook for deployment-defined visibility (per user / per group RBAC)
+
+Power levels are per-room, but deployments increasingly want **per-user and per-group** command governance (e.g. operators get `/invite` everywhere, developers get `/dev` commands, a whole Keycloak group loses `/kick`). That rule set is deployment-specific — it cannot be hardcoded into the client — but Element already has the perfect extension point: **modules**.
+
+Proposal: a Module API extension (v3 or additive to v2):
+
+```typescript
+export interface CommandVisibilityContext {
+    roomId: string;
+    userId: string;      // the local user
+    command: string;     // canonical command name, without "/"
+}
+
+export interface CommandsApiExtension {
+    /**
+     * Register a filter consulted by the composer autocomplete and the slash command
+     * dispatcher. Return false to hide/refuse the command for the current user.
+     */
+    registerCommandVisibilityFilter(
+        filter: (context: CommandVisibilityContext) => boolean | Promise<boolean>,
+    ): void;
+}
+```
+
+Wiring sketch: `CommandProvider.getCompletions()` and the command dispatcher ask the module registry (which already tracks loaded modules via `ModuleLoader`) whether any registered filter hides the command. `Command`'s `run()` would refuse with a clear message when a filter hides it, so typing a hidden command still fails gracefully.
+
+With this hook, a deployment ships a tiny "RBAC module" (loaded via the existing `config.json` `modules` array) that:
+
+1. fetches rules from its own backend — e.g. an admin service backed by SSO/Keycloak groups — using the local user identity (modules already have `AccountAuthInfo` with `userId`/`accessToken`);
+2. answers the visibility filter per user/group;
+3. administers the rules from **inside Element** via its own admin widget/panel.
+
+That reproduces the Slack model — command registry lives server-side, the client consults it — without forks, and without Element having to hardcode any notion of "groups".
+
+## Alternatives considered
+
+- **`config.json` `hidden_slash_commands` list**: deployment-wide hiding, no per-user/per-room awareness. Useful, but strictly weaker than Proposal 1 + 2; could ship as a follow-up.
+- **Client forks**: possible, but the SchildiChat experience shows the cost; a platform feature keeps every client (Web, Desktop, Element X) consistent.
+
+## Related
+
+- #6920, #6907 — earlier slash-command autocomplete behavior work
+- matrix-org/matrix-react-sdk#2074 — precedent for hiding commands with special semantics
+
+Happy to open PRs for Proposal 1 (and iterate on Proposal 2's API shape) if maintainers are receptive.
+"""
+
+[mentions]
+events = [
+    "m.room.avatar",
+    "m.room.name",
+    "m.room.power_levels",
+    "m.room.tombstone",
+    "m.room.topic",
+]

@@ -1,0 +1,62 @@
+repository = "element-hq/element-web"
+number = 34642
+title = '"Reset cryptographic identity" spins forever with no error; an interrupted reset leaves the account unable to ever reset again'
+url = "https://github.com/element-hq/element-web/issues/34642"
+state = "closed"
+labels = [
+    "A-E2EE",
+    "S-Critical",
+    "T-Defect",
+    "Team: Crypto",
+]
+author = "fenlark"
+created_at = "2026-08-09T22:38:56Z"
+updated_at = "2026-12-09T13:52:17Z"
+body = """
+### Steps to reproduce
+
+1. Start "Reset your cryptographic identity" (Settings > Encryption, or the "Can't confirm?" path after login) on an account whose previous reset attempt was interrupted at the auth approval step. On an MAS homeserver such as matrix.org this is easy to hit, for example by closing the approval page (compare element-hq/matrix-authentication-service#5450).
+2. Click Continue.
+
+### Outcome
+
+### What happened
+The dialog shows "Reset in progress..." with the "Do not close this window until the reset is finished" warning, and stays that way forever. No error is ever shown. In the network log the client sends `DELETE .../dehydrated_device` (404) and `GET .../room_keys/version` (404), then nothing at all; no `/keys/device_signing/upload` is attempted, so no auth prompt appears either. Reproduced identically in Element Web and Element Desktop 1.12.25 against matrix.org.
+
+There are two stacked problems:
+
+1. The hang itself is a matrix-js-sdk deadlock: `resetEncryption()` never settles when the secret storage account data was already wiped by the earlier interrupted attempt. Full root-cause analysis in matrix-org/matrix-js-sdk#5474. Because the reset performs its destructive wipes before the key upload, one interrupted reset permanently bricks the reset flow for the account, and recovery currently requires manual API calls from the console.
+2. `ResetIdentityBody` has no error handling around the reset: the button `onClick` does `setInProgress(true)`, then `await ...resetEncryption(...)`, then `onReset()`, with no `try`/`catch`/`finally` and no timeout (apps/web/src/components/views/settings/encryption/ResetIdentityBody.tsx L90-L96). Any rejection becomes an unhandled promise rejection while the dialog keeps showing the spinner and the "do not close" warning, which strands users even for reset failures unrelated to the deadlock above.
+
+### What I expected
+The reset either completes or surfaces an error with a retry option. An interrupted reset should be re-runnable, since interruption at the auth or MAS approval step is common.
+
+### Workaround for stranded users
+From the devtools console, write non-empty content into the default-key account data and run the reset again (on MAS homeservers, approve the reset at the account management page first):
+
+    mxMatrixClientPeg.get().setAccountData("m.secret_storage.default_key", { key: "dummy" })
+
+### Code reference (v1.12.25)
+- ResetIdentityBody onClick, no error handling: https://github.com/element-hq/element-web/blob/v1.12.25/apps/web/src/components/views/settings/encryption/ResetIdentityBody.tsx#L90-L96
+
+### Operating system
+
+Ubuntu
+
+### Application version
+
+Element Desktop 1.12.25 (matrix-js-sdk 42.1.0)
+
+### How did you install the app?
+
+Official Debian package from packages.element.io
+
+### Homeserver
+
+matrix.org
+
+### Will you send logs?
+
+No"""
+
+[mentions]
