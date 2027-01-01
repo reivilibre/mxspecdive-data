@@ -1,0 +1,611 @@
+[provenance]
+profile = "spec-ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2027-01-01T11:12:15Z"
+
+[provenance.inputs]
+area_text = "sha256:52f660e4a72f834fa58c08fb46814808ea27698d04883c8cc4986b4f3f1d3e93"
+model = "deepseek-v4.1-flash"
+prompt = "sha256:91edb81926c53f1aa81a2bb81c6676d5457cea4ca00d1b8cb586d39aac8f2f10"
+schemas = "sha256:c155e739b60683ad7fa22e2518e2aaea339d3aa96912a855cb0e69d5a97fbb62"
+
+[[ambiguity]]
+id = "content-disposition-agent-consistency"
+title = "Download `Content-Disposition` filename is not defined for remote content"
+category = "unclear-wording"
+severity = "low"
+description = """
+The download 200 response says that if the upload was made with a `filename`,
+the `Content-Disposition` MUST contain the same filename, and for remote media
+the remote server's filename "in the `Content-Disposition` header is used as
+the `filename` instead". It does not define what happens when the remote
+server's header lacks a `filename` or is malformed, whether the filename is
+normalised, percent-encoded, or quoted per RFC 6266 (the example uses quoted
+ASCII), and how this interacts with the `Content-Disposition: inline`
+restriction on allowed content types. Interoperability of filenames in
+downloads is therefore dependent on implementation choices."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getContentAuthed"
+pointer = "/responses/200/headers/Content-Disposition/description"
+
+[[ambiguity]]
+id = "cors-on-media-endpoints"
+title = "CORS headers for media endpoints, especially redirects, are not specified"
+category = "undefined-behaviour"
+severity = "low"
+description = """
+The Client-Server API standards say homeservers should supply CORS headers on
+all requests and MUST expect OPTIONS preflights, but the content repository
+allows 307/308 redirects for download and thumbnail (the authenticated
+endpoints state clients MAY be redirected, typical when using a CDN) without
+saying whether the redirect responses and the redirected-to media URLs must
+carry the same CORS headers or whether the `Location` may point to a
+different origin. A browser client following a cross-origin redirect can
+encounter missing CORS headers, and the specification does not say whether
+this is compliant. The recommended CSP (`sandbox; ...`) is also only a SHOULD
+and its effect on browser clients is not addressed."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getContentAuthed"
+pointer = "/responses/307/headers/Location"
+
+[[ambiguity]]
+id = "csp-sandbox-policy-unclear"
+title = "`Content-Security-Policy` is a SHOULD with no defined scope or default"
+category = "unclear-wording"
+severity = "low"
+description = """
+The specification recommends a `Content-Security-Policy` header but makes it a
+SHOULD, without saying which responses it applies to (downloads only,
+thumbnails, URL previews or redirects), whether it applies to the
+authenticated and deprecated endpoints alike, or whether servers that omit it
+are non-compliant. The recommended policy allows `plugin-types
+application/pdf` and `object-src 'self'`, which requires clients to sandbox
+HTML and script content; servers that omit the header allow an uploaded
+`text/html` file to run as a same-origin document if the client does not
+isolate it. Implementations differ, and clients cannot rely on the header
+being present."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/content_repo.md"
+heading = "content-repository"
+prefix = """
+nt, the server SHOULD provide a
+"""
+exact = "`Content-Security-Policy` header. The recommended policy is"
+suffix = """
+
+`sandbox; default-src 'none'; s"""
+start = 658
+
+[[ambiguity]]
+id = "download-authenticated-after-freeze"
+title = "Interaction of freeze with authenticated download is not defined"
+category = "undefined-behaviour"
+severity = "low"
+description = """
+The authenticated download endpoints have no statement about the media freeze:
+it is not said whether the freeze only removes access through the deprecated
+endpoints while the authenticated endpoints continue to serve every media
+item, or whether the freeze also affects new authenticated downloads. The
+deprecated endpoint note says it MAY return `404 M_NOT_FOUND` for media which
+exists but is after the freeze, and that "any media uploaded ... after the
+freeze SHOULD only be accessible through the new, authenticated, endpoints",
+which implies the authenticated endpoints always serve it. However, the
+exact rule for cached remote media (dated by cache population) is only
+stated in a SHOULD box for the client behaviour, not for the server
+endpoints. Servers may apply the freeze to the authenticated endpoints too,
+and clients cannot know which behaviour to expect."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/content_repo.md"
+heading = "content-repo-security-considerations"
+prefix = """
+repo-security-considerations"}
+
+"""
+exact = "The HTTP GET endpoint does not require any authentication."
+suffix = """
+ Knowing the
+URL of the content """
+start = 5930
+
+[[ambiguity]]
+id = "large-media-status-inconsistent"
+title = "Status code for overly large media is 413, 502 or 400 depending on endpoint"
+category = "contradiction"
+severity = "medium"
+description = """
+The security section says servers should not store or serve files that are
+too large, "returning a HTTP 413 error with the `M_TOO_LARGE` code" for
+uploads and thumbnails, and not proxy or thumbnail large remote files,
+"returning a HTTP 502 error with the `M_TOO_LARGE` code". The schemas follow
+this for download (502) and thumbnail (413 local, 502 remote, 400 "cannot
+thumbnail"), while the upload endpoints list 413. The rules are inconsistent
+between a locally hosted file and a remote cached copy (413 vs 502), and the
+400 "cannot generate thumbnails" example uses `M_UNKNOWN` for a case also
+described as too large. Client retry logic cannot tell whether a 413 means
+"never retry" or "retry with a smaller size", and a 502 may be either an
+upstream failure or a permanent size limit. The text does not say whether the
+413 limit is the same as the `m.upload.size` advertised by `/config` or a
+separate internal limit."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/content_repo.md"
+heading = "content-repo-security-considerations"
+prefix = """
+mote
+    homeservers, returning """
+exact = "a HTTP 502 error with the `M_TOO_LARGE` code."
+suffix = """
+
+-   Clients may try to upload a"""
+start = 7463
+
+[[ambiguity]]
+id = "media-download-missing-content-status"
+title = "No documented response for missing media on the download and thumbnail endpoints"
+category = "missing-error"
+severity = "medium"
+description = """
+The download, download-with-filename and thumbnail endpoints (both the
+deprecated `/_matrix/media/*` and the authenticated `/_matrix/client/v1/media/*`
+variants) list no 404 response, and their remote-fetch failures (unknown
+remote server, remote server unreachable, remote server returned an error,
+timeout) have no defined status code or errcode either. Notably, only the
+deprecated endpoints mention a 404 for missing media and only in a note about
+the media freeze, so the authenticated endpoints have no documented way to say
+that a media ID does not resolve at all. Only the 200, 307/308,
+429, 502 (too large) and 504 (`M_NOT_YET_UPLOADED`, for a pending
+`/create` upload) responses are defined. The deprecated endpoints mention
+`404 M_NOT_FOUND` only in a note about the media freeze, and the upload
+endpoints use 404 for an unknown media ID. Clients cannot distinguish "media
+does not exist", "server refused because of an upstream failure" and a
+transient error, and servers may return 404, 400, 502 or 504 arbitrarily."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getContentAuthed"
+pointer = "/responses"
+
+[[ambiguity]]
+id = "media-freeze-behaviour-undefined"
+title = "Media freeze semantics are advisory and incomplete"
+category = "undefined-behaviour"
+severity = "medium"
+description = """
+The freeze paragraph is a SHOULD and does not say what a server that freezes
+returns for frozen media (the download endpoints only say they MAY return
+`404 M_NOT_FOUND` for media after the freeze, so an authenticated download of
+the same URI may still succeed or fail depending on whether the caller is
+authenticated), whether the freeze applies to thumbnails and remote media
+(local uploads vs cached copies), how the freeze time is determined relative
+to `unused_expires_at`, or how a client can discover whether a freeze is in
+effect. It also says IdP icons are excluded, but only by pointer to the SSO
+flow schema. Servers following different readings expose different media via
+the deprecated endpoints, and clients that still use the unauthenticated
+endpoints see sporadic 404s for media that exists."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/content_repo.md"
+heading = "content-repository"
+prefix = """
+ includes updating
+the paths of """
+exact = "all media endpoints from `/_matrix/media/*` to `/_matrix/client/{version}/media/*`"
+suffix = """
+,
+with the exception of the `/up"""
+start = 1270
+
+[[ambiguity]]
+id = "media-id-format-not-enforced"
+title = "`media-id` and `serverName` path parameters are unconstrained in the schemas"
+category = "missing-schema"
+severity = "medium"
+description = """
+The prose says the `media-id` segment MUST consist only of alphanumeric, `_`
+and `-` characters and that `server-name` must be a valid server name (and the
+security section requires homeservers to sanitise `mxc://` URIs accordingly),
+but the download/thumbnail/upload schemas declare `mediaId` as an arbitrary
+string and `serverName` only with a documentation-only `mx-server-name` format
+(no regex). The specification does not define what an endpoint should return
+for a syntactically invalid media ID or server name (the download endpoints
+have no 400 response, and only the deprecated endpoints document the 404 for
+missing media), nor whether servers must reject or normalise such values.
+Implementations may accept `..`, `/`, `%2F` or other characters through the
+path parameter and handle them inconsistently, which is exactly the
+traversal risk the security section warns about."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/content_repo.md"
+heading = "matrix-content-mxc-uris"
+prefix = """
+ch identifies the content.
+```
+
+"""
+exact = "The `media-id` segment MUST consist of only alphanumeric (`A-Za-z0-9`), `_` and"
+suffix = """
+
+`-` characters. See the [securi"""
+start = 1851
+
+[[ambiguity]]
+id = "mxc-uri-length-and-empty-id"
+title = "No length limit for `media-id` and no rule for zero-length or empty media IDs"
+category = "missing-limit"
+severity = "low"
+description = """
+The character class for `media-id` is defined, but there is no maximum length
+and no statement that the ID must be non-empty (the grammar says only
+"alphanumeric, `_` and `-`"). Servers may generate or accept unbounded or
+empty media IDs, and the path parameter schema has no `minLength`/`maxLength`.
+This affects URL length limits, caching key design and path traversal
+defences, and an empty media ID in a URL (`mxc://server/`) is not assigned any
+meaning."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/content_repo.md"
+heading = "matrix-content-mxc-uris"
+prefix = """
+ch identifies the content.
+```
+
+"""
+exact = "The `media-id` segment MUST consist of only alphanumeric (`A-Za-z0-9`), `_` and"
+suffix = """
+
+`-` characters. See the [securi"""
+start = 1851
+
+[[ambiguity]]
+id = "preview-url-disabled-deprecated-endpoint"
+title = "Disabled URL previews behaviour is only defined for the authenticated endpoint"
+category = "missing-error"
+severity = "low"
+description = """
+The `m.preview_url` capability and the authenticated `/preview_url` endpoint
+say a server with previews disabled SHOULD reject requests with 403
+`M_FORBIDDEN`. The deprecated `/_matrix/media/v3/preview_url` endpoint has no
+403 response and no statement about disabled previews, and its own definition
+is still listed with a 200 response only (plus 429). Clients using the
+deprecated endpoint cannot know whether a 403 `M_FORBIDDEN` from a disabled
+server is valid, and servers disagree about whether to reject or serve an
+empty preview there."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getUrlPreview"
+pointer = "/responses"
+
+[[ambiguity]]
+id = "preview-url-response-keys"
+title = "URL preview response schema is unconstrained and does not define how OpenGraph values are replaced"
+category = "missing-schema"
+severity = "low"
+description = """
+The preview response is an object with `additionalProperties` only described
+"as per the OpenGraph protocol"; the specification does not define which
+OpenGraph keys are required/optional, their types (numbers, arrays, strings),
+or the meaning of "Some values are replaced with matrix equivalents" beyond
+`og:image`/`matrix:image:size`. Servers may return arbitrary or non-string
+values and keys, and clients cannot rely on any particular response shape.
+There is also no specified size/rate limit for the fetched page or image,
+and `ts` is described only as "preferred point in time" without defining
+units (unlike `unused_expires_at`, which says milliseconds) or whether a
+requested older version may be ignored."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getUrlPreviewAuthed"
+pointer = "/responses/200/content/application~1json/schema"
+
+[[ambiguity]]
+id = "thumbnail-animated-default"
+title = "`animated` thumbnail preference is advisory in both directions"
+category = "unclear-wording"
+severity = "low"
+description = """
+The `animated` parameter states "When not provided, the server SHOULD NOT
+return an animated thumbnail", but the 200 responses for `image/png` and
+`image/jpeg` are unconditionally described as valid and the same paragraph
+says servers SHOULD prefer `image/webp` when supporting animation. The prose
+is also ambiguous about whether `animated=false` *forbids* returning a GIF/APNG
+content type whose first frame is static, or only forbids animation; and
+whether a server that does not support animation at all may still return
+`image/apng` or `image/gif` with `animated=false`. Clients that care about
+bandwidth/animation and clients that parse the response content type may
+disagree."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getContentThumbnailAuthed"
+pointer = "/parameters/6/schema"
+
+[[ambiguity]]
+id = "thumbnail-content-disposition-inline"
+title = "Thumbnail responses require `inline` despite client expectations of `attachment`"
+category = "contradiction"
+severity = "low"
+description = """
+The thumbnail 200 response says `Content-Disposition` "MUST be `inline`", while
+the general download response allows either and states clients SHOULD NOT rely
+on servers returning `inline` rather than `attachment`. The two statements
+pull in opposite directions: a server that follows the general caution for
+all downloads would violate the thumbnail requirement, and a client that
+treats thumbnails as downloadable content with an `attachment` default finds
+they are always inline. The specification does not say whether the thumbnail
+MUST be inline even when its content type would otherwise trigger
+`attachment`."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getContentThumbnailAuthed"
+pointer = "/responses/200/headers/Content-Disposition/description"
+
+[[ambiguity]]
+id = "thumbnail-minimum-size-violated-by-scale"
+title = "Thumbnail minimum-size rule cannot be met by a proportional 'scale' thumbnail"
+category = "contradiction"
+severity = "high"
+description = """
+The prose requires that a server MUST NOT return a thumbnail smaller than
+requested in either dimension ("Servers must never return thumbnails smaller
+than the client's requested dimensions, unless the content being thumbnailed
+is smaller than the dimensions"), while also defining "scale" as returning an
+image where either the width or the height is smaller than the requested size
+and maintaining the original aspect ratio. For any non-square request (for
+example the recommended 320x240 scale size) with content of a different aspect
+ratio, a proportionally scaled image cannot have both dimensions at least the
+requested ones unless it overflows one dimension; the two rules can only be
+reconciled by reading "the requested dimensions" as the area given by
+width x height and fitting inside it, which contradicts the literal wording.
+Implementers have to choose between letterboxing/padding/cropping to meet the
+minimum, upscaling (forbidden), or returning an image under the requested size
+in one dimension (forbidden). Servers differ in practice and clients that rely
+on thumbnails being at least the requested size see divergent results."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/content_repo.md"
+heading = "thumbnails"
+prefix = """
+m size the
+client would prefer. """
+exact = "Servers must never return thumbnails smaller than"
+suffix = """
+
+the client's requested dimensio"""
+start = 4967
+
+[[ambiguity]]
+id = "thumbnail-requires-both-dimensions"
+title = "Thumbnail requests require both width and height"
+category = "missing-schema"
+severity = "low"
+description = """
+The thumbnail endpoints mark both `width` and `height` as required, yet the
+prose talks of "the dimensions" and typical clients request square crops or
+only one dimension. The specification does not say whether a request with only
+one of the two dimensions is an invalid request (the 400 response mentions
+"non-integer dimensions or asked for negatively-sized images", but not missing
+dimensions) or whether the omitted dimension should default to the aspect
+ratio of the content. Servers either reject or infer, so clients supporting
+"single-dimension" thumbnail URLs will work on only some homeservers."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getContentThumbnailAuthed"
+pointer = "/parameters/2/schema"
+
+[[ambiguity]]
+id = "thumbnail-upscale-vs-smaller-content"
+title = "Thumbnail rule is ambiguous on not upscaling vs. not returning smaller images"
+category = "contradiction"
+severity = "medium"
+description = """
+"Servers MUST NOT upscale thumbnails under any circumstance" and "The server
+will return an image larger than or equal to the dimensions requested where
+possible" / "MUST NOT return a smaller thumbnail than requested" conflict when
+the content is smaller than the requested dimensions: the only way to return a
+thumbnail at least as large as requested is to upscale it. The text says
+servers "should return the original content rather than thumbnail it" in that
+case (a SHOULD, not a MUST), and it is unclear whether returning the
+unmodified original (smaller than requested) is compliant or whether servers
+should avoid generating the thumbnail at all. Servers can thus legitimately
+either return the small original, refuse to thumbnail, or return the closest
+size; clients cannot predict which."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/content_repo.md"
+heading = "thumbnails"
+prefix = """
+ions requested where possible.
+
+"""
+exact = "Servers MUST NOT upscale thumbnails under any circumstance. Servers MUST"
+suffix = """
+
+NOT return a smaller thumbnail """
+start = 5684
+
+[[ambiguity]]
+id = "timeout-ms-unbounded-undefined"
+title = "`timeout_ms` maximum and timeout error are unspecified"
+category = "missing-limit"
+severity = "medium"
+description = """
+`timeout_ms` has a default of 20000 but the schema says only that the server
+"SHOULD impose a maximum value"; no maximum, range or negative-value
+behaviour is specified, and there is no error code or status for a request
+whose content has not yet been uploaded when the timeout elapses (the 504
+`M_NOT_YET_UPLOADED` response is described as "the content is not yet
+available" without saying whether it is returned before or after the client's
+timeout). Both clients and servers have to guess how long a request may wait
+and what a timed-out request returns; a server that returns 504 immediately
+versus one that waits contradicts each other from the client's point of
+view."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getContentAuthed"
+pointer = "/parameters/2/schema"
+
+[[ambiguity]]
+id = "unspecified-error-codes-media-endpoints"
+title = "Undocumented error codes used by the content repository endpoints (`M_NOT_YET_UPLOADED`, `M_CANNOT_OVERWRITE_MEDIA`)"
+category = "missing-error"
+severity = "low"
+description = """
+The OpenAPI schemas use `M_NOT_YET_UPLOADED` (504 on download/thumbnail) and
+`M_CANNOT_OVERWRITE_MEDIA` (409 on `PUT /_matrix/media/v3/upload/{serverName}/{mediaId}`)
+in descriptions and examples, but neither error code appears in the list of
+common or other error codes in the Client-Server API, so clients written
+against the error code registry do not know they exist or what they mean. The
+deprecated upload endpoint also checks privilege only through a 403
+description, whereas the authenticated endpoints do not say what happens to
+unauthenticated callers. Implementers must infer the semantics from the media
+section alone."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "uploadContentToMXC"
+pointer = "/responses/409"
+
+[[ambiguity]]
+id = "upload-content-type-arbitrary"
+title = "Clients may supply any `Content-Type` for uploads and there is no defined validation"
+category = "undefined-behaviour"
+severity = "medium"
+description = """
+`Content-Type` on upload is optional and defaults to `application/octet-stream`,
+but the specification does not say whether a server may reject an
+unrecognised or prohibited media type, nor what status/errcode it should use
+when it does (the 403 description gives "the server does not permit the file
+type" as an example with `M_FORBIDDEN`, while sanitisation rules only require
+constraining the response `Content-Type` to a list for `inline`
+dispositions). An implementation may accept a client-declared `text/html` or
+`image/svg+xml` and later return it as `attachment`; another may reject uploads
+outright. Clients cannot know in advance which types are accepted, and the
+list of permitted inline types does not tell them which types a server will
+store at all."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "uploadContent"
+pointer = "/parameters/0/schema"
+
+[[ambiguity]]
+id = "upload-filename-unvalidated"
+title = "Filename parameter has no length or character restrictions and no echo rule for the upload response"
+category = "missing-limit"
+severity = "low"
+description = """
+`filename` on both upload endpoints is documented only as "The name of the
+file being uploaded"; there is no maximum length, encoding or character set,
+nor a requirement for how a server reflects it in the download
+`Content-Disposition` header (the download schema says the header MUST contain
+the same `filename` and quotes an example, but does not define escaping of
+quotes, CR/LF or non-ASCII characters). Servers may store unbounded or
+unusual filenames, and clients may receive unescaped or truncated values. A
+malicious filename could cause header injection in naïve implementations, and
+interoperability of `Content-Disposition` parsing is not guaranteed."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "uploadContent"
+pointer = "/parameters/1/schema"
+
+[[ambiguity]]
+id = "upload-mxc-id-access-control"
+title = "Ownership and reuse rules for `/create` media IDs are not fully defined"
+category = "undefined-behaviour"
+severity = "medium"
+description = """
+The `/create` endpoint creates an `mxc://` URI "independently of the content
+being uploaded", and `PUT .../upload/{serverName}/{mediaId}` says the request
+may fail with 403 only if it "comes from a different user than the one that
+called" `/create`. The specification does not say whether the created ID is
+bound to the creating access token, session or user ID; what happens if the
+user is deactivated or logs out before uploading; whether a failed upload can
+be retried and what `M_CANNOT_OVERWRITE_MEDIA` means when the previous attempt
+was partially received; whether the server_name portion may differ from the
+local server name; or what status/errcode an upload after the media expired
+returns beyond 404 `M_NOT_FOUND`. Different servers will implement different
+ownership and retry semantics and clients trying to resume an upload have no
+rule to follow."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "uploadContentToMXC"
+pointer = "/responses/403"
+
+[[ambiguity]]
+id = "upload-no-content-length-and-chunking"
+title = "Upload size enforcement and request framing are undefined"
+category = "missing-limit"
+severity = "low"
+description = """
+The specification does not define a maximum upload size (the `/config`
+endpoint advertises an optional `m.upload.size` but the upload endpoints do
+not reference it), nor whether servers must honour `Content-Length`, reject
+chunked/streamed uploads, or how a partial download (interrupted connection)
+is detected and whether the media is then considered uploaded. It also does
+not say what a client should do when it does not know the upload limit. Two
+servers following this area can disagree about whether a streaming client
+that sends more bytes than the declared size is rejected with 413 or accepted
+until the connection ends."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "uploadContent"
+pointer = "/requestBody"
+
+[[ambiguity]]
+id = "upload-size-limit-advertised-limits"
+title = "`m.upload.size` is optional and its relationship to upload error behaviour is undefined"
+category = "undefined-behaviour"
+severity = "low"
+description = """
+The `/config` response says `m.upload.size` is an integer in bytes and
+"clients SHOULD use this as a guide", but does not say whether the limit is
+per-file, per-request or cumulative, whether servers must enforce the value
+they advertise, whether a client exceeding it gets 413 or another status, or
+how this limit relates to the undocumented per-user quotas: the upload 403
+descriptions say the user may have "reached a quota for uploaded content"
+(reported as `M_FORBIDDEN`), while the common error code `M_USER_LIMIT_EXCEEDED`
+says it is the code for a user exceeding a storage quota. Since the field is optional and servers may return null, a
+client cannot distinguish an unlimited server from one that simply does not
+advertise the limit, and the upload endpoints have no other mechanism to
+discover it."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getConfigAuthed"
+pointer = "/responses/200/content/application~1json/schema/properties/m.upload.size"
