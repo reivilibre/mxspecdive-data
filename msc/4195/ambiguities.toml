@@ -1,0 +1,321 @@
+[provenance]
+profile = "ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2027-01-01T10:48:55Z"
+
+[provenance.inputs]
+model = "deepseek-v4.1-flash"
+msc_text = "sha256:6616a56d8576c9dd75bfbc9774a88c76100b8a36f2f6b88c640407e5d96f0f5b"
+prompt = "sha256:39d4a0404aef0a2f6e04d2934b2fdfe2b8afe8ba133d3b6a6b0d732efcc07596"
+
+[[ambiguity]]
+id = "canpublish-for-remote-users"
+title = "`canPublish` may or may not be granted to remote users, with no way for clients to discover the choice"
+category = "undefined-behaviour"
+severity = "medium"
+description = "For `video.canPublish` the MSC says it MUST be `true` when the requesting user belongs to the home server creating the token, but for remote users 'SHOULD also be `true` if the requesting user is from a different server but servers MAY decide to restrict publishing rights'. There is no signal from the homeserver about whether it does so and no defined behaviour for clients when a token they request comes back with `canPublish: false` (error vs. token that cannot publish). A client following the MSC assumes a successful `/get_token` response means it can publish, joins LiveKit and fails to publish streams, and other clients' `can_subscribe` advertisement has no way to account for this. It also creates an asymmetry between the local SFU (must publish) and remote requests (may be restricted) that a client deriving `url`/`server_name` from another member's event cannot anticipate."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4195/text.md"
+heading = "access-token-properties"
+prefix = "ocal users to publish RTC data. "
+exact = "SHOULD also be `true` if the requesting user is from a"
+suffix = """
+
+  different server but servers """
+start = 21268
+
+[[ambiguity]]
+id = "delegation-rate-limiting-and-status"
+title = "Rate limit response behaviour for the `/get_token` and delegation endpoints is unspecified"
+category = "missing-error"
+severity = "low"
+description = "The MSC only says servers SHOULD apply rate limiting to the token endpoints and RECOMMENDS it for the delegation endpoint, and separately mentions that including `retry_after_ms` in rate-limit errors is acceptable. It does not state the HTTP status or `errcode` for a rate-limited request (the Client-Server API standard is 429 `M_LIMIT_EXCEEDED`), nor whether the federation endpoint's rate limiting should be relayed to the client as 429 or folded into 'Any other error MUST result in HTTP 502 / `M_UNKNOWN`'. Since the origin server's error-relaying rule makes any non-403/400 federation error become 502 `M_UNKNOWN`, a remote rate-limit would lose its retry semantics unless specified."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4195/text.md"
+heading = "error-handling-and-information-disclosure"
+prefix = """
+audit and debugging purposes.
+- """
+exact = "If rate limiting is applied, the inclusion of a numeric `retry_after_ms` value is acceptable, but"
+suffix = """
+
+  other details of rate limitin"""
+start = 46940
+
+[[ambiguity]]
+id = "delegation-single-event-per-room-slot-member"
+title = "What a 'single delegated event per `room_id`, `slot_id`, `member_id` and MXID' means for the delayed event itself"
+category = "unclear-wording"
+severity = "low"
+description = "The server MUST maintain only a single delegated event per `(room_id, slot_id, member_id)` tuple, and a new delegation for a different `delay_id` invalidates earlier delegations 'for the same parameters'. The MSC does not say what happens to the earlier `delay_id`'s delayed event: is it cancelled, or left scheduled for its original send time (making the server send the `m.rtc.member` leave event earlier than the new delegation would, or later)? It also does not say whether the server should cancel/replace the earlier delayed event in the homeserver's delayed-event store, or only stop monitoring it. An earlier delayed event left to fire at its original delay would send the leave event even though the client has re-delegated, which changes user-visible behaviour (a client drops out of the call at the old deadline)."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4195/text.md"
+heading = "optional-delegated-delayed-leave-events"
+prefix = """
+slot_id`, `member_id` and MXID.
+"""
+exact = "Requests to delegate a different `delay_id` MUST invalidate earlier delegations for the same parameters."
+suffix = """
+
+
+It is RECOMMENDED that servers"""
+start = 29803
+
+[[ambiguity]]
+id = "delegation-url-must-match-sfu-mismatch-remote"
+title = "`/delegate_delayed_leave` compares `url` against the server's own SFUs but never says hosts can have several SFUs"
+category = "missing-schema"
+severity = "low"
+description = "The endpoint rejects a `url` that does not match any of the homeserver's own SFUs. The discovery endpoint `/_matrix/client/v1/rtc/transports` returns an array of transports (its ordering is defined as the server's preference), which implies a server can advertise multiple SFU entries, and the token endpoint 'derives the associated LiveKit room name and ensures that the room exists' for the specific SFU. The MSC does not say whether a single homeserver with multiple SFUs counts them per URL consistently across discovery, token issuance and delegation, or whether the `url` is the sole SFU selector. For clients it matters whether they may take any entry from the transports array (and whether the first is the one to use), and for servers whether a delegation must target the SFU the client actually connected to."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4195/text.md"
+heading = "optional-delegated-delayed-leave-events"
+prefix = """
+ HTTP 400 / `M_INVALID_PARAM`.
+
+"""
+exact = "If `url` does not match any of the homeserver's own SFUs, the request is rejected with"
+suffix = """
+
+HTTP 400 / `M_INVALID_PARAM`.
+
+"""
+start = 28300
+
+[[ambiguity]]
+id = "delegation-waiting-duration-vs-delayed-event-expiry"
+title = "Waiting for the participant to connect is unbounded while the delayed event can fire meanwhile"
+category = "undefined-behaviour"
+severity = "low"
+description = "After accepting a delegation, the server waits for the participant to connect to the SFU, and 'How long the server waits before giving up is left as an implementation detail'. But the delayed event is already scheduled and will be sent once its delay expires; the MSC says the server MUST restart it periodically if the waiting duration exceeds the delegated event's delay, yet it gives no requirement to actually do so from the start of waiting (it only says 'If the waiting duration exceeds...'). A server that waits longer than the client's delay without restarting the event will cause the leave event to fire while the client may be connected, kicking the user out of the RTC session; another server that gives up after a short timeout will not delegate at all. The disappearance of a connection that was never observed (the participant joined and left during the wait) is also not addressed."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4195/text.md"
+heading = "optional-delegated-delayed-leave-events"
+prefix = "connect to the room on the SFU. "
+exact = "How long the"
+suffix = """
+
+server waits before giving up i"""
+start = 28913
+
+[[ambiguity]]
+id = "e2ee-index-usage"
+title = "How `media_key.index` feeds the HKDF derivation is not specified"
+category = "unclear-wording"
+severity = "medium"
+description = "The MSC says the full secret in `media_key.key` is used 'as the raw byte input to LiveKit's HKDF-based key derivation function, keyed by `media_key.index`' and that clients MUST set a keyring size of 256 to align with the [0, 255] range of `media_key.index`. It does not say whether the index is the keyring slot (each key at its index) or the HKDF `info`/salt parameter, nor the semantics when a peer has several live keys (rotation produces new key material at a new index) and a frame arrives under an older index. Two compliant implementations that read 'keyed by' differently would derive different frame keys and be unable to decrypt each other's media."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4195/text.md"
+heading = "end-to-end-encryption"
+prefix = """
+lement a [custom key provider].
+"""
+exact = "The full secret in `media_key.key` is then used as the raw byte input to LiveKit's HKDF-based key derivation"
+suffix = """
+
+function, keyed by `media_key.i"""
+start = 31119
+
+[[ambiguity]]
+id = "federation-request-error-body"
+title = "Error format of the federation `/get_token` endpoint and what the origin relays"
+category = "missing-schema"
+severity = "low"
+description = "The MSC specifies that 403 `M_FORBIDDEN` and 400 `M_INVALID_PARAM` from the remote server MUST be relayed back to the client, and any other error becomes HTTP 502 / `M_UNKNOWN`. But only the response body of the successful federation call (`{ jwt }`) is shown; the error body format for the federation endpoint is not specified (standard error JSON `errcode`/`error` is assumed but not stated), and it is not stated whether the origin relays the remote server's `error` string verbatim or replaces it with a generic one. Given the 'Error handling and information disclosure' section says detailed upstream responses MUST NOT be exposed, relaying the upstream `error` message verbatim would conflict unless the error string is generic; this is left to the implementer."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4195/text.md"
+heading = "acquiring-livekit-access-tokens"
+prefix = """
+TTP 400 /
+  `M_INVALID_PARAM`.
+
+"""
+exact = "HTTP 403 / `M_FORBIDDEN` and HTTP 400 / `M_INVALID_PARAM` errors from the remote server MUST be relayed"
+suffix = """
+
+back to the client by the origi"""
+start = 17600
+
+[[ambiguity]]
+id = "get-token-federation-auth"
+title = "Federation `/get_token` endpoint does not specify request authentication or error for unauthenticated calls"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The federation endpoint `POST /_matrix/federation/v1/rtc/livekit/get_token` is introduced alongside the Client-Server endpoint and the MSC describes several validation failures, but it never states that requests must be authenticated according to the normal Server-Server API (HTTP `X-Matrix` signed request), nor what a receiving server should do with a missing or invalid signature, or with a `user_id` whose `origin` in the request does not match the claimed origin. The rejection rule 'If `user_id` does not belong to the origin server' presumes there is a verified origin, but the 'origin' of the request is only defined in the Server-Server API. A receiving server that treats the body as trusted could leak tokens; one that requires authentication has to invent the error response (401? 403 `M_FORBIDDEN`? 502?). The MSC's error-relaying rules ('Any other error MUST result in HTTP 502 / `M_UNKNOWN`') then make the exact error code the client sees depend on the receiving server's choice."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4195/text.md"
+heading = "acquiring-livekit-access-tokens"
+prefix = """
+ith
+  HTTP 403 / `M_FORBIDDEN`.
+"""
+exact = "- If `user_id` does not belong to the origin server, reject the request with HTTP 403 / `M_FORBIDDEN`."
+suffix = """
+
+- If `user_id` is not joined to"""
+start = 17256
+
+[[ambiguity]]
+id = "member-event-schema-server-name"
+title = "No `server_name` schema for the `published` transport object"
+category = "missing-schema"
+severity = "medium"
+description = "The MSC makes the `server_name` property inside each `transports.published` object of an `m.rtc.member` event meaningful: it tells clients which homeserver's `/get_token` endpoint to ask for a token, and it replaces the fallback of parsing the event's `sender`. But the MSC only shows the property in an example and never defines it as part of the transport object schema for `m.livekit` (required or optional, what format it takes — a server name or something else, whether other `server_name` values are legal). The current event schema (from MSC4143) explicitly has `additionalProperties` on the transport object, so nothing constrains or even mentions it. An implementer reading the MSC must guess whether a publisher on a local SFU should include `server_name`, whether it is required for remote SFUs, and how peers should treat its absence (their answer: fall back to the sender's server, per the `/get_token` section, but the event itself does not say so)."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4195/text.md"
+heading = "discovering-and-announcing-transports"
+prefix = "erver associated with each SFU. "
+exact = "Therefore, clients that publish on a remote SFU MUST include"
+suffix = """
+
+the associated [server name] in"""
+start = 7004
+
+[[ambiguity]]
+id = "missing-transport-url-validation"
+title = "No format or normalisation rules for the transport's `url` property"
+category = "missing-schema"
+severity = "medium"
+description = "The `m.livekit` transport object is only specified as `{type, url}` with `url` being the SFU's WebSocket URL. Nothing says which URL schemes are allowed, whether a trailing slash or default port is significant, or whether other URL properties (query string, path) are permitted. Servers reject/compare `url` against their own SFUs with `M_INVALID_PARAM` in `/get_token` and `/delegate_delayed_leave`, while clients compare a URL discovered from `/_matrix/client/v1/rtc/transports` or a publisher's `m.rtc.member` event against whatever they put in the token request. Without a rule that all URLs for the same SFU are identical (or are compared after normalisation), a server that advertises `wss://livekit.example.com` while a client sends `wss://livekit.example.com/` (or adds a path or default port) will be rejected, and a client deriving `url` from another member's event may fail to match the SFU it was handed by its own server."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4195/text.md"
+heading = "discovering-and-announcing-transports"
+prefix = """
+ntifier. MUST be `m.livekit`.
+- """
+exact = "`url` (required, string): The SFU's WebSocket URL. Clients use this URL to connect to the SFU"
+suffix = """
+
+  via one of LiveKit's [client """
+start = 5388
+
+[[ambiguity]]
+id = "participant-identity-mismatch-in-delegation"
+title = "Delegation derives the participant identity without saying whether a mismatching `member_id` is acceptable"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The `/delegate_delayed_leave` request carries both a `delay_id` (which already uniquely identifies a delayed event and therefore its user) and `slot_id`/`member_id`. The MSC then says the server uses the 'user's Matrix ID' together with `slot_id` and `member_id` from the request body to derive the LiveKit room name and participant identity. If the delayed event named by `delay_id` was scheduled by that user with a different `member_id` (for example the request uses `member_id` from a stale client state while the delayed event was scheduled for a newer member event, or a malicious client supplies a mismatched pair), the server will derive a participant identity that cannot exist on the SFU, so it will wait forever and never detect the participant. The MSC does not state whether the server must check that the `room_id`, `slot_id` and `member_id` match the delayed event it found (and reject with `M_INVALID_PARAM` otherwise), or that it should derive from the delayed event's own parameters instead. Implementers could pick either and behave differently for the same request."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4195/text.md"
+heading = "optional-delegated-delayed-leave-events"
+prefix = """
+ation.
+
+```http
+200 OK
+
+{}
+```
+
+"""
+exact = "The server then takes the user's Matrix ID (as resolved from the request's access token) as well as the"
+suffix = """
+
+`room_id`, `slot_id` and `membe"""
+start = 28540
+
+[[ambiguity]]
+id = "room-name-rotation-identity-consistency"
+title = "Rotating the room name while tokens with the old name are live is not addressed"
+category = "undefined-behaviour"
+severity = "medium"
+description = "Servers MAY rotate the LiveKit room name between sessions when nobody is joined. But clients hold LiveKit tokens containing the old room name for as long as their `exp` allows, and the MSC does not define what happens to a client presenting such a token after rotation: does the server reject existing connections, accept them only until expiry, or does rotation only apply to newly issued tokens? It also does not state how a server determines 'nobody is joined' (LiveKit room emptiness, its own tracked membership, or delayed-event state), nor whether rotation must be waived while clients still hold tokens for the old name. Implementations can disagree on whether a client reconnecting after a brief network blip lands in the old or new room, and thus whether it can still hear/speak to the session."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4195/text.md"
+heading = "livekit-room-names"
+prefix = """
+[ room_id, slot_id ] ) ) )
+```
+
+"""
+exact = "For improved metadata protection, servers MAY rotate the LiveKit room name inbetween"
+suffix = """
+
+sessions (meaning when nobody i"""
+start = 9919
+
+[[ambiguity]]
+id = "token-request-unknown-server-name"
+title = "No error defined when `server_name` is a server this homeserver has no SFU or token relationship with"
+category = "missing-error"
+severity = "medium"
+description = "The `/get_token` rejection list covers: `server_name` is the server's own and `url` doesn't match one of its own SFUs (400 `M_INVALID_PARAM`), the requesting user is not joined to the room (403 `M_FORBIDDEN`), and `server_name` is remote but that server is not joined to the room (403 `M_FORBIDDEN`). It does not say what happens when `server_name` is a remote server which is joined to the room, so the homeserver is willing to proxy, but `url` does not match any SFU usable by that server — or when `server_name` is an unrelated server the homeserver doesn't know, or a server not joined to the room in a different way. In particular, the homeserver does not know what SFUs a remote server operates (the original requirement that `url` match one of the server's own SFUs is checked on the remote side, with 400; the remote side's error is then relayed). An origin server also has no specified way to decide whether to forward, or to reject locally with 400 `M_INVALID_PARAM`, when the `server_name` is unreachable. Implementers will differ between forwarding blindly and failing locally."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4195/text.md"
+heading = "acquiring-livekit-access-tokens"
+prefix = """
+ith
+  HTTP 403 / `M_FORBIDDEN`.
+"""
+exact = "- If `server_name` is a remote server and that server is not joined to the room, reject the request"
+suffix = """
+
+  with HTTP 403 / `M_FORBIDDEN`"""
+start = 15585
+
+[[ambiguity]]
+id = "unstable-prefix-format"
+title = "Unstable endpoint names are given without the `unstable/` convention used for other MSCs"
+category = "unclear-wording"
+severity = "low"
+description = "The unstable prefix section maps `/_matrix/client/v1/rtc/livekit/get_token` to `/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token`, which is the expected form. The legacy endpoints bullet then says 'lk-jwt-service still includes the legacy endpoints `/sfu/get`, `/get_token` and `/delegate_delayed_leave`' — these are existing external-service paths, not the unstable-prefixed names of the new homeserver endpoints, and the document does not say which path a client implementing the MSC should call while it is unstable (the `unstable` path from the list, or `/_matrix/client/v1/...`). An implementer could take the legacy bullet as an instruction to expose `/_matrix/client/v1/rtc/livekit/get_token` or to accept the bare legacy paths on a homeserver."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4195/text.md"
+heading = "implementation-differences-in-the-reference-implementation"
+prefix = """
+143.rtc.member`
+    events.
+  - """
+exact = "lk-jwt-service still includes the legacy endpoints `/sfu/get`, `/get_token` and `/delegate_delayed_leave`."
+suffix = """
+
+- Publishing on a remote SFU is"""
+start = 50158
+
+[[ambiguity]]
+id = "webhook-authentication"
+title = "How the homeserver authenticates LiveKit webhooks and maps them to users is not specified"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The MSC relies on LiveKit webhooks in two places: re-validating room membership on participant join (for self-hosted LiveKit without token revocation), and detecting participant disconnect for delegated delayed leaves ('the server MUST trigger the sending of the delegated leave event'). It does not specify what the homeserver must verify about a webhook (signature, source, room name/identity mapping back to `room_id`/`slot_id`/`member_id`), nor how the pseudonymised room name and participant identity in the webhook are correlated to Matrix state: the room name is derived by the homeserver, but the MSC does not require any mapping table or re-derivation rule, and for `delegate_delayed_leave` the participant identity is derived from `sender` + `member_id`, so a webhook must be matched back to the delayed event without leaking or losing it. An implementation that trusts unsigned webhook traffic could be tricked into kick/leave actions; one that cannot match the pseudonymised identity to a delayed event simply never fires it. Exact requirements are missing."
+
+[ambiguity.anchor]
+kind = "text"
+document = "msc/4195/text.md"
+heading = "kicking-users-from-the-sfu-on-room-leaveban"
+prefix = """
+Kit instance SHOULD,
+therefore, """
+exact = "re-validate room membership when the SFU signals via one of its [webhooks] that a participant"
+suffix = """
+
+has joined and remove the parti"""
+start = 23617
