@@ -2,8 +2,10 @@ implementation = "matrix-rust-sdk"
 commit = "760b18645c2f97d95d2c878ecf7e2cdea8ce04bc"
 version = "matrix-sdk-crypto-ffi-0.21.0-47-g760b18645"
 status = "partial"
-summary = "The SDK implements the MSC3489 surface that MSC3672 reuses (m.beacon_info state event, m.beacon events, the LiveLocationsObserver and timeline aggregation), but it treats m.beacon as a persistent message-like (PDU) event: sending it through Room::send_location_beacon posts to /send, and the sync/timeline/store layers never consume m.beacon as an ephemeral room event. The unstable beacon/beacon_info types are only enabled through the workspace ruma feature list (unstable-msc3488/unstable-msc3489) and are not gated behind a dedicated SDK feature flag."
+unstable_only = true
+summary = "The SDK implements the MSC3489 surface that MSC3672 reuses (the m.beacon_info state event, m.beacon events, the LiveLocationsObserver and timeline aggregation), but it classes m.beacon as a message-like (PDU) event: it sends it through the persistent room send endpoint, and the sync, event-cache and store layers never recognise a m.beacon EDU. The beacon event types also only exist because ruma's unstable-msc3488/unstable-msc3489 features are enabled in the workspace, so payloads carry the unstable org.matrix.msc3488.* field names."
 divergences = [
+    "msc3672-beacon-events-use-unstable-prefix",
     "msc3672-beacon-ignored-by-latest-event",
     "msc3672-beacon-not-read-from-ephemeral",
     "msc3672-beacon-sent-as-pdu",
@@ -12,65 +14,86 @@ divergences = [
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-27T11:21:51Z"
+generated_at = "2027-01-01T10:48:33Z"
 
 [provenance.inputs]
 code = "760b18645c2f97d95d2c878ecf7e2cdea8ce04bc"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:25e41e0dc0d0efd6573b519140eb5dfe8eb6ad0449877486ab987395ada7b67a"
+overlay = "sha256:eeb343c6e6b684a1017759212d89c174ed33bff98705c74ed7b1b2ff87dc3f21"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
 
 [[evidence]]
 path = "Cargo.toml"
 line = 84
-note = "The workspace enables ruma's unstable-msc3488 and unstable-msc3489 features unconditionally, so the unstable beacon/beacon_info event types are always compiled in."
+note = "The workspace enables ruma's unstable-msc3488 (and, on the next line, unstable-msc3489) features unconditionally, so the beacon/beacon_info event types are only available through the unstable prefix."
+
+[[evidence]]
+path = "bindings/matrix-sdk-ffi/Cargo.toml"
+line = 89
+note = "The FFI bindings re-enable unstable-msc3488 on their own ruma dependency, confirming the unstable feature is the only way beacon events are compiled in."
+
+[[evidence]]
+path = "bindings/matrix-sdk-ffi/src/room/mod.rs"
+line = 1326
+note = "The FFI Room::send_live_location forwards to Room::send_location_beacon, so the same PDU sending path is exposed to the mobile bindings."
 
 [[evidence]]
 path = "crates/matrix-sdk-base/src/response_processors/ephemeral_events.rs"
-line = 42
-note = "Ephemeral room event dispatch only handles Receipt events; any other ephemeral event (including a m.beacon EDU) is ignored."
-
-[[evidence]]
-path = "crates/matrix-sdk-ui/src/room_list_service/mod.rs"
-line = 102
-note = "Sliding sync required_state requests the BeaconInfo state event so beacon events can be resolved."
+line = 31
+note = "The ephemeral room-event dispatcher only handles Receipt; every other ephemeral event, including a m.beacon EDU, is ignored."
 
 [[evidence]]
 path = "crates/matrix-sdk-ui/src/timeline/event_handler.rs"
 line = 343
-note = "AnySyncStateEvent::BeaconInfo creates a LiveLocation timeline item; the MSC's m.beacon_info state event is implemented."
+note = "AnySyncStateEvent::BeaconInfo creates a LiveLocation timeline item, so the MSC's m.beacon_info state event is implemented."
 
 [[evidence]]
 path = "crates/matrix-sdk-ui/src/timeline/event_handler.rs"
 line = 511
-note = "The timeline aggregates AnyMessageLikeEventContent::Beacon events onto the parent beacon_info item, confirming that m.beacon is handled as a message-like (PDU) event."
+note = "The timeline aggregates AnyMessageLikeEventContent::Beacon onto the beacon_info item, confirming the code treats m.beacon as a message-like (PDU) event."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/event_cache/caches/aggregator.rs"
 line = 309
-note = "The event cache deserialises ephemeral events looking only for Receipt, so m.beacon EDUs are not kept in the cache."
+note = "Ephemeral sync events are deserialised only for Receipt, so a m.beacon EDU is dropped before it reaches the event cache."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/latest_events/latest_event/builder.rs"
+line = 857
+note = "The latest-event filter recognises a beacon_info state event but has no Beacon arm for message-like events, so a received m.beacon is not treated as a suitable latest event."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/live_locations_observer.rs"
-line = 99
-note = "LiveLocationsObserver registers event handlers for OriginalSyncBeaconEvent and OriginalSyncBeaconInfoEvent (timeline/state sync events), not for ephemeral room events."
+line = 101
+note = "The live-locations observer subscribes to OriginalSyncBeaconEvent (a timeline/message-like event), not to an ephemeral room event, so location updates from an EDU never reach a share."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/live_locations_observer.rs"
+line = 197
+note = "Initial last locations are looked up in the event cache via the relation index, which only holds timeline events, so m.beacon EDUs are never considered."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/room/mod.rs"
 line = 4073
-note = "Room::start_live_location_share sends a BeaconInfoEventContent state event keyed by the own user id, matching the MSC's m.beacon_info state event used to announce a share."
+note = "Room::start_live_location_share sends a BeaconInfoEventContent state event under the own user id, matching the MSC's m.beacon_info state event that announces a share."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/room/mod.rs"
+line = 4099
+note = "Room::stop_live_location_share rewrites the own beacon_info state event with live = false, the MSC's way of ending a share."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/room/mod.rs"
 line = 4125
-note = "Room::send_location_beacon builds a BeaconEventContent referring to the beacon_info event and sends it as a regular message-like event."
+note = "Room::send_location_beacon builds a BeaconEventContent that references the beacon_info event, i.e. the MSC's m.beacon content."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/room/mod.rs"
 line = 4136
-note = "The beacon event is sent through Room::send, i.e. PUT /rooms/{roomId}/send/{eventType}/{txnId}, not as an EDU."
+note = "The beacon is sent with Room::send, which PUTs /rooms/{roomId}/send/{eventType}/{txnId}: m.beacon is sent as a persistent PDU, not an EDU."
 
 [[evidence]]
 path = "crates/matrix-sdk/tests/integration/room/beacon/mod.rs"
 line = 31
-note = "Integration test asserts the outgoing beacon body uses the org.matrix.msc3488.location field, i.e. the unstable prefix."
+note = "The integration test asserts the outgoing beacon body uses the unstable org.matrix.msc3488.location field."
