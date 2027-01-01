@@ -1,0 +1,63 @@
+[provenance]
+profile = "spec-ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2027-01-01T11:11:25Z"
+
+[provenance.inputs]
+area_text = "sha256:2bde107a3a7e752c9bea9ea858102ed48318c94ad910ee16d0536b418a0c82bd"
+model = "deepseek-v4.1-flash"
+prompt = "sha256:91edb81926c53f1aa81a2bb81c6676d5457cea4ca00d1b8cb586d39aac8f2f10"
+schemas = "sha256:8664f8cd62d703d72c6af8b6385ef3c927cae33457093a0dcec764ab0946e356"
+
+[[ambiguity]]
+id = "encrypted-room-definition-undefined"
+title = "`device_lists` depends on 'encrypted room' without defining it"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The `DeviceLists` table and the note following it define `changed` and `left` in terms of whether the client shares 'an encrypted room' (or any encrypted room) with another user, and say the server should pop 'Alice' into `changed` when the two 'now share a room'. The E2EE module never defines what makes a room 'encrypted' for this purpose: whether it is the presence of an `m.room.encryption` state event (in current room state, or at any point in the room's DAG), whether an event type `m.room.encrypted` has been sent in the room, or whether the room has a history of encryption that was later disabled (`m.room.encryption` with `algorithm` no longer `m.megolm.v1.aes-sha2`, or a non-megolm value, is not permitted by the schema but implementations may store it). The `/keys/changes` description also says the server should include users who 'currently share a room' (any room, not explicitly encrypted) while the `device_lists` text speaks only of encrypted rooms. Servers therefore differ on when to add a user to `changed`/`left` (e.g. on joining an unencrypted room, or on an encryption event added after the join); clients that rely on `changed` to refresh device lists miss device keys in encrypted rooms, or receive needless updates."
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
+heading = "e2e-extensions-to-sync"
+prefix = """
+------------------------------|
+"""
+exact = "| changed   | [string] | List of users who have updated their device identity or cross-signing keys, or who now share an encrypted room with the client since the previous sync response. |"
+suffix = """
+
+| left      | [string] | List o"""
+start = 104960
+
+[[ambiguity]]
+id = "fallback-key-upload-acknowledgement"
+title = "No way to tell from `/keys/upload` whether an uploaded fallback key was accepted"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The `/keys/upload` schema description says 'the server will notify the client of the fallback key being used through `/sync`', and this area says that when a previously uploaded fallback key's algorithm is missing from `device_unused_fallback_key_types`, the device should upload a replacement 'alongside any necessary one-time keys'. Neither the response (`one_time_key_counts` only) nor the prose says whether a `fallback_keys` object that the server rejects (for example, because it is unsigned/malformed for the claimed algorithm, lacks `fallback: true`, or is not of a supported algorithm) is reported in the response. A client that uploads a replacement and receives a 200 with unchanged `one_time_key_counts` cannot tell whether its fallback key was stored; the `/sync` signal will keep firing every sync, so clients that rely on it loop indefinitely, while clients that suppress the signal after the upload (e.g. track which algorithms were uploaded in the last request) will never be told that the server silently discarded the key. Servers disagree on whether to reject such uploads with an error or to accept-and-ignore them. The response also cannot distinguish a rejected fallback key from a rejected one-time key: a 200 response carries only aggregate unclaimed counts, so per-key acceptance is not reported."
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/end_to_end_encryption.md"
+heading = "e2e-extensions-to-sync"
+prefix = """
+/#post_matrixclientv3keysclaim)
+"""
+exact = "response. When a previously uploaded fallback key's algorithm is missing"
+suffix = """
+
+from this list, the device shou"""
+start = 103067
+
+[[ambiguity]]
+id = "key-object-fallback-property-missing-from-schema"
+title = "The `fallback` property of `KeyObject` is absent from the schemas that use `KeyObject`"
+category = "missing-schema"
+severity = "medium"
+description = "The E2EE module defines `KeyObject` (the `signed_curve25519` one-time and fallback key representation) as `key`, `signatures` and `fallback` (a boolean, described as 'Required.' in the `KeyObject` table, while the prose says an uploaded signed fallback key should include `fallback: true`). In the schemas for `/keys/upload` (`one_time_keys` and `fallback_keys`), `/keys/claim` (`one_time_keys`) and the spec's `definitions/one_time_keys.yaml`, `KeyObject` has only `key` and `signatures`; `fallback` is not declared at all, and neither object schema allows extra properties, so a schema-driven validator rejects or drops it. `/keys/claim` returns re-used fallback keys using this same `KeyObject` schema, so a client cannot tell from the returned key whether it is a fallback key (the module instead relies on `device_unused_fallback_key_types`), and a server validating uploads against the schema has no basis for requiring `fallback: true`. Implementations differ on whether an uploaded fallback key missing `fallback: true` is still treated as a fallback key, and generated types from the schema lose the property."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "uploadKeys"
+pointer = "/requestBody/content/application~1json/schema/properties/fallback_keys/allOf/0/additionalProperties/oneOf/1"
