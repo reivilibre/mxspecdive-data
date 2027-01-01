@@ -1,0 +1,397 @@
+[provenance]
+profile = "spec-ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2027-01-01T11:14:07Z"
+
+[provenance.inputs]
+area_text = "sha256:6e23a10a1bc70e26e863f21c3a6355f8ed432b7c9af5af85f0e4c20c33f17530"
+model = "deepseek-v4.1-flash"
+prompt = "sha256:91edb81926c53f1aa81a2bb81c6676d5457cea4ca00d1b8cb586d39aac8f2f10"
+schemas = "sha256:eef67aafec1356c79acf2a7105203ca212436383686dd11b74e7c5be85496df6"
+
+[[ambiguity]]
+id = "access-failed-former-members-timeline"
+title = "Failure of what happens to former members' access to limited timelines is not specified"
+category = "undefined-behaviour"
+severity = "medium"
+description = """`/rooms/{roomId}/messages`, `/state` and `/state/{eventType}/{stateKey}` all say that a user who has left the room gets the state "when they left". But nothing says which status/behaviour applies when a former member calls `/messages` with a token from before they left, or when they paginate past the point of leaving: the `403` is described as "You aren't a member of the room" with no allowance for users who were previously members, unlike the other three endpoints which explicitly mention "weren't previously a member". Implementations will disagree on whether a left user gets a 403 or a partial history, and on whether the endpoint silently stops at the leave."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getRoomEvents"
+pointer = "/responses/403"
+
+[[ambiguity]]
+id = "get-event-404-hides-permission"
+title = "getOneRoomEvent conflates not-found and forbidden in one 404"
+category = "missing-error"
+severity = "medium"
+description = 'The 404 description says "The event was not found or you do not have permission to read this event". The specification does not describe any other status, so a client cannot distinguish a missing event ID from one it cannot see (e.g. hidden by history visibility, or from a room the user left). There is also no 403, unlike the state endpoints, and no guidance on whether an event from a different room or a redacted event should yield 200 or 404. Servers choosing 403 instead of 404 for permission failures will break clients written against this description.'
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getOneRoomEvent"
+pointer = "/responses/404"
+
+[[ambiguity]]
+id = "get-event-does-not-say-which-events"
+title = "getOneRoomEvent does not say whether redacted, rejected or historical events are returned"
+category = "undefined-behaviour"
+severity = "low"
+description = 'The endpoint returns "The full event" but does not say whether redacted events are returned with their redacted form, whether events that were later redacted are returned, whether state events are included, or whether events the user can see under history visibility but that precede their join appear. Its 404 lumps all of these with "not found". Implementations will differ on whether a redacted event is returned as 200 or 404, and on what `event_id` scope the endpoint accepts (e.g. an event from another room).'
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getOneRoomEvent"
+pointer = "/responses/200/description"
+
+[[ambiguity]]
+id = "initial-sync-deprecated-flag"
+title = "roomInitialSync is described as deprecated but not marked `deprecated`"
+category = "contradiction"
+severity = "low"
+description = "The prose says the endpoint has been deprecated since r0 for everything other than peeking, but the OpenAPI operation carries `deprecated: false` (whereas the other deprecated endpoints, such as `/initialSync` and `/events`, carry `deprecated: true`). Tooling generated from the schema will not warn clients, and it is unclear whether servers are still required to implement it."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "roomInitialSync"
+pointer = "/description"
+
+[[ambiguity]]
+id = "initial-sync-keyword-limits"
+title = "No limit on the size of event lists in roomInitialSync"
+category = "missing-limit"
+severity = "low"
+description = "`roomInitialSync` returns an unbounded number of state events, account data events and message events (heavily populated rooms can have tens of thousands of state events). Unlike `/sync`, no `limit`, `timeout` or filter exists. Servers and clients have no guidance on a maximum response size or on truncating the state list, so implementations will diverge and large rooms may fail to load."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "roomInitialSync"
+pointer = "/description"
+
+[[ambiguity]]
+id = "initial-sync-limit-parameter-undefined"
+title = "roomInitialSync refers to a `limit` parameter that does not exist"
+category = "missing-schema"
+severity = "medium"
+description = 'The `messages.chunk` description says the array "will consist of at most `limit` elements", but the `roomInitialSync` operation declares no `limit` (or any other) query parameter, unlike the deprecated account-level `/initialSync`. The response schema also never states a default or maximum, so a server implementing this endpoint cannot tell the client how many events it will get, and clients cannot request a particular number. Implementations will pick arbitrary defaults.'
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "roomInitialSync"
+pointer = "/responses/200/content/application~1json/schema/properties/messages/properties/chunk"
+
+[[ambiguity]]
+id = "initial-sync-peeking-access"
+title = "roomInitialSync does not say whether non-members can peek into rooms"
+category = "undefined-behaviour"
+severity = "high"
+description = """The description claims the endpoint "should now exclusively be used for 'peeking' into viewable rooms you're not a member of" and points at Room Previews, but the only error response is 403 for users "not a member of the room and weren't previously a member of the room". Room Previews allows any authenticated user (including guests) to read world_readable rooms, whether they were ever a member or not. The endpoint does not state whether a user who is not a member can get a 200 for a `world_readable` room, or which error is returned when peeking is refused. The schema says `membership` is one of invite/join/leave/ban, so a non-member peeking at a room would have to be reported as `leave`. Servers and clients will disagree on whether peeking works at all."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "roomInitialSync"
+pointer = "/responses/403"
+
+[[ambiguity]]
+id = "invalid-room-id-behaviour"
+title = "No specified response for a malformed or unknown room ID"
+category = "missing-error"
+severity = "low"
+description = "Every operation in this area takes `roomId` with only a pattern `^!` and documents errors for membership (403) and missing content (404) or none at all. It does not say what status/errcode is returned for a syntactically invalid room ID (e.g. missing server name), a room that does not exist, or a user who is not in a well-formed room but is banned from it. Servers will reasonably return 400 `M_INVALID_PARAM`, 404 `M_NOT_FOUND`, or 403 `M_FORBIDDEN`, and clients cannot distinguish 'wrong room ID' from 'no access'."
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "getting-events-for-a-room"
+prefix = """
+
+### Getting events for a room
+
+"""
+exact = "There are several APIs provided to `GET` events for a room:"
+suffix = """
+
+
+{{% http-api spec="client-serv"""
+start = 142768
+
+[[ambiguity]]
+id = "joined-members-membership-semantics"
+title = 'Which membership state counts as "currently joined" in joined_members'
+category = "unclear-wording"
+severity = "low"
+description = 'The summary says "currently joined users", while the description says "members of the room". It does not say whether the map must contain exactly the users whose `m.room.member` membership is `join`, or whether users who are only invited, or who have left/been banned but whose profile is still known, are included or excluded. `/members` makes the membership semantics explicit via parameters; this endpoint does not.'
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getJoinedMembersByRoom"
+pointer = "/description"
+
+[[ambiguity]]
+id = "joined-members-no-required-fields-or-limits"
+title = "joined_members response has no required fields and no size limit"
+category = "missing-schema"
+severity = "low"
+description = "The `joined_members` response schema marks neither `joined` nor any `RoomMember` property as required, and `additionalProperties` is not controlled, so the schema does not constrain what a server returns. There is also no guidance on the maximum response size for large rooms on an endpoint whose point is to be faster than `/members`; servers will diverge on whether to include users with no display name or avatar."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getJoinedMembersByRoom"
+pointer = "/responses/200/content/application~1json/schema"
+
+[[ambiguity]]
+id = "members-at-token-semantics"
+title = "`at` token semantics for /members are underspecified"
+category = "undefined-behaviour"
+severity = "medium"
+description = 'The `at` description says the token "can be obtained from a `prev_batch` token returned for each room by the sync API" and "defaults to the current state of the room, as determined by the server". It does not say what a server returns when given a `next_batch`-derived token, a token from another room, an invalid token, or a token for a point where the room history is incomplete; nor does it state the ordering of the returned `chunk` (event order or map order) or what happens when `at` is before the user joined given history visibility. `/sync` tokens are opaque and server-specific, so servers and clients will make different assumptions.'
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getMembersByRoom"
+pointer = "/parameters/1"
+
+[[ambiguity]]
+id = "members-error-403-wording-mismatch"
+title = "403 description of /members does not match the stated semantics for left users"
+category = "contradiction"
+severity = "low"
+description = """The 200 description says a user who has left the room receives the members at the time they left, but the 403 says "You aren't a member of the room and weren't previously a member of the room". The 403 message therefore appears to say former members are allowed, but read literally the same condition ("weren't previously a member") is what would make 403 apply. It is also not specified whether former members who had `membership: invite` (never joined, never left) count as previous members, or what a guest or user peeking at a `world_readable` room gets."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getMembersByRoom"
+pointer = "/responses/403"
+
+[[ambiguity]]
+id = "members-joined-members-lazy-load"
+title = "No lazy-loading/filter interaction for /members and /joined_members"
+category = "undefined-behaviour"
+severity = "low"
+description = "The spec's list of endpoints supporting lazy-loading includes `/sync`, `/messages` and `/context`, but not `/members` or `/joined_members`. `/members` returns `m.room.member` events directly, so it is unclear whether lazy-loading filters apply, whether `include_redundant_members` affects it, or whether a server may return a partial member list for a large room. The two endpoints thus have no common contract on completeness."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getMembersByRoom"
+pointer = "/description"
+
+[[ambiguity]]
+id = "members-membership-filter-defaults"
+title = "`membership`/`not_membership` filter semantics have gaps"
+category = "unclear-wording"
+severity = "low"
+description = "The description says `membership` and `not_membership` are combined with 'or'. Three cases are left open: what an unknown membership value means, what happens when both parameters are given as the same value (the condition `membership == x OR membership != x` is true for every user), and whether the filter operates on `m.room.member` events or on the user's latest membership state at time `at`. Servers will implement the omitted cases differently, and a malicious client can send contradicting filters."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getMembersByRoom"
+pointer = "/parameters/2"
+
+[[ambiguity]]
+id = "members-no-limit-ordering"
+title = "No ordering or pagination limit for /members response"
+category = "missing-limit"
+severity = "low"
+description = "`GET /rooms/{roomId}/members` returns a `chunk` array with no maximum size, no pagination token, and no statement of ordering. Large rooms (tens of thousands of `m.room.member` events) can produce very large responses; if a server truncates the list, clients have no way to know or resume, and if ordering is not fixed, clients cannot compare two responses. There is also no `limit` parameter, unlike `/messages`."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getMembersByRoom"
+pointer = "/responses/200/content/application~1json/schema/properties/chunk"
+
+[[ambiguity]]
+id = "messages-chunk-ordering-chronological"
+title = "The meaning of `chronological` order in /messages is left to the server"
+category = "unclear-wording"
+severity = "low"
+description = 'The response description says events in `chunk` are in "chronological order. (The exact definition of `chronological` is dependent on the server implementation.)", while the query description says "f` events will be returned in chronological order starting at `from`". Matrix has a partial DAG order and an arrival order, and the spec elsewhere notes that `/messages` orders by arrival time. Leaving both `f`/`b` ordering and the relation between `from`/`to` and the returned range unspecified means two correct servers can return overlapping or disjoint pages for the same tokens, and clients cannot detect gaps or deduplicate reliably.'
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getRoomEvents"
+pointer = "/responses/200/content/application~1json/schema/properties/chunk"
+
+[[ambiguity]]
+id = "messages-filter-json-schema"
+title = "The `filter` query parameter's JSON shape is not specified in the schema"
+category = "missing-schema"
+severity = "low"
+description = 'The `filter` parameter is described as "a JSON RoomEventFilter" with only a string schema and a single example (`{"contains_url":true}`). The schema does not state whether the value must be URL-encoded, whether unknown properties are rejected, or whether `limit` inside the filter is honoured on this endpoint. Different servers will validate or ignore different inputs.'
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getRoomEvents"
+pointer = "/parameters/5"
+
+[[ambiguity]]
+id = "messages-from-token-validity"
+title = "Invalid or foreign pagination tokens have no specified error"
+category = "missing-error"
+severity = "medium"
+description = "`GET /rooms/{roomId}/messages` accepts `from`, `to` and `end` tokens from `/sync`, previous `/messages` calls or `start`, but defines no response for a token that is malformed, has expired, or comes from another room or another user. Only 403 is documented. A server cannot know whether to return 400 with `M_INVALID_PARAM`, 400 with `M_BAD_JSON`, or treat the token as unknown-position, and a client cannot handle the resulting divergence."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getRoomEvents"
+pointer = "/parameters/1"
+
+[[ambiguity]]
+id = "messages-from-unsupported-token"
+title = "Calling /messages with `start` obtained from a previous call, where not supported"
+category = "undefined-behaviour"
+severity = "low"
+description = "The `from` description says servers are not required to accept a `start` token from a previous call, and clients should not rely on it, but it does not say what an unsupported server returns: the schema only allows 403, with no 400. Servers that do not support it can either reject with an undocumented error or silently treat the token as `from`. Clients cannot distinguish."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getRoomEvents"
+pointer = "/parameters/1/description"
+
+[[ambiguity]]
+id = "messages-invalid-dir-or-filter"
+title = "No error is specified for an invalid `dir` or malformed `filter` on /messages"
+category = "missing-error"
+severity = "low"
+description = "`dir` is an enum and `filter` is a JSON `RoomEventFilter` passed as a string. The schema documents only a 200 and a 403, so there is no specified status or errcode for an unknown `dir`, a JSON-invalid `filter`, or one whose values are invalid. Implementations will differ (400 / 404 / fallback to defaults), and clients cannot rely on failure detection."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getRoomEvents"
+pointer = "/parameters/3"
+
+[[ambiguity]]
+id = "room-initial-sync-membership-values"
+title = "roomInitialSync membership enum omits `knock`"
+category = "contradiction"
+severity = "low"
+description = "The `membership` property of the `roomInitialSync` response enumerates only invite, join, leave and ban, whereas the rest of the specification (and the `/members` filter) recognises `knock` as a membership value. A user who has knocked on a room has no valid value to report, and a server that follows the schema will misreport it."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "roomInitialSync"
+pointer = "/responses/200/content/application~1json/schema/properties/membership"
+
+[[ambiguity]]
+id = "room-state-no-member-requirement"
+title = "getRoomState does not state the access requirement"
+category = "missing-error"
+severity = "low"
+description = """Unlike `getRoomStateWithKey`, `getRoomState` documents a single 403, "You aren't a member of the room and weren't previously a member of the room", but its description "Get the state events for the current state of a room" does not say whether guests, application services, or non-members peeking at a `world_readable` room should succeed. Room Previews includes `GET /rooms/{roomId}/state` in guest-accessible endpoints, but does not say if non-guest non-members are included."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getRoomState"
+pointer = "/responses/403"
+
+[[ambiguity]]
+id = "state-format-event-missing-room-id"
+title = "The `format=event` response of state endpoint disagrees with other event endpoints"
+category = "missing-schema"
+severity = "low"
+description = 'The description says `format=event` returns "the entire event in the usual format suitable for clients", but the referenced `state_event` schema is the `/sync`-style format which omits `room_id`, whereas the usual format returned by `/event/{eventId}`, `/messages` and `/state` includes `room_id`. It also does not say whether `state_key` is present (the schema says it is required). Clients that assume a complete `ClientEvent` will get inconsistent objects depending on the endpoint.'
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getRoomStateWithKey"
+pointer = "/responses/200/content/application~1json/schema/oneOf/1"
+
+[[ambiguity]]
+id = "state-key-default-empty-string"
+title = "`stateKey` is required in the schema but described as defaulting to empty"
+category = "contradiction"
+severity = "low"
+description = 'The `stateKey` path parameter is marked `required: true` in the path template `/rooms/{roomId}/state/{eventType}/{stateKey}`, yet its description says "Defaults to an empty string. When an empty string, the trailing slash on this endpoint is optional." That implies a request to `/state/{eventType}` (without the trailing slash) should be valid, which cannot match the declared path template. Servers and client generators will disagree on whether the one-component form is accepted, and the optional trailing slash behaviour for the empty key is not expressible in the OpenAPI schema.'
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getRoomStateWithKey"
+pointer = "/parameters/2"
+
+[[ambiguity]]
+id = "state-key-not-required-in-state-event-schemas"
+title = "State events returned by members and state endpoints do not require `state_key`"
+category = "missing-schema"
+severity = "low"
+description = """`GET /rooms/{roomId}/members` returns `m.room.member` events and `GET /rooms/{roomId}/messages` returns state events in `state`, but the item schema in both responses is the generic `ClientEvent`, whose `state_key` is optional. A client or generated validator cannot rely on `state_key` being present even though every event in these lists is a state event by definition, contrary to the field's own description ("Present if, and only if, this event is a *state* event")."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getMembersByRoom"
+pointer = "/responses/200/content/application~1json/schema/properties/chunk/items"
+
+[[ambiguity]]
+id = "state-with-key-403-for-non-members"
+title = "getRoomStateWithKey 403 only describes non-members, not room previews"
+category = "unclear-wording"
+severity = "low"
+description = """`getRoomStateWithKey` says only that 403 is returned when the user "aren't a member of the room and weren't previously a member of the room", but a user may also be denied an individual state event under history visibility, or be a guest. It does not say which status/errcode those cases return, nor whether the -403 description should replace the 404 "no state with the given type or key" for hidden state. Servers may return 403 or 404 for hidden-but-existing state, and clients will treat them differently."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getRoomStateWithKey"
+pointer = "/responses/403"
+
+[[ambiguity]]
+id = "timestamp-to-event-federation-transparency"
+title = "Clients cannot tell whether timestamp_to_event consulted federation"
+category = "undefined-behaviour"
+severity = "low"
+description = 'The description says the server can ask other servers via the federation endpoint when it lacks history and "does not have an event suitably close", but "suitably close" is defined nowhere, nor is any bound on the time the local server may spend on federation before responding. The response schema carries no indication of whether the result is authoritative or whether a better event may exist elsewhere. Servers will differ in latency and result depending on how they implement the heuristic, and clients cannot reason about a 404 for a room whose history they know exists elsewhere.'
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getEventByTimestamp"
+pointer = "/description"
+
+[[ambiguity]]
+id = "timestamp-to-event-not-found-vs-out-of-range"
+title = 'timestamp_to_event distinguishes only "no event" from success'
+category = "undefined-behaviour"
+severity = "medium"
+description = 'The endpoint returns "the event closest to the given timestamp, in the direction specified by `dir`", but it does not say how ties are broken, whether the search includes state events and redacted events, or whether the returned event is the first with `origin_server_ts >= ts` (for `dir=f`) rather than strictly the closest one without crossing `ts`. The 404 is described only as "No event was found" even though a server with incomplete history can always find something in either direction; it also does not say whether the caller learns that the search was what failed (e.g. `M_NOT_FOUND` when the room has events but none before/after the wanted time). Implementations will pick different boundary semantics, so clients get inconsistent results near the start or end of the room.'
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getEventByTimestamp"
+pointer = "/responses/404"
+
+[[ambiguity]]
+id = "timestamp-to-event-ts-bounds-and-dir"
+title = "No validation or error for `ts` and room access in timestamp_to_event"
+category = "missing-error"
+severity = "low"
+description = '`ts` is an unrestricted integer supposedly in milliseconds since the Unix epoch; there is no statement about negative, zero, or pre-epoch values, or about an absurdly large value. Likewise the request requires only an access token, but does not say which 403/404 applies when the user is not (and never was) a member: the only documented errors are 404 M_NOT_FOUND and 429. A user who cannot see the room will be told "No event was found" regardless of whether the room exists or they lack permission, which is both ambiguous to implement and a potential room-existence oracle. It also does not say whether the endpoint works for `world_readable` rooms without membership.'
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getEventByTimestamp"
+pointer = "/parameters/1"
