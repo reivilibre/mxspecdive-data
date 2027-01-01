@@ -1,0 +1,431 @@
+diff --git a/data/api/client-server/definitions/widget_capabilities.yaml b/data/api/client-server/definitions/widget_capabilities.yaml
+index 420b4ea..d118397 100644
+--- a/data/api/client-server/definitions/widget_capabilities.yaml
++++ b/data/api/client-server/definitions/widget_capabilities.yaml
+@@ -77,6 +77,19 @@ properties:
+       transports supported by the user's homeserver with the
+       `get_rtc_transports` action.
+     example: true
++  rtc_livekit_get_token:
++    type: boolean
++    description: |-
++      Capability granting the widget permission to acquire a LiveKit access
++      token for a MatrixRTC session with the `rtc_livekit_get_token` action.
++    example: true
++  rtc_livekit_delegate_delayed_leave:
++    type: boolean
++    description: |-
++      Capability granting the widget permission to delegate the delayed
++      `m.rtc.member` leave event to the homeserver with the
++      `rtc_livekit_delegate_delayed_leave` action.
++    example: true
+   m.timeline:
+     type: object
+     description: |-
+diff --git a/data/api/client-server/widget.yaml b/data/api/client-server/widget.yaml
+index 4357894..8d07fc6 100644
+--- a/data/api/client-server/widget.yaml
++++ b/data/api/client-server/widget.yaml
+@@ -879,6 +879,402 @@ paths:
+                   }
+       tags:
+         - Widgets
++  "/widget/fromWidget/rtc_livekit_get_token":
++    post:
++      summary: Acquire a LiveKit access token via the client.
++      description: |-
++        This action is sent by a widget to the client over the widget's
++        `postMessage` channel (the `fromWidget` API), not over HTTP. It is
++        described here as an endpoint for the purpose of documenting its request
++        and response shape.
++
++        The widget asks the client to obtain a LiveKit access token for
++        connecting to the LiveKit SFU of a MatrixRTC session: the client calls
++        [`POST /rtc/livekit/get_token`](/client-server-api/#post_matrixclientv1rtclivekitget_token)
++        on behalf of the widget, using `data` verbatim as the request body.
++
++        The widget MUST have been granted the `rtc_livekit_get_token` capability
++        in order for the request to be accepted; otherwise the client MUST reject
++        the request with a standard widget API error without calling the
++        homeserver.
++
++        When the request is accepted, the client returns the endpoint's response
++        body verbatim as the `response` object. The widget never sees the user's
++        access token.
++
++        If the call to the homeserver fails, the client MUST respond with the
++        standard widget API `error` envelope and MUST include the
++        `matrix_api_error` details of the failed call: the HTTP `http_status`,
++        the `http_headers`, the request `url`, and the `response` body of the
++        homeserver (`errcode` and `error`). This lets the widget determine
++        whether the endpoint is unsupported by the homeserver.
++      operationId: widgetFromWidgetRtcLivekitGetToken
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              title: WidgetFromWidgetRtcLivekitGetTokenRequest
++              description: The `fromWidget` request, including the standard widget API envelope.
++              properties:
++                api:
++                  type: string
++                  enum:
++                    - fromWidget
++                  description: The direction of the request.
++                widgetId:
++                  type: string
++                  description: The ID of the widget making the request.
++                requestid:
++                  type: string
++                  description: The request identifier, echoed in the response.
++                action:
++                  type: string
++                  enum:
++                    - rtc_livekit_get_token
++                  description: The action being performed.
++                data:
++                  type: object
++                  description: |-
++                    The data for the request, passed verbatim as the request body
++                    of [`POST /rtc/livekit/get_token`](/client-server-api/#post_matrixclientv1rtclivekitget_token).
++                  properties:
++                    server_name:
++                      type: string
++                      description: |-
++                        The [server name](/appendices/#server-name) of the homeserver
++                        that operates the LiveKit SFU for which a token is requested.
++                        Defaults to the server's own server name if omitted.
++                      example: "example.com"
++                    url:
++                      type: string
++                      description: |-
++                        The WebSocket URL of the LiveKit SFU for which a token is
++                        requested.
++                      example: "wss://livekit.example.com"
++                    room_id:
++                      type: string
++                      format: mx-room-id
++                      pattern: "^!"
++                      description: |-
++                        The [room ID](/appendices/#room-ids) of the room in which the
++                        associated MatrixRTC session is taking place.
++                      example: "!tDLCaLXijNtYcJZEey:example.com"
++                    slot_id:
++                      type: string
++                      description: |-
++                        The ID of the slot in which the associated MatrixRTC session
++                        is taking place.
++                      example: "the_id"
++                    member_id:
++                      type: string
++                      description: |-
++                        The `member.id` property of the requesting user's own
++                        [`m.rtc.member`](/client-server-api/#mrtcmember) event.
++                      example: "xyzABCDEF10123"
++                  required:
++                    - url
++                    - room_id
++                    - slot_id
++                    - member_id
++              required:
++                - api
++                - widgetId
++                - requestid
++                - action
++                - data
++            example: {
++              "api": "fromWidget",
++              "widgetId": "20200827_WidgetExample",
++              "requestid": "generated-id-1234",
++              "action": "rtc_livekit_get_token",
++              "data": {
++                "server_name": "example.com",
++                "url": "wss://livekit.example.com",
++                "room_id": "!tDLCaLXijNtYcJZEey:example.com",
++                "slot_id": "the_id",
++                "member_id": "xyzABCDEF10123"
++              }
++            }
++        required: true
++      responses:
++        "200":
++          description: |-
++            The access token for connecting to the LiveKit SFU. The response
++            repeats the request and adds a `response` object holding the response
++            body of
++            [`POST /rtc/livekit/get_token`](/client-server-api/#post_matrixclientv1rtclivekitget_token)
++            verbatim.
++          content:
++            application/json:
++              schema:
++                type: object
++                title: WidgetFromWidgetRtcLivekitGetTokenResponse
++                properties:
++                  api:
++                    type: string
++                    enum:
++                      - fromWidget
++                    description: The direction of the request.
++                  widgetId:
++                    type: string
++                    description: The ID of the widget making the request.
++                  requestid:
++                    type: string
++                    description: The request identifier.
++                  action:
++                    type: string
++                    enum:
++                      - rtc_livekit_get_token
++                    description: The action being performed.
++                  data:
++                    type: object
++                    description: The data for the request, repeated from the request.
++                  response:
++                    type: object
++                    description: |-
++                      The response body of
++                      [`POST /rtc/livekit/get_token`](/client-server-api/#post_matrixclientv1rtclivekitget_token),
++                      forwarded verbatim by the client.
++                    properties:
++                      jwt:
++                        type: string
++                        description: |-
++                          The LiveKit access token, encoded as a JWT.
++                    required:
++                      - jwt
++                required:
++                  - response
++              examples:
++                response:
++                  value: {
++                    "api": "fromWidget",
++                    "widgetId": "20200827_WidgetExample",
++                    "requestid": "generated-id-1234",
++                    "action": "rtc_livekit_get_token",
++                    "data": {
++                      "server_name": "example.com",
++                      "url": "wss://livekit.example.com",
++                      "room_id": "!tDLCaLXijNtYcJZEey:example.com",
++                      "slot_id": "the_id",
++                      "member_id": "xyzABCDEF10123"
++                    },
++                    "response": {
++                      "jwt": "thejwt"
++                    }
++                  }
++        "403":
++          description: |-
++            The widget was not granted the `rtc_livekit_get_token` capability. A
++            standard widget API error response is returned.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "Widget does not have the rtc_livekit_get_token capability"
++                  }
++      tags:
++        - Widgets
++  "/widget/fromWidget/rtc_livekit_delegate_delayed_leave":
++    post:
++      summary: Delegate a delayed leave event to the homeserver via the client.
++      description: |-
++        This action is sent by a widget to the client over the widget's
++        `postMessage` channel (the `fromWidget` API), not over HTTP. It is
++        described here as an endpoint for the purpose of documenting its request
++        and response shape.
++
++        The widget asks the client to delegate the management of a delayed
++        `m.rtc.member` leave event to the homeserver: the client calls
++        [`POST /rtc/livekit/delegate_delayed_leave`](/client-server-api/#post_matrixclientv1rtclivekitdelegate_delayed_leave)
++        on behalf of the widget, using `data` verbatim as the request body.
++
++        The widget MUST have been granted the `rtc_livekit_delegate_delayed_leave`
++        capability in order for the request to be accepted; otherwise the client
++        MUST reject the request with a standard widget API error without calling
++        the homeserver.
++
++        When the request is accepted, the client returns the endpoint's response
++        body verbatim as the `response` object. The widget never sees the user's
++        access token.
++
++        If the call to the homeserver fails, the client MUST respond with the
++        standard widget API `error` envelope and MUST include the
++        `matrix_api_error` details of the failed call: the HTTP `http_status`,
++        the `http_headers`, the request `url`, and the `response` body of the
++        homeserver (`errcode` and `error`). In particular, a widget MUST use
++        these details to detect a homeserver that does not implement the
++        endpoint (HTTP 404 with `M_UNRECOGNIZED`) and keep refreshing the delayed
++        leave event itself in that case.
++      operationId: widgetFromWidgetRtcLivekitDelegateDelayedLeave
++      security:
++        - accessTokenBearer: []
++      requestBody:
++        content:
++          application/json:
++            schema:
++              type: object
++              title: WidgetFromWidgetRtcLivekitDelegateDelayedLeaveRequest
++              description: The `fromWidget` request, including the standard widget API envelope.
++              properties:
++                api:
++                  type: string
++                  enum:
++                    - fromWidget
++                  description: The direction of the request.
++                widgetId:
++                  type: string
++                  description: The ID of the widget making the request.
++                requestid:
++                  type: string
++                  description: The request identifier, echoed in the response.
++                action:
++                  type: string
++                  enum:
++                    - rtc_livekit_delegate_delayed_leave
++                  description: The action being performed.
++                data:
++                  type: object
++                  description: |-
++                    The data for the request, passed verbatim as the request body
++                    of [`POST /rtc/livekit/delegate_delayed_leave`](/client-server-api/#post_matrixclientv1rtclivekitdelegate_delayed_leave).
++                  properties:
++                    url:
++                      type: string
++                      description: |-
++                        The WebSocket URL of the LiveKit SFU that the user has
++                        connected to.
++                      example: "wss://livekit.example.com"
++                    room_id:
++                      type: string
++                      format: mx-room-id
++                      pattern: "^!"
++                      description: |-
++                        The [room ID](/appendices/#room-ids) of the room in which the
++                        delayed `m.rtc.member` event was scheduled.
++                      example: "!tDLCaLXijNtYcJZEey:example.com"
++                    slot_id:
++                      type: string
++                      description: |-
++                        The contents of the `slot_id` property of the
++                        [`m.rtc.member`](/client-server-api/#mrtcmember) event.
++                      example: "the_id"
++                    member_id:
++                      type: string
++                      description: |-
++                        The `member.id` property of the
++                        [`m.rtc.member`](/client-server-api/#mrtcmember) event.
++                      example: "xyzABCDEF10123"
++                    delay_id:
++                      type: string
++                      description: |-
++                        The identifier of the delayed event obtained when scheduling
++                        the `m.rtc.member` event.
++                      example: "1234567890"
++                  required:
++                    - url
++                    - room_id
++                    - slot_id
++                    - member_id
++                    - delay_id
++              required:
++                - api
++                - widgetId
++                - requestid
++                - action
++                - data
++            example: {
++              "api": "fromWidget",
++              "widgetId": "20200827_WidgetExample",
++              "requestid": "generated-id-1234",
++              "action": "rtc_livekit_delegate_delayed_leave",
++              "data": {
++                "url": "wss://livekit.example.com",
++                "room_id": "!tDLCaLXijNtYcJZEey:example.com",
++                "slot_id": "the_id",
++                "member_id": "xyzABCDEF10123",
++                "delay_id": "1234567890"
++              }
++            }
++        required: true
++      responses:
++        "200":
++          description: |-
++            The delegation has been confirmed. The response repeats the request and
++            adds an empty `response` object holding the response body of
++            [`POST /rtc/livekit/delegate_delayed_leave`](/client-server-api/#post_matrixclientv1rtclivekitdelegate_delayed_leave)
++            verbatim.
++          content:
++            application/json:
++              schema:
++                type: object
++                title: WidgetFromWidgetRtcLivekitDelegateDelayedLeaveResponse
++                properties:
++                  api:
++                    type: string
++                    enum:
++                      - fromWidget
++                    description: The direction of the request.
++                  widgetId:
++                    type: string
++                    description: The ID of the widget making the request.
++                  requestid:
++                    type: string
++                    description: The request identifier.
++                  action:
++                    type: string
++                    enum:
++                      - rtc_livekit_delegate_delayed_leave
++                    description: The action being performed.
++                  data:
++                    type: object
++                    description: The data for the request, repeated from the request.
++                  response:
++                    type: object
++                    description: |-
++                      The response body of
++                      [`POST /rtc/livekit/delegate_delayed_leave`](/client-server-api/#post_matrixclientv1rtclivekitdelegate_delayed_leave),
++                      forwarded verbatim by the client. This is an empty object.
++                required:
++                  - response
++              examples:
++                response:
++                  value: {
++                    "api": "fromWidget",
++                    "widgetId": "20200827_WidgetExample",
++                    "requestid": "generated-id-1234",
++                    "action": "rtc_livekit_delegate_delayed_leave",
++                    "data": {
++                      "url": "wss://livekit.example.com",
++                      "room_id": "!tDLCaLXijNtYcJZEey:example.com",
++                      "slot_id": "the_id",
++                      "member_id": "xyzABCDEF10123",
++                      "delay_id": "1234567890"
++                    },
++                    "response": {}
++                  }
++        "403":
++          description: |-
++            The widget was not granted the `rtc_livekit_delegate_delayed_leave`
++            capability. A standard widget API error response is returned.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_FORBIDDEN",
++                    "error": "Widget does not have the rtc_livekit_delegate_delayed_leave capability"
++                  }
++      tags:
++        - Widgets
+ servers:
+   - url: "{protocol}://{hostname}{basePath}"
+     variables:
