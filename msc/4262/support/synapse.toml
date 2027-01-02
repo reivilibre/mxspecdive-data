@@ -1,9 +1,9 @@
 implementation = "synapse"
-commit = "5c580eb4f447a6f6f6c3d6eb3f71777a8f0e21d1"
-version = "v1.167.1-44-g5c580eb4f4"
+commit = "e223e522f4618ace57bacb400eb99330b2525a0f"
+version = "v1.167.1-47-ge223e522f4"
 status = "partial"
 unstable_only = true
-summary = "Synapse implements the MSC4262 profiles extension for Simplified Sliding Sync (MSC4186), but only behind the default-off server option `include_profile_updates_in_sync` and only under the unstable extension name `org.matrix.msc4262.profiles`; there is no stable `profiles` key, and the expandable-`fields` and connection-scoped-resend recommendations are unimplemented (their tests are skipped), while only local users' profiles are sent."
+summary = "Synapse implements the MSC4262 profiles extension for Simplified Sliding Sync (MSC4186), but only behind the default-off server option `include_profile_updates_in_sync` and only under the unstable extension name `org.matrix.msc4262.profiles`; there is no stable `profiles` key, the extension ignores the `lists`/`rooms` arguments, only local users' profile updates are sent, and the fields-expansion and per-connection resend recommendations are unimplemented (their tests are skipped)."
 divergences = [
     "msc4262-behind-config-flag",
     "msc4262-fields-expansion-unimplemented",
@@ -16,12 +16,13 @@ divergences = [
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-26T11:33:30Z"
+generated_at = "2027-01-02T10:44:30Z"
 
 [provenance.inputs]
-code = "5c580eb4f447a6f6f6c3d6eb3f71777a8f0e21d1"
+code = "e223e522f4618ace57bacb400eb99330b2525a0f"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:c5832770c421f3ef4a9d4b1dd0a019796408afb35e71d0092ec9c71587a93e9a"
+overlay = "sha256:97099789c52357deadeac0eebb1e05a4c25e90e81dd6c94c10bb5e0a1595076d"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
 
 [[evidence]]
@@ -30,24 +31,34 @@ line = 261
 note = "`org.matrix.msc4262` is advertised in `unstable_features` when the config option is enabled (line 343)."
 
 [[evidence]]
+path = "synapse/config/server.py"
+line = 603
+note = "The extension is gated on `server.include_profile_updates_in_sync`, which defaults to false."
+
+[[evidence]]
 path = "synapse/handlers/sliding_sync/extensions.py"
 line = 91
-note = "The extension is gated on `server.include_profile_updates_in_sync` (default false, synapse/config/server.py:603)."
+note = "The handler reads the config flag into `self._enable_profiles`."
 
 [[evidence]]
 path = "synapse/handlers/sliding_sync/extensions.py"
 line = 206
-note = "The profiles extension is only processed when that flag is enabled; otherwise it is ignored silently."
+note = "The profiles extension is only processed when `extensions.profiles is not Absent` and the flag is enabled; otherwise it is ignored silently."
 
 [[evidence]]
 path = "synapse/handlers/sliding_sync/extensions.py"
 line = 1276
-note = "Handler implementing the extension: initial sync returns all requested fields for in-scope users; incremental sync replays the profile updates stream and emits `updated`, `removed` and `null` entries."
+note = "`get_profiles_extension_response` implements the extension: initial sync returns all requested fields for in-scope users; incremental sync replays the profile updates stream and emits `updated`, `removed` and `null` entries."
 
 [[evidence]]
 path = "synapse/handlers/sliding_sync/extensions.py"
 line = 1381
 note = "Users who have left their last shared room are returned as `null` (`response[other_user_id] = None`)."
+
+[[evidence]]
+path = "synapse/handlers/sliding_sync/extensions.py"
+line = 1460
+note = "`updated` and `removed` keys are only serialised when non-empty (lines 1457-1463)."
 
 [[evidence]]
 path = "synapse/rest/client/sync.py"
@@ -56,15 +67,30 @@ note = "Responses only emit the extension under the unstable key `org.matrix.msc
 
 [[evidence]]
 path = "synapse/storage/databases/main/profile.py"
+line = 896
+note = "JOINED_ROOM/LEFT_ROOM stream rows are also restricted to local users."
+
+[[evidence]]
+path = "synapse/storage/databases/main/profile.py"
 line = 1000
-note = "Profile update stream rows are written for local users only."
+note = "Profile update stream rows are only written for local users (`is_mine_id`)."
+
+[[evidence]]
+path = "synapse/types/handlers/sliding_sync.py"
+line = 459
+note = "`SlidingSyncResult.Extensions.ProfilesExtension` holds a `users` mapping of user ID to profile updates (or `None`)."
+
+[[evidence]]
+path = "synapse/types/rest/client/__init__.py"
+line = 431
+note = "`ProfilesExtension` request model only has `enabled` and an optional `fields` list (line 438)."
 
 [[evidence]]
 path = "synapse/types/rest/client/__init__.py"
 line = 453
-note = "The request body only accepts the extension under the unstable alias `org.matrix.msc4262.profiles`, with the optional `fields` list (line 440)."
+note = "The request body only accepts the extension under the unstable alias `org.matrix.msc4262.profiles`."
 
 [[evidence]]
 path = "tests/rest/client/sliding_sync/test_extension_profiles.py"
 line = 47
-note = "Substantial test suite covering the extension."
+note = "Substantial test suite covering the extension, including skipped tests for unimplemented behaviours (lines 747, 759, 768, 1267)."
