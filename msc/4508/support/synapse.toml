@@ -3,7 +3,7 @@ commit = "e223e522f4618ace57bacb400eb99330b2525a0f"
 version = "v1.167.1-47-ge223e522f4"
 status = "partial"
 unstable_only = true
-summary = "Synapse implements a `typing` sliding sync extension on the unstable MSC3575 endpoint (enabled by default, but not advertised in /versions), still in the pre-MSC4508 shape: scoped only to rooms present in the sync response and with `lists`/`rooms` defaulting to `*`. There is no stable endpoint, no `org.matrix.msc4508.typing` key and no `org.matrix.msc4508`/`org.matrix.msc4508.stable` feature flags."
+summary = """Synapse implements a `typing` sliding sync extension on the unstable MSC3575 endpoint, enabled by default, but it still follows the pre-MSC4508 shape: the response is scoped to rooms present in the sync response, `lists`/`rooms` default to the `"*"` wildcard, and each room's typing state is wrapped in an `m.typing` ephemeral event rather than a bare `user_ids` object. There is no `org.matrix.msc4508.typing` key, no stable endpoint and no `org.matrix.msc4508`/`org.matrix.msc4508.stable` feature flags in `/versions`."""
 divergences = [
     "msc4508-no-msc4508-typing-key",
     "msc4508-no-stable-endpoint",
@@ -19,33 +19,39 @@ divergences = [
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2027-01-01T11:04:47Z"
+generated_at = "2027-01-02T11:06:24Z"
 
 [provenance.inputs]
 code = "e223e522f4618ace57bacb400eb99330b2525a0f"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:f311396de91fb61a3203bd88005ccae6de3c968f29402ea184a4cac16493e8a4"
+overlay = "sha256:537c8626d03ceb4bd1178df6998047ee5a5c6d1206974fa2db9ceb27eb9ac89f"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
 
 [[evidence]]
 path = "rust/src/handlers/versions.rs"
-line = 133
-note = "`/versions` advertises versions up to v1.17; none of them includes MSC4508, so the server does not claim support via the spec version either."
+line = 163
+note = "`/versions` advertises spec versions up to v1.17; none includes MSC4508, so the server does not claim support via the spec version either."
 
 [[evidence]]
 path = "rust/src/handlers/versions.rs"
 line = 243
-note = "`UnstableFeatureMap` advertises `org.matrix.simplified_msc3575` (gated on `config.experimental.msc3575_enabled` at line 337) but has no `org.matrix.msc4508` or `org.matrix.msc4508.stable` entries."
+note = "`UnstableFeatureMap` advertises `org.matrix.simplified_msc3575` (gated in `synapse_config_to_global_unstable_feature_map` at line 337) but has no `org.matrix.msc4508` or `org.matrix.msc4508.stable` entries."
 
 [[evidence]]
 path = "synapse/api/constants.py"
 line = 526
-note = '`SlidingSync.EXTENSION_WILDCARD = "*"`, commented as slated for removal per MSC4508.'
+note = '`SlidingSync.EXTENSION_WILDCARD = "*"`, commented as slated for removal as per MSC4508.'
 
 [[evidence]]
 path = "synapse/handlers/sliding_sync/extensions.py"
 line = 249
-note = "`find_relevant_room_ids_for_extension` scopes extensions to rooms that are in the sync response (list ops and room subscriptions); this is Synapse's convention for the shared `lists`/`rooms` handling."
+note = "`find_relevant_room_ids_for_extension` scopes extensions to rooms that are in the sync response (list ops and room subscriptions, intersected with `actual_room_ids`)."
+
+[[evidence]]
+path = "synapse/handlers/sliding_sync/extensions.py"
+line = 282
+note = 'Treats a `"*"` entry in `rooms` (and `lists`, line 295) as matching all room subscriptions / lists.'
 
 [[evidence]]
 path = "synapse/handlers/sliding_sync/extensions.py"
@@ -55,27 +61,27 @@ note = "`get_typing_extension_response` implements the `typing` extension: retur
 [[evidence]]
 path = "synapse/handlers/sliding_sync/extensions.py"
 line = 943
-note = """Each room entry is serialised as `{"type": "m.typing", "content": {"user_ids": [...]}}`, derived from the typing event source's `_make_event_for`."""
+note = """Each room entry is serialised as `{"type": type, "content": content}` built from the typing event source's `_make_event_for`, i.e. a wrapped `m.typing` event."""
 
 [[evidence]]
 path = "synapse/handlers/typing.py"
-line = 254
-note = "`_prune_old_typing` removes rooms with no recent typing updates every 10 minutes (FORGET_TIMEOUT, line 73), so the current typing state can be absent from the cache."
+line = 454
+note = "`_push_update_local` advances `_room_serials[room_id]` on every typing change and notifies the notifier on the typing stream, so a waiting sliding sync returns when an in-scope room's typing changes."
 
 [[evidence]]
 path = "synapse/handlers/typing.py"
 line = 539
-note = "`TypingNotificationEventSource._make_event_for` builds the full `m.typing` ephemeral event with `type`, `room_id` and `content.user_ids`; the extension reuses it."
+note = "`TypingNotificationEventSource._make_event_for` builds the full `m.typing` ephemeral event with `type`, `room_id` and `content.user_ids`; the extension copies `type` and `content` verbatim."
 
 [[evidence]]
 path = "synapse/handlers/typing.py"
-line = 609
-note = "`get_new_events` skips rooms whose serial is not newer than `from_key` or is after `to_key`, and returns the current full typing set per room; rooms not in the typing handler cache are skipped."
+line = 587
+note = "`get_new_events` returns rooms whose cached serial is newer than `from_key` and not after `to_key`; rooms absent from `_room_serials` are skipped and `_prune_old_typing` (line 254, every 10 minutes) drops stale rooms."
 
 [[evidence]]
 path = "synapse/rest/client/sync.py"
 line = 854
-note = "Only the unstable `/org.matrix.simplified_msc3575/sync` endpoint is registered; the unprefixed stable `/sync` has no sliding sync handler."
+note = "Only the unstable `/org.matrix.simplified_msc3575/sync` endpoint is registered (`v1=False, unstable=True`); the stable `/sync` route has no sliding sync handler."
 
 [[evidence]]
 path = "synapse/rest/client/sync.py"
@@ -85,24 +91,24 @@ note = "`SlidingSyncRestServlet.on_POST` requires the MSC3575 experimental featu
 [[evidence]]
 path = "synapse/rest/client/sync.py"
 line = 1191
-note = 'Response serialisation emits `extensions.typing = {"rooms": <room_id -> m.typing event>}` whenever the extension was enabled, even if empty.'
+note = 'Response serialisation emits `extensions.typing = {"rooms": <room_id -> event>}` whenever the extension was enabled, even if the map is empty.'
 
 [[evidence]]
 path = "synapse/types/handlers/sliding_sync.py"
-line = 499
-note = "`SlidingSyncResult.__bool__` includes `extensions.typing`, so a typing change makes a waiting sync return; `notifier.wait_for_events` (synapse/handlers/sliding_sync/__init__.py:214) wakes on typing stream updates."
+line = 394
+note = "`TypingExtension.room_id_to_typing_map` is documented as room_id to an `m.typing` ephemeral event (type, content); `SlidingSyncResult.__bool__` (line 480) includes `self.typing`, so a typing change makes a waiting sync return."
 
 [[evidence]]
 path = "synapse/types/rest/client/__init__.py"
 line = 380
-note = "`Extensions.TypingExtension` accepts `enabled`, `lists` and `rooms`, and the extension map key is the unprefixed `typing` (line 451); there is no `org.matrix.msc4508.typing` alias."
+note = "`Extensions.TypingExtension` accepts `enabled`, `lists` and `rooms`, and the extension map key is the unprefixed `typing` (line 446); there is no `org.matrix.msc4508.typing` field."
 
 [[evidence]]
 path = "synapse/types/rest/client/__init__.py"
 line = 393
-note = '`lists` and `rooms` default to `[SlidingSync.EXTENSION_WILDCARD]`, so still supports `"*"` and defaults to all lists/rooms (MSC4508 removes `*`).'
+note = "`TypingExtension.lists` and `rooms` default to `[SlidingSync.EXTENSION_WILDCARD]`."
 
 [[evidence]]
 path = "tests/rest/client/sliding_sync/test_extension_typing.py"
-line = 1
-note = "Tests cover initial/incremental typing responses, waiting on new typing data, and extension scoping (tests/rest/client/sliding_sync/test_extensions.py:70), but all use the unprefixed `typing` key and the unstable endpoint."
+line = 114
+note = 'Tests cover initial/incremental typing responses and waiting for new typing data, but assert the wrapped event shape (`["type"] == EduTypes.TYPING`, `["content"]["user_ids"]`) and only use the unprefixed `typing` key on the unstable endpoint.'
