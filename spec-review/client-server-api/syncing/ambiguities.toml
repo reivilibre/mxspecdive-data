@@ -1,0 +1,335 @@
+[provenance]
+profile = "spec-ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2027-01-02T10:49:52Z"
+
+[provenance.inputs]
+area_text = "sha256:7b3ff6410f6ec7f66b2c56ee8df815d7970ed92dd3e3d6b9bebba8c5e3f42ac8"
+model = "deepseek-v4.1-flash"
+prompt = "sha256:91edb81926c53f1aa81a2bb81c6676d5457cea4ca00d1b8cb586d39aac8f2f10"
+schemas = "sha256:ec1daff08e3ec36c4bd392aa5744926504c700abfe34c2fe3c8af3de0a2d6ac8"
+
+[[ambiguity]]
+id = "getevents-from-token-and-error"
+title = "/events from token semantics and 400 error detail are missing"
+category = "missing-error"
+severity = "low"
+description = "The `from` parameter says only that it is a token from a previous request to this API or initial sync; no token format is required, and no error code is given for the 400 response ('Bad pagination `from` parameter'), so clients cannot programmatically distinguish a malformed token from an expired stream. The response has `chunk`, `start`, `end` but the prose never says whether `start` equals the `from` given or how a client should use it to resume after an empty response."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getEvents"
+pointer = "/responses/400"
+
+[[ambiguity]]
+id = "getevents-timeout-unbounded"
+title = "Deprecated /events timeout has no bounds or error response"
+category = "undefined-behaviour"
+severity = "low"
+description = "`GET /events` is deprecated but still part of this area. Its `timeout` is an unbounded integer ('the maximum time in milliseconds to wait for an event') with no default or maximum, and the 400 response is only described for 'bad pagination `from` parameter'; the meaning of a missing or invalid `from`, and the error code for it, are left to implementations. Since the endpoint is described as blocking until an event or timeout, a server that holds a connection for an unbounded timeout can be exhausted, and clients cannot know when to retry."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getEvents"
+pointer = "/parameters/1/schema"
+
+[[ambiguity]]
+id = "getoneevent-deprecated-error-codes"
+title = "Deprecated event endpoint errors are under-specified"
+category = "missing-error"
+severity = "low"
+description = "`GET /events/{eventId}` documents only 404 for 'not found or you do not have permission'. It does not give an error code (`M_NOT_FOUND` or a distinct forbidden code), and does not say whether an unauthorised event is distinguishable from a missing one (which matters for whether event IDs leak existence). The 200 schema is the client event without `room_id`, but nothing says whether `unsigned.redacted_because` or other fields are included; the newer `/rooms/{roomId}/event/{eventId}` is named as the replacement, so implementations have to guess which endpoint's details apply."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getOneEvent"
+pointer = "/responses/404"
+
+[[ambiguity]]
+id = "getoneevent-roomid-and-eventid-format"
+title = "/events/{eventId} path eventId does not document room scoping"
+category = "undefined-behaviour"
+severity = "low"
+description = "The endpoint takes only an `eventId` and requires 'permission to retrieve this event e.g. by being a member in the room'. It gives no guidance on how a server resolves an event ID to a room without the caller's membership, or whether an unauthenticated-looking lookup leaks state; it also accepts the legacy `:server` format example (`$asfDuShaf7Gafaw:matrix.org`) while the schema pattern only requires a leading `$`. Implementations differing on whether event IDs are globally indexed will disagree on the 404 versus 403 outcome and timing."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getOneEvent"
+pointer = "/parameters/0/schema"
+
+[[ambiguity]]
+id = "initialsync-archived-and-room-state"
+title = "/initialSync archived flag and room membership representation"
+category = "unclear-wording"
+severity = "low"
+description = "The `archived` parameter says rooms the user has left are included only if set true, but the response schema has a per-room `membership` without documenting which values can appear or whether invited-only rooms are included, and the `messages` object has no schema for its `start`/`end` token semantics. A server that includes left rooms by default or omits invites will produce responses still considered structurally valid, and clients cannot tell that apart from an empty history."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "initialSync"
+pointer = "/responses/200/content/application~1json/schema"
+
+[[ambiguity]]
+id = "initialsync-error-and-semantics"
+title = "Deprecated /initialSync has a nonsensical 404 and unclear limit semantics"
+category = "contradiction"
+severity = "low"
+description = "`GET /initialSync` lists a 404 described as 'There is no avatar URL for this user or this user does not exist', which does not describe any failure mode of an initial sync, and no error for an invalid `limit` or unauthenticated user. `limit` is 'the maximum number of messages to return for each room' with no default, maximum or error, and `archived` selects left rooms but the response has no `limited` flag, so a client cannot know whether a room's `messages.chunk` was truncated. Since the endpoint is deprecated in favour of `/sync`, implementers must guess which of the two behaviours clients expect."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "initialSync"
+pointer = "/responses/404"
+
+[[ambiguity]]
+id = "sync-device-lists-schema"
+title = "device_lists is documented in prose but has no properties in the sync schema"
+category = "missing-schema"
+severity = "medium"
+description = "The sync response schema declares `device_lists` as an object with only a title and a pointer to the end-to-end encryption module. The module's table defines `changed` and `left` as `[string]`, but neither that table nor the example gives a schema; an implementer reading the OpenAPI schema sees an undefined object. Clients cannot validate or generate the field from the schema, and there is no requirement stated in the schema itself that the server populate it. (The properties are described in `/spec/data/api/client-server/sync.yaml` only by the generic description.)"
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = "/responses/200/content/application~1json/schema/properties/device_lists"
+
+[[ambiguity]]
+id = "sync-events-not-in-filter-scope"
+title = "Filter `limit` applies to a timeline whose `limited` flag is described only for the filter"
+category = "unclear-wording"
+severity = "low"
+description = "The schema says the timeline is limited 'by the `limit` on the filter', but the area prose says a 'large number' of events yields a limited timeline regardless. When no filter (or a filter without `limit`) is supplied, the meaning of `limited` is therefore open: a server that applies its internal cap and sets `limited: true` follows the prose, one that only sets it for a filter `limit` follows the schema. Clients deciding whether to fetch a gap via `/messages` depend on the flag."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = "/responses/200/content/application~1json/schema/properties/rooms/properties/join/patternProperties/^!/properties/timeline/allOf/0/properties/limited"
+
+[[ambiguity]]
+id = "sync-full-state-and-events-delivery"
+title = "full_state=true with since has no clear timeline/state interaction or token"
+category = "unclear-wording"
+severity = "low"
+description = "The `full_state` parameter says that with `since` non-empty all state events are returned and that 'the timeline will still be limited by the `since` parameter' (the parameter description also says timeout is ignored and the call returns immediately). It does not say whether `next_batch` advances in the same way as a normal incremental sync, whether `state` is the state at the start or end of the partial timeline, or how it interacts with `use_state_after`. A server and client can therefore disagree on whether the returned full state is safe to treat as current at the new token."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = "/parameters/2"
+
+[[ambiguity]]
+id = "sync-guest-access"
+title = "Guest accounts have no documented /sync restrictions"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The guest-access module lists `GET /sync` among the endpoints guests may call, but the sync schema and this area say nothing about which rooms, events or state a guest may see, whether `set_presence` or device-related fields apply to a guest; and what `next_batch` a guest receives when they are only invited or knocking. Since guests have no device ID and may not have a membership in rooms they preview, servers can either reject the call or return a full sync; the area gives no way to know which is expected."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = ""
+
+[[ambiguity]]
+id = "sync-heroes-ordering-and-size"
+title = "Room summary heroes have no hard size or ordering guarantee"
+category = "missing-limit"
+severity = "low"
+description = "`m.heroes` says it should contain at least 5 members in stream order and 'more than 5 may be provided' with no maximum, and the server may omit it when unchanged. The counts (`m.joined_member_count`, `m.invited_member_count`) are optional when unchanged, but the text says 'Required otherwise' — yet an initial sync with an unchanged count is undefined because 'last sync' does not exist. Clients trying to compute a room name or member count from heroes cannot rely on presence, size or complete membership, and the area does not specify how `m.heroes` interacts with `lazy_load_members` when the 5 heroes are not senders in the timeline."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = "/responses/200/content/application~1json/schema/properties/rooms/properties/join/patternProperties/^!/properties/summary"
+
+[[ambiguity]]
+id = "sync-ignored-users-filtering"
+title = "Sync behaviour for ignored users is only described outside the area"
+category = "unclear-wording"
+severity = "low"
+description = "The ignore-users module says servers must stop sending events from an ignored sender except state events, and stickies from ignored users, but the schema for ephemeral events, account data, presence and timeline does not tie these rules to the relevant sections. Whether an ignored user's `m.typing`, presence or read receipt still appears in a room's `ephemeral` or the top-level `presence` is not stated, and `m.room.member` state from an ignored user must still be sent, which conflicts with a naive reading of 'no events'; an implementer filtering events by sender will diverge."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = "/responses/200/content/application~1json/schema/properties/rooms/properties/join/patternProperties/^!/properties/ephemeral"
+
+[[ambiguity]]
+id = "sync-limited-and-leave-prev-batch"
+title = "Left rooms have no documented limited timeline behaviour or gap state"
+category = "undefined-behaviour"
+severity = "low"
+description = "For left rooms the schema gives `state`, optional `state_after`, `timeline` and `account_data`, but no `ephemeral`, `summary`, `unread_notifications`, `sticky` or `unread_thread_notifications`; the prose does not state whether a left-room timeline can be `limited` (it references the `limit` on the filter), how much of the timeline is returned on the leave sync, or whether its `state` is a delta or the complete state. A client receiving a room in `rooms.leave` cannot know whether it should show a gap-fill warning or whether anything else is missing."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = "/responses/200/content/application~1json/schema/properties/rooms/properties/leave/patternProperties/^!"
+
+[[ambiguity]]
+id = "sync-membership-filter-and-ephemeral"
+title = "Filtered rooms still return room summaries and notification counts"
+category = "unclear-wording"
+severity = "low"
+description = "A RoomFilter can restrict `rooms`/`not_rooms` for `state`, `timeline`, `ephemeral` and `account_data`, but the joined-room object also has `summary`, `unread_notifications` and `unread_thread_notifications`, and the filter's description says `not_rooms` is applied 'before the filters in ephemeral, state, timeline or account_data' — it does not say these summary fields are filtered or omitted. Clients rely on the filter to keep a large account's sync small, so whether a filtered-out room still appears with its counts and heroes is a divergence that matters for privacy and performance."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = "/responses/200/content/application~1json/schema/properties/rooms/properties/join/patternProperties/^!"
+
+[[ambiguity]]
+id = "sync-old-events-and-errata"
+title = "The area's deprecated endpoints have no migration-compatible error model"
+category = "unclear-wording"
+severity = "low"
+description = "The area places `/events`, `/events/{eventId}` and `/initialSync` under 'old_sync' with no deprecation headers, error schemas, or response examples of failure, and the prose about long-polling says only `/sync` and `/events` support it. Implementers maintaining support for these endpoints (for old clients, as the spec still includes them) get no statement on rate limiting, authentication failures, or malformed input, so old clients and new servers can fail in ways the spec does not describe."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getEvents"
+pointer = ""
+
+[[ambiguity]]
+id = "sync-presence-and-account-data-unfiltered"
+title = "Top-level presence and account_data are not covered by the room-filter scoping"
+category = "unclear-wording"
+severity = "low"
+description = "The `sync` filter has separate `presence` and `account_data` filters, but nothing states what happens when they are absent: does a server include all presence events (as the default 'absent means all' wording in the filter schema implies) or omit the sections? The area and schema also do not say whether the top-level `presence` list is limited in size or which users it contains on an initial sync, so two servers can produce very different top-level `presence` arrays for the same account."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = "/responses/200/content/application~1json/schema/properties/presence"
+
+[[ambiguity]]
+id = "sync-since-and-filter-changes"
+title = "Changing a filter between syncs with the same since token is undefined"
+category = "undefined-behaviour"
+severity = "low"
+description = "The sync token is returned independently of the filter that produced it, and nothing says whether a client may use the same `since` with a different filter or with `full_state` / `use_state_after` toggled. A server that caches state deltas per filter or per sync stream, or that treats the first filter as fixed until the next token, will return different state to a client that follows the specification literally; a server that accepts any combination must decide what 'changed since' means for events the previous filter suppressed. The area does not state that a new token is required when the filter changes."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = "/parameters/0"
+
+[[ambiguity]]
+id = "sync-since-invalid-token"
+title = "Errors and semantics for invalid, expired or other-user since tokens"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The `since` parameter is described only as 'a point in time to continue a sync from' and its schema is a plain string. The endpoint lists only a 200 response, so it gives no error status or code when a client sends an unknown, malformed, or stale token, or a token from another user's sync stream (for example after logging out and in). An implementer must guess whether to return 400 `M_BAD_JSON`, 401, 403, or to treat it as a fresh sync. Filtering and full_state make this more visible, because the response is supposed to be a delta from the token's point."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = "/responses"
+
+[[ambiguity]]
+id = "sync-state-after-and-lazy-loading"
+title = "state_after with lazy-loaded membership and initial sync semantics"
+category = "unclear-wording"
+severity = "low"
+description = "`use_state_after` changes `state` to the state at the end of the timeline, but the schema retains the older note that membership events are incomplete when `lazy_load_members` is enabled and that they are 'required to display the senders of the timeline events'. With `state_after` that note does not say whether the membership included is for the start or the end of the timeline; and the parameter description says clients must infer support from the presence of `state_after` while the schema marks it required only when the request set the flag. A server and client can disagree about whether an omitted `state_after` means 'not supported' (prose) or an error (required-if-flag)."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = "/parameters/5"
+
+[[ambiguity]]
+id = "sync-state-and-timeline-ordering"
+title = "Ordering of events across state, state_after and timeline is not stated"
+category = "unclear-wording"
+severity = "low"
+description = "The area says the state list did not necessarily take place just before the returned timeline, and `state_after` is described as state at the end of the timeline, but nothing requires the events inside `state` or `state_after` to be in any order, nor says how a client should resolve two events for the same state key when both appear in `state` and `timeline`. Different servers emit state deltas in arbitrary order, so a client applying them sequentially can end up with the wrong current state and displayname. The schema has no ordering constraint (as noted in the appendices for event ordering)."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = "/responses/200/content/application~1json/schema/properties/rooms/properties/join/patternProperties/^!/properties/state/allOf/0/properties/events"
+
+[[ambiguity]]
+id = "sync-sticky-batch-required-events"
+title = "sticky.events is not marked required, so a response can omit an empty list"
+category = "missing-schema"
+severity = "medium"
+description = "The `sticky` property was added in v1.20 as an optional property with an `events` array, but the `StickyEventsBatch` definition does not require `events`. A conforming server can return `sticky: {}`; clients then cannot tell 'no unexpired sticky events' from a malformed or partial response, and schema validators accept both. The prose says servers MUST deliver unexpired sticky events via `sticky.events` but does not say whether the section must be present (and what an empty section looks like)."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = "/responses/200/content/application~1json/schema/properties/rooms/properties/join/patternProperties/^!/properties/sticky/allOf/0"
+
+[[ambiguity]]
+id = "sync-timeline-limit-not-enforced"
+title = "The limit on timeline events is entirely server-defined"
+category = "missing-limit"
+severity = "medium"
+description = "The area describes a 'limited' timeline as containing 'only the most recent message events', and the schema says `limited` is true if the number of events was limited by the `limit` on the filter. The filter's `limit` is defined only as 'an integer greater than 0' with servers told to 'apply a default value, and impose a maximum value' — no default, maximum, or minimum binding is stated, and nothing says what happens when the filter has no `limit` (Must a server still return a bounded timeline, and mark it `limited`?). Two servers with no limit can return an initial timeline of any length, so clients cannot know whether a `limited` response means 'more events exist' or 'server default reached'."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = "/responses/200/content/application~1json/schema/properties/rooms/properties/join/patternProperties/^!/properties/timeline/allOf/0/properties/limited"
+
+[[ambiguity]]
+id = "sync-timeline-prev-batch-omission"
+title = "/sync timeline.prev_batch may be omitted, unlike /messages expectations"
+category = "undefined-behaviour"
+severity = "low"
+description = "The timeline batch used by both joined and left rooms says `prev_batch` 'may be omitted' when no earlier events are available. The area prose (and the illustration) treats `prev_batch` as always present and passable to `/messages`, and a client with no `prev_batch` has no documented way to page back beyond the returned timeline; whether an empty timeline, an initial sync of a new room, or a `limited` timeline ever omits it is left to the server, so clients must guess whether no token means 'no earlier events' or 'not supported'."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = "/responses/200/content/application~1json/schema/properties/rooms/properties/join/patternProperties/^!/properties/timeline/allOf/0/properties/prev_batch"
+
+[[ambiguity]]
+id = "sync-timeout-unbounded"
+title = "No server-side maximum for the /sync timeout parameter"
+category = "missing-limit"
+severity = "medium"
+description = "`timeout` is an unbounded integer described only as the maximum time to wait in milliseconds; the default is 0, but nothing says what values a server must accept, reject (and with which error), or clamp. A client can request an arbitrarily long long-poll, so servers that clamp and servers that reject diverge in a way both sides notice, and a server that neither clamps nor rejects can be made to hold connections indefinitely. The value is also not stated to be a non-negative integer, so negative values are undefined."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = "/parameters/4/schema"
+
+[[ambiguity]]
+id = "sync-unread-counts-encrypted"
+title = "Notification counts are on the server, but encrypted events are counted by clients"
+category = "contradiction"
+severity = "medium"
+description = "The push module requires servers to report unread notifications in `/sync`, while the same module says for encrypted events the client processes push rules after decryption and may need to modify the counts. The sync schema's `unread_notifications` gives no indication of whether encrypted events are included (a server cannot know their content), whether it counts only unencrypted matches, and how far a client's local adjustment must persist or be reported. Two servers and two clients can show different badges for the same encrypted room, and the area does not say which number is authoritative."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "sync"
+pointer = "/responses/200/content/application~1json/schema/properties/rooms/properties/join/patternProperties/^!/properties/unread_notifications"
