@@ -1,0 +1,225 @@
+msc = 4548
+base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
+patch_hash = "sha256:75ef9b51a7b9eef39b7f4a1233ae454303095efc8bdc7e873adf5c44259978e7"
+requires_hash = "sha256:67b6d64f6716fe897f8116ca70062887e39ae79515d05a081c3c442d319e37fb"
+
+[[change]]
+change = "schema-added"
+new_json = """
+{
+  "enabled": true,
+  "lists": [
+    "foo-list"
+  ],
+  "rooms": [
+    "!sub1:bar"
+  ]
+}"""
+
+[change.anchor]
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/requestBody/content/application~1json/examples/request/value/extensions/account_data"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "allOf": [
+    {
+      "allOf": [
+        {
+          "description": "Common configuration fields of a sliding sync extension.\n\nServers MUST ignore extensions with keys they do not recognise rather than\nrejecting the request. Servers MUST allow extensions to be toggled on and off\npartway through a connection, and MUST NOT reject the request, even if a\nre-enabled extension only sends newly changed data.",
+          "properties": {
+            "enabled": {
+              "description": "Whether the extension is enabled. Defaults to `false`. The server only\nprocesses the extension if this is `true`.",
+              "example": true,
+              "type": "boolean"
+            }
+          },
+          "title": "SlidingSyncExtensionConfig",
+          "type": "object"
+        },
+        {
+          "description": "Common configuration fields of an extension which applies on a per-room\nbasis.\n\nA room is in scope for the extension if either it is currently within the\nrange of one of the lists named in `lists` (i.e. after applying the list's\nfilters, the room's index in the filtered list is within the list's\nrange), or it is one of the room subscriptions named in `rooms`.\nList keys that are not in the request, and rooms that are either unknown\nor inaccessible to the user, are ignored.\n\nA room being in scope does not require the room to have an entry in the\n`rooms` section of the response, nor does it mean that the user is\ncurrently joined to the room.",
+          "properties": {
+            "lists": {
+              "description": "The lists, identified by their list key from the `lists` request\nfield, that the extension applies to. Defaults to all lists. An empty\narray matches nothing.",
+              "example": [
+                "rooms",
+                "dms"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "rooms": {
+              "description": "The room subscriptions, identified by room ID from the\n`room_subscriptions` request field, that the extension applies to.\nDefaults to all room subscriptions. An empty array matches nothing.",
+              "example": [
+                "!abcd:example.com"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        }
+      ],
+      "title": "SlidingSyncRoomExtensionConfig"
+    },
+    {
+      "description": "Configuration of the `account_data` extension, which delivers account\ndata, both global and per-room. It takes no arguments beyond the common\nextension fields.\n\nThe common per-room fields (`lists` and `rooms`) control which rooms'\naccount data is returned. Global account data is returned whenever the\nextension is enabled, regardless of `lists` and `rooms`.",
+      "type": "object"
+    }
+  ],
+  "title": "SlidingSyncAccountDataExtensionConfig"
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/requestBody/content/application~1json/schema/properties/extensions/properties/account_data"
+
+[[change]]
+change = "schema-added"
+new_json = """
+{
+  "global": [
+    {
+      "content": {
+        "@alice:example.com": [
+          "!abcd:example.com"
+        ]
+      },
+      "type": "m.direct"
+    }
+  ],
+  "rooms": {
+    "!sub1:bar": [
+      {
+        "content": {
+          "tags": {
+            "m.favourite": {
+              "order": 0.1
+            }
+          }
+        },
+        "type": "m.tag"
+      }
+    ]
+  }
+}"""
+
+[change.anchor]
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/responses/200/content/application~1json/examples/response/value/extensions/account_data"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "description": "Result of the `account_data` extension.\n\nIf the extension is enabled, the server MUST include an `account_data`\nsection in the `extensions` response field whenever it has account data to\nsend, and MAY omit the section when there is none. An absent section means\nnothing has changed.\n\nAccount data is keyed by `type` within a scope (global, or one room). An\nentry replaces the content the client holds for that `type` in that scope.\nAccount data cannot be deleted, so a `type` absent from a response is\nunchanged.\n\nThe server judges what to send against the connection's state at the\nrequest's `pos`. A retried request with the same `pos` MUST receive the\naccount data of the lost response again.\n\nWhen the extension is enabled partway through a connection:\n\n- On the first enablement on a connection, the response MUST contain all\n  of the user's global account data, as for a request without `pos`, and\n  every in-scope room enters scope for the first time and so receives\n  all of its account data.\n- On a re-enablement after being disabled, the server MAY send only the\n  account data that changed after the request's `pos`, for both `global`\n  and `rooms`. Changes made while the extension was disabled MAY not be\n  sent. Clients SHOULD NOT disable the extension once enabled.\n\nAccount data is per user. Each connection receives changes relative to\nits own `pos`, and sending a change on one connection does not affect\nwhat any other connection receives. A client MAY enable the extension on\nmore than one connection.\n\nAfter a connection is reset with `M_UNKNOWN_POS`, the client's next\nrequest has no `pos` and receives the full data under the rules above.\n\nThe server MUST only return the account data of the authenticated user.\n\nA change to global account data, or to the account data of an in-scope room,\ncounts as an update for the purposes of long-polling: the server MUST return\nimmediately, even if there is nothing else to send. A change to the account\ndata of a room that is not in scope does not count.",
+  "properties": {
+    "global": {
+      "description": "Global account data. Defaults to empty.\n\nThe response to a request without `pos` MUST contain all of the user's\nglobal account data. Otherwise, this MUST contain the global account\ndata of every `type` that changed after the request's `pos`.\n\nThis includes the user's push rules, which are global account data of\ntype [`m.push_rules`](/client-server-api/#mpush_rules); a change to a\npush rule is a change to that account data.\n\nThe server MUST NOT include more than one entry per `type`.",
+      "example": [
+        {
+          "content": {
+            "@alice:example.com": [
+              "!abcd:example.com"
+            ]
+          },
+          "type": "m.direct"
+        }
+      ],
+      "items": {
+        "description": "An account data entry, in the format of the entries of the `account_data`\nsections of [`/v3/sync`](/client-server-api/#get_matrixclientv3sync).",
+        "properties": {
+          "content": {
+            "description": "The content of the account data.",
+            "example": {
+              "tags": {
+                "m.favourite": {
+                  "order": 0.1
+                }
+              }
+            },
+            "type": "object"
+          },
+          "type": {
+            "description": "The type of the account data.",
+            "example": "m.tag",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "content"
+        ],
+        "title": "SlidingSyncAccountData",
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "rooms": {
+      "additionalProperties": {
+        "description": "The account data of the room, as a list of entries. The server MUST\nNOT include more than one entry per `type`; an empty list is\nequivalent to an absent entry.",
+        "items": {
+          "description": "An account data entry, in the format of the entries of the `account_data`\nsections of [`/v3/sync`](/client-server-api/#get_matrixclientv3sync).",
+          "properties": {
+            "content": {
+              "description": "The content of the account data.",
+              "example": {
+                "tags": {
+                  "m.favourite": {
+                    "order": 0.1
+                  }
+                }
+              },
+              "type": "object"
+            },
+            "type": {
+              "description": "The type of the account data.",
+              "example": "m.tag",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "content"
+          ],
+          "title": "SlidingSyncAccountData",
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "description": "A map of room ID to that room's account data. Defaults to empty. An\nabsent entry is equivalent to an empty list. A room with nothing to send\nMAY be omitted.\n\nThis covers the rooms that are in scope for the extension. A room can be\nin scope without appearing in the top-level `rooms` section of the\nresponse.\n\nUnlike `/v3/sync`, room account data MUST be returned for an in-scope\nroom regardless of the user's membership in it: the user can set account\ndata for any room ID, including invites and knocks.\n\nFor an in-scope room:\n\n- When the room enters scope on the connection for the first time,\n  including in the response to a request without `pos`, the server MUST\n  send all of the room's account data.\n- When a room re-enters scope, the server MUST send at least the account\n  data of every `type` that changed while the room was out of scope. The\n  server MAY choose to send all account data for the room instead.\n- Otherwise, the server MUST send the room's account data of every `type`\n  that changed after the request's `pos`.\n\nWhen a room drops out of scope, the server sends no further updates for\nit until it re-enters scope. Clients SHOULD keep the account data they\nhold for it.\n\nThis includes room tags (`m.tag`) and fully read markers\n(`m.fully_read`), which are room account data; a change made through the\ntags or read markers endpoints is a change to that account data.",
+      "example": {
+        "!abcd:example.com": [
+          {
+            "content": {
+              "tags": {
+                "m.favourite": {
+                  "order": 0.1
+                }
+              }
+            },
+            "type": "m.tag"
+          }
+        ]
+      },
+      "type": "object"
+    }
+  },
+  "title": "SlidingSyncAccountDataExtensionResult",
+  "type": "object"
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/responses/200/content/application~1json/schema/properties/extensions/properties/account_data"
