@@ -1,0 +1,173 @@
+diff --git a/data/api/client-server/definitions/sliding_sync_presence_extension_config.yaml b/data/api/client-server/definitions/sliding_sync_presence_extension_config.yaml
+new file mode 100644
+index 0000000..2fa70fc
+--- /dev/null
++++ b/data/api/client-server/definitions/sliding_sync_presence_extension_config.yaml
+@@ -0,0 +1,23 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++title: SlidingSyncPresenceExtensionConfig
++allOf:
++  - $ref: sliding_sync_room_extension_config.yaml
++  - type: object
++    description: |-
++      Configuration of the `presence` extension, which delivers presence updates
++      for users joined to rooms in scope. The common per-room fields (`lists`
++      and `rooms`) select the rooms whose joined users are eligible for
++      inclusion in the response. The extension takes no other arguments beyond
++      the common extension fields.
+diff --git a/data/api/client-server/definitions/sliding_sync_presence_extension_result.yaml b/data/api/client-server/definitions/sliding_sync_presence_extension_result.yaml
+new file mode 100644
+index 0000000..2867cc9
+--- /dev/null
++++ b/data/api/client-server/definitions/sliding_sync_presence_extension_result.yaml
+@@ -0,0 +1,116 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++title: SlidingSyncPresenceExtensionResult
++type: object
++description: |-
++  Result of the `presence` extension.
++
++  If the extension is enabled, the server MUST include a `presence` section in
++  the `extensions` response field if it has presence updates to distribute,
++  and MAY omit the section when there are no updates.
++
++  The *visible user set* is the set of all users joined to the rooms that are
++  in scope for the extension and that the requesting user is joined to,
++  including the requesting user themselves. Only users in the visible user set
++  are included in the response, and the visible user set is only valid for the
++  current connection.
++
++  A presence *update* occurs when a visible user's state changes from the
++  client's last acknowledged response (acknowledged by sending `pos`), or when
++  a user enters the visible user set for the first time. The server returns
++  the full state, rather than only the changed fields, of each visible user
++  with a presence update that the client has not yet acknowledged; only the
++  latest update for a user at any given time is considered. When a user enters
++  the visible user set for the first time in a connection, the server sends
++  their current presence state.
++
++  The server MUST NOT include users that are not in the visible user set, and
++  MUST NOT send any further updates for a user removed from the visible user
++  set until they become a visible user again, nor send an update intended to
++  invalidate or clear their last state. Clients MUST NOT interpret a user's
++  absence from a response as the intention to clear their state, and MUST
++  treat any received presence updates as full new states, interpreting missing
++  fields according to their defaults rather than as a change from the
++  previously sent state.
++
++  The server MUST NOT send a presence state for a visible user that is
++  equivalent to their last state sent in a response acknowledged by the
++  client; if a client reuses the last given `pos` in multiple requests, the
++  server MUST retry the response with presence updates that have not yet been
++  acknowledged. While a connection is reset with `M_UNKNOWN_POS`, and when
++  the extension is enabled or disabled on a connection, the visible user set
++  is evaluated afresh. Disabling the extension removes all users from the
++  visible user set; a client that re-enables it MUST retain the information
++  acknowledged by sending `pos` so far, because it will not be retransmitted
++  on the same connection.
++
++  The server SHOULD transmit presence updates across sync calls in batches to
++  prevent unbounded responses, and SHOULD always use the latest update for a
++  visible user at the point where the user is included in a response.
++
++  A presence update does not count as an update for the purposes of
++  long-polling: the server MAY not return immediately when one exists.
++
++  Unlike `/v3/sync`, the presence states are not wrapped in an `m.presence`
++  ephemeral event, and `last_active_ago` is not included. Clients that wish to
++  render a last active indicator SHOULD query
++  [`GET /_matrix/client/v3/presence/{userId}/status`](/client-server-api/#get_matrixclientv3presenceuseridstatus).
++properties:
++  user_ids:
++    type: object
++    description: |-
++      A map of user ID to presence updates for that user. The user's presence
++      state is not wrapped in an `m.presence` ephemeral event.
++    additionalProperties:
++      type: object
++      title: PresenceUpdate
++      description: |-
++        The presence of a user. It carries the same fields as the content of an
++        `m.presence` event, except that `last_active_ago` is not included. Each
++        update replaces, rather than builds on, the user's presence state the
++        client previously had.
++      properties:
++        presence:
++          type: string
++          description: |-
++            The user's current presence state. Defaults to `offline` when it is
++            not specified, and the field SHOULD be omitted if it holds its
++            default value.
++
++            `online` and `unavailable` are deprecated in favour of `active`,
++            `idle` and `busy`.
++          enum:
++            - online
++            - offline
++            - unavailable
++            - active
++            - idle
++            - busy
++        status:
++          type: object
++          description: The user's status object.
++          properties:
++            msg:
++              type: string
++              description: |-
++                The status message for this user if one was set. Defaults to an
++                empty string, and the field SHOULD be omitted if it holds its
++                default value.
++      example:
++        presence: active
++    example:
++      "@alice:example.com":
++        presence: active
++        status:
++          msg: "Available"
+diff --git a/data/api/client-server/sync.yaml b/data/api/client-server/sync.yaml
+index b07ba9a..a734f2f 100644
+--- a/data/api/client-server/sync.yaml
++++ b/data/api/client-server/sync.yaml
+@@ -911,6 +911,8 @@ paths:
+                   additionalProperties:
+                     type: object
+                   properties:
++                    presence:
++                      $ref: definitions/sliding_sync_presence_extension_config.yaml
+                     typing:
+                       $ref: definitions/sliding_sync_typing_extension_config.yaml
+             examples:
+@@ -992,6 +994,8 @@ paths:
+                     additionalProperties:
+                       type: object
+                     properties:
++                      presence:
++                        $ref: definitions/sliding_sync_presence_extension_result.yaml
+                       typing:
+                         $ref: definitions/sliding_sync_typing_extension_result.yaml
+                 required:
