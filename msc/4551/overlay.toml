@@ -1,0 +1,226 @@
+msc = 4551
+base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
+patch_hash = "sha256:2553b98b7b9f1f6087523f61d861a7be9f96d099d6fa227def1acf30dec180ab"
+requires_hash = "sha256:67b6d64f6716fe897f8116ca70062887e39ae79515d05a081c3c442d319e37fb"
+
+[[change]]
+change = "schema-added"
+new_json = """
+{
+  "enabled": true,
+  "lists": [
+    "foo-list"
+  ],
+  "rooms": [
+    "!sub1:bar"
+  ]
+}"""
+
+[change.anchor]
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/requestBody/content/application~1json/examples/request/value/extensions/receipts"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "allOf": [
+    {
+      "allOf": [
+        {
+          "description": "Common configuration fields of a sliding sync extension.\n\nServers MUST ignore extensions with keys they do not recognise rather than\nrejecting the request. Servers MUST allow extensions to be toggled on and off\npartway through a connection, and MUST NOT reject the request, even if a\nre-enabled extension only sends newly changed data.",
+          "properties": {
+            "enabled": {
+              "description": "Whether the extension is enabled. Defaults to `false`. The server only\nprocesses the extension if this is `true`.",
+              "example": true,
+              "type": "boolean"
+            }
+          },
+          "title": "SlidingSyncExtensionConfig",
+          "type": "object"
+        },
+        {
+          "description": "Common configuration fields of an extension which applies on a per-room\nbasis.\n\nA room is in scope for the extension if either it is currently within the\nrange of one of the lists named in `lists` (i.e. after applying the list's\nfilters, the room's index in the filtered list is within the list's\nrange), or it is one of the room subscriptions named in `rooms`.\nList keys that are not in the request, and rooms that are either unknown\nor inaccessible to the user, are ignored.\n\nA room being in scope does not require the room to have an entry in the\n`rooms` section of the response, nor does it mean that the user is\ncurrently joined to the room.",
+          "properties": {
+            "lists": {
+              "description": "The lists, identified by their list key from the `lists` request\nfield, that the extension applies to. Defaults to all lists. An empty\narray matches nothing.",
+              "example": [
+                "rooms",
+                "dms"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "rooms": {
+              "description": "The room subscriptions, identified by room ID from the\n`room_subscriptions` request field, that the extension applies to.\nDefaults to all room subscriptions. An empty array matches nothing.",
+              "example": [
+                "!abcd:example.com"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        }
+      ],
+      "title": "SlidingSyncRoomExtensionConfig"
+    },
+    {
+      "description": "Configuration of the `receipts` extension, which delivers read receipts\nfor rooms in scope. It takes no arguments beyond the common extension\nfields.",
+      "type": "object"
+    }
+  ],
+  "title": "SlidingSyncReceiptsExtensionConfig"
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/requestBody/content/application~1json/schema/properties/extensions/properties/receipts"
+
+[[change]]
+change = "schema-added"
+new_json = """
+{
+  "rooms": {
+    "!sub1:bar": {
+      "$1435641916114394fHBLK:example.com": {
+        "m.read": {
+          "@alice:example.org": {
+            "thread_id": "main",
+            "ts": 1436451550453
+          }
+        },
+        "m.read.private": {
+          "@self:example.org": {
+            "ts": 1661384801651
+          }
+        }
+      }
+    }
+  }
+}"""
+
+[change.anchor]
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/responses/200/content/application~1json/examples/response/value/extensions/receipts"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "description": "Result of the `receipts` extension.\n\nIf the extension is enabled, the server MUST include a `receipts` section in\nthe `extensions` response field whenever it has receipts to send, and MAY\nomit the section when there are none. An absent section means that nothing\nhas changed.\n\nReceipts are deltas, as in `/v3/sync`. A receipt replaces the receipt the\nclient holds for the same user, receipt type and `thread_id` in that room, as\ndescribed under [Client behaviour](/client-server-api/#client-behaviour).\nReceipts the response does not mention are unchanged. A client applies a\nroom's receipts as it would the `content` of an `m.receipt` event from\n`/v3/sync`.\n\nUnlike `/v3/sync`, the per-room value is the bare `content` of an\n`m.receipt` event, without the `type` and `content` wrapper.\n\nOnly rooms that are in scope for the extension and that the user is\ncurrently joined to are included. A room the user has left, or been kicked\nor banned from, is out of scope for the extension even if a list or\nsubscription covers it. Servers MUST NOT send another user's\n`m.read.private` receipts; the user's own `m.read.private` receipts are\nsent. A room can be in scope without appearing in the top-level `rooms`\nsection of the response. When the user rejoins a room, the room is treated\nas entering scope for the first time.\n\nThe extension does not send a room's full receipts. When a room enters scope\non a connection for the first time (including on a request without `pos`,\nand when the user rejoins a room), the server MUST send the room's *initial\nreceipts*: the receipts, of every user, on the events in the room's\n`timeline` in this response, together with all of the user's own receipts in\nthe room, of every receipt type, threaded and unthreaded, whether or not the\nevents they refer to are in the timeline. Other users' receipts on events\noutside the timeline are not sent until they next change.\n\nFor an in-scope room, the server MUST otherwise send the receipts that\nchanged after the request's `pos`. When a room re-enters scope after having\ndropped out, it MUST send the receipts that changed after the `pos` of the\nfirst request on the connection in which the room was out of scope; a\nreceipt that changed more than once need only be sent once, with its current\nvalue. When a room's entry in the top-level `rooms` section has `initial` or\n`expanded_timeline` set to `true`, the server MUST also send the receipts, of\nevery user, on the events in the room's `timeline` in this response, in\naddition to the receipts sent under the other rules.\n\nA server that cannot or does not want to send every change made while a room\nwas out of scope MUST NOT send only a partial subset of the receipts. It\ninstead expires the connection by responding with `M_UNKNOWN_POS`.\n\nWhile the extension is disabled, no room is in scope for it. When the\nextension is enabled for the first time on a connection, every in-scope room\nenters scope for the first time and receives its initial receipts. When the\nextension is re-enabled after being disabled on the same connection, the\nserver MAY treat it as if all past receipts had already been delivered, so\nthat only receipts received after the extension was re-enabled need to be\nreturned; rooms that had not been in scope on the connection receive their\ninitial receipts. Clients SHOULD NOT disable the extension once enabled.\n\nEach connection receives changes relative to its own `pos`, and sending a\nreceipt on one connection does not affect what any other connection\nreceives. A client MAY enable the extension on more than one connection.\n\nA change to a receipt that the extension would send counts as an update for\nthe purposes of long-polling, and the server MUST return immediately even if\nthere is nothing else to send. A change the extension would not send does\nnot count.",
+  "properties": {
+    "rooms": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "description": "The receipts in a room, in the format of the `content` of an `m.receipt`\nevent: a map of event ID to receipt type to user ID to receipt.",
+        "example": {
+          "$1435641916114394fHBLK:example.com": {
+            "m.read": {
+              "@alice:example.com": {
+                "thread_id": "main",
+                "ts": 1436451550453
+              }
+            },
+            "m.read.private": {
+              "@self:example.com": {
+                "ts": 1661384801651
+              }
+            }
+          }
+        },
+        "patternProperties": {
+          "^\\$": {
+            "description": "The collection of receipts for this event ID.",
+            "properties": {
+              "m.read": {
+                "description": "The users who have sent `m.read` receipts for this event,\nkeyed by user ID.",
+                "patternProperties": {
+                  "^@": {
+                    "description": "The receipt sent by the user.",
+                    "properties": {
+                      "thread_id": {
+                        "description": "The [thread root](/client-server-api/#threading)'s\n[event ID](/appendices#event-ids) (or `main`) for which\nthread this receipt is intended to be under. If not\nspecified, the read receipt is *unthreaded* (default).",
+                        "type": "string"
+                      },
+                      "ts": {
+                        "description": "The timestamp the receipt was sent at.",
+                        "format": "int64",
+                        "type": "integer"
+                      }
+                    },
+                    "title": "Receipt",
+                    "type": "object",
+                    "x-pattern-format": "mx-user-id"
+                  }
+                },
+                "type": "object"
+              },
+              "m.read.private": {
+                "description": "The users who have sent `m.read.private` receipts for this event,\nkeyed by user ID. This should only ever contain the current\nuser's ID.",
+                "patternProperties": {
+                  "^@": {
+                    "description": "The receipt sent by the user.",
+                    "properties": {
+                      "thread_id": {
+                        "description": "The [thread root](/client-server-api/#threading)'s\n[event ID](/appendices#event-ids) (or `main`) for which\nthread this receipt is intended to be under. If not\nspecified, the read receipt is *unthreaded* (default).",
+                        "type": "string"
+                      },
+                      "ts": {
+                        "description": "The timestamp the receipt was sent at.",
+                        "format": "int64",
+                        "type": "integer"
+                      }
+                    },
+                    "title": "Receipt",
+                    "type": "object",
+                    "x-pattern-format": "mx-user-id"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "title": "Event Receipts",
+            "type": "object",
+            "x-pattern-format": "mx-event-id"
+          }
+        },
+        "title": "Receipts",
+        "type": "object"
+      },
+      "description": "A map of room ID to the receipts in that room, with the format of the\n`content` of an `m.receipt` event. Defaults to empty. A room with nothing\nto send MAY be omitted, and an empty value is equivalent to an absent\nentry.",
+      "example": {
+        "!abcd:example.com": {
+          "$1435641916114394fHBLK:example.com": {
+            "m.read": {
+              "@alice:example.com": {
+                "thread_id": "main",
+                "ts": 1436451550453
+              }
+            },
+            "m.read.private": {
+              "@self:example.com": {
+                "ts": 1661384801651
+              }
+            }
+          }
+        }
+      },
+      "type": "object"
+    }
+  },
+  "title": "SlidingSyncReceiptsExtensionResult",
+  "type": "object"
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/responses/200/content/application~1json/schema/properties/extensions/properties/receipts"

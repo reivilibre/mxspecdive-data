@@ -1,0 +1,248 @@
+diff --git a/data/api/client-server/definitions/sliding_sync_receipts_extension_config.yaml b/data/api/client-server/definitions/sliding_sync_receipts_extension_config.yaml
+new file mode 100644
+index 0000000..3084529
+--- /dev/null
++++ b/data/api/client-server/definitions/sliding_sync_receipts_extension_config.yaml
+@@ -0,0 +1,21 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++title: SlidingSyncReceiptsExtensionConfig
++allOf:
++  - $ref: sliding_sync_room_extension_config.yaml
++  - type: object
++    description: |-
++      Configuration of the `receipts` extension, which delivers read receipts
++      for rooms in scope. It takes no arguments beyond the common extension
++      fields.
+diff --git a/data/api/client-server/definitions/sliding_sync_receipts_extension_result.yaml b/data/api/client-server/definitions/sliding_sync_receipts_extension_result.yaml
+new file mode 100644
+index 0000000..3a25782
+--- /dev/null
++++ b/data/api/client-server/definitions/sliding_sync_receipts_extension_result.yaml
+@@ -0,0 +1,155 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++title: SlidingSyncReceiptsExtensionResult
++type: object
++description: |-
++  Result of the `receipts` extension.
++
++  If the extension is enabled, the server MUST include a `receipts` section in
++  the `extensions` response field whenever it has receipts to send, and MAY
++  omit the section when there are none. An absent section means that nothing
++  has changed.
++
++  Receipts are deltas, as in `/v3/sync`. A receipt replaces the receipt the
++  client holds for the same user, receipt type and `thread_id` in that room, as
++  described under [Client behaviour](/client-server-api/#client-behaviour).
++  Receipts the response does not mention are unchanged. A client applies a
++  room's receipts as it would the `content` of an `m.receipt` event from
++  `/v3/sync`.
++
++  Unlike `/v3/sync`, the per-room value is the bare `content` of an
++  `m.receipt` event, without the `type` and `content` wrapper.
++
++  Only rooms that are in scope for the extension and that the user is
++  currently joined to are included. A room the user has left, or been kicked
++  or banned from, is out of scope for the extension even if a list or
++  subscription covers it. Servers MUST NOT send another user's
++  `m.read.private` receipts; the user's own `m.read.private` receipts are
++  sent. A room can be in scope without appearing in the top-level `rooms`
++  section of the response. When the user rejoins a room, the room is treated
++  as entering scope for the first time.
++
++  The extension does not send a room's full receipts. When a room enters scope
++  on a connection for the first time (including on a request without `pos`,
++  and when the user rejoins a room), the server MUST send the room's *initial
++  receipts*: the receipts, of every user, on the events in the room's
++  `timeline` in this response, together with all of the user's own receipts in
++  the room, of every receipt type, threaded and unthreaded, whether or not the
++  events they refer to are in the timeline. Other users' receipts on events
++  outside the timeline are not sent until they next change.
++
++  For an in-scope room, the server MUST otherwise send the receipts that
++  changed after the request's `pos`. When a room re-enters scope after having
++  dropped out, it MUST send the receipts that changed after the `pos` of the
++  first request on the connection in which the room was out of scope; a
++  receipt that changed more than once need only be sent once, with its current
++  value. When a room's entry in the top-level `rooms` section has `initial` or
++  `expanded_timeline` set to `true`, the server MUST also send the receipts, of
++  every user, on the events in the room's `timeline` in this response, in
++  addition to the receipts sent under the other rules.
++
++  A server that cannot or does not want to send every change made while a room
++  was out of scope MUST NOT send only a partial subset of the receipts. It
++  instead expires the connection by responding with `M_UNKNOWN_POS`.
++
++  While the extension is disabled, no room is in scope for it. When the
++  extension is enabled for the first time on a connection, every in-scope room
++  enters scope for the first time and receives its initial receipts. When the
++  extension is re-enabled after being disabled on the same connection, the
++  server MAY treat it as if all past receipts had already been delivered, so
++  that only receipts received after the extension was re-enabled need to be
++  returned; rooms that had not been in scope on the connection receive their
++  initial receipts. Clients SHOULD NOT disable the extension once enabled.
++
++  Each connection receives changes relative to its own `pos`, and sending a
++  receipt on one connection does not affect what any other connection
++  receives. A client MAY enable the extension on more than one connection.
++
++  A change to a receipt that the extension would send counts as an update for
++  the purposes of long-polling, and the server MUST return immediately even if
++  there is nothing else to send. A change the extension would not send does
++  not count.
++properties:
++  rooms:
++    type: object
++    description: |-
++      A map of room ID to the receipts in that room, with the format of the
++      `content` of an `m.receipt` event. Defaults to empty. A room with nothing
++      to send MAY be omitted, and an empty value is equivalent to an absent
++      entry.
++    additionalProperties:
++      type: object
++      title: Receipts
++      description: |-
++        The receipts in a room, in the format of the `content` of an `m.receipt`
++        event: a map of event ID to receipt type to user ID to receipt.
++      patternProperties:
++        "^\\$":
++          type: object
++          x-pattern-format: "mx-event-id"
++          title: Event Receipts
++          description: The collection of receipts for this event ID.
++          properties:
++            "m.read":
++              type: object
++              description: |-
++                The users who have sent `m.read` receipts for this event,
++                keyed by user ID.
++              patternProperties:
++                "^@":
++                  &receiptUserMap
++                  type: object
++                  title: Receipt
++                  description: The receipt sent by the user.
++                  x-pattern-format: "mx-user-id"
++                  properties:
++                    ts:
++                      type: integer
++                      format: int64
++                      description: The timestamp the receipt was sent at.
++                    thread_id:
++                      type: string
++                      description: |-
++                        The [thread root](/client-server-api/#threading)'s
++                        [event ID](/appendices#event-ids) (or `main`) for which
++                        thread this receipt is intended to be under. If not
++                        specified, the read receipt is *unthreaded* (default).
++            "m.read.private":
++              type: object
++              description: |-
++                The users who have sent `m.read.private` receipts for this event,
++                keyed by user ID. This should only ever contain the current
++                user's ID.
++              patternProperties:
++                "^@": *receiptUserMap
++      additionalProperties: false
++      example:
++        "$1435641916114394fHBLK:example.com":
++          "m.read":
++            "@alice:example.com":
++              ts: 1436451550453
++              thread_id: main
++          "m.read.private":
++            "@self:example.com":
++              ts: 1661384801651
++    example:
++      "!abcd:example.com":
++        "$1435641916114394fHBLK:example.com":
++          "m.read":
++            "@alice:example.com":
++              ts: 1436451550453
++              thread_id: main
++          "m.read.private":
++            "@self:example.com":
++              ts: 1661384801651
+diff --git a/data/api/client-server/sync.yaml b/data/api/client-server/sync.yaml
+index 937588c..07d3aa2 100644
+--- a/data/api/client-server/sync.yaml
++++ b/data/api/client-server/sync.yaml
+@@ -889,6 +889,8 @@ paths:
+                   properties:
+                     typing:
+                       $ref: definitions/sliding_sync_typing_extension_config.yaml
++                    receipts:
++                      $ref: definitions/sliding_sync_receipts_extension_config.yaml
+             examples:
+               request:
+                 value: {
+@@ -919,6 +921,11 @@ paths:
+                       "enabled": true,
+                       "lists": ["foo-list"],
+                       "rooms": ["!sub1:bar"]
++                    },
++                    "receipts": {
++                      "enabled": true,
++                      "lists": ["foo-list"],
++                      "rooms": ["!sub1:bar"]
+                     }
+                   }
+                 }
+@@ -970,6 +977,8 @@ paths:
+                     properties:
+                       typing:
+                         $ref: definitions/sliding_sync_typing_extension_result.yaml
++                      receipts:
++                        $ref: definitions/sliding_sync_receipts_extension_result.yaml
+                 required:
+                   - pos
+               examples:
+@@ -1023,6 +1032,25 @@ paths:
+                             "user_ids": ["@alice:example.org", "@bob:example.org"]
+                           }
+                         }
++                      },
++                      "receipts": {
++                        "rooms": {
++                          "!sub1:bar": {
++                            "$1435641916114394fHBLK:example.com": {
++                              "m.read": {
++                                "@alice:example.org": {
++                                  "ts": 1436451550453,
++                                  "thread_id": "main"
++                                }
++                              },
++                              "m.read.private": {
++                                "@self:example.org": {
++                                  "ts": 1661384801651
++                                }
++                              }
++                            }
++                          }
++                        }
+                       }
+                     }
+                   }
