@@ -1,0 +1,192 @@
+[provenance]
+profile = "spec-ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2027-01-02T10:53:05Z"
+
+[provenance.inputs]
+area_text = "sha256:8816977c27472c7dd6082b6e94554d158cf36346dff3a9ef57a5ce51d68ce288"
+model = "deepseek-v4.1-flash"
+prompt = "sha256:91edb81926c53f1aa81a2bb81c6676d5457cea4ca00d1b8cb586d39aac8f2f10"
+schemas = "sha256:bc55c3c569cb8149be4ff3417a317ab9a79cc0e5693fe7bdc8870aa6648d1386"
+
+[[ambiguity]]
+id = "register-appservice-register-shape"
+title = "The application-service registration example and the M_APPSERVICE_LOGIN_UNSUPPORTED rule disagree on request shape and scope"
+category = "contradiction"
+severity = "medium"
+description = "The application-service API documents creating users through /register by putting `m.login.application_service` at the top level of the request body ('type': 'm.login.application_service', 'username': '_irc_example'), while the /register schema and the 400 description say the application service 'used the `m.login.application_service` type' and callers must set inhibit_login to true. The register request body has no top-level `type` property, so the documented shape is invalid against the endpoint's schema. It is also unclear whether the M_APPSERVICE_LOGIN_UNSUPPORTED rule is conditioned on the homeserver not supporting the legacy authentication API only, or applies to any server when the auth type is presented without inhibit_login, and whether it is triggered by the auth dict (auth.type) or by an Authorization header. Implementations differ over whether they accept the example body and whether an appservice that forgets inhibit_login on a legacy-capable server gets 400 or 200."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "register"
+pointer = "/responses/400/description"
+
+[[ambiguity]]
+id = "register-available-boolean-unused"
+title = "GET /register/available has no way to return an 200 with available=false and no schema requirement for the flag"
+category = "missing-schema"
+severity = "low"
+description = "The 200 response schema for GET /register/available has a boolean `available` that 'should always be true when the server replies with 200 OK', but no `required` list and no schema constraint tying the body to 200. Servers that need to report an error (e.g. an invalid username) must use 400, but the endpoint's 400 description says only that the codes 'may include' the three listed. There is no guidance on a 404/405 for homeservers that do not implement it, no upper bound for the username query parameter and no definition of whether the server's own username policy (underscores, reserved words) is applied identically here and at registration."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "checkUsernameAvailability"
+pointer = "/responses/200/content/application~1json/schema/properties/available"
+
+[[ambiguity]]
+id = "register-device-id-known-and-cross-signing"
+title = "register device_id 'known' semantics and its collision with cross-signing key IDs are undefined"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The device_id parameter says 'if this does not correspond to a known client device, a new device will be created' and 'the server will auto-generate a device_id if this is not specified'. It does not say for which user the device is known, whether reusing an existing device_id of the same user invalidates the access token attached to it (the relationship section says the server 'will' invalidate it), or what happens if the device_id belongs to another user on the same server. The cross-signing module separately says servers must not allow devices to have the same IDs as cross-signing keys, which is a constraint on server-generated IDs and on client-chosen IDs, but nothing in this endpoint says a registration request with such a device_id is rejected or renamed. Clients cannot tell whether a chosen device_id was accepted verbatim or replaced, and servers have to guess whether M_INVALID_PARAM, 400 or a silent regeneration is expected."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "register"
+pointer = "/requestBody/content/application~1json/schema/properties/device_id"
+
+[[ambiguity]]
+id = "register-error-precedence"
+title = "Error precedence between the 400 registration errors and the UIA 401 is not fully ordered"
+category = "unclear-wording"
+severity = "low"
+description = "The 400 description says homeservers MUST perform the relevant checks (M_USER_IN_USE, M_INVALID_USERNAME, M_EXCLUSIVE) and return those codes before performing User-Interactive Authentication, but also says they may return them after authentication if the user ID was registered meanwhile, and that M_APPSERVICE_LOGIN_UNSUPPORTED is returned when a 'm.login.application_service type' is used. It does not order the checks against each other (a username that is both invalid and exclusively claimed), against a disabled-registration 403, or against a 429. Nor does it fix whether an application-service registration that presents the appservice token but a username outside its namespace receives M_EXCLUSIVE (400) or a UIA 401 challenge, leaving the order in which servers detect these error conditions implementation-defined."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "register"
+pointer = "/responses/400/description"
+
+[[ambiguity]]
+id = "register-guest-parameter-allowlist"
+title = "The request body schema contradicts the rule that guest registration ignores every parameter except initial_device_display_name"
+category = "contradiction"
+severity = "medium"
+description = "The register description says that when registering a guest account, all parameters in the request body except initial_device_display_name MUST be ignored and the server MUST pick a device_id regardless of input. The schema for the same endpoint lists password, username, device_id and inhibit_login as ordinary optional parameters without saying they are ignored for guest registrations, and a schema-driven server or client will implement or send them; and the guest access module mentions a guest_access_token parameter for registering which appears nowhere in the schema. Servers also have to decide whether a guest attempt whose body carries username or device_id is rejected (additionalProperties? 400 M_INVALID_PARAM?) or silently ignored, and what a guest upgrade is meant to do."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "register"
+pointer = "/description"
+
+[[ambiguity]]
+id = "register-inhibit-login-refresh-token"
+title = "Whether a refresh_token is issued when inhibit_login is set is not stated"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The response description marks refresh_token, expires_in_ms and access_token as 'Omitted if the inhibit_login option is true' / 'Required if the inhibit_login option is false', but the request's refresh_token field (x-addedInMatrixVersion 1.3) is only 'If true, the client supports refresh tokens'. The endpoint prose says only that an access_token and device_id 'should not be returned' with inhibit_login. It is not stated whether the server may still issue a refresh_token in that case (and what device it would be bound to, given device_id is also omitted), whether the server must ignore the refresh_token flag when inhibit_login is true, or whether an omitted expires_in_ms means 'does not expire' or 'meaningless because there is no token'. Clients therefore cannot decide whether they hold a refreshable session after an inhibit_login registration, and a server returning refresh_token without access_token would make the response schema's own 'Required if inhibit_login is false' constraints contradictory."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "register"
+pointer = "/requestBody/content/application~1json/schema/properties/refresh_token"
+
+[[ambiguity]]
+id = "register-no-username-limit"
+title = "No maximum length or character set for the register username and password"
+category = "missing-limit"
+severity = "low"
+description = "The username and password fields of POST /register are plain strings with no maximum length, no minimum length and no character-set rules. The endpoint's 400 description does not mention a size error, and the endpoint has no 413 entry, so a server rejecting an over-long username or password has to invent a status and error. This matters for clients because they cannot validate what a server will accept, and clients cannot bound the size of localpart they ask the server to map; for servers because the mapping in the appendices can expand a 255-byte input into a much longer localpart and the final user_id must still be <= 255 bytes. Password strength is handled elsewhere via M_WEAK_PASSWORD, but nothing says whether the M_INVALID_USERNAME check is limited to grammar compliance or also to the server's own unbounded policy."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "register"
+pointer = "/requestBody/content/application~1json/schema/properties/password"
+
+[[ambiguity]]
+id = "register-oauth-aware-sso-contradiction"
+title = "OAuth-aware clients are forbidden to register via /register when the server offers the preferred SSO flow"
+category = "contradiction"
+severity = "medium"
+description = "The added 1.18 warning on POST /register says OAuth 2.0 aware clients MUST NOT use this endpoint when the server offers m.login.sso with oauth_aware_preferred set to true, and must instead use GET /login/sso/redirect with action=register. The same SSO parameter is documented only on GET /login/sso/redirect and GET /login/sso/redirect/{idpId}; the concrete redirect response and result are a page or 302, not the register response, and nothing says what a client does to establish a device_id, or whether a homeserver can advertise oauth_aware_preferred without /login/sso/redirect action=register capability. An OAuth-aware client has no fallback instruction when it nonetheless reaches POST /register (e.g. the server did not list the flow in its /login flows but is OAuth 2.0), so it cannot decide whether to stop, show an error, or proceed; and a server's 403 refusing such a client has no error code that identifies the condition."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "register"
+pointer = "/description"
+
+[[ambiguity]]
+id = "register-result-user-id-not-matching-requested-username"
+title = "Registration and username availability must agree on the localpart mapping, but never say so"
+category = "undefined-behaviour"
+severity = "medium"
+description = "GET /register/available advertises a username as available ('the username requested is available for use') and POST /register may then return a completely different user_id, because the register endpoint is allowed to map the supplied username in any logical way. A client that checked availability of 'my_cool_localpart' and were told it was free has no guarantee that the account it creates will be @my_cool_localpart, nor that the same server will keep that mapping stable. The availability endpoint's 400 description also leaves open which error is returned first when a username is both invalid and taken, and whether checking availability applies the same mapping (and so the same M_USER_IN_USE result) as registration. Implementers can choose incompatible, even per-login-session, mappings without violating either endpoint, and there is no error or field that lets a client detect that the requested localpart was altered."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "register"
+pointer = "/description"
+
+[[ambiguity]]
+id = "register-username-validation-wave"
+title = "Registration allows mapping or rejecting invalid usernames without defining the mapping or the case rules"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The register description says the server MUST either map the provided username onto a user_id 'in a logical manner' or reject any username which does not comply with the grammar of Matrix user IDs with M_INVALID_USERNAME, and that clients MUST NOT assume the localpart matches the username. 'In a logical manner' is not defined, so two servers will disagree about whether the same username is accepted, and about which usernames are unavailable: whether upper case is downcased (and therefore conflicts with the lower-case form), whether spaces are mapped or rejected, what happens to a username that is the empty string (the schema has no non-empty constraint), and whether the server strips a leading @ or :domain before applying the grammar. Third parties who need to discover a user's actual MXID cannot know what mapping a server used, so registration-by-username becomes unreliable across implementations, as does implementation of the M_USER_IN_USE check that depends on the chosen colon."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "register"
+pointer = "/description"
+
+[[ambiguity]]
+id = "request-token-email-validation-errors-missing"
+title = "The email validation request endpoints do not name the errors a homeserver must return for a malformed address or unsupported medium"
+category = "missing-error"
+severity = "medium"
+description = "The email and MSISDN requestToken endpoints describe a homeserver that itself sends the validation message. The 400 description of the registration email and phone endpoints lists only M_THREEPID_IN_USE and M_SERVER_NOT_TRUSTED (plus the 403 M_THREEPID_DENIED). They do not say what is returned for a malformed email address (the identity service's equivalent says M_INVALID_EMAIL), an unparseable phone_number or country, an unsupported medium (M_THREEPID_MEDIUM_NOT_SUPPORTED), or when the server accepts the email but cannot send messages (M_EMAIL_SEND_ERROR class). Because the endpoint description also says the 200 response is returned when the server sends an 'email informing the user of an error', a server can report send failure in either the 200 body or a 400, and properties keyed on the result will interpret them differently. The MSISDN endpoint's example for an address-now-in-use response reuses the email wording ('The specified address is already in use')."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "requestTokenToRegisterEmail"
+pointer = "/responses/400/description"
+
+[[ambiguity]]
+id = "request-token-notify-vs-error"
+title = "200 is described as success even when the token was not sent"
+category = "contradiction"
+severity = "medium"
+description = "The email requestToken endpoint's 200 description says 'An email has been sent to the specified address. Note that this may be an email containing the validation token or it may be informing the user of an error.' Yet when the homeserver has email ability and the address is already registered, the 400 description recommends *instead* sending an email with password-reset instructions, which is the 200 path. And when send_attempt is not greater than the most recent value, the send_attempt prose says the server 'should respond with success but not resend the email'. In the first case the client has no way to tell whether a token was sent for validation or an error email was sent and validation is impossible; in the second the client gets a new or repeated sid but no new code. The MSISDN descriptions repeat the same pattern."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "requestTokenToRegisterEmail"
+pointer = "/responses/200/description"
+
+[[ambiguity]]
+id = "request-token-send-size-attempt-scoping"
+title = "send_attempt monotonicity and scope are left as SHOULD"
+category = "unclear-wording"
+severity = "low"
+description = "The send_attempt semantics use 'the server will only send ... if the number is greater than the most recent one it has seen, scoped to that email + client_secret pair' but the surrounding rules are SHOULD, not MUST: the server 'should respond with success but not resend the email'. Nothing says what happens on a lower or equal send_attempt (a 200 with the same sid? a new sid? a 400?), whether the scope is per homeserver session or global, or whether the record of the most recent attempt survives server restarts, so retries can either resend one-time-code messages or silently stop sending them. No bound is placed on client_secret, send_attempt or the pair's retention, and the MSISDN prose lacks the 'respond with success but not resend' sentence that the email prose carries."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "requestTokenToRegisterEmail"
+pointer = "/requestBody/content/application~1json/schema/allOf/0/properties/send_attempt"
+
+[[ambiguity]]
+id = "request-token-submit-url-validation-flow"
+title = "What a client is expected to do with submit_url is under-defined"
+category = "unclear-wording"
+severity = "medium"
+description = "When submit_url is returned, the client 'must submit the validation token' to it, with request and response parameters identical to the identity service's POST /validate/email/submitToken (or /msisdn/submitToken). But the requestToken request did not take a token, so the client has no token until the user reads their email/SMS, and the response schema to submit_url is not described on these endpoints (for example whether it is the same `success` boolean object, or whether a 3xx redirect to next_link occurs). If the field is absent the client 'can assume verification will happen without the client's involvement provided the homeserver advertises a sufficiently recent version ... (ie: r0.5.0)'; that condition uses a version that no longer exists in /versions, and the sentence does not say whether the client must then poll, call one of the UIA auth types, or simply retry /register. The MSISDN and email endpoint descriptions both say the homeserver 'must send this token to the user', but say nothing about what token a server-side flow will accept for m.login.email.identity or m.login.msisdn UIA stages."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "requestTokenToRegisterMSISDN"
+pointer = "/responses/200/content/application~1json/schema/properties/submit_url"
