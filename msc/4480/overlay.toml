@@ -1,0 +1,324 @@
+msc = 4480
+base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
+patch_hash = "sha256:eed6ad1019a3e288adc4c1c81238374b436a938d938626c1b44f7fb188f03676"
+requires_hash = "sha256:67b6d64f6716fe897f8116ca70062887e39ae79515d05a081c3c442d319e37fb"
+
+[[change]]
+change = "schema-added"
+new_json = """
+{
+  "enabled": true,
+  "limit": 100,
+  "lists": [
+    "foo-list"
+  ],
+  "rooms": [
+    "!sub1:bar"
+  ]
+}"""
+
+[change.anchor]
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/requestBody/content/application~1json/examples/request/value/extensions/sticky_events"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "allOf": [
+    {
+      "allOf": [
+        {
+          "description": "Common configuration fields of a sliding sync extension.\n\nServers MUST ignore extensions with keys they do not recognise rather than\nrejecting the request. Servers MUST allow extensions to be toggled on and off\npartway through a connection, and MUST NOT reject the request, even if a\nre-enabled extension only sends newly changed data.",
+          "properties": {
+            "enabled": {
+              "description": "Whether the extension is enabled. Defaults to `false`. The server only\nprocesses the extension if this is `true`.",
+              "example": true,
+              "type": "boolean"
+            }
+          },
+          "title": "SlidingSyncExtensionConfig",
+          "type": "object"
+        },
+        {
+          "description": "Common configuration fields of an extension which applies on a per-room\nbasis.\n\nA room is in scope for the extension if either it is currently within the\nrange of one of the lists named in `lists` (i.e. after applying the list's\nfilters, the room's index in the filtered list is within the list's\nrange), or it is one of the room subscriptions named in `rooms`.\nList keys that are not in the request, and rooms that are either unknown\nor inaccessible to the user, are ignored.\n\nA room being in scope does not require the room to have an entry in the\n`rooms` section of the response, nor does it mean that the user is\ncurrently joined to the room.",
+          "properties": {
+            "lists": {
+              "description": "The lists, identified by their list key from the `lists` request\nfield, that the extension applies to. Defaults to all lists. An empty\narray matches nothing.",
+              "example": [
+                "rooms",
+                "dms"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "rooms": {
+              "description": "The room subscriptions, identified by room ID from the\n`room_subscriptions` request field, that the extension applies to.\nDefaults to all room subscriptions. An empty array matches nothing.",
+              "example": [
+                "!abcd:example.com"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        }
+      ],
+      "title": "SlidingSyncRoomExtensionConfig"
+    },
+    {
+      "description": "Configuration of the `sticky_events` extension, which delivers\n[sticky events](/client-server-api/#sticky-events) for rooms in scope.",
+      "properties": {
+        "limit": {
+          "default": 100,
+          "description": "The maximum number of sticky events to return per room in each\nresponse (like `timeline_limit`). Defaults to 100. The server MAY\noverride this to a lower number.",
+          "example": 100,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  ],
+  "title": "SlidingSyncStickyEventsExtensionConfig"
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/requestBody/content/application~1json/schema/properties/extensions/properties/sticky_events"
+
+[[change]]
+change = "schema-added"
+new_json = """
+{
+  "rooms": {
+    "!sub1:bar": {
+      "events": [
+        {
+          "content": {},
+          "event_id": "$143273582443PhrSn:example.org",
+          "origin_server_ts": 1757920344000,
+          "sender": "@alice:example.com",
+          "sticky": {
+            "duration_ms": 300000
+          },
+          "type": "org.example.event",
+          "unsigned": {
+            "age": 341830,
+            "sticky_duration_remaining_ms": 258170
+          }
+        }
+      ]
+    }
+  }
+}"""
+
+[change.anchor]
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/responses/200/content/application~1json/examples/response/value/extensions/sticky_events"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "description": "Result of the `sticky_events` extension.\n\nIf the extension is enabled, the server MUST include a `sticky_events`\nsection in the `extensions` response field whenever it has sticky events to\nsend, and MAY omit the section when there are none.\n\nSticky events across all rooms in scope for the extension are included. A\nroom can be in scope without appearing in the top-level `rooms` section of\nthe response. As with `/sync`, servers MUST only send sticky events for rooms\nthe user is joined to: rooms the user was kicked or banned from can be in\nscope, but MUST NOT have sticky events sent.\n\nAs with `/sync`, if a sticky event appears in the `timeline` section of the\nresponse for a room, it MUST NOT be included in this extension response.\nWhether a sticky event is delivered in the `timeline` section or in this\nextension, it MUST include `unsigned.sticky_duration_remaining_ms`, which\nclients MUST use as the authoritative sticky duration.\n\nNo filter equivalent is provided for sticky events, for example to filter\nthem by event type.\n\nSticky events are paginated like to-device messages, but without an\nadditional per-extension pagination token. When a room has more undelivered\nsticky events than `limit`, the server returns the oldest `limit` of them and\nthe rest follow in subsequent responses. Pagination is tracked implicitly\nusing the request/response-wide `pos` token: a request that repeats a `pos`\nreturns the same sticky events again. Clients MUST be prepared to receive a\nsticky event more than once.\n\nWhenever a room enters scope on a connection, the server MUST send all\nunexpired sticky events for that room. This applies on an initial sync (no\n`pos`), when the room first comes into scope on the connection, and when it\nre-enters scope after having dropped out; in the latter case the server MAY\ninstead send only the unexpired sticky events sent while the room was out of\nscope. On an incremental sync, an in-scope room is included if sticky events\nwere sent in it since the previous request's `pos`. When a room drops out of\nscope, the server stops sending sticky events for it; clients keep the sticky\nevents they have, which expire as per their sticky duration.\n\nAs with `/sync`, servers MUST treat sticky events the same as timeline events\nfor the purposes of calculating which lazy-loaded membership events to\ninclude in the sync response. When a room's combined `required_state` has\n`lazy_members` set, the senders of sticky events returned for that room count\nas senders of `timeline` events for the purposes of lazy-loaded memberships. Their membership events are\nreturned in the room's `required_state`, so the room appears in the `rooms`\nsection of the response even if it has no other updates.\n\nAs with timeline events, sticky events sent by ignored users MUST NOT be\ndelivered to clients.\n\nWhen a user joins a room, the server MUST include all unexpired sticky events\nfor that room in their subsequent sync responses. The server MAY spread them\nacross multiple sync responses or exceed the `limit` specified in the request\nextension for this case.\n\nEnabling the extension partway through a connection, whether for the first\ntime or after disabling it, counts as every room in scope entering scope. The\nserver therefore sends all of their unexpired sticky events, or only those\nsent while the extension was disabled. While the extension is disabled, no\nroom is in scope for it. A new connection, including one started after\n`M_UNKNOWN_POS`, likewise brings every room in scope into scope; clients need\nnot discard previously received sticky events, as any that are still\nunexpired are delivered again.\n\nA sticky event sent in an in-scope room counts as an update for the purposes\nof long-polling: it causes a waiting sync request to return, even if there is\nnothing else to send. The same applies while the server has undelivered\nsticky events to send, so that clients drain them without waiting out long\npolls. Sticky events in rooms out of scope and the expiry of sticky events do\nnot count as updates.",
+  "example": {
+    "rooms": {
+      "!726s6s6q:example.com": {
+        "events": [
+          {
+            "content": {},
+            "event_id": "$143273582443QsuJk:example.org",
+            "origin_server_ts": 1757920344000,
+            "sender": "@bob:example.com",
+            "sticky": {
+              "duration_ms": 300000
+            },
+            "type": "org.example.event",
+            "unsigned": {
+              "age": 341830,
+              "sticky_duration_remaining_ms": 258170
+            }
+          }
+        ]
+      }
+    }
+  },
+  "properties": {
+    "rooms": {
+      "additionalProperties": {
+        "description": "The sticky events to send for a single room.",
+        "properties": {
+          "events": {
+            "description": "The unexpired sticky events to send for the room. Each event MUST\ninclude `unsigned.sticky_duration_remaining_ms`.",
+            "items": {
+              "description": "The format used for events when they are returned from\nAPI endpoints such as `/sync`, where the `room_id` is implied elsewhere\nin the response.",
+              "properties": {
+                "content": {
+                  "description": "The body of this event, as created by the client which sent it.",
+                  "example": {
+                    "membership": "join"
+                  },
+                  "type": "object"
+                },
+                "event_id": {
+                  "description": "The globally unique identifier for this event.",
+                  "example": "$26RqwJMLw-yds1GAH_QxjHRC1Da9oasK0e5VLnck_45",
+                  "format": "mx-event-id",
+                  "pattern": "^\\$",
+                  "type": "string"
+                },
+                "origin_server_ts": {
+                  "description": "Timestamp (in milliseconds since the unix epoch) on originating homeserver\nwhen this event was sent.",
+                  "example": 1632489532305,
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "sender": {
+                  "description": "Contains the fully-qualified ID of the user who sent this event.",
+                  "example": "@example:example.org",
+                  "format": "mx-user-id",
+                  "pattern": "^@",
+                  "type": "string"
+                },
+                "state_key": {
+                  "description": "Present if, and only if, this event is a *state* event. The key making\nthis piece of state unique in the room. Note that it is often an empty\nstring.\n\nState keys starting with an `@` are reserved for referencing user IDs, such\nas room members. With the exception of a few events, state events set with a\ngiven user's ID as the state key MUST only be set by that user.",
+                  "example": "@user:example.org",
+                  "type": "string"
+                },
+                "sticky": {
+                  "description": "Extra information to mark the event as a [sticky event](/client-server-api/#sticky-events).\n\nSHOULD NOT be present unless the event was sent as a [sticky event](/client-server-api/#sticky-events).",
+                  "properties": {
+                    "duration_ms": {
+                      "description": "If this property is present and the value is positive, the event was sent as\na [sticky event](/client-server-api/#sticky-events). The value is the total\nsticky duration in milliseconds requested by the sender.\n\nNote that this property is present even if the event's stickiness has already\nexpired. Whether the event is still sticky, and for how long, is indicated\nby `sticky_duration_remaining_ms` in `unsigned`.",
+                      "example": 600000,
+                      "format": "int64",
+                      "type": "integer"
+                    }
+                  },
+                  "title": "StickyData",
+                  "type": "object",
+                  "x-addedInMatrixVersion": "1.20"
+                },
+                "type": {
+                  "description": "The type of the event.",
+                  "example": "m.room.member",
+                  "type": "string"
+                },
+                "unsigned": {
+                  "description": "Contains optional extra information about the event.",
+                  "properties": {
+                    "age": {
+                      "description": "The time in milliseconds that has elapsed since the event was sent. This field is generated by the local homeserver, and may be incorrect if the local time on at least one of the two servers is out of sync, which can cause the age to either be negative or greater than it actually is.",
+                      "example": 1567437,
+                      "format": "int64",
+                      "type": "integer"
+                    },
+                    "delay_id": {
+                      "description": "If the event resulted from sending a [delayed event](/client-server-api/#delayed-events)\nand the client being given the event is authenticated as the event's sender,\nthe identifier of the associated delayed event. Otherwise, absent.\n",
+                      "type": "string",
+                      "x-addedInMatrixVersion": "1.20"
+                    },
+                    "membership": {
+                      "description": "The room membership of the user making the request, at the time of the event.\n\nThis property is the value of the `membership` property of the\nrequesting user's [`m.room.member`](/client-server-api#mroommember)\nstate at the point of the event, including any changes caused by the\nevent. If the user had yet to join the room at the time of the event\n(i.e, they have no `m.room.member` state), this property is set to\n`leave`.\n\nHomeservers SHOULD populate this property\nwherever practical, but they MAY omit it if necessary (for example,\nif calculating the value is expensive, servers might choose to only\nimplement it in encrypted rooms). The property is *not* normally populated\nin events pushed to application services via the application service transaction API\n(where there is no clear definition of \"requesting user\").\n",
+                      "example": "join",
+                      "type": "string",
+                      "x-addedInMatrixVersion": "1.11"
+                    },
+                    "prev_content": {
+                      "description": "The `content` of the previous state event that was replaced by this event.\nThis field is generated by the local homeserver, and is only returned if\nthe event is a state event, and the client has permission to see the\nprevious event.\n",
+                      "title": "EventContent",
+                      "type": "object",
+                      "x-changedInMatrixVersion": {
+                        "1.2": "Previously, this field was specified at the top level of returned\nevents rather than in `unsigned` (with the exception of the [`GET\n.../notifications`](/client-server-api/#get_matrixclientv3notifications)\nendpoint), though in practice no known server implementations honoured\nthis.\n"
+                      }
+                    },
+                    "prev_sender": {
+                      "description": "The user ID of the sender of the previous state event that was replaced\nby this event. This field is generated by the local homeserver, and is\nonly returned if the event is a state event.\nUnlike `prev_content`, this field is included regardless of history visibility.\n",
+                      "format": "mx-user-id",
+                      "pattern": "^@",
+                      "type": "string",
+                      "x-addedInMatrixVersion": "1.20"
+                    },
+                    "redacted_because": {
+                      "description": "The event that redacted this event, if any.",
+                      "example": {
+                        "content": {
+                          "reason": "spam"
+                        },
+                        "event_id": "$Nhl3rsgHMjk-DjMJANawr9HHAhLg4GcoTYrSiYYGqEE",
+                        "origin_server_ts": 1632491098485,
+                        "redacts": "$26RqwJMLw-yds1GAH_QxjHRC1Da9oasK0e5VLnck_45",
+                        "sender": "@moderator:example.org",
+                        "type": "m.room.redaction",
+                        "unsigned": {
+                          "age": 1257,
+                          "membership": "leave"
+                        }
+                      },
+                      "title": "ClientEventWithoutRoomID",
+                      "type": "object"
+                    },
+                    "replaces_state": {
+                      "description": "The event ID of the state event replaced by this event. This field is generated\nby the local homeserver, and is only returned if the event is a state event.\nUnlike `prev_content`, this field is included regardless of history visibility.\n",
+                      "format": "mx-event-id",
+                      "pattern": "^\\$",
+                      "type": "string",
+                      "x-addedInMatrixVersion": "1.19"
+                    },
+                    "sticky_duration_remaining_ms": {
+                      "description": "If the event is an unexpired [sticky event](/client-server-api/#sticky-events),\nthe number of milliseconds remaining until the stickiness expires. Otherwise,\nabsent. This field is generated by the local homeserver.\n\nIf set, the value MUST be positive and at most 3600000 (1 hour).\n",
+                      "example": 258113,
+                      "format": "int64",
+                      "maximum": 3600000,
+                      "minimum": 1,
+                      "type": "integer",
+                      "x-addedInMatrixVersion": "1.20"
+                    },
+                    "transaction_id": {
+                      "description": "The client-supplied [transaction ID](/client-server-api/#transaction-identifiers), for example, provided via\n`PUT /_matrix/client/v3/rooms/{roomId}/send/{eventType}/{txnId}`,\nif the client being given the event is the same one which sent it.\n\nSHOULD be absent when the event resulted from sending a [delayed event](/client-server-api/#delayed-events).\n",
+                      "type": "string",
+                      "x-changedInMatrixVersion": {
+                        "1.20": "Events resulting from delayed events should not include this property.\n"
+                      }
+                    }
+                  },
+                  "title": "UnsignedData",
+                  "type": "object"
+                }
+              },
+              "required": [
+                "event_id",
+                "type",
+                "sender",
+                "origin_server_ts",
+                "content"
+              ],
+              "title": "ClientEventWithoutRoomID",
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "title": "StickyEventsRoomResult",
+        "type": "object"
+      },
+      "description": "A map of room ID to the sticky events to send for that room.",
+      "type": "object"
+    }
+  },
+  "title": "SlidingSyncStickyEventsExtensionResult",
+  "type": "object"
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/responses/200/content/application~1json/schema/properties/extensions/properties/sticky_events"
