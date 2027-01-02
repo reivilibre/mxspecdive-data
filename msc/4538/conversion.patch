@@ -1,0 +1,241 @@
+diff --git a/data/api/client-server/definitions/sliding_sync_to_device_extension_config.yaml b/data/api/client-server/definitions/sliding_sync_to_device_extension_config.yaml
+new file mode 100644
+index 0000000..40fb462
+--- /dev/null
++++ b/data/api/client-server/definitions/sliding_sync_to_device_extension_config.yaml
+@@ -0,0 +1,57 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++title: SlidingSyncToDeviceExtensionConfig
++allOf:
++  - $ref: sliding_sync_extension_config.yaml
++  - type: object
++    description: |-
++      Configuration of the `to_device` extension, which delivers to-device
++      messages for the requesting device.
++
++      The extension is not a per-room extension: the common per-room fields
++      (`lists` and `rooms`) do not apply.
++
++      Acknowledgement is tracked by the extension's own token (`since` and
++      `next_batch`), not by the `pos` of the connection.
++    properties:
++      limit:
++        type: integer
++        minimum: 1
++        description: |-
++          The maximum number of messages to return in one response. Must be a
++          positive integer; any value less than or equal to 0 is rejected with a
++          400 response and an error code of `M_BAD_JSON`.
++
++          Server-side caps are allowed: the server may return fewer messages
++          than `limit`, although servers SHOULD support at least 100.
++        default: 100
++        example: 100
++      since:
++        type: string
++        description: |-
++          The `next_batch` from the last response of this extension that the
++          client processed, on any connection. Omitted until the client has
++          received one.
++
++          A `next_batch` MUST only be used by the device it was issued to, and
++          a `since` that the server could not have issued for this extension is
++          rejected with a 400 response and an error code of `M_INVALID_PARAM`.
++          A `next_batch` the server has issued remains valid for as long as the
++          device it was issued to exists.
++
++          Sending a `since` acknowledges every message up to and including the
++          position it names; the server will not return an acknowledged message
++          again. A client MUST NOT send a `since` covering messages it has not
++          durably handled.
++        example: "1234"
+diff --git a/data/api/client-server/definitions/sliding_sync_to_device_extension_result.yaml b/data/api/client-server/definitions/sliding_sync_to_device_extension_result.yaml
+new file mode 100644
+index 0000000..112835b
+--- /dev/null
++++ b/data/api/client-server/definitions/sliding_sync_to_device_extension_result.yaml
+@@ -0,0 +1,62 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++title: SlidingSyncToDeviceExtensionResult
++type: object
++description: |-
++  Result of the `to_device` extension.
++
++  If the extension is enabled, the server MUST include a `to_device` section in
++  the `extensions` response field whenever it has messages to send, and MAY
++  omit the section when there are none. If the section is absent, the client
++  sends the same `since` in its next request.
++
++  The server returns the messages queued for the requesting device after the
++  position `since` names, up to `limit` of them; if `since` was omitted, every
++  message the server holds for the device is returned, up to `limit`. Messages
++  SHOULD be returned in order of arrival, and messages from one sending device
++  MUST be returned in the order that device sent them.
++
++  Servers MUST scope both the read and the deletion to the authenticated user
++  and the device the request was made with.
++
++  A message queued for the requesting device after the position `since` names
++  counts as an update for the purposes of long-polling: the server MUST return
++  immediately while one exists, even if there is nothing else to send, so that
++  a client with more messages queued than `limit` drains its queue without
++  waiting out long polls.
++required:
++  - next_batch
++  - messages
++properties:
++  next_batch:
++    type: string
++    description: |-
++      The token to send as `since` in the next request of this extension.
++      Clients MUST treat it as opaque.
++    example: "1247"
++  messages:
++    type: array
++    description: |-
++      The to-device messages for this device, in order of arrival. Empty when
++      there are none.
++    items:
++      $ref: to_device_message.yaml
++    example:
++      - type: m.room_key_request
++        sender: "@alice:example.com"
++        content:
++          action: request
++          body: "*"
++          requesting_device_id: ABCDEFG
++          request_id: 12345
+diff --git a/data/api/client-server/definitions/to_device_message.yaml b/data/api/client-server/definitions/to_device_message.yaml
+new file mode 100644
+index 0000000..4963ba4
+--- /dev/null
++++ b/data/api/client-server/definitions/to_device_message.yaml
+@@ -0,0 +1,39 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++title: ToDeviceMessage
++type: object
++description: |-
++  A to-device message, having the format of the `Event` in the `to_device`
++  section of the [`/v3/sync`](/client-server-api/#extensions-to-sync) response.
++required:
++  - type
++  - sender
++  - content
++properties:
++  type:
++    type: string
++    description: The type of the message.
++    example: m.room_key_request
++  sender:
++    type: string
++    description: The user ID of the sender.
++    example: "@alice:example.com"
++  content:
++    type: object
++    description: The content of the message.
++    example:
++      action: request
++      body: "*"
++      requesting_device_id: ABCDEFG
++      request_id: 12345
+diff --git a/data/api/client-server/sync.yaml b/data/api/client-server/sync.yaml
+index 937588c..70701bf 100644
+--- a/data/api/client-server/sync.yaml
++++ b/data/api/client-server/sync.yaml
+@@ -889,6 +889,8 @@ paths:
+                   properties:
+                     typing:
+                       $ref: definitions/sliding_sync_typing_extension_config.yaml
++                    to_device:
++                      $ref: definitions/sliding_sync_to_device_extension_config.yaml
+             examples:
+               request:
+                 value: {
+@@ -919,6 +921,11 @@ paths:
+                       "enabled": true,
+                       "lists": ["foo-list"],
+                       "rooms": ["!sub1:bar"]
++                    },
++                    "to_device": {
++                      "enabled": true,
++                      "limit": 100,
++                      "since": "1234"
+                     }
+                   }
+                 }
+@@ -970,6 +977,8 @@ paths:
+                     properties:
+                       typing:
+                         $ref: definitions/sliding_sync_typing_extension_result.yaml
++                      to_device:
++                        $ref: definitions/sliding_sync_to_device_extension_result.yaml
+                 required:
+                   - pos
+               examples:
+@@ -1023,6 +1032,21 @@ paths:
+                             "user_ids": ["@alice:example.org", "@bob:example.org"]
+                           }
+                         }
++                      },
++                      "to_device": {
++                        "next_batch": "1247",
++                        "messages": [
++                          {
++                            "type": "m.room_key_request",
++                            "sender": "@alice:example.com",
++                            "content": {
++                              "action": "request",
++                              "body": "*",
++                              "requesting_device_id": "ABCDEFG",
++                              "request_id": "12345"
++                            }
++                          }
++                        ]
+                       }
+                     }
+                   }
+@@ -1036,6 +1060,8 @@ paths:
+ 
+             * `M_INVALID_PARAM`: e.g. a `set_presence` value that is not recognised,
+               or more than 100 lists or subscriptions.
++            * `M_BAD_JSON`: e.g. a `to_device` extension `limit` that is not a
++              positive integer.
+             * `M_UNKNOWN_POS`: the `pos` token is not known to the server, has expired,
+               or was not issued to the requesting user and device.
+           content:

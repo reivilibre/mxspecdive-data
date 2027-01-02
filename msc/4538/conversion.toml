@@ -1,24 +1,171 @@
 base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
-patch_hash = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+patch_hash = "sha256:3a43f7343ac553b0199ee53d31b3cbd0755fa0b58ad252763c45a5450d92702d"
 requires = [
     4186,
     4508,
 ]
-blocked = true
 alias = []
 notes = [
-    "MSC4538 defines a new sliding sync extension keyed `to_device`, which attaches to the simplified sliding sync endpoint (`GET /_matrix/client/v3/sync` or its unstable counterpart) that MSC4186 adds. That endpoint is not present in this checkout (only the classic `/sync` from `data/api/client-server/sync.yaml`), so the extension cannot be attached to it.",
-    "The extension request and response follow the common extension semantics — the shared `enabled` field and the `extensions` object in the request and response — that MSC4508 defines. That shared infrastructure is also absent from this checkout.",
-    "The MSC's one other specification change is to the send-to-device module's claim that a message is delivered exactly once to each device; it amends that to at-least-once delivery, wording that is most naturally applied once the extension's acknowledgement semantics (built on the MSC4186/MSC4508 shapes) are present. No schemas under data/ were changed because there is nothing here to attach the extension to yet.",
+    "The `to_device` extension is expressed the same way as the `typing` sliding sync extension already in the spec: `sliding_sync_to_device_extension_config.yaml` (a non-per-room extension, so it extends `sliding_sync_extension_config.yaml`, not `sliding_sync_room_extension_config.yaml`) and `sliding_sync_to_device_extension_result.yaml`, wired into `POST /v4/sync` (`syncV4`) in `data/api/client-server/sync.yaml`.",
+    "The MSC gives no unstable name for the extension result's `messages` field (the experimental Synapse implementation returns messages under `events`, as the MSC's Changelog notes); the unstable extension key `org.matrix.msc4538.to_device` is the only unstable name the MSC gives.",
+    "The MSC asks servers to advertise support via `unstable_features` (`org.matrix.msc4538`, `org.matrix.msc4538.stable`); the `/versions` `unstable_features` schema is a free-form map of booleans, so there is no schema change for it and the flags are recorded in the `to_device` extension's description only.",
+    "No event schemas change: the extension delivers existing to-device message types.",
+    "The unbounded growth of the per-device queue (the MSC notes a server cannot expire a `since` while its device exists) is documented in the extension descriptions; the MSC says the spec change amends the send-to-device module's claim that a message is delivered exactly once, which is expressed as a block on the module's prose.",
 ]
 
 [provenance]
 profile = "spec-conversion"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-31T11:15:51Z"
+generated_at = "2027-01-02T11:03:43Z"
 
 [provenance.inputs]
 base = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:2ec5b884a521856bb02eb3d4ffddce490209358725079d6e41ce78620d37d2b5"
 prompt = "sha256:a071b6b91690904865e22bba8a69defa4b0c098fd1c79596bcc9af8a3e2b52bf"
+requires = "sha256:67b6d64f6716fe897f8116ca70062887e39ae79515d05a081c3c442d319e37fb"
+
+[[unstable]]
+unstable = "org.matrix.msc4538.to_device"
+
+[unstable.anchor]
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/requestBody/content/application~1json/schema/properties/extensions/properties/to_device"
+
+[[block]]
+text = """
+A client MUST send as `since` the `next_batch` from the last response of this
+extension it processed, on any connection, or omit `since` if it has not yet
+received one. Servers MUST scope the to-device queue to the authenticated user
+and the device the request was made with. The token is independent of the
+connection: after a connection is reset with `M_UNKNOWN_POS`, the client sends
+its last `next_batch` as `since` on the new connection. Enabling the extension
+partway through a connection, for the first time or after disabling it, returns
+every message queued after `since`, including any that arrived while the
+extension was disabled.
+
+A client MUST NOT send a `since` covering messages it has not durably handled.
+The queue is shared by every connection of a device, so a client MUST
+coordinate connections that share it (for example by enabling the extension on
+one connection at a time): acknowledging a message on one connection deletes it
+for every connection of that device. A client MUST NOT use `/v3/sync` and this
+extension concurrently on one device; migrating between the two is safe if and
+only if one is in flight at a time, though duplicates MAY be received when the
+client switches. A client receiving a message more than once MUST handle it
+once."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/requestBody/content/application~1json/schema/properties/extensions/properties/to_device/allOf/1/properties/since"
+
+[[block]]
+text = """
+If more messages are queued than `limit`, the server returns `limit` of them
+and answers the next request immediately, so that a client drains its queue
+without waiting out long polls. A client that asks for a `limit` above the
+server's cap cannot tell from the response size whether it has drained the
+queue."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/requestBody/content/application~1json/schema/properties/extensions/properties/to_device/allOf/1/properties/limit"
+
+[[block]]
+text = """
+If the extension is enabled and there are no messages to send, the server MAY
+omit the `to_device` section; if the section is absent, the client sends the
+same `since` in its next request."""
+
+[block.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/responses/200/content/application~1json/schema/properties/extensions/properties/to_device"
+
+[[block]]
+text = """
+A message is delivered at least once to each client device: a client receives a
+message more than once only when it repeats a request with the same token (a
+retry), or omits the token after receiving the message."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/send_to_device.md"
+heading = "send-to-device-messaging"
+prefix = """
+a shared
+communication history. """
+exact = "A message is delivered exactly once to each"
+suffix = """
+
+client device.
+
+The primary mot"""
+start = 191
+
+[[block]]
+text = """
+The same inference is made for the sliding sync `to_device` extension, using
+its own `next_batch` token in place of the `next_batch` of `/v3/sync`; see
+[`POST /v4/sync`](/client-server-api/#post_matrixclientv4sync). The server MUST
+NOT return an acknowledged message again, and SHOULD delete it. Sending a
+`since` acknowledges every message up to and including the position it names."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/send_to_device.md"
+heading = "server-behaviour"
+prefix = """
+arrival, in the response body.
+
+"""
+exact = "When the client calls `/sync` again"
+suffix = " with the `next_batch` token fro"
+start = 1719
+
+[[block]]
+text = """
+For the sliding sync `to_device` extension, the server MUST return, up to
+`limit`, the messages for the requesting device after the position `since`
+names, or every message it holds for the device if `since` is omitted. Messages
+SHOULD be returned in order of arrival on the server, and messages from one
+sending device MUST be returned in the order that device sent them."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/send_to_device.md"
+heading = "server-behaviour"
+prefix = """
+er-api/#get_matrixclientv3sync)
+"""
+exact = "with an access token which corresponds to a device with pending"
+suffix = """
+
+messages, the server should lis"""
+start = 1556
+
+[[block]]
+text = """
+For the sliding sync `to_device` extension, servers MUST support at least a
+`limit` of 100, and answer the next request immediately while more messages are
+queued than `limit`."""
+
+[block.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/send_to_device.md"
+heading = "server-behaviour"
+prefix = """
+nd delete them from
+the store.
+
+"""
+exact = "If there is a large queue of send-to-device messages"
+suffix = """
+, the server should
+limit the nu"""
+start = 1949
