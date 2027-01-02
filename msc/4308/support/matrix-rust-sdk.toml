@@ -3,7 +3,7 @@ commit = "760b18645c2f97d95d2c878ecf7e2cdea8ce04bc"
 version = "matrix-sdk-crypto-ffi-0.21.0-47-g760b18645"
 status = "partial"
 unstable_only = true
-summary = "The SDK implements both the sliding sync thread_subscriptions extension and the companion endpoint via Ruma's unstable MSC4308 types, and has a background catch-up task for prev_batch tokens. Both exist only under the MSC's unstable prefixes and are additionally gated behind a client opt-in and the server advertising org.matrix.msc4306."
+summary = "The SDK implements the sliding sync thread_subscriptions extension and the companion endpoint via Ruma's unstable-msc4308 types, and has a background task that backpaginates missed changes using the response's prev_batch token. Support only exists under the MSC's unstable prefixes and is additionally gated on a client opt-in and the server advertising the org.matrix.msc4306 feature flag."
 divergences = [
     "msc4308-allows-zero-limit",
     "msc4308-requires-msc4306-feature-flag",
@@ -13,23 +13,29 @@ divergences = [
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-26T10:59:35Z"
+generated_at = "2027-01-02T10:42:30Z"
 
 [provenance.inputs]
 code = "760b18645c2f97d95d2c878ecf7e2cdea8ce04bc"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:0b0ee21b6db8f3b58628360f262783fec43f0aa2a7802e4c33b3afa6b725a1c4"
+overlay = "sha256:e69f23f371d1a41133eee899b3e8f21f5c1a2fefff9a7b31e5b490845934da6d"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
 
 [[evidence]]
 path = "Cargo.toml"
 line = 94
-note = "The workspace enables ruma's unstable-msc4308 feature, so the endpoint and extension types are only compiled under the unstable MSC4308 types."
+note = "The workspace enables ruma's unstable-msc4308 feature, so the extension and endpoint types are only compiled under the unstable MSC4308 types."
+
+[[evidence]]
+path = "crates/matrix-sdk-base/src/store/memory_store.rs"
+line = 1079
+note = "upsert_thread_subscriptions uses compare_thread_subscription_bump_stamps to discard updates whose bump_stamp is not newer than the stored one."
 
 [[evidence]]
 path = "crates/matrix-sdk-base/src/store/traits.rs"
 line = 2628
-note = "compare_thread_subscription_bump_stamps implements the MSC's per-thread bump_stamp ordering so that older subscription states are not stored over newer ones."
+note = "compare_thread_subscription_bump_stamps compares a thread's bump_stamp so that an older subscription state cannot overwrite a newer one, as the MSC requires."
 
 [[evidence]]
 path = "crates/matrix-sdk-ui/src/room_list_service/mod.rs"
@@ -39,7 +45,7 @@ note = "The room list service enables the extension with enabled = true and limi
 [[evidence]]
 path = "crates/matrix-sdk-ui/tests/integration/room_list_service.rs"
 line = 3316
-note = "The expected sliding sync request JSON shows the extension is sent under the unstable io.element.msc4308.thread_subscriptions key."
+note = "The expected sliding sync request JSON shows the extension is sent under the unstable io.element.msc4308.thread_subscriptions key with enabled and limit."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/client/mod.rs"
@@ -48,13 +54,18 @@ note = "enabled_thread_subscriptions requires the client to opt in via Threading
 
 [[evidence]]
 path = "crates/matrix-sdk/src/client/mod.rs"
-line = 4506
-note = "Client::fetch_thread_subscriptions exposes the companion endpoint to callers, taking from, to and limit."
+line = 4512
+note = "Client::fetch_thread_subscriptions exposes the companion endpoint to callers, forwarding from, to and limit into Ruma's msc4308 request."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/client/thread_subscriptions.rs"
 line = 294
-note = "The catch-up background task builds a Ruma msc4308::Request with from = prev_batch and to = the stored to token to page further back."
+note = "The catch-up background task builds a Ruma msc4308 request with from = prev_batch and to = the stored to token to page further back."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/client/thread_subscriptions.rs"
+line = 340
+note = "The task reuses the response's end token as the next from token, keeping the to token, and removes the entry when end is absent."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/sliding_sync/builder.rs"
@@ -70,6 +81,11 @@ note = "Sliding sync response processing stores subscribed/unsubscribed thread c
 path = "crates/matrix-sdk/src/sliding_sync/mod.rs"
 line = 356
 note = "When the extension is enabled on the sliding sync request, extension data from the response is handed to the catch-up store."
+
+[[evidence]]
+path = "crates/matrix-sdk/src/sliding_sync/mod.rs"
+line = 578
+note = "The configured extensions (including thread_subscriptions) are copied straight into each sliding sync request."
 
 [[evidence]]
 path = "crates/matrix-sdk/src/test_utils/mocks/mod.rs"
