@@ -1,0 +1,48 @@
+repository = "matrix-org/matrix-js-sdk"
+number = 5805
+title = "Room keys are lost if the crypto layer fails to save a sync's to-device messages"
+url = "https://github.com/matrix-org/matrix-js-sdk/issues/5805"
+state = "open"
+labels = []
+author = "fantashley"
+created_at = "2027-01-02T00:30:40Z"
+updated_at = "2027-01-02T00:37:54Z"
+body = """
+### What happens
+
+If the crypto layer can't save what came in a `/sync` response (for example, because an IndexedDB write fails), matrix-js-sdk logs the error and carries on with the next `/sync`. That next request acknowledges the to-device messages in the last one, so the homeserver deletes them. Any room keys they carried are then lost for good, and their messages can't be decrypted unless the keys can be had another way, such as from key backup.
+
+### Where
+
+In `src/sync.ts` on `develop`:
+
+1. `doSync` moves the sync token on before it calls [`processSyncResponse`](https://github.com/matrix-org/matrix-js-sdk/blob/2675f8248baa189c245cf624463ac98398856a5d/src/sync.ts#L903):
+
+   https://github.com/matrix-org/matrix-js-sdk/blob/2675f8248baa189c245cf624463ac98398856a5d/src/sync.ts#L888-L891
+
+2. `processSyncCryptoChanges` catches whatever `cryptoCallbacks.processSyncChanges` throws, logs it, and returns:
+
+   https://github.com/matrix-org/matrix-js-sdk/blob/2675f8248baa189c245cf624463ac98398856a5d/src/sync.ts#L2025-L2032
+
+3. The loop goes on, and the next `/sync` [takes the new token](https://github.com/matrix-org/matrix-js-sdk/blob/2675f8248baa189c245cf624463ac98398856a5d/src/sync.ts#L872) as `since`.
+
+The comment in that `catch` gives the reason: the token has already been advanced, so the room data would be lost otherwise. That protects the room data, but not the to-device messages.
+
+### To reproduce
+
+With 45.4.0 and Rust crypto, make one `OlmMachine.receiveSyncChanges` call reject, for a sync response that carries to-device messages. The client's next request has that response's `next_batch` as `since`.
+
+I saw this with a stubbed rejection in a test, not with a real storage failure.
+
+### What I'd expect
+
+Not to send a `/sync` with the new token until the crypto layer has saved the to-device messages. Some ways to do that:
+
+- retry `processSyncChanges` with the same changes, with a backoff, before the next `/sync`
+- stop syncing and report it, for example through the sync state, so that the app can start again from the last saved token
+- at least emit an event, so that an app can tell. At the moment it's only in the log.
+
+My app now does the second by wrapping `receiveSyncChanges` on the private `olmMachine`, which I'd be glad to drop.
+"""
+
+[mentions]
