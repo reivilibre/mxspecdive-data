@@ -1,0 +1,216 @@
+[provenance]
+profile = "spec-ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2027-01-02T10:49:26Z"
+
+[provenance.inputs]
+area_text = "sha256:5ccbe3129ead8d65f75a2309677bfe285dfbffc04b7ef8428436b6a941fd83cf"
+model = "deepseek-v4.1-flash"
+prompt = "sha256:91edb81926c53f1aa81a2bb81c6676d5457cea4ca00d1b8cb586d39aac8f2f10"
+schemas = "sha256:58de8cb5ad1a0e30d13ff34ea10bc8b97091e74afad363071c712269c1315fda"
+
+[[ambiguity]]
+id = "m-tz-value-validation-and-format"
+title = "m.tz has no defined value format, and compatibility with federation differs"
+category = "unclear-wording"
+severity = "low"
+description = "For `m.tz`, the PUT schema says the value MUST be a valid identifier from the IANA Time Zone Database, servers MAY validate it, and clients MUST expect unknown or invalid values, but the accepted identifier form is not specified: `Europe/London` is shown only in an example, and it is not stated whether offset-only values (e.g. the special `Etc/GMT` names), legacy links, `UTC`, or an empty string are acceptable, nor what `getUserProfile` returns for such a value. The federation endpoint's schema only says the name SHOULD be registered and that requesting servers MUST tolerate invalid values, while the client-server endpoint makes validity a MUST for clients setting it; a value a client is forbidden to set is therefore one a server may propagate. No length bound is given for the value either, other than the profile-wide 64 KiB."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "setProfileField"
+pointer = "/requestBody/content/application~1json/schema"
+
+[[ambiguity]]
+id = "profile-64kib-size-limit-measurement"
+title = "How the 64 KiB profile limit is measured, and whether null and structured values count"
+category = "missing-limit"
+severity = "medium"
+description = 'The setProfileField description states "the total profile MUST be under 64 KiB", and the 400 response says the profile has "maximum allowed size of 64 KiB" and that the supplied value would "make the profile exceed" it — the boundary is ambiguous at exactly 64 KiB ("under" versus "exceed" both exclude equality, but the prose says "maximum allowed size of 64 KiB", which includes it). Nothing says how the size is measured: the encoded JSON of all fields and keys, canonical JSON, the sum of UTF-8 byte lengths, whether key names count, or how nested/escaped characters count. Nor is the target of the limit consistent: "the total profile" and "the supplied value … exceed its maximum allowed size" read differently from "Servers MAY impose size limits on individual fields" — a null field is said to be storable but is not said to count. Implementations will accept or reject a near-limit profile differently, and a client has no way to predict the threshold (e.g. `M_PROFILE_TOO_LARGE` on a value that is itself well under 64 KiB).'
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "setProfileField"
+pointer = "/responses/400"
+
+[[ambiguity]]
+id = "profile-custom-field-visibility-and-exposure"
+title = "Custom profile fields are exposed by the full-profile endpoint like displayname and avatar_url"
+category = "undefined-behaviour"
+severity = "high"
+description = """There is no profile visibility model. `GET /profile/{userId}` returns every stored field ("additionalProperties": {"description": "Additional profile fields."}), so the full-profile endpoint and `GET /profile/{userId}/{keyName}` make custom fields visible to any user allowed to look up the profile (everyone sharing a room, anyone at all for users of public or `world_readable` rooms), just as it does `displayname`. By contrast, the federation endpoint `GET /_matrix/federation/v1/query/profile` explicitly allows a responding server to omit arbitrary "key/value pairs" and says the `field` parameter controls which is returned, and the presence module notes that a user may suppress their profile information. An implementation that treats a custom field as private metadata and one that treats it as public will disagree over what is returned, and clients cannot know whether a field there is meant for them. By the same reading the full profile response is the whole of a user's profile, up to the 64 KiB total, including fields that may not be publishable. What happens when a field is not visible to the requester is left undefined: should `getUserProfile` omit it and `getProfileField` return 404 (as though the field did not exist) or 403 (as though disclosure were forbidden)? The prose only speaks of denying "profile look-up" as a whole."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "server-behaviour"
+prefix = """
+ity](#room-history-visibility)
+
+"""
+exact = """
+In all other cases, homeservers MAY deny profile look-up by responding with
+403 and an error code of `M_FORBIDDEN`."""
+suffix = """
+
+
+When a remote user is queried """
+start = 173487
+
+[[ambiguity]]
+id = "profile-field-404-has-no-body"
+title = "404 on GET profile field carries no error body, unlike the sibling endpoint"
+category = "missing-schema"
+severity = "low"
+description = """`GET /profile/{userId}/{keyName}`'s 404 response has no content and no error schema, whereas `GET /profile/{userId}` documents a 404 with a JSON body (`M_NOT_FOUND`) and the API Standards say all JSON responses carry an object. An implementer must decide whether to send a standard error object (`M_NOT_FOUND`) or an empty body, and clients cannot rely on `errcode` from this endpoint. The 404 description also covers two conditions — "no profile field with this key for this user, or the user does not exist" — without saying whether the error message should distinguish them (which would leak existence) or how this interacts with the homeserver's choice between 403 and 404 for a missing user described in the Server behaviour section."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getProfileField"
+pointer = "/responses/404"
+
+[[ambiguity]]
+id = "profile-field-delete-idempotency-and-propagation"
+title = "DELETE semantics for a missing user or a field that is not set"
+category = "undefined-behaviour"
+severity = "low"
+description = """DELETE returns 200 "The profile field was deleted or it doesn't exist", so deleting a field that is not set succeeds idempotently. It is not stated what happens for a non-existent or deactivated `userId`, or a `userId` the requester cannot look up at all: 200 (silently nothing deleted), 404 (user does not exist), or 403? Nor is it said whether a 200 implies the deletion was propagated the way a display name change is (member events sent, presence updated) when the deleted key is `displayname` or `avatar_url`. The same 200 is given for a field that exists and one that does not, so a client cannot distinguish a no-op from a real change, and the DELETE spec gives no mention of the `m.profile_fields` capability lists that the PUT endpoint says are negotiated "depending on the `keyName`"."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "deleteProfileField"
+pointer = "/responses/200"
+
+[[ambiguity]]
+id = "profile-field-key-length-unstated-on-get-and-delete"
+title = "Key length limit is stated for PUT only and not enforced in the key grammar"
+category = "missing-limit"
+severity = "low"
+description = "PUT documents a maximum profile key length of 255 bytes (error `M_KEY_TOO_LARGE`), but the URL parameter schema for `keyName` on all three endpoints has no maximum, and neither `GET /profile/{userId}/{keyName}` nor `DELETE` describes what happens for an over-long key: is it the same key-too-large error (400), an invalid key (400 `M_INVALID_PARAM`), or 404? The 400 description of PUT lists the error codes but does not associate `M_INVALID_PARAM` with a key that fails the grammar or `M_BAD_JSON` with a well-formed JSON value of the wrong type (e.g. a JSON number for `displayname`), and no error code is given for a value that fails the type requirement in the other cases either. Since the key grammar already allows arbitrarily long names, the 255-byte limit is the only bound and it is stated only in PUT's error vocabulary."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "setProfileField"
+pointer = "/responses/400"
+
+[[ambiguity]]
+id = "profile-field-null-handling"
+title = "What PUT does with a null value, and what the profile looks like afterwards"
+category = "unclear-wording"
+severity = "medium"
+description = """Servers "MAY reject `null` values" — but nowhere is it said with what error (403, or 400 with which errcode?), or which servers might do which. Servers that accept null "SHOULD store them rather than treating `null` as a deletion request", yet `displayname` is documented as a string and "otherwise not present" when unset, and the `avatar_url` and `displayname` parameter descriptions still assume a single type. If a server stores a null, `getUserProfile`'s schema (string, else absent) and `getProfileField`'s 200 body cannot describe what is returned; a field present with a null value, the 404 "no profile field with this key", and the field being absent from the full profile are all plausible answers to GET. Clients that send null expecting deletion and clients that expect an error cannot both be right. There is also no guidance on whether `minProperties: 1` with the wrong key, or a body with more than one key, should be rejected, and if so with which of the 400 codes."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "setProfileField"
+pointer = "/description"
+
+[[ambiguity]]
+id = "profile-field-stored-value-types"
+title = "Custom profile fields have no defined value type or schema"
+category = "missing-schema"
+severity = "medium"
+description = 'The PUT schema says custom profile field values may be "any JSON type", and GET `/profile/{userId}/{keyName}` returns the "current setting" as an arbitrary additional property, but nothing says what was stored if the server coerces or rejects a value, or whether the type is preserved. An implementer has to guess whether values are stored verbatim (including numbers, booleans, arrays and objects), whether they must be strings, how a server that only supports string values reports rejection, and what a client should do with an array or object it does not expect. The same freedom applies to `m.tz`, whose value is described as a valid IANA identifier but for which servers "MAY choose to validate" and clients "MUST expect unknown or invalid values": it is not said what a compliant server returns for GET after storing an invalid one. GET `/profile/{userId}` lists custom fields as additional properties with no type, whereas `displayname` and `avatar_url` are strings, so a typed client model cannot represent custom fields.'
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "setProfileField"
+pointer = "/requestBody/content/application~1json/schema"
+
+[[ambiguity]]
+id = "profile-fields-capability-on-delete"
+title = "Deletion of m.profile_fields-managed fields and capability precedence"
+category = "unclear-wording"
+severity = "low"
+description = """`DELETE /profile/{userId}/{keyName}` says only that the user is not authorised when deletion is not permitted, but does not say how the `m.profile_fields` capability (and the deprecated `m.set_displayname`/`m.set_avatar_url` flags it mirrors) bears on deletion: does a field that is "allowed" for setting also mean deletion is allowed, does a field "disallowed" for modification also prevent deletion, and when `enabled` is false can a user delete a server-managed field? The capability's `allowed` list is described as fields clients may "create, modify or delete", which suggests the same list applies, but the endpoint itself refers only to "insufficient permissions" and gives no `errcode` distinct from `M_FORBIDDEN`. Clients cannot tell whether to offer a delete control for a disallowed field or whether a server's refusal is a permission error or a capability restriction. The capability also does not say whether the server or the user is authoritative when `allowed` and `disallowed` are both present beyond the discarding rule, or what a field managed by the server means for a profile field the client set earlier."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "setProfileField"
+pointer = "/responses/403"
+
+[[ambiguity]]
+id = "profile-lookup-known-rooms"
+title = "Which rooms count as known to the homeserver, and whether profile fields are visible by room"
+category = "undefined-behaviour"
+severity = "low"
+description = 'The look-up permission list is based on "membership in rooms known to the homeserver", including "users who are joined to rooms known to the homeserver that have a `public` join rule". Which rooms count as "known" is not defined (on another federation server, a room may be known through federation state, by being in the room directory, or only as a room ID previously seen). Two servers observing the same public room can therefore disagree about whether a lookup is permitted, and a client cannot rely on getting a 200 for a given user from one server and a 403 from another. It is also unclear whether `GET /profile/{userId}/{keyName}` for a user who cannot be found is answered with the same 403/404 choice, or whether the "MAY choose" over 403 vs 404 means an unprivileged requester can detect whether a user has a given field from the difference.'
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "server-behaviour"
+prefix = """
+le" %}}
+
+#### Server behaviour
+
+"""
+exact = """
+Homeservers MUST at a minimum allow profile look-up for users who are
+visible to the requester based on their membership in rooms known to the
+homeserver."""
+suffix = """
+ This means:
+
+-   users that sha"""
+start = 173014
+
+[[ambiguity]]
+id = "profile-update-propagation-with-generic-field-endpoint"
+title = "Updating the displayname or avatar_url profile field must update the fields used for propagation"
+category = "unclear-wording"
+severity = "medium"
+description = """The propagation text says an m.room.member event with the new displayname and avatar_url is sent "to every room the user is a member of", and a presence status update is sent, when a user "successfully changes their display name or avatar URL fields". Now that the same values are reachable as the generic profile fields `displayname` and `avatar_url` through PUT `/profile/{userId}/{keyName}`, a server might store the new value in the general profile but not update the room membership and presence state, leaving room event content and presence showing a stale name; or update one but not the other. The spec does not tie the two views together, say whether a remote server's profile change reaches the membership events of rooms it is in, or say what a member event should contain if the corresponding profile field is unset or holds a value (e.g. null) that the member schema cannot carry."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/_index.md"
+heading = "events-on-change-of-profile-information"
+prefix = """
+resence
+    state of the user.
+
+"""
+exact = """
+Both of these should be done automatically by the homeserver when a user
+successfully changes their display name or avatar URL fields."""
+suffix = """
+
+
+Additionally, when homeservers"""
+start = 174788
+
+[[ambiguity]]
+id = "user-directory-search-criteria-and-ranking"
+title = "No specification of what the user directory contains or how results are ranked"
+category = "undefined-behaviour"
+severity = "medium"
+description = """The endpoint description defines only a minimum set of users the search "MUST consider" (local users, and remote users it "SHOULD query"), and allows result arrays for any subset. It does not say whether a user who has never set a displayname may be found by their localpart, whether a deactivated or suspended account must be excluded, or whether results include users the requester has blocked (the ignore list is described elsewhere as affecting invites only). Results are "Ordered by rank and then whether or not profile info is available", but "rank" is undefined — no scoring, tie-breaking, or limit on the returned display_name/avatar_url is given — so two servers given the same directory will return a different order and clients cannot merge results across servers. `limited` only "Indicates if the result list has been truncated by the limit"; with no total count, a client cannot tell whether more results would appear at a higher limit. The entries' `display_name` and `avatar_url` are the search's view of the profile and are not said to be the same values the profile endpoints return, so a server that omits a field or returns a stale cached one is not contradicted."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "searchUserDirectory"
+pointer = "/description"
+
+[[ambiguity]]
+id = "user-directory-search-limit-bounds"
+title = "No bounds or validation rules for the user directory limit"
+category = "missing-limit"
+severity = "medium"
+description = """The request's `limit` is "The maximum number of results to return. Defaults to 10." with no minimum, maximum or type constraints worth the name (the schema is a plain integer). What should a server do with 0, a negative number, a very large number, or a non-integer, and what does `limited` mean for each? Whether a `limit` larger than the server's own cap is silently clamped (with `limited` true) or rejected with 400 is not stated. Implementations will differ in the response size they are willing to produce from a single request, which is a denial-of-service surface for both clients and servers. There is also no maximum length on `search_term`, so a client can send an unbounded string, and no guidance on what a server does with an empty search term (match nothing, match everything, or error)."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "searchUserDirectory"
+pointer = "/requestBody/content/application~1json/schema/properties/limit"
