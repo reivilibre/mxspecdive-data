@@ -1,0 +1,240 @@
+[provenance]
+profile = "spec-ambiguity-review"
+model = "deepseek-v4.1-flash"
+generated_at = "2027-01-02T10:51:28Z"
+
+[provenance.inputs]
+area_text = "sha256:302da37ec0dec252618fab306ad0047ad412f3ca4e155029cc75ba3eb4fc8cfd"
+model = "deepseek-v4.1-flash"
+prompt = "sha256:91edb81926c53f1aa81a2bb81c6676d5457cea4ca00d1b8cb586d39aac8f2f10"
+schemas = "sha256:e527ae2f657b5b0be62fc666ec93c101aea7147cf81c692de1db859c094580ed"
+
+[[ambiguity]]
+id = "hierarchy-duplicate-rooms-order-and-content"
+title = "Duplicate rooms in hierarchy responses: which entry, and in what order"
+category = "undefined-behaviour"
+severity = "low"
+description = """The prose warns that "a given child room might appear multiple times in the response as a grandchild (for example)", but does not say whether duplicates should be collapsed, which summary is authoritative when the same room is reached through two paths (the summaries can differ if the room's state changed between reads), whether its `children_state` is repeated for each appearance, or how duplicates count against `limit`."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/spaces.md"
+heading = "discovering-rooms-within-spaces"
+prefix = """
+should gracefully
+break loops.
+
+"""
+exact = """
+Additionally, a given child room might appear multiple times in the response as a
+grandchild (for example)."""
+suffix = """
+
+{{% /boxes/warning %}}
+
+{{% htt"""
+start = 9235
+
+[[ambiguity]]
+id = "hierarchy-limit-too-small"
+title = "`limit` too small to return the root room, and whether the root counts"
+category = "undefined-behaviour"
+severity = "low"
+description = "`limit` must be an integer greater than zero, with no stated minimum beyond that. The text does not say whether the requested room itself counts towards `limit`; with `limit = 1` a server might return only the root room plus a `next_batch` (leaving a client to paginate for every child) or return nothing. Servers and clients will diverge on what a minimal page means."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getSpaceHierarchy"
+pointer = "/parameters/2"
+
+[[ambiguity]]
+id = "hierarchy-order-in-response-undefined"
+title = "Whether the hierarchy response is sorted, and where the requested room appears"
+category = "undefined-behaviour"
+severity = "low"
+description = "The prose says the endpoint works depth-first and recurses into spaces before non-space children, but the response description does not say the array is ordered by the `order`/timestamp algorithm or that the requested room itself is included (and if so, in what position: the example shows it first). A client that renders the array as returned and a client that re-sorts it from each room's `children_state` and `origin_server_ts` can display children in different orders, particularly for children without a valid `order`."
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/spaces.md"
+heading = "discovering-rooms-within-spaces"
+prefix = """
+ with
+their aesthetic details.
+
+"""
+exact = """
+The [`GET /hierarchy`](#get_matrixclientv1roomsroomidhierarchy) API works in a depth-first
+manner: when it encounters another space as a child it recurses into that space before
+returning non-space children."""
+suffix = """
+
+
+{{% boxes/warning %}}
+Though p"""
+start = 8904
+
+[[ambiguity]]
+id = "hierarchy-pagination-semantics-undefined"
+title = "No defined pagination semantics for the space hierarchy API"
+category = "undefined-behaviour"
+severity = "high"
+description = """`limit` is the maximum number of rooms in one response and `from` is "a pagination token from a previous result", but the specification never says how the depth-first tree is split into pages, how `max_depth` is counted (distance from the requested room, and how a room that appears at several depths or through several paths is treated), or how a room that is both a child and a grandchild is ordered relative to a page boundary. A server that returns the root space and one level per page and a server that returns a depth-first list cut at `limit` are both consistent with the text, yet a client rendering pages incrementally would show different trees. The token is opaque, so nothing says whether it is bound to the requesting user or device, and the response does not say whether a room's `children_state` is repeated on every page on which the room appears."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getSpaceHierarchy"
+pointer = "/parameters/4"
+
+[[ambiguity]]
+id = "hierarchy-via-for-joining-undefined"
+title = "Which `via` servers to use for joining a room found via the hierarchy is undefined"
+category = "undefined-behaviour"
+severity = "medium"
+description = """The hierarchy response returns each room as a RoomSummary with `children_state`, and the request description says the servers in `via` are "contacted to attempt to fill in missing rooms". The response does not tell the client which servers to use when joining a child room it discovered this way: the `via` lists live in the parent's `m.space.child` events and, when present, the child's `m.space.parent` events; a room reached through several parents has several candidate lists; and the servers that responded may not be in any list. The spec should say which `via` servers a client passes to `/join` (for example the union from the path through the hierarchy), otherwise different clients will pass different lists or none, and joins will fail against servers that do not have the room."""
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getSpaceHierarchy"
+pointer = "/responses/200/content/application~1json/schema/properties/rooms/items/allOf/1/properties/children_state"
+
+[[ambiguity]]
+id = "hierarchy-world-readable-exposure"
+title = "Banned or restricted users are told about `world_readable` rooms in a hierarchy"
+category = "undefined-behaviour"
+severity = "medium"
+description = "The hierarchy response is filtered by the four conditions in the `rooms` description. Because `world_readable` history visibility alone qualifies, a user who is banned from a `world_readable` child room, or a `restricted`-room member who does not meet the child room's conditions, is still told about that child room: its name, topic, avatar and member count are returned. The text does not say whether a ban takes precedence over the `world_readable` condition, nor what evidence a server needs to treat a remote room as `public` or `restricted`-joinable for a user it has no membership relationship with. Servers will diverge on whether banned users can see a room in a space, which has moderation and privacy consequences."
+
+[ambiguity.anchor]
+kind = "schema"
+api = "client-server"
+operation_id = "getSpaceHierarchy"
+pointer = "/responses/200/content/application~1json/schema/properties/rooms/description"
+
+[[ambiguity]]
+id = "space-child-order-empty-string-and-invalid-values"
+title = "Empty `order` and values outside the documented range"
+category = "unclear-wording"
+severity = "low"
+description = 'The schema requires `order` to match `^[\x20-\x7E]+$` and to be at most 50 characters, and says invalid values are treated as though `order` were not provided. An empty string, a value of 51 characters, or one containing `\x7F` or non-ASCII characters is therefore ignored. The ordering prose, however, says only "a valid `order` key" without restating the bounds, so a reader of the prose may sort an empty `order` first (before a single space `\x20`). The two sections should cross-reference each other.'
+
+[ambiguity.anchor]
+kind = "schema"
+event = "m.space.child"
+pointer = "/properties/content/properties/order"
+
+[[ambiguity]]
+id = "space-child-order-ordering-with-missing-timestamps"
+title = "Ordering children when the `origin_server_ts` is missing or equal"
+category = "unclear-wording"
+severity = "low"
+description = "Children without a valid `order` are ordered by the `origin_server_ts` of their `m.space.child` event. In a hierarchy response, `children_state` events carry `origin_server_ts`, but a room reached only over federation may be summarised without its parent's child events, and the spec does not say what timestamp to use then; the prose also only gives the room-ID tie-break for equal `order` values, not for equal (or missing) timestamps with different `order` values. The example shows the timestamp tie-break, but missing timestamps have no defined position."
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/spaces.md"
+heading = "ordering-of-children-within-a-space"
+prefix = """
+der` key in the resulting set.
+
+"""
+exact = """
+In cases where the `order` values are the same, the children are ordered by their
+timestamps.  If the timestamps are the same, the children are ordered lexicographically
+by their room IDs (state keys) in ascending order."""
+suffix = """
+
+
+Noting the careful use of ASCI"""
+start = 4804
+
+[[ambiguity]]
+id = "space-child-via-validity-undefined"
+title = "Meaning of an invalid `via` is not defined"
+category = "unclear-wording"
+severity = "low"
+description = """Both `m.space.child` and `m.space.parent` say the relationship is not valid "When not present or invalid" for `via`, but "invalid" is not defined: an empty array, non-string items, an empty string, a `via` naming only the child's own server, or a server name the client cannot resolve all read as possibly invalid. The schema leaves the array items as unconstrained strings (no server-name format, no minimum size or uniqueness constraint), so the definition depends entirely on prose that does not give one. Servers and clients can disagree about whether a room is in a space, and the hierarchy API does not say whether children with invalid `via` are excluded."""
+
+[ambiguity.anchor]
+kind = "schema"
+event = "m.space.child"
+pointer = "/properties/content/properties/via"
+
+[[ambiguity]]
+id = "space-parent-canonical-tiebreak-scope"
+title = "Which `canonical` parents participate in the tie-break"
+category = "unclear-wording"
+severity = "low"
+description = "The spec says a room's `canonical` parent is the main parent and, when multiple `canonical` parents are found, the lowest room ID should be used. It does not say whether this tie-break is taken over all `m.space.parent` events or only over those that pass the validation rules (so an invalid `canonical` parent with a lower room ID might win), nor whether it is computed from the room's current state. Clients can pick different canonical spaces for image packs (`m.image_pack` says packs are taken from the canonical space) and for the room list."
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/spaces.md"
+heading = "mspaceparent-relationships"
+prefix = """
+t,
+though this is not enforced. """
+exact = """
+To tiebreak, use the lowest room ID sorted lexicographically
+by Unicode code-points."""
+suffix = """
+
+
+{{% event event="m.space.paren"""
+start = 8330
+
+[[ambiguity]]
+id = "space-parent-validation-not-applied-by-servers"
+title = "Only clients are told to validate `m.space.parent`"
+category = "undefined-behaviour"
+severity = "medium"
+description = """The validation rules for `m.space.parent` are framed as a client concern ("Clients might need to peek into a parent space... the link should be assumed to be invalid"), and the hierarchy endpoint's description says it only considers `m.space.child` events, so `m.space.parent` is never exposed by the API. The specification does not say whether servers must apply the same validation when answering hierarchy queries for a parent space, so a server may return rooms that a client would reject. It also does not say whether the validation is needed at all for the `m.space.parent`-only "secretly added" case, or what a bot or other server-side consumer of room state should do."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/spaces.md"
+heading = "mspaceparent-relationships"
+prefix = """
+to be a matching child event).
+
+"""
+exact = """
+{{% boxes/note %}}
+Clients might need to peek into a parent space to inspect the room state if they
+aren't already joined. If the client is unable to peek the state, the link should
+be assumed to be invalid.
+{{% /boxes/note %}}"""
+suffix = """
+
+
+{{% boxes/note %}}
+A consequen"""
+start = 7457
+
+[[ambiguity]]
+id = "space-parent-validation-power-level-undefined"
+title = "Validation of `m.space.parent` against the parent's power levels is underspecified"
+category = "unclear-wording"
+severity = "medium"
+description = """A room's `m.space.parent` is to be ignored unless a matching `m.space.child` exists in the parent space, or "The sender of the `m.space.parent` event has sufficient power level in the supposed parent space to send `m.space.child` state events". Several things are unclear: which power level event is consulted when the sender is no longer joined and the room state is stale; whether the sender must still be a member; and whether "a corresponding `m.space.child` event can be found" means the current state, any historical state, or one whose `via` is still valid. Different clients and servers can disagree about whether a room belongs to a space, and the note that a demotion can invalidate a previously valid link shows the answer changes over time."""
+
+[ambiguity.anchor]
+kind = "text"
+document = "spec:content/client-server-api/modules/spaces.md"
+heading = "mspaceparent-relationships"
+prefix = """
+d in the supposed parent space.
+"""
+exact = """
+* The sender of the `m.space.parent` event has sufficient power level in the
+  supposed parent space to send `m.space.child` state events (there doesn't need
+  to be a matching child event)."""
+suffix = """
+
+
+{{% boxes/note %}}
+Clients mig"""
+start = 7265
