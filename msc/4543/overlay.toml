@@ -1,0 +1,198 @@
+msc = 4543
+base_commit = "a54c00c461d4d116d1e09355b7d37e7fef2d03c2"
+patch_hash = "sha256:cbb2a3b61a53abbc6b98d0f20f4827a37f57e0ff482fecc5691981034bbd9e0e"
+requires_hash = "sha256:67b6d64f6716fe897f8116ca70062887e39ae79515d05a081c3c442d319e37fb"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "content": {
+    "application/json": {
+      "examples": {
+        "response": {
+          "value": {
+            "errcode": "M_UNKNOWN_POS",
+            "error": "The pos token is not known to the server."
+          }
+        }
+      },
+      "schema": {
+        "description": "A Matrix-level Error",
+        "properties": {
+          "errcode": {
+            "description": "An error code.",
+            "example": "M_UNKNOWN",
+            "type": "string"
+          },
+          "error": {
+            "description": "A human-readable error message.",
+            "example": "An unknown error occurred",
+            "type": "string"
+          }
+        },
+        "required": [
+          "errcode"
+        ],
+        "title": "Error",
+        "type": "object"
+      }
+    }
+  },
+  "description": "The `from` or `to` token is a `pos` token that the server can no\nlonger resolve. Errcode: `M_UNKNOWN_POS`. Existing client\nimplementations never pass a `pos` token, so they never see this\nerror."
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "getKeysChanges"
+pointer = "/responses/400"
+
+[[change]]
+change = "schema-added"
+new_json = """
+{
+  "enabled": true
+}"""
+
+[change.anchor]
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/requestBody/content/application~1json/examples/request/value/extensions/e2ee"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "allOf": [
+    {
+      "description": "Common configuration fields of a sliding sync extension.\n\nServers MUST ignore extensions with keys they do not recognise rather than\nrejecting the request. Servers MUST allow extensions to be toggled on and off\npartway through a connection, and MUST NOT reject the request, even if a\nre-enabled extension only sends newly changed data.",
+      "properties": {
+        "enabled": {
+          "description": "Whether the extension is enabled. Defaults to `false`. The server only\nprocesses the extension if this is `true`.",
+          "example": true,
+          "type": "boolean"
+        }
+      },
+      "title": "SlidingSyncExtensionConfig",
+      "type": "object"
+    },
+    {
+      "description": "Configuration of the `e2ee` extension, which delivers the end-to-end\nencryption fields that `/v3/sync` returns outside any room. The extension\nis not a per-room extension, so the common `lists` and `rooms` fields do\nnot apply to it. It takes no arguments beyond the common `enabled` field.",
+      "type": "object"
+    }
+  ],
+  "title": "SlidingSyncE2eeExtensionConfig"
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/requestBody/content/application~1json/schema/properties/extensions/properties/e2ee"
+
+[[change]]
+change = "schema-added"
+new_json = """
+{
+  "device_lists": {
+    "changed": [
+      "@alice:example.com"
+    ],
+    "left": [
+      "@bob:example.com"
+    ]
+  },
+  "device_one_time_keys_count": {
+    "signed_curve25519": 50
+  },
+  "device_unused_fallback_key_types": [
+    "signed_curve25519"
+  ]
+}"""
+
+[change.anchor]
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/responses/200/content/application~1json/examples/response/value/extensions/e2ee"
+
+[[change]]
+change = "schema-added"
+new_json = '''
+{
+  "description": "Result of the `e2ee` extension.\n\nIf the extension is enabled, the server MUST include an `e2ee` section in the\n`extensions` response field:\n\n- in the response to a request without `pos`;\n- in the response to the request that enables the extension, whether for the\n  first time on the connection or after having been disabled;\n- whenever `changed` or `left` would be non-empty; and\n- whenever `device_one_time_keys_count` or `device_unused_fallback_key_types`\n  would differ from the values in the last `e2ee` section included at or\n  before the request's `pos`.\n\nThe server MAY omit the section otherwise. An absent section means nothing has\nchanged.\n\n\"Enables\" and \"differ\" are judged against the connection's state at the\nrequest's `pos`, not against the last response the server sent. The server\ncannot assume that the client received a response until it sees a request\ncarrying that response's `pos`. If a response with new key counts is lost and\nthe client retries with the same `pos`, the retried response MUST include the\nsection again.\n\nOther than the difference around an absent `device_one_time_keys_count`, the\nfields have the meanings they have in `/v3/sync`.\n\nA client has no coverage for a period in two cases: in the response to a\nrequest without `pos` (including the first request after `M_UNKNOWN_POS`),\nand in a request that enables the extension when the request that produced\nits `pos` did not. In both cases the client MUST bring its tracked device\nlists up to date before use. A client SHOULD persist the `pos` up to which it\nhas applied device list changes, as it would the `next_batch` of `/v3/sync`,\nand MAY call `/keys/changes` with that `pos` as `from` and the end of the gap\nas `to`. If it has no persisted `pos`, or the call fails with\n`M_UNKNOWN_POS`, it MUST treat every device list it tracks as outdated and\nrefresh them with `/keys/query` before use.\n\nA non-empty `changed` or `left` counts as an update for the purposes of\nlong-polling: the server MUST return immediately, even if there is nothing\nelse to send. A change to `device_one_time_keys_count` or\n`device_unused_fallback_key_types` need not. The server MAY return immediately\nfor it, or report it in the next response returned for another reason. Since\nthe section MUST be included whenever the key fields have changed, a client\nlearns of the change at the latest in the response returned when the request's\n`timeout` expires.\n\nA client MAY enable the extension on more than one connection. Each connection\nreceives `device_lists` relative to its own `pos`, and the key fields are the\nsame on every connection. Sending the section on one connection does not\nchange what any other connection receives. A client SHOULD enable the\nextension on only one connection. A client that does enable it on several\nMUST handle the same change arriving on each. The `pos` it persists for device\nlist changes is per connection.",
+  "example": {
+    "device_lists": {
+      "changed": [
+        "@alice:example.com"
+      ],
+      "left": [
+        "@bob:example.com"
+      ]
+    },
+    "device_one_time_keys_count": {
+      "signed_curve25519": 50
+    },
+    "device_unused_fallback_key_types": [
+      "signed_curve25519"
+    ]
+  },
+  "properties": {
+    "device_lists": {
+      "description": "Users whose device lists have changed. Omitted in the response to a\nrequest without `pos`. Absent or empty when there are no changes.\n\nOtherwise, `changed` and `left` cover at least the period since the\nrequest's `pos`, and an absent `device_lists` in a section means there\nwere no changes in that period.\n\n`changed` MAY be a superset of the users whose device lists have actually\nchanged. A server MAY include earlier changes from the same connection,\nfor example from a period during which the extension was disabled, and MAY\ninclude users it cannot cheaply rule out, for example every member of a\nroom the user has just joined, as `/v3/sync` permits. Clients MUST NOT rely\non earlier changes being included. `left` MUST be accurate, since a client\nstops tracking the users in it.",
+      "properties": {
+        "changed": {
+          "description": "Users who have updated their device identity or cross-signing keys, or\nwho now share an encrypted room with the user. Defaults to empty.",
+          "example": [
+            "@alice:example.com"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "left": {
+          "description": "Users with whom the user no longer shares any encrypted room. Defaults\nto empty.",
+          "example": [
+            "@bob:example.com"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "title": "DeviceLists",
+      "type": "object"
+    },
+    "device_one_time_keys_count": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "description": "For each key algorithm, the number of unclaimed one-time keys the server\nholds for this device. Always present, even when every count is zero. A\nserver MAY omit an algorithm whose count is `0`; a client MUST treat an\nunlisted algorithm as having a count of `0`. An explicit `0` and an\nunlisted algorithm are equivalent, including when the server judges\nwhether the field would differ from the last section included at or before\nthe request's `pos`.\n\nThe field describes current state: a client replaces the values it holds\nwith the values received.",
+      "example": {
+        "signed_curve25519": 50
+      },
+      "type": "object"
+    },
+    "device_unused_fallback_key_types": {
+      "description": "The key algorithms for which the device has a fallback key that has not\nbeen used. Always present. A fallback key is unused if the device has\nuploaded one and no `/keys/claim` response has returned it. An empty list\nmeans the device has no unused fallback key, whether because none was\nuploaded or because it has been used.",
+      "example": [
+        "signed_curve25519"
+      ],
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "device_one_time_keys_count",
+    "device_unused_fallback_key_types"
+  ],
+  "title": "SlidingSyncE2eeExtensionResult",
+  "type": "object"
+}'''
+
+[change.anchor]
+api = "client-server"
+operation_id = "syncV4"
+pointer = "/responses/200/content/application~1json/schema/properties/extensions/properties/e2ee"

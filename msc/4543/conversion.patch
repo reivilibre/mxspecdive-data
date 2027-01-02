@@ -1,0 +1,259 @@
+diff --git a/data/api/client-server/definitions/sliding_sync_e2ee_extension_config.yaml b/data/api/client-server/definitions/sliding_sync_e2ee_extension_config.yaml
+new file mode 100644
+index 0000000..d895c90
+--- /dev/null
++++ b/data/api/client-server/definitions/sliding_sync_e2ee_extension_config.yaml
+@@ -0,0 +1,22 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++title: SlidingSyncE2eeExtensionConfig
++allOf:
++  - $ref: sliding_sync_extension_config.yaml
++  - type: object
++    description: |-
++      Configuration of the `e2ee` extension, which delivers the end-to-end
++      encryption fields that `/v3/sync` returns outside any room. The extension
++      is not a per-room extension, so the common `lists` and `rooms` fields do
++      not apply to it. It takes no arguments beyond the common `enabled` field.
+diff --git a/data/api/client-server/definitions/sliding_sync_e2ee_extension_result.yaml b/data/api/client-server/definitions/sliding_sync_e2ee_extension_result.yaml
+new file mode 100644
+index 0000000..d50a89e
+--- /dev/null
++++ b/data/api/client-server/definitions/sliding_sync_e2ee_extension_result.yaml
+@@ -0,0 +1,149 @@
++# Copyright 2026 The Matrix.org Foundation C.I.C.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++title: SlidingSyncE2eeExtensionResult
++type: object
++description: |-
++  Result of the `e2ee` extension.
++
++  If the extension is enabled, the server MUST include an `e2ee` section in the
++  `extensions` response field:
++
++  - in the response to a request without `pos`;
++  - in the response to the request that enables the extension, whether for the
++    first time on the connection or after having been disabled;
++  - whenever `changed` or `left` would be non-empty; and
++  - whenever `device_one_time_keys_count` or `device_unused_fallback_key_types`
++    would differ from the values in the last `e2ee` section included at or
++    before the request's `pos`.
++
++  The server MAY omit the section otherwise. An absent section means nothing has
++  changed.
++
++  "Enables" and "differ" are judged against the connection's state at the
++  request's `pos`, not against the last response the server sent. The server
++  cannot assume that the client received a response until it sees a request
++  carrying that response's `pos`. If a response with new key counts is lost and
++  the client retries with the same `pos`, the retried response MUST include the
++  section again.
++
++  Other than the difference around an absent `device_one_time_keys_count`, the
++  fields have the meanings they have in `/v3/sync`.
++
++  A client has no coverage for a period in two cases: in the response to a
++  request without `pos` (including the first request after `M_UNKNOWN_POS`),
++  and in a request that enables the extension when the request that produced
++  its `pos` did not. In both cases the client MUST bring its tracked device
++  lists up to date before use. A client SHOULD persist the `pos` up to which it
++  has applied device list changes, as it would the `next_batch` of `/v3/sync`,
++  and MAY call `/keys/changes` with that `pos` as `from` and the end of the gap
++  as `to`. If it has no persisted `pos`, or the call fails with
++  `M_UNKNOWN_POS`, it MUST treat every device list it tracks as outdated and
++  refresh them with `/keys/query` before use.
++
++  A non-empty `changed` or `left` counts as an update for the purposes of
++  long-polling: the server MUST return immediately, even if there is nothing
++  else to send. A change to `device_one_time_keys_count` or
++  `device_unused_fallback_key_types` need not. The server MAY return immediately
++  for it, or report it in the next response returned for another reason. Since
++  the section MUST be included whenever the key fields have changed, a client
++  learns of the change at the latest in the response returned when the request's
++  `timeout` expires.
++
++  A client MAY enable the extension on more than one connection. Each connection
++  receives `device_lists` relative to its own `pos`, and the key fields are the
++  same on every connection. Sending the section on one connection does not
++  change what any other connection receives. A client SHOULD enable the
++  extension on only one connection. A client that does enable it on several
++  MUST handle the same change arriving on each. The `pos` it persists for device
++  list changes is per connection.
++required:
++  - device_one_time_keys_count
++  - device_unused_fallback_key_types
++properties:
++  device_lists:
++    title: DeviceLists
++    type: object
++    description: |-
++      Users whose device lists have changed. Omitted in the response to a
++      request without `pos`. Absent or empty when there are no changes.
++
++      Otherwise, `changed` and `left` cover at least the period since the
++      request's `pos`, and an absent `device_lists` in a section means there
++      were no changes in that period.
++
++      `changed` MAY be a superset of the users whose device lists have actually
++      changed. A server MAY include earlier changes from the same connection,
++      for example from a period during which the extension was disabled, and MAY
++      include users it cannot cheaply rule out, for example every member of a
++      room the user has just joined, as `/v3/sync` permits. Clients MUST NOT rely
++      on earlier changes being included. `left` MUST be accurate, since a client
++      stops tracking the users in it.
++    properties:
++      changed:
++        type: array
++        description: |-
++          Users who have updated their device identity or cross-signing keys, or
++          who now share an encrypted room with the user. Defaults to empty.
++        items:
++          type: string
++        example:
++          - "@alice:example.com"
++      left:
++        type: array
++        description: |-
++          Users with whom the user no longer shares any encrypted room. Defaults
++          to empty.
++        items:
++          type: string
++        example:
++          - "@bob:example.com"
++  device_one_time_keys_count:
++    type: object
++    description: |-
++      For each key algorithm, the number of unclaimed one-time keys the server
++      holds for this device. Always present, even when every count is zero. A
++      server MAY omit an algorithm whose count is `0`; a client MUST treat an
++      unlisted algorithm as having a count of `0`. An explicit `0` and an
++      unlisted algorithm are equivalent, including when the server judges
++      whether the field would differ from the last section included at or before
++      the request's `pos`.
++
++      The field describes current state: a client replaces the values it holds
++      with the values received.
++    additionalProperties:
++      type: integer
++    example:
++      signed_curve25519: 50
++  device_unused_fallback_key_types:
++    type: array
++    description: |-
++      The key algorithms for which the device has a fallback key that has not
++      been used. Always present. A fallback key is unused if the device has
++      uploaded one and no `/keys/claim` response has returned it. An empty list
++      means the device has no unused fallback key, whether because none was
++      uploaded or because it has been used.
++    items:
++      type: string
++    example:
++      - signed_curve25519
++example:
++  device_lists:
++    changed:
++      - "@alice:example.com"
++    left:
++      - "@bob:example.com"
++  device_one_time_keys_count:
++    signed_curve25519: 50
++  device_unused_fallback_key_types:
++    - signed_curve25519
+diff --git a/data/api/client-server/keys.yaml b/data/api/client-server/keys.yaml
+index 44f1ee2..63ec72c 100644
+--- a/data/api/client-server/keys.yaml
++++ b/data/api/client-server/keys.yaml
+@@ -456,6 +456,22 @@ paths:
+                     example:
+                       - "@clara:example.com"
+                       - "@doug:example.org"
++        "400":
++          description: |-
++            The `from` or `to` token is a `pos` token that the server can no
++            longer resolve. Errcode: `M_UNKNOWN_POS`. Existing client
++            implementations never pass a `pos` token, so they never see this
++            error.
++          content:
++            application/json:
++              schema:
++                $ref: definitions/errors/error.yaml
++              examples:
++                response:
++                  value: {
++                    "errcode": "M_UNKNOWN_POS",
++                    "error": "The pos token is not known to the server."
++                  }
+       tags:
+         - End-to-end encryption
+ servers:
+diff --git a/data/api/client-server/sync.yaml b/data/api/client-server/sync.yaml
+index 937588c..e0ff0f3 100644
+--- a/data/api/client-server/sync.yaml
++++ b/data/api/client-server/sync.yaml
+@@ -889,6 +889,8 @@ paths:
+                   properties:
+                     typing:
+                       $ref: definitions/sliding_sync_typing_extension_config.yaml
++                    e2ee:
++                      $ref: definitions/sliding_sync_e2ee_extension_config.yaml
+             examples:
+               request:
+                 value: {
+@@ -919,6 +921,9 @@ paths:
+                       "enabled": true,
+                       "lists": ["foo-list"],
+                       "rooms": ["!sub1:bar"]
++                    },
++                    "e2ee": {
++                      "enabled": true
+                     }
+                   }
+                 }
+@@ -970,6 +975,8 @@ paths:
+                     properties:
+                       typing:
+                         $ref: definitions/sliding_sync_typing_extension_result.yaml
++                      e2ee:
++                        $ref: definitions/sliding_sync_e2ee_extension_result.yaml
+                 required:
+                   - pos
+               examples:
+@@ -1023,6 +1030,16 @@ paths:
+                             "user_ids": ["@alice:example.org", "@bob:example.org"]
+                           }
+                         }
++                      },
++                      "e2ee": {
++                        "device_lists": {
++                          "changed": ["@alice:example.com"],
++                          "left": ["@bob:example.com"]
++                        },
++                        "device_one_time_keys_count": {
++                          "signed_curve25519": 50
++                        },
++                        "device_unused_fallback_key_types": ["signed_curve25519"]
+                       }
+                     }
+                   }
