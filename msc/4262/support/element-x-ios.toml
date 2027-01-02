@@ -2,7 +2,7 @@ implementation = "element-x-ios"
 commit = "de931f543aa1b80bf00e5e6ff780af7939d247a0"
 version = "nightly/26.12.4.1391"
 status = "partial"
-summary = "Element X iOS consumes the MSC4262 `profiles` sliding sync extension only indirectly through the Matrix Rust SDK: it asks `client.isProfilesSlidingSyncExtensionSupported()` at client setup and, if true, subscribes to its own profile with `client.subscribeToOwnProfile(listener:)` instead of fetching it via `/profile` endpoints. The app itself never builds sliding sync requests, enables the extension, or selects `fields`, so the wire format lives entirely in the SDK and is not visible here."
+summary = "Element X iOS consumes the MSC4262 `profiles` sliding sync extension only indirectly through the Matrix Rust SDK. It asks the SDK whether the extension is supported, subscribes to its own profile via `subscribeToOwnProfile` when it is, and otherwise falls back to fetching the profile with `/profile`. The app never builds sliding sync requests, sets `fields`, or reads the `users` map for other users; the wire format lives in the SDK and is not visible in this repository."
 divergences = [
     "msc4262-extension-enabled-only-in-sdk",
     "msc4262-own-profile-only",
@@ -12,40 +12,46 @@ divergences = [
 [provenance]
 profile = "divergence-audit"
 model = "deepseek-v4.1-flash"
-generated_at = "2026-12-26T11:06:33Z"
+generated_at = "2027-01-02T10:46:47Z"
 
 [provenance.inputs]
 code = "de931f543aa1b80bf00e5e6ff780af7939d247a0"
 model = "deepseek-v4.1-flash"
 msc_text = "sha256:c5832770c421f3ef4a9d4b1dd0a019796408afb35e71d0092ec9c71587a93e9a"
+overlay = "sha256:97099789c52357deadeac0eebb1e05a4c25e90e81dd6c94c10bb5e0a1595076d"
 prompt = "sha256:6939e14a1dde152fdefdc255f67305a6c2554032135be2890beff11193a9e722"
+
+[[evidence]]
+path = "ElementX/Sources/Mocks/SDK/ClientSDKMock.swift"
+line = 91
+note = "The SDK mock defaults `isProfilesSlidingSyncExtensionSupported` to false, showing the app treats MSC4262 as an opt-in server capability."
 
 [[evidence]]
 path = "ElementX/Sources/Services/Client/ClientProxy.swift"
 line = 229
-note = "Checks `client.isProfilesSlidingSyncExtensionSupported()` once during client setup and stores the result as `canSubscribeToUserProfile`."
+note = "During client setup the app asks the SDK `isProfilesSlidingSyncExtensionSupported()` once and stores the result, treating any error as unsupported."
 
 [[evidence]]
 path = "ElementX/Sources/Services/Client/ClientProxy.swift"
 line = 641
-note = "`loadUserProfileIfNeeded()` returns early once the sync-backed profile listener is active, so no `/profile` GET is issued when MSC4262 is in use."
+note = "`loadUserProfileIfNeeded()` is skipped whenever the sync-backed own-profile listener is active, so no `/profile` request is made when the extension is in use."
 
 [[evidence]]
 path = "ElementX/Sources/Services/Client/ClientProxy.swift"
 line = 1027
-note = "When the extension is supported, registers the SDK own-profile listener whose updates are published through `userProfilePublisher`; setUserStatus/clearUserStatus rely on these sync updates rather than refreshing via /profile (lines 711, 722)."
+note = "When supported, the app subscribes only to the syncing user's own profile via `client.subscribeToOwnProfile(listener:)` and republishes it through `userProfileSubject`."
 
 [[evidence]]
 path = "ElementX/Sources/Services/Client/ClientProxy.swift"
 line = 1490
-note = "The sync service is built with `.withOfflineMode()`, `.withSharePos(enable: true)` and `.finish()` only; no per-extension configuration (enabled / fields) is passed by the app."
+note = "The sync service builder is configured only with `.withOfflineMode()`, `.withSharePos(enable: true)` and `.finish()`; the app passes no per-extension configuration (`enabled`, `fields`, rooms or lists)."
 
 [[evidence]]
 path = "ElementX/Sources/Services/Client/ClientProxyProtocol.swift"
 line = 240
-note = "Documents that `loadUserProfileIfNeeded()` is the fallback used only when the server does not support MSC4262; otherwise the SDK publishes profile updates automatically."
+note = "The protocol documents `loadUserProfileIfNeeded()` as the fallback used when the server does not support MSC4262, with the client otherwise publishing profile updates automatically."
 
 [[evidence]]
 path = "ElementX/Sources/Services/UserSession/UserSessionDetails.swift"
 line = 31
-note = "Comment relies on the collapsed/own-profile behaviour of the extension (server must support MSC4262 for the cached global profile to exist)."
+note = "Remote-logout profile lookups depend on the server supporting MSC4262 so that the SDK has the user's global profile cached."
